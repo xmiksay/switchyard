@@ -12,7 +12,7 @@ See [`../plan.md`](../plan.md) for the design document and [`../docs/architectur
 for the module-level map.
 
 **Direction:** the project is becoming **switchyard** (webhooks, Rune scripts, runners for commands
-and Claude Code agents, IdP permissions). Target design: [`../docs/design.md`](../docs/design.md) and [`../docs/identity.md`](../docs/identity.md);
+and Claude Code agents, IdP permissions). Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md) and [`../docs/agents.md`](../docs/agents.md);
 phases and decisions: [`../docs/roadmap.md`](../docs/roadmap.md). Until a phase lands, this brief
 and `architecture.md` describe the current code, not the target.
 

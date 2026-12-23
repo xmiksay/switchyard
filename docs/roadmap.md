@@ -4,7 +4,7 @@
 na akce (API volání, příkaz, AI agent). Commandy a agenti běží na **runnerech** (PC vývojáře
 nebo k8s Job). Switchyard nahrazuje `projects/personal/agent`.
 
-Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identity.md). Původní návrh api2mcp: [`../plan.md`](../plan.md) (historie).
+Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md), agenti: [`agents.md`](agents.md). Původní návrh api2mcp: [`../plan.md`](../plan.md) (historie).
 
 ---
 
@@ -129,7 +129,7 @@ Plugin GitHub/GitLab: hook → balíček → session agent se setup checkoutem �
 api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 
 ### Později
-Otázky agenta a odpovědi (`AskUserQuestion`, design §8), napojení pluginů (Slack, Telegram)
+Otázky agenta a odpovědi (`AskUserQuestion`, [`agents.md`](agents.md)), napojení pluginů (Slack, Telegram)
 na rozhraní zpráv session agenta, tool approvals v chatu, další agent runtimes, více replik
 serveru (LISTEN/NOTIFY), git mechanika pro nedůvěryhodné repozitáře ([`identity.md`](identity.md)
 §5), správa rolí v aplikaci (pokud claim nestačí).
