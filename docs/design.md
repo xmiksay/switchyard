@@ -319,7 +319,10 @@ packages:
   součástí packu.
 - **Aktualizace** na novou verzi mění hashe, takže dotčené věci jdou znovu do draftu.
 - První pluginy: GitHub, GitLab (místo dřívějších vestavěných presetů), Slack, Telegram.
-- **Otevřené:** odkud se pluginy berou (vestavěné v binárce, import z URL nebo gitu, registr).
+- **Zdroj:** pluginy žijí v tomto repozitáři jako YAML ve složce `plugins/<name>/plugin.yaml`
+  a do binárky se zabalí při buildu (jako SPA přes `rust-embed`). UI a CLI
+  (`switchyard plugin list|install`) nabízí jen tyto vestavěné. Import odjinud (URL, git,
+  registr) zatím není.
 - **Později:** chat s agentem přes Slack nebo Telegram (vyžaduje svázat identitu uživatele
   služby s uživatelem switchyardu).
 
