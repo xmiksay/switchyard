@@ -47,13 +47,16 @@ fází.
 - Zdroj: OIDC claim (`SY_OIDC_PERMS_CLAIM`, default `perms`) = pole stringů. Entra ID / xmiksay
   oauth: app roles. Keycloak: client roles. Při každém loginu se ukládá jako snapshot
   `users.permissions`, který používají MCP OAuth tokeny, service tokeny a osobní hooky.
-- Formát `<kind>.<slug>.<verb>`. `kind` = `services | api_calls | scripts | commands | agents |
-  skills | hooks | endpoints | packages | external_apps | app_instances | instances | runners |
-  runs`, `verb` = `view | call | edit | use | approve`. Slug nesmí obsahovat tečku (jinak by
-  parsování bylo nejednoznačné). `runners.*.edit` je fakticky superadmin.
-  `*` zastoupí jeden segment, samotný `"*"` = superadmin.
-- Pravidla platí jen pro space definice. **Na vše, co si uživatel vytvoří, má plné právo.**
-- Zakládat space definice smí kdo má `<kind>.*.edit`. `edit` ⇒ `view`; `call` ⇏ `view`.
+- Claim obsahuje jen tři druhy stringů (podrobně [`identity.md`](identity.md) §7):
+  - `call:<slug>`: smí volat (balíček, instanci API/MCP/repozitáře, agenta, command),
+  - `approve:<slug>`: smí měnit a schvalovat balíček, resp. zakládat a měnit instance nad
+    instancí aplikace,
+  - `admin`: všechno (superadmin, včetně runnerů a hooků).
+
+  `<slug>` smí obsahovat `*` jako zástupný znak (`call:crm-*`). Slugy jsou v rámci space
+  unikátní **napříč druhy**, takže `call:crm-read` je jednoznačné.
+- Space definice vidí všichni členové space (definice neobsahují secrets). Na vše, co si
+  uživatel vytvoří v osobním prostoru, má plné právo.
 - Jediný kontrolní bod `authz::check(caller, kind, slug, verb)`. `resolve` vyřadí nepovolené
   definice před sestavením planu, takže `tools/list` je nikdy neukáže.
 - Snapshot má TTL (`SY_PERMS_TTL`, default 30 dní bez loginu → prázdná práva) a jde zneplatnit

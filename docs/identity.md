@@ -197,24 +197,23 @@ běhu se zapíše do `.mcp.json` runu.
 
 ### Práva
 
-| Na | Verb | Význam |
-|---|---|---|
-| definice | `view`, `edit` | číst a měnit popis |
-| instance aplikace | `use` | smí na ní založit instanci API/MCP/repozitáře |
-| instance API/MCP/repozitáře | `call` | smí ji přímo zavolat (UI, MCP) |
-| skript, agent, příkaz | `call`, `edit`, `approve` | spustit, měnit, schválit |
+Model odpovídá na dvě otázky: **kdo schvaluje** a **kdo volá**.
 
-- **Třídy:** delegované instance aplikace mají výchozí `use` pro všechny (OBO nepřidává práva,
-  rozhoduje cílová aplikace). Osobní `oauth`/`token` jen vlastník. **Aplikační** instance mají
-  výchozí `use` pro nikoho a udělují se výslovně.
-- Výchozí „všichni“ jde per externí aplikace přepnout na `delegated_use: restricted`. To je
-  nutné, pokud cílové API kontroluje jen scope a ne uživatele a cílová app nemá Assignment
-  required. UI se na to při zakládání zeptá.
-- **Založení instance** vyžaduje `view` na definici **a** `use` na instanci aplikace. Jinak
-  by si kdokoli spojil API s aplikační identitou a jako tvůrce si udělil `call`.
-- `call` na `@user` instanci jde udělit široce, `call` na `@app` instanci je capability a
-  uděluje se úzce. Na citlivé operace vzniká samostatná instance (např. `crm-write@app`).
-- `call` na skript ani agenta neimplikuje `view` jeho kódu.
+| Claim | Na balíček (skript/agent/command) | Na instanci API/MCP/repozitáře | Na instanci aplikace |
+|---|---|---|---|
+| `call:<slug>` | spustit | přímo zavolat (UI, MCP) | — |
+| `approve:<slug>` | měnit a schválit | založit a měnit | navázat ji do instance (`use`) |
+| `admin` | vše | vše | vše |
+
+- Kdo nic nemá, jen čte space definice a pracuje ve svém osobním prostoru.
+- **Delegované** instance aplikace (OBO, token exchange) smí navázat kdokoli, protože OBO
+  nepřidává práva a rozhoduje cílová aplikace. Jde to per externí aplikace přepnout na
+  `delegated_use: restricted` (pokud cílové API kontroluje jen scope a cílová app nemá
+  Assignment required). **Aplikační** instance aplikace vyžadují `approve`.
+- `call` na `@user` instanci jde udělit široce, `call` na `@app` instanci úzce. Na citlivé
+  operace vzniká samostatná instance (např. `crm-write@app`).
+- Osobní instance aplikace (předplatné, osobní OAuth, PAT) smí navázat jen vlastník. Když ji
+  naváže do space instance, vědomě ji půjčuje všem, kdo mají na tu instanci `call`.
 
 ### Schvalování (definer rights)
 
@@ -226,7 +225,7 @@ běhu se zapíše do `.mcp.json` runu.
   skills, setup…) a odkazované instance včetně `bound_origin`. Změna kteréhokoli člena nebo
   zneplatnění instance vrací balíček do **draft**. Draft spouští jen editor a jen se svými
   právy.
-- **Schválit** smí ten, kdo má `approve` na balíček a `call` na všechny `@app` instance
+- **Schválit** smí ten, kdo má `approve:<balíček>` a `call` na všechny `@app` instance
   v manifestu. `@user` instance schvalovatel nepotřebuje, protože běží s právy volajícího.
 - **Běh:** volajícímu stačí `call` na balíček. `@app` instance jedou na schválení, `@user`
   instance na delegaci volajícího.

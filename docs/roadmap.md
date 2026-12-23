@@ -18,7 +18,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Definice | DB je zdroj pravdy, editor v SPA, import/export YAML packů. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
 | Credentials | Auth provider ve space i osobní. Osobní má u volání uživatele přednost. |
-| Login a práva | Jen OIDC. Permission stringy `<kind>.<slug>.<verb>` přímo z IdP claimu, snapshot při loginu. Na vlastní výtvory má uživatel plné právo. |
+| Login a práva | Jen OIDC. Claim obsahuje `call:<slug>`, `approve:<slug>` a `admin` (kdo volá, kdo schvaluje), snapshot při loginu. Space definice vidí všichni členové. Na vlastní výtvory má uživatel plné právo. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Server nic nespouští. Runner daemon (odchozí WS) a k8s Job (image z definice). |
 | Nasazení | Server v k8s, 1 replika ve v1. |
@@ -150,6 +150,15 @@ credentialů (bez `auth_provider` a fallbacku), schvalování po balíčcích s 
 závislosti, hook bez vlastních práv, run token = manifest ∩ endpoint, session jen pro
 iniciátora, runnery podle autora a iniciátora, allowlist tools externího MCP.
 
+Přijato po review:
+
+- **Runner a jeho provozovatel jsou důvěryhodní.** Výsledky, `exit_code` a cenu hlášené
+  runnerem server přijímá.
+- **Runy na jednom space runneru nejsou izolované** (stejný OS uživatel, sdílená cache).
+  Větší nasazení řeší oddělenými pody (k8s Job per run).
+- **Server je důvěryhodný celek.** Výběr tools endpointu tagovým výrazem se do hashe schválení
+  nezapočítává. Kdo mění tagy, je editor space.
+
 Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
 
 - **Webhooky:** dedupe klíč vždy se sha256 těla, `hmac` s podepsaným timestampem a oknem,
@@ -158,8 +167,8 @@ Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
 - **OAuth / MCP:** token vázaný na endpoint (RFC 8707), consent ukazuje hostitele redirect URI
   a delegované downstreamy, přijímat jen access tokeny login IdP (ne ID token; `scp`, `iss`,
   `tid`), max. životnost grantu, smazání refresh tokenu při logoutu.
-- **Runner:** server vynucuje `max_duration` i vlastním watchdogem, identita runneru na runu,
-  lokální allowlist v konfiguraci runneru.
+- **Runner:** server vynucuje `max_duration` i vlastním watchdogem a na runu je uložená
+  identita runneru.
 - **Náklady a DoS:** `max_concurrent` na agentovi a hooku, rezervace `max_budget_usd` proti
   dennímu limitu při dispatchi, rate limit hooku, paměťový limit Rune.
 - **SSRF:** všechna odchozí spojení serveru (OIDC discovery, JWKS, token endpointy, forge)
