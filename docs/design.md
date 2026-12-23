@@ -54,16 +54,16 @@ fází.
   | Claim | Smí |
   |---|---|
   | `member` | přihlásit se, číst space definice, mít osobní prostor a runner |
-  | `call:<druh>:<slug>` | volat konkrétní API (instanci), skript, agenta nebo command |
+  | `<druh>.<slug>.call` | volat konkrétní API (instanci), skript, agenta nebo command |
   | `editor` | navrhovat a měnit drafty ve space |
   | `approver` | schválit a volat cokoli ve space |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
   Jediné per-slug právo je právo volat, ostatní pokrývají obecné role.
 
-  Např. `call:api:crm@user`, `call:script:report-*`. `*` platí jen uvnitř slugu a nematchuje
-  `:` ani `@`. Bez `member` se
-  uživatel nepřihlásí. Space nikdy nevolá osobní objekty, osobní smí volat space. `@user`
+  Např. `api.crm_obo.call`, `script.report_weekly.call`. Exact match, bez wildcardů. Auth nese
+  slug instance (`crm_obo`). Bez `member` se
+  uživatel nepřihlásí. Space nikdy nevolá osobní objekty, osobní smí volat space. Delegovaná
   instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
   ([`identity.md`](identity.md) §1).
 - Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
@@ -80,10 +80,10 @@ fází.
 | `Session` (OIDC cookie) | snapshot |
 | `Oauth` (MCP klient) | snapshot vlastníka tokenu |
 | `IdpToken` (access token login IdP přímo) | claim tokenu; jen klienti z `SY_OIDC_ALLOWED_CLIENTS` |
-| `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam `call:` |
+| `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam `*.call` práv |
 | `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
 | `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery); delegace jen z trigger grantu U |
-| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; `@user` instance na delegaci iniciátora |
+| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; delegované instance na delegaci iniciátora |
 | `Cli` | vše |
 
 ---
@@ -151,7 +151,7 @@ ruční spuštění.
 Space schedule zakládá a mění `admin` a cílem je jen schválený space balíček. Osobní schedule
 má každý `member` nad svými balíčky.
 
-- Space cron nemá delegaci, cíl s `@user` instancí ohlásí statická kontrola při uložení.
+- Space cron nemá delegaci, cíl s delegovanou instancí ohlásí statická kontrola při uložení.
   Osobní cron jede na trigger grantu vlastníka, pokud ho povolil ([`identity.md`](identity.md)
   §4), jinak platí stejná kontrola.
 - **Overlap:** pokud předchozí run ještě běží, nový se přeskočí (`skipped`, viditelné v
@@ -317,8 +317,8 @@ odkud zpráva přišla.
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
 - Session používá (čte, píše, pokračuje) **jen její iniciátor**. Výjimka je **sdílená
-  session** space agenta, do které smí zasahovat ti s `call:agent:<slug>`. Sdílená smí být jen
-  session agenta bez `@user` instancí, jinak by ostatní jednali pod delegací iniciátora. Každá zpráva nese autora a náklady se
+  session** space agenta, do které smí zasahovat ti s `agent.<slug>.call`. Sdílená smí být jen
+  session agenta bez delegovaných instancí, jinak by ostatní jednali pod delegací iniciátora. Každá zpráva nese autora a náklady se
   počítají autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
 
@@ -332,7 +332,7 @@ odkud zpráva přišla.
 - Endpoint tagovým výrazem vybírá api_calls, scripts, commands a oneshot agenty (stanou se
   MCP tools) a skills (stanou se MCP `prompts`). Session agenti se přes MCP nevystavují.
 - Agent dostane přes `.mcp.json` endpoint z definice s run tokenem. Token platí jen po dobu
-  runu a jeho práva jsou manifest agenta ∩ endpoint. `@user` instance jedou na delegaci
+  runu a jeho práva jsou manifest agenta ∩ endpoint. Delegované instance jedou na delegaci
   iniciátora.
 
 ## 10. Pluginy

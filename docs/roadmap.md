@@ -18,7 +18,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
-| Login a práva | Jen OIDC. Claim: `member`, `call:<druh>:<slug>` (jediné per-slug právo: volat API, skript, agenta, command), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
+| Login a práva | Jen OIDC. Claim: `member`, `<druh>.<slug>.call` (jediné per-slug právo, exact match: volat API, skript, agenta, command), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Nejdřív příkazy přímo na serveru (jen schválené space commandy). Později runner daemon (odchozí WS) a k8s Job, pak server nic nespouští. |
 | Nasazení | Server v k8s, 1 replika ve v1. |
@@ -30,7 +30,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Agent režimy | `oneshot` s JSON schema a interaktivní `session` s plochým chatem. |
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §11. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
-| Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen `@app`). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
+| Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
@@ -62,16 +62,16 @@ Modul `script` na Rune, port stdlib, golden test host API, přepis `examples/` a
 síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 
 ### Fáze 2 — Oprávnění, autorizace, instance, schvalování
-Jen OIDC, claim (`member`, `call:<druh>:<slug>`, `editor`, `approver`, `admin`) se snapshotem a TTL,
+Jen OIDC, claim (`member`, `<druh>.<slug>.call`, `editor`, `approver`, `admin`) se snapshotem a TTL,
 `authz`, `owner_id` → scope, stínění. Externí aplikace, autorizace (OBO, token exchange,
 client credentials, token), instance = služba + autorizace, `auth_provider` se ruší.
 Balíčky, schvalování a hash, verze (schválená běží dál, čekající verze, sady změn s atomickým
 přepnutím, kaskáda, diff). Šifrování secrets. Systémové tokeny. Přepínač
 Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků, stávající auth
 providery → autorizace `token` a instance.
-**Hotovo:** integrační testy matice claimů × scope (včetně wildcardu proti `@`), schvalování
+**Hotovo:** integrační testy matice claimů × scope (exact match), schvalování
 a čekající verze po změně závislosti (produkce dál na schválené, atomické přepnutí sady), stínění, OBO proti mock IdP, „space nikdy nevolá osobní
-objekty“, `@user` na tokenu volajícího a `tools/list` bez neschválených a nepovolených toolů.
+objekty“, delegované instance na tokenu volajícího a `tools/list` bez neschválených a nepovolených toolů.
 
 ### Fáze 3 — Hooky, cron, pluginy
 Sjednocené `runs` (stavy `queued`/`running`/terminální, `parent_run_id`, watchdog
@@ -169,7 +169,7 @@ iniciátora, runnery podle autora a iniciátora, allowlist tools externího MCP.
 Přijato po review:
 
 - **Schvalovatelé jsou důvěryhodní.** `approver` má fakticky práva
-  provozovatele serveru nebo runneru (spuštění kódu) a space balíček s `@user` instancí jede
+  provozovatele serveru nebo runneru (spuštění kódu) a space balíček s delegovanou instancí jede
   na delegaci toho, kdo ho zavolá. Za jiného uživatele ale nevolá nikdo.
 - **Osobní triggery** (hook, cron, skript) smí volat vše, co smí volat jejich vlastník ze
   space.
@@ -221,8 +221,8 @@ Otevřená a přijatá rizika:
    Zmírnění: scope v run snapshotu a v detailu runu.
 6. **Formát stream-json** se mění mezi verzemi CLI. Tolerantní parser, fixtures z reálné verze
    a verze CLI uložená na každém runu.
-7. **Entra ID app roles:** hodnoty s `*` a jejich počet je potřeba ověřit. Pokud narazí,
-   používat wildcard role místo per-slug.
+7. **Entra ID app roles:** počet rolí na aplikaci je omezený. Při velkém počtu instancí a
+   balíčků je potřeba to ověřit.
 8. **Rune:** malá komunita. Přesný pin verze a host API za tenkou vrstvou. Přepis z Rhai stojí
    čas bez nové funkce.
 9. **Rozsah.** Fáze 0–8 jsou dohromady víc práce než celý dosavadní api2mcp. První nová

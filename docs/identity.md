@@ -13,8 +13,8 @@ ukáže skutečnou osobu.
 |---|---|---|
 | **Definice** | *co*, bez auth. Ukládá se, edituje a sdílí, **nikdy neobsahuje token**. | externí aplikace `f13-entra`, služba/API `crm`, repozitář `app`, externí MCP `graph` |
 | **Autorizace** | *jak* se prokázat: OBO, token exchange, client credentials, app installation, OAuth, token | `f13-entra:obo`, `f13-entra:app`, `alice:crm-pat` |
-| **Instance** | **služba + autorizace** (+ scope), uložená, s vlastními právy | `crm@user` (crm přes OBO), `crm@app` (crm přes client credentials), `crm@token` |
-| **Běh** | konkrétní spuštění s identitou a tokeny mintovanými až teď | `crm@user.get` volaný Alicí v 10:32 |
+| **Instance** | **služba + autorizace** (+ scope), uložená, s vlastními právy | `crm_obo` (crm přes OBO), `crm_app` (crm přes client credentials), `crm_token` |
+| **Běh** | konkrétní spuštění s identitou a tokeny mintovanými až teď | `crm_obo.get` volaný Alicí v 10:32 |
 
 ```
 Externí aplikace (definice)        f13-entra: issuer, client_id, secret/cert
@@ -24,10 +24,10 @@ Autorizace                         f13-entra:obo          delegovaná, bez ulož
                                    github-app:install     GitHub App installation
                                    alice:crm-pat          osobní token s expirací
         ▼  použije se v
-Instance API / MCP / repozitáře    crm@user  = crm + f13-entra:obo + scope api://crm/.default
-                                   crm@app   = crm + f13-entra:app + scope api://crm/.default
-                                   graph-mcp = graph + f13-entra:obo + scope Mail.Read
-                                   app-repo  = repo + github-app:install
+Instance API / MCP / repozitáře    crm_obo  = crm + f13-entra:obo + scope api://crm/.default
+                                   crm_app   = crm + f13-entra:app + scope api://crm/.default
+                                   graph_obo = graph + f13-entra:obo + scope Mail.Read
+                                   app_repo_bot = repo + github-app:install
         ▼
 Běh                                volání s krátkodobým tokenem
 ```
@@ -54,15 +54,15 @@ Běh                                volání s krátkodobým tokenem
   z osobního prostoru uživatele.
 - **Osobní → space: ano**, pokud má uživatel na space věc `call`. Jeho osobní rutiny,
   skripty a agenti tak stojí nad space službami a instancemi.
-- **`@user` instance jede vždy na tokenu toho, kdo běh spustil.** Platí pro přímé volání
+- **Delegovaná instance (OBO / token exchange) jede vždy na tokenu toho, kdo běh spustil.** Platí pro přímé volání
   toolu z UI nebo MCP, pro space balíček zavolaný uživatelem i pro osobní rutinu. Za jiného
   uživatele nevolá nikdo, ani `admin`.
-- **Space hook a cron delegaci nemají**, takže `@user` instance v nich skončí
+- **Space hook a cron delegaci nemají**, takže delegované instance v nich skončí
   `no_user_assertion`. Statická kontrola to ohlásí už při uložení.
 - **Osobní hook a cron** mají dvě cesty, jak dosáhnout na API jako uživatel (sekce 4):
   - **uložený grant:** delegace z refresh tokenu login IdP, který si uživatel výslovně
     povolil pro své triggery,
-  - **osobní token:** osobní instance nad stejnou službou (`cyberscore@token` s PAT nebo API
+  - **osobní token:** osobní instance nad stejnou službou (`cyberscore_token` s PAT nebo API
     klíčem), pokud ho služba umí.
 - Riziko, že autor space balíčku zneužije delegaci volajícího, kryje přijaté pravidlo
   „schvalovatelé jsou důvěryhodní“.
@@ -72,14 +72,14 @@ Běh                                volání s krátkodobým tokenem
 ```
 Definice      cyberscore            služba (CyberScore API), schválená ve space
 Autorizace    f13-entra:obo         OBO vůči login IdP (Entra F13)
-Instance      cyberscore@user       cyberscore + f13-entra:obo + scope api://cyberscore/.default
-Endpoint      /mcp/cyberscore       vystaví api_calls a balíčky nad cyberscore@user jako tools
+Instance      cyberscore_obo       cyberscore + f13-entra:obo + scope api://cyberscore/.default
+Endpoint      /mcp/cyberscore       vystaví api_calls a balíčky nad cyberscore_obo jako tools
 
 uživatel ──přihlášení do MCP přes Entra (T0, aud=switchyard)──► /mcp/cyberscore
               tool "assessments-list" ──► T1 = OBO(T0, cyberscore) ──► CyberScore API
                                           (práva uživatele v CyberScore, audit na obou stranách)
 
-osobní rutina uživatele (skript nad cyberscore@user) ──► stejně, na jeho tokenu
+osobní rutina uživatele (skript nad cyberscore_obo) ──► stejně, na jeho tokenu
 ```
 
 ---
@@ -97,7 +97,7 @@ osobní rutina uživatele (skript nad cyberscore@user) ──► stejně, na jeh
 **Systémový token** (`access_token`, nahrazuje dnešní service token) vydává switchyard
 uživateli nebo space. Má životnost, popis a omezení na endpointy. Uživatelský token má
 práva ⊆ snapshot vydavatele (průnik při každém použití). **Space token** vydává `admin`
-s výslovným seznamem `call:` vzorů, bez snapshotu. Slouží automatizacím a dlouhým běhům, kde IdP token nestačí. V DB je jen
+s výslovným seznamem `*.call` práv, bez snapshotu. Slouží automatizacím a dlouhým běhům, kde IdP token nestačí. V DB je jen
 sha256, hodnota se ukáže jednou.
 
 Pokud přijde token login IdP přímo, switchyard je resource server: ověří podpis (JWKS),
@@ -165,7 +165,7 @@ Instance API/MCP/repozitáře určuje autorizaci a scope, takže se nic nevybír
 - `oauth` / osobní `token` → token vlastníka (jen v jeho osobním prostoru),
 - `app` / space `token` → token aplikace.
 
-Mezi `@user` a `@app` se **nikdy nepadá automaticky**. Chybějící uživatel je chyba, ne přepnutí
+Mezi delegovanou a aplikační instancí se **nikdy nepadá automaticky**. Chybějící uživatel je chyba, ne přepnutí
 na širší identitu aplikace.
 
 ---
@@ -248,7 +248,7 @@ neschvaluje.
 | Claim | Smí |
 |---|---|
 | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
-| `call:<druh>:<slug>` | volat konkrétní schválenou věc; `druh` = `api` (instance API), `script`, `agent`, `command` |
+| `<druh>.<slug>.call` | volat konkrétní schválenou věc; `druh` = `api` (instance API), `script`, `agent`, `command` |
 | `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit cokoli ve space a volat cokoli |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
@@ -262,14 +262,15 @@ neschvaluje.
   Zlovolnou instanci (jiný origin) tak nikdo nezavolá, dokud ji neschválí `approver`.
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
-- Formát `call:<druh>:<slug>`, např. `call:api:crm@user`, `call:script:report-weekly`,
-  `call:agent:reviewer`, `call:command:check-dns`. Druh je vždy explicitní a `*` platí jen
-  uvnitř slugu a nematchuje `:` ani `@` (`call:api:crm-*@user`, `call:script:report-*`).
-  `call:api:crm*` tedy nikdy nepokryje `crm@app`.
-- `call` na `@user` instanci jde udělit široce, protože OBO nepřidává práva. `call` na `@app`
-  instanci se uděluje úzce. Na citlivé operace vzniká samostatná instance (`crm-write@app`).
+- Formát `<druh>.<slug>.call`, **exact match**, bez wildcardů: `api.crm_obo.call`,
+  `script.report_weekly.call`, `agent.reviewer.call`, `command.check_dns.call`. Slug neobsahuje
+  tečku. Hodnoty odpovídají běžným app roles v Entra (`Task.Read`).
+- Auth je součástí instance, takže slug instance ho nese v názvu (`crm_obo`, `crm_app`,
+  `crm_token`) a v právu ho není třeba rozlišovat.
+- `call` na delegovanou instanci jde udělit široce, protože OBO nepřidává práva. `call` na aplikační
+  instanci se uděluje úzce. Na citlivé operace vzniká samostatná instance (`crm_write_app`).
 - Externí aplikaci jde přepnout na `delegated_use: restricted`, pokud cílové API kontroluje
-  jen scope a cílová app nemá Assignment required. `call` na `@user` instance pak jen
+  jen scope a cílová app nemá Assignment required. `call` na delegované instance pak jen
   výslovně.
 
 ### Schvalování (definer rights)
@@ -284,12 +285,12 @@ neschvaluje.
   UI zobrazilo, a server ho porovná s aktuálním.
 - **Schvaluje `approver`.** Čtyři oči (schvalovatel ≠ autor změny) jsou volitelné nastavení
   space, ve výchozím stavu vypnuté.
-- **Běh:** volajícímu stačí `call` na balíček. Instance `@app` jedou na schválení, instance
-  `@user` na delegaci volajícího.
+- **Běh:** volajícímu stačí `call` na balíček. Aplikační instance jedou na schválení, delegované
+  na delegaci volajícího.
 - **Skládání:** balíček A volá schválený balíček B. Své instance si nese B sám.
 - Skills z volání (`agent(slug, #{skill})`) jen ty vyjmenované v manifestu agenta.
 - Space hook a cron spravuje `admin` (nemají vlastní hash, admin je důvěryhodný) a smí
-  spouštět **jen schválené** balíčky bez `@user` instancí. Nemají vlastní práva.
+  spouštět **jen schválené** balíčky bez delegovaných instancí. Nemají vlastní práva.
 - **Surové credentialy** (`env_from`, token externího MCP, git token) dostane jen schválený
   space balíček na serveru nebo space runneru. Osobní kontext používá space instance jen
   voláním přes server (api_call nebo schválený space balíček). `env_from` míří na instanci
