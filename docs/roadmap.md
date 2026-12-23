@@ -109,7 +109,7 @@ Pack GitHub/GitLab: hook → skript → session agent se setup checkoutem → ko
 api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 
 ### Později
-Tool approvals v chatu, další agent runtimes, více replik serveru (LISTEN/NOTIFY), git
+Napojení pluginů (Slack, Telegram) na rozhraní zpráv session agenta, tool approvals v chatu, další agent runtimes, více replik serveru (LISTEN/NOTIFY), git
 mechanika pro nedůvěryhodné repozitáře ([`identity.md`](identity.md) §5), správa rolí
 v aplikaci (pokud claim nestačí). Identita a instance ([`identity.md`](identity.md)) se zařadí
 do fází před Fázi 5.

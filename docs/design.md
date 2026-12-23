@@ -263,6 +263,19 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
 - **Náklady:** `total_cost_usd` z eventu `result` se ukládá na run. Denní limity per agent a
   per uživatel se kontrolují při dispatchi.
 
+### Rozhraní zpráv
+
+Session agenta má jedno obecné rozhraní: **přijmi zprávu** a **odešli zprávu** (text, autor,
+čas, vazba na turn). Kdo se na něj napojí, řeší systém, ne agent. Agent ani runner nevědí,
+odkud zpráva přišla.
+
+- v1: chat v UI a `session_send` ze skriptu.
+- Později: plugin (Slack, Telegram…) jako další napojení. Systém zajistí, že externí
+  identita (Slack user) je svázaná s uživatelem switchyardu, a uplatní stejná pravidla jako
+  u UI: session používá jen její iniciátor, do sdílené space session zasahují ti s `call`.
+- Teď se neimplementuje víc než v1. Jde jen o to, aby UI chat nebyl jediný napevno
+  zadrátovaný kanál.
+
 ### Zobrazení
 
 - Plochý chat: zprávy uživatele/webhooku, text asistenta, tool cally jako jednořádkové
@@ -323,8 +336,8 @@ packages:
   a do binárky se zabalí při buildu (jako SPA přes `rust-embed`). UI a CLI
   (`switchyard plugin list|install`) nabízí jen tyto vestavěné. Import odjinud (URL, git,
   registr) zatím není.
-- **Později:** chat s agentem přes Slack nebo Telegram (vyžaduje svázat identitu uživatele
-  služby s uživatelem switchyardu).
+- **Později:** chat s agentem přes Slack nebo Telegram jako napojení na rozhraní zpráv session
+  (sekce 8).
 
 ## 11. Invarianty
 
