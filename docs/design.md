@@ -18,8 +18,8 @@ fází.
 |---|---|
 | `service`, `api_call`, `endpoint` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
 | `script` | Rune zdroj, deklarované závislosti (api_calls, commands, agents), budgety. |
-| `command` | argv šablona (žádný shell), typované parametry, `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z instance aplikace), `max_duration`, limity výstupu. |
-| `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `account` (instance aplikace s Claude účtem, povinné), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (členové balíčku agenta), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
+| `command` | argv šablona (žádný shell), typované parametry (hodnota nesmí začínat `-`, pokud to parametr výslovně nepovolí), `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z autorizace), `max_duration`, limity výstupu. |
+| `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `account` (autorizace s Claude účtem, povinné), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (členové balíčku agenta), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
 | `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
 | `hook` | Preset ověření a secret (write-only), filtr událostí, cílový balíček, retry policy, limit payloadu. |
@@ -55,28 +55,31 @@ fází.
   |---|---|
   | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
   | `call:<slug>` | volat schválenou space věc (balíček, instanci, agenta, command) |
-  | `approve:<slug>` | zakládat a měnit space věci odpovídající vzoru a schvalovat je |
-  | `approver` | velký schvalovatel: schválit cokoli ve space |
+  | `approve:<slug>` | zakládat, měnit, schvalovat a volat space věci odpovídající vzoru |
+  | `approver` | velký schvalovatel: schválit a volat cokoli ve space |
   | `admin` | vše, včetně registrace space runnerů, správy hooků, cronů a secrets |
 
-  `<slug>` smí obsahovat `*` (`call:crm-*`). Bez `member` se uživatel nepřihlásí.
+  `<slug>` smí obsahovat `*` (`call:crm-*`), který nematchuje `@` ani `:`. Bez `member` se
+  uživatel nepřihlásí. Za jiného uživatele nevolá nikdo a space nikdy nepoužívá delegaci
+  ([`identity.md`](identity.md) §1).
 - Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
 - Jediný kontrolní bod `authz::check(caller, slug, action)` s `action ∈ {call, approve}`.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
 - **Runy** čte jejich iniciátor a `admin`. `session_send` funguje jen do session ve stejném
   stromu runu.
-- Snapshot má TTL (`SY_PERMS_TTL`, default 30 dní bez loginu → prázdná práva) a jde zneplatnit
+- Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
 
 | Volající | Práva |
 |---|---|
 | `Session` (OIDC cookie) | snapshot |
 | `Oauth` (MCP klient) | snapshot vlastníka tokenu |
-| `AccessToken` (systémový token, [`identity.md`](identity.md)) | snapshot vydavatele ∩ endpointy tokenu |
+| `IdpToken` (access token login IdP přímo) | claim tokenu; jen klienti z `SY_OIDC_ALLOWED_CLIENTS` |
+| `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam `call:` |
 | `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
-| `Hook(user U)`, `Schedule(user U)` | jako U, jen osobní balíčky a space věci, na které má U `call` |
-| `RunToken` (MCP z běžícího agenta) | manifest schváleného agenta ∩ endpoint; `@user` instance na delegaci iniciátora |
+| `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery), bez delegace |
+| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; u osobního agenta navíc delegace iniciátora |
 | `Cli` | vše |
 
 ---
@@ -128,9 +131,9 @@ Každý run vždy skončí v terminálním stavu:
 ### Webhooky
 
 `POST /hooks/{slug}` (space), `POST /hooks/~{user}/{slug}` (osobní). Postup: ověření →
-dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, jinak sha256 těla) →
+dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, vždy se sha256 těla) →
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
-algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (header nebo query).
+algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
 Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) dodávají pluginy (sekce 10).
 Hook bez secretu nejde uložit. Secret je write-only (UI ani API ho nevrátí). Retry jen při
 selhání před prvním krokem se zápisem (api_call `write`, command, agent). Jinak `failed` a
@@ -142,8 +145,8 @@ ruční spuštění.
 Space schedule zakládá a mění `admin` a cílem je jen schválený space balíček. Osobní schedule
 má každý `member` nad svými balíčky.
 
-- Běh nemá uživatele, takže stejně jako hook nesmí cíl obsahovat `@user` instance
-  (`requires: user`). Statická kontrola při uložení.
+- Běh nemá delegaci. Space cron cílí jen na space balíčky (ty `@user` nemají vůbec), osobní
+  cron s `@user` instancí ohlásí statická kontrola při uložení.
 - **Overlap:** pokud předchozí run ještě běží, nový se přeskočí (`skipped`, viditelné v
   historii). Volitelně `overlap: queue`.
 - **Výpadek:** zmeškané běhy se nedohánějí. Po startu se naplánuje jen nejbližší další.
@@ -156,14 +159,19 @@ má každý `member` nad svými balíčky.
 
 ## 7. Runnery
 
-Server **nikdy nic nespouští**. Commandy i agenti běží na runnerech, jedna binárka
-`switchyard-runner` má dva režimy:
+**První fáze:** commandy běží přímo na serveru (backend `server` za traitem `Executor`) a
+jen schválené space commandy. Proces commandu má prázdné env, ale běží pod stejným uid jako
+server, takže by mohl číst jeho prostředí přes `/proc`. To je přijaté, protože schvalovatelé
+jsou důvěryhodní. S runnery přibude backend `runner` a server pak nic nespouští.
+
+**Cílový stav:** commandy i agenti běží na runnerech, jedna binárka `switchyard-runner` má
+dva režimy:
 
 - **daemon**: dlouho běží (PC vývojáře, VPS) a sám se připojí odchozím WebSocketem na
   `/runner/connect`, takže funguje i za NATem. Autentizuje se runner tokenem.
 - **k8s**: server přes k8s API založí Job s `image` z definice. Binárku runneru dodá init
-  container do sdíleného volume. Job dostane jednorázový run token, provede jeden run
-  a skončí.
+  container do sdíleného volume. Job dostane **job token** (`sy_job_…`, jiný než MCP run
+  token agenta), který se spotřebuje prvním `hello`. Provede jeden run a skončí.
 
 Dispatch: definice má `runner` selektor (labely, např. `claude`, `kubectl`). Server vybere
 online daemon s odpovídajícími labely ve scope definice, jinak založí k8s Job, pokud to
@@ -178,16 +186,22 @@ definice dovoluje (`image` je vyplněné), jinak run čeká ve frontě do `queue
   agenti pak nejsou dostupné.
 - Labely runneru přiděluje server při registraci, runner je nehlásí sám. Scope (space /
   osobní) není label, plyne z registrace. Runner token má expiraci a jde revokovat v UI.
-- **Přijatá důvěra:** správce runneru (a k8s clusteru) vidí do runů, které na něm běží, včetně
-  credentialů z `env_from` a tokenů v `.mcp.json`. Výstup runneru (výsledek, `exit_code`,
-  cena) je pro skript nedůvěryhodný vstup.
+- **Přijatá důvěra:** runner, jeho provozovatel a schvalovatelé jsou důvěryhodní. Provozovatel
+  vidí do runů na runneru (credentialy z `env_from`, tokeny v `.mcp.json`). Výsledek,
+  `exit_code` a cenu hlášené runnerem server přijímá.
+- **Identita runneru ≠ identita agenta:** daemon spouští commandy a agenty pod jiným uid,
+  než pod kterým má svou konfiguraci a runner token (požadavek v dokumentaci runneru).
+  Na jeden runner token smí být jedno živé spojení, druhé `hello` se odmítne a zaloguje.
 - Runner dostává jen data potřebná pro run: definici, parametry, credentialy z `env_from`
   (jen commandy a setup kroky) a **run-scoped MCP token** pro agenta. Do DB ani k secrets
   serveru se nedostane.
 - Výstup (stdout, stderr, stream-json eventy) streamuje runner na server po řádcích. Server
   ukládá `run_events` a přeposílá je do UI přes `/ws`.
 - Protokol: JSON zprávy přes WebSocket (`hello`, `lease`, `heartbeat`, `event`, `stdin`,
-  `cancel`, `finish`) s verzí protokolu v `hello`. Nekompatibilní runner se odmítne.
+  `cancel`, `finish`, `token_refresh`) s verzí protokolu v `hello`. Nekompatibilní runner se
+  odmítne. **Každá zpráva se autorizuje proti dvojici (runner, lease)**, zprávu k cizímu
+  runu server odmítne.
+- Runner maskuje hodnoty z `env_from` ve streamovaném výstupu (jako GitHub Actions).
 
 ---
 
@@ -220,7 +234,7 @@ potřeba jen pro jiný ref, cestu nebo přídavné kroky:
 
 ```yaml
 setup:
-  - checkout: { repository: app, ref: "{event.pull_request.head.ref}", path: app }
+  - checkout: { repository: app, ref: main, path: app }
   - checkout: { repository: infra, branch: "sy/{run_id}", path: infra }
   - run: { cmd: ["make", "deps"], cwd: app, max_duration: 5m }
 ```
@@ -246,8 +260,10 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
 - **session:** `--input-format stream-json`. Zprávy z UI jdou přes server na stdin runneru.
   `waiting_input` po eventu `result`. Konec: Stop, `idle_timeout`, `max_duration` nebo konec
   procesu. Session se po pádu nikdy neobnovuje sama. „Pokračovat“ vytvoří nový run
-  s `--resume` ve stejném workspace.
-- **Účet:** `account` je instance aplikace s Claude účtem a je povinný, nic se nedědí ze
+  s `--resume` ve stejném workspace, ale s **novým resolve**: znovu ověří schválení a hash,
+  a pokud nesedí, odmítne. `.mcp.json` se na konci runu maže a při pokračování generuje
+  znovu.
+- **Účet:** `account` je autorizace s Claude účtem a je povinný, nic se nedědí ze
   stroje. Druhy:
   - `token`: API klíč nebo token předplatného. Runner ho dostane s runem a nastaví env CLI.
   - `runner_login`: CLI použije přihlášení, které na konkrétním runneru už je. Switchyard
@@ -292,9 +308,9 @@ odkud zpráva přišla.
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
 - Session používá (čte, píše, pokračuje) **jen její iniciátor**. Výjimka je **sdílená
-  session** space agenta, do které smí zasahovat ti s `call:<agent>`. Sdílená smí být
-  jen session agenta **bez delegovaných instancí** (`@user`, osobní `oauth`/`token`), jinak by
-  ostatní jednali pod delegací iniciátora. Každá zpráva nese autora. Surové eventy se ukládají jen pro debug a mají retenci
+  session** space agenta, do které smí zasahovat ti s `call:<agent>`. Space agent nikdy nemá
+  delegované instance, takže sdílení je bezpečné. Každá zpráva nese autora a náklady se
+  počítají autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
 
 ---
@@ -307,8 +323,8 @@ odkud zpráva přišla.
 - Endpoint tagovým výrazem vybírá api_calls, scripts, commands a oneshot agenty (stanou se
   MCP tools) a skills (stanou se MCP `prompts`). Session agenti se přes MCP nevystavují.
 - Agent dostane přes `.mcp.json` endpoint z definice s run tokenem. Token platí jen po dobu
-  runu a jeho práva jsou manifest schváleného agenta ∩ endpoint. `@user` instance jedou na
-  delegaci iniciátora.
+  runu a jeho práva jsou manifest agenta ∩ endpoint. Jen osobní agent smí mít `@user`
+  instance a ty jedou na delegaci iniciátora (jeho vlastníka).
 
 ## 10. Pluginy
 
@@ -335,8 +351,10 @@ packages:
 - **Vstup** jde přes hook s presetem z pluginu → normalizační balíček → balíček uživatele.
   Jen veřejný webhook, žádný polling.
 - **Instalace** je import packu do space nebo do osobního prostoru. Všechny věci vzniknou
-  jako **draft** a schvalují se jako cokoli jiného. Plugin nemá žádnou výjimku.
-- **Konfigurace:** instalující vyplní instance aplikace a secret hooku. Secrets nikdy nejsou
+  jako **draft** a schvalují se jako cokoli jiného. Plugin nemá žádnou výjimku. Instalace do
+  space vyžaduje `approve` na každý zakládaný slug. Kolize s existující věcí, která
+  nepochází z téhož pluginu, je chyba. Hook a cron z packu založí jen `admin`.
+- **Konfigurace:** instalující vyplní autorizace a secret hooku. Secrets nikdy nejsou
   součástí packu.
 - **Aktualizace** na novou verzi mění hashe, takže dotčené věci jdou znovu do draftu.
 - První pluginy: GitHub, GitLab (místo dřívějších vestavěných presetů), Slack, Telegram.
@@ -351,7 +369,10 @@ packages:
 
 I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na argv), I5 a I6 (rozšířeno
 o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: Claude `token`
-v env agenta, token externího MCP v `.mcp.json` a soubory po setupu.
+v env agenta, token externího MCP v `.mcp.json`, git token z credential helperu a soubory
+po setupu. Výstup commandů chrání maskování `env_from`.
+`service` default headers nesmí obsahovat citlivé názvy (`Authorization`, `*-Key`, `*-Token`,
+`Cookie`), credential patří do autorizace.
 I7 je zrušený, zůstává jen pořadí fan-outu.
 
 ---

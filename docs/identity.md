@@ -11,14 +11,15 @@ ukáže skutečnou osobu.
 
 | Vrstva | Co to je | Příklad |
 |---|---|---|
-| **Definice** | *co*, bez auth. Ukládá se, edituje a sdílí, **nikdy neobsahuje token**. | externí aplikace `f13-entra`, API `crm`, repozitář `app`, externí MCP `graph` |
-| **Instance** | uložená vazba definice + auth, s vlastními právy | instance aplikace `f13-entra:obo`, `f13-entra:app`; `crm@user`, `crm@app`, `app-repo@bot`, `graph-mcp@user` |
+| **Definice** | *co*, bez auth. Ukládá se, edituje a sdílí, **nikdy neobsahuje token**. | externí aplikace `f13-entra`, služba/API `crm`, repozitář `app`, externí MCP `graph` |
+| **Autorizace** | *jak* se prokázat: OBO, token exchange, client credentials, app installation, OAuth, token | `f13-entra:obo`, `f13-entra:app`, `alice:crm-pat` |
+| **Instance** | **služba + autorizace** (+ scope), uložená, s vlastními právy | `crm@user` (crm přes OBO), `crm@app` (crm přes client credentials), `crm@token` |
 | **Běh** | konkrétní spuštění s identitou a tokeny mintovanými až teď | `crm@user.get` volaný Alicí v 10:32 |
 
 ```
 Externí aplikace (definice)        f13-entra: issuer, client_id, secret/cert
         ▼
-Instance aplikace                  f13-entra:obo          delegovaná, bez uloženého tokenu
+Autorizace                         f13-entra:obo          delegovaná, bez uloženého tokenu
                                    f13-entra:app          client credentials
                                    github-app:install     GitHub App installation
                                    alice:crm-pat          osobní token s expirací
@@ -31,8 +32,8 @@ Instance API / MCP / repozitáře    crm@user  = crm + f13-entra:obo + scope api
 Běh                                volání s krátkodobým tokenem
 ```
 
-- Jedna instance aplikace slouží libovolnému počtu instancí API, MCP a repozitářů.
-- **Každá space věc se schvaluje** (definice, instance aplikace, instance API/MCP/repozitáře,
+- Jedna autorizace slouží libovolnému počtu instancí API, MCP a repozitářů.
+- **Každá space věc se schvaluje** (definice, autorizace, instance API/MCP/repozitáře,
   balíček). Nová i jakkoli změněná je **draft** a volat jde jen schválená. Hash schválení
   instance pokrývá i celou její definici (origin, path prefix, hlavičky, `owner/name`,
   allowlist tools…). Změna definice tedy vrací do draftu všechny instance nad ní a všechny
@@ -45,18 +46,27 @@ Běh                                volání s krátkodobým tokenem
   (uživatel / hook / systémový token) a **delegaci** (odkaz na grant, nikdy token, sekce 4) a
   tokeny **mintuje až při použití**.
 
-Příklad řetězce:
+### Space nikdy nevolá za uživatele
+
+- **Delegované** instance (`@user`, OBO / token exchange) se používají jen v **osobním
+  kontextu**: přímé volání z UI nebo MCP a osobní skripty, agenti, hooky a crony uživatele.
+  Token vždy patří tomu, kdo volá. Volat za někoho jiného nejde nikdy.
+- **Space** balíčky, space hooky a space crony používají jen **aplikační** autorizace
+  (`@app`, space `token`). Validace odmítne space balíček s delegovanou instancí v manifestu.
+- Co smí uživatel volat ze space, smí volat i jeho osobní hooky, crony a skripty (na jeho
+  snapshotu práv). Osobní trigger nemá delegaci, takže `@user` instance v něm skončí
+  `no_user_assertion`. Statická kontrola to ohlásí už při uložení.
+
+Příklad:
 
 ```
 uživatel ──T0 (Entra, aud=switchyard)──► switchyard MCP
-                                         │ tool "reviewer"
+                                         │ tool "crm-get" (instance crm@user)
                                          ▼
-                              instance agenta (delegace = T0)
-   ├─ skript: api("crm.get")        → T1 = OBO(T0, crm)          server, jen v paměti
-   ├─ repozitář (identita user)     → T2 = OBO / instance app    credential helper, obnova přes server
-   ├─ externí MCP (Graph)           → T3 = OBO(T0, graph)        .mcp.json, runner obnovuje
-   └─ agent volá switchyard MCP run tokenem R
-                                    → R ↦ instance ↦ T0 ↦ OBO pro každé další volání
+                               T1 = OBO(T0, crm)        server, jen v paměti
+                                         │
+                               osobní agent uživatele → externí MCP graph@user
+                                                        T2 = OBO(T0, graph) v .mcp.json
 ```
 
 ---
@@ -68,16 +78,20 @@ uživatel ──T0 (Entra, aud=switchyard)──► switchyard MCP
 | OIDC login do UI | session cookie | grant vázaný na session (refresh token login IdP, šifrovaně) |
 | MCP přes vlastní AS | OAuth token switchyardu | grant vázaný na MCP grant (refresh token z consentu) |
 | MCP / API s tokenem login IdP | JWT od login IdP, `aud` = switchyard | jen ten token, **krátká instance** |
-| **systémový token** | token vydaný switchyardem s životností | žádná, jen nedelegované instance aplikace |
-| webhook | podpis hooku | žádná, jen nedelegované instance aplikace |
+| **systémový token** | token vydaný switchyardem s životností | žádná, jen nedelegované autorizace |
+| webhook | podpis hooku | žádná, jen nedelegované autorizace |
 
 **Systémový token** (`access_token`, nahrazuje dnešní service token) vydává switchyard
-uživateli nebo space. Má životnost, popis, omezení na endpointy a práva ⊆ právům vydavatele
-(snapshot). Slouží automatizacím a dlouhým běhům, kde IdP token nestačí. V DB je jen
+uživateli nebo space. Má životnost, popis a omezení na endpointy. Uživatelský token má
+práva ⊆ snapshot vydavatele (průnik při každém použití). **Space token** vydává `admin`
+s výslovným seznamem `call:` vzorů, bez snapshotu. Slouží automatizacím a dlouhým běhům, kde IdP token nestačí. V DB je jen
 sha256, hodnota se ukáže jednou.
 
 Pokud přijde token login IdP přímo, switchyard je resource server: ověří podpis (JWKS),
-`iss`, `aud` a `exp`, uživatele najde podle `(iss, sub)` a práva čte přímo z claimu tokenu.
+`iss`, `tid`, `aud`, `exp`, že jde o access token (ne ID token) a že klient (`azp`/`appid`)
+je v `SY_OIDC_ALLOWED_CLIENTS`. Uživatele najde podle `(iss, sub)`. Neznámý subjekt → 401,
+účet vzniká jen loginem. Kontrola `user disable` platí pro všechny vstupy na jednom místě.
+Práva čte přímo z claimu tokenu.
 Protected resource metadata (`/.well-known/oauth-protected-resource`) uvádí jako
 authorization server vlastní AS i login IdP.
 
@@ -89,7 +103,9 @@ authorization server vlastní AS i login IdP.
 
 App registrace v IdP nebo forge. Obsahuje issuer (OIDC discovery) nebo typ forge, `client_id`,
 autentizaci klienta (`secret` / `private_key_jwt` / `federated` = k8s workload identity vůči
-Entra / GitHub App private key) a povolené toky. Patří space nebo uživateli. Druhy: `oidc` (Entra, Keycloak, xmiksay/oauth),
+Entra / GitHub App private key) a povolené toky. Patří space nebo uživateli. **`federated`**
+(a cokoli dalšího, co se opírá o identitu procesu serveru) smí mít jen space externí aplikace
+a zakládá ji jen `admin`. Druhy: `oidc` (Entra, Keycloak, xmiksay/oauth),
 `github`, `gitlab`, `forgejo`, `generic_token` (služba bez OAuth, jen token).
 
 ### Toky
@@ -103,7 +119,7 @@ Entra / GitHub App private key) a povolené toky. Patří space nebo uživateli.
 | `authorization_code` | cokoli s OAuth | uživatel klikne „Připojit“ (PKCE), uloží se refresh token |
 
 `obo` a `token_exchange` jdou jen vůči **login IdP**. Validace odmítne app s jiným issuerem
-a takovým tokem. Delegované instance aplikace (`obo`, `token_exchange`) nedrží žádný token,
+a takovým tokem. Delegované autorizace (`obo`, `token_exchange`) nedrží žádný token,
 token mintují jen z delegace běhu.
 
 **OBO a pravidla cílové aplikace.** Switchyard musí znát jen *o co žádá* (resource a scopes,
@@ -113,7 +129,7 @@ permissions a consent, jinak OBO selže (`consent_required`). Pravidla *kdo co s
 `roles`/`scp`) a cílové API při volání. U Keycloaku určují token exchange permissions na
 cílovém klientovi.
 
-### Instance aplikace
+### Autorizace
 
 | Druh | Obsah | Třída | Typické použití |
 |---|---|---|---|
@@ -122,17 +138,17 @@ cílovém klientovi.
 | `token` | ručně zadaný token s expirací (PAT, API klíč) | osobní, nebo ve space aplikační | služba bez OAuth |
 | `app` | `client_credentials` / `app_installation` | aplikační | identita aplikace, webhooky |
 
-Osobní instance aplikace (`oauth`, osobní `token`) používá jen osobní prostor vlastníka.
+Osobní autorizace (`oauth`, osobní `token`) používá jen osobní prostor vlastníka.
 Space je nikdy nevolá a půjčovat je nejde. Zanikají s `user disable` vlastníka.
 
 UI ukazuje expiraci a stav (`active` / `expired` / `revoked`) a upozorní před vypršením.
-Zrušení instance aplikace okamžitě zastaví všechny instance a běhy, které ji používají.
+Zrušení autorizace okamžitě zastaví všechny instance a běhy, které ji používají.
 
 ### Výběr tokenu při volání
 
-Instance API/MCP/repozitáře určuje instanci aplikace a scope, takže se nic nevybírá:
+Instance API/MCP/repozitáře určuje autorizaci a scope, takže se nic nevybírá:
 
-- delegovaná instance aplikace → token z delegace běhu, jinak `no_user_assertion`,
+- delegovaná autorizace → token z delegace běhu (jen osobní kontext), jinak `no_user_assertion`,
 - `oauth` / osobní `token` → token vlastníka (jen v jeho osobním prostoru),
 - `app` / space `token` → token aplikace.
 
@@ -146,11 +162,11 @@ na širší identitu aplikace.
 - Delegace existuje jen tehdy, když ji přinese vstup (sekce 2). Webhook a systémový token
   delegaci nemají.
 - Delegace z **holého tokenu** login IdP trvá do jeho `exp` (~60–90 min). Pak delegovaná
-  volání instance selžou s `delegation_expired`. Ostatní (nedelegované instance aplikace) běží dál.
+  volání instance selžou s `delegation_expired`. Ostatní (nedelegované autorizace) běží dál.
 - Delegace z **grantu** (session, MCP grant) trvá, dokud grant žije. Logout, revoke nebo
   zrušení v IdP ji okamžitě ukončí.
-- **Dlouhé běhy se neřeší delegací**, ale instancemi aplikace `oauth`, `app`, `token` a systémovými
-  tokeny. Definice agenta nebo skriptu, která počítá s dlouhým během, má používat nedelegované instance aplikace.
+- **Dlouhé běhy se neřeší delegací**, ale autorizacemi `oauth`, `app`, `token` a systémovými
+  tokeny. Definice agenta nebo skriptu, která počítá s dlouhým během, má používat nedelegované autorizace.
 - Instance drží odkaz na grant, nikdy token. Run zaznamená použitý tok, app a subjekt
   (`oid`/`sub`).
 
@@ -162,7 +178,7 @@ Definice: externí aplikace typu forge + `owner/name` + identita:
 
 - `app`: installation/project token aplikace, commity jako bot, funguje i z webhooku,
 - `user`: delegace (OBO / token exchange, pokud forge sedí na login IdP) nebo `oauth`
-  instance aplikace iniciátora, commity jako uživatel.
+  autorizace iniciátora, commity jako uživatel.
 
 Repozitáře se připojují k agentovi (`agent.repositories[]` = instance repozitářů, s volitelným výchozím `ref` a
 `path`). Běh = checkout ve workspace runu.
@@ -183,15 +199,18 @@ Repozitáře se připojují k agentovi (`agent.repositories[]` = instance repozi
 
 ## 6. Externí MCP
 
-Definice: URL (HTTP transport), auth přes externí aplikaci (instance aplikace + scope) a
+Definice: URL (HTTP transport), auth přes externí aplikaci (autorizace + scope) a
 volitelný allowlist tools. Připojuje se **přímo k agentovi** (`agent.mcp_servers[]`) a v
 běhu se zapíše do `.mcp.json` runu.
 
 - Token v `.mcp.json` je krátkodobý, mintovaný pro běh (OBO z delegace nebo z
-  instance aplikace) a runner ho obnovuje přes server před vypršením.
+  autorizace) a runner ho obnovuje před vypršením. **Obnova jde jen přes WebSocket runneru**
+  (runner token + lease runu) a jen pro instance MCP a repozitářů z manifestu daného runu.
+  Instance API se nikdy nemintují ven, jejich tokeny zůstávají v paměti serveru.
 - **I4 pro externí MCP neplatí:** token leží ve workspace a agent na něj dosáhne. Zmírnění
   dává krátká životnost a omezený scope. Pokud to nebude stačit, přidá se proxy přes switchyard.
-- Allowlist tools: **default nic**, povolené tools se vyjmenují. Stdio MCP servery na runneru jsou otevřené.
+- Allowlist tools: **default nic**, povolené tools se vyjmenují. Stdio MCP servery zatím
+  nejsou podporované (`--strict-mcp-config`).
 - URL externího MCP jen `https`.
 
 ---
@@ -206,15 +225,19 @@ v osobním prostoru má vlastník všechno a nic neschvaluje.
 | Claim | Smí |
 |---|---|
 | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
-| `call:<slug>` | volat schválenou space věc (balíček, instanci API/MCP/repozitáře) |
-| `approve:<slug>` | zakládat a měnit space věci odpovídající vzoru a schvalovat je |
-| `approver` | velký schvalovatel: schválit cokoli ve space |
+| `call:<slug>` | volat schválenou space věc (balíček, instanci API/MCP/repozitáře, command) |
+| `approve:<slug>` | zakládat, měnit, schvalovat **a volat** space věci odpovídající vzoru |
+| `approver` | velký schvalovatel: schválit a volat cokoli ve space |
 | `admin` | vše, včetně space runnerů, hooků, cronů a secrets |
 
-- Instance aplikace (OBO, client credentials, space token…) zakládá a schvaluje `admin` nebo
+- Autorizace (OBO, client credentials, space token…) zakládá a schvaluje `admin` nebo
   `approve` na ni. Navázat ji do instance API/MCP/repozitáře smí jen ten, kdo má na instanci
   aplikace `approve`, a výsledek se zase schvaluje. Zlovolnou instanci (jiný origin) tak
   nikdo nezavolá, dokud ji neschválí oprávněný člověk.
+- Kdo může schválit, může i volat. Za jiného uživatele ale nevolá nikdo, ani `admin`: tokeny
+  uživatelů nikdo nezná a space nikdy nepoužívá delegaci.
+- `*` ve vzoru nematchuje `@` ani `:`. Právo na instanci vyžaduje explicitní příponu
+  (`call:crm-*@user`, `call:crm@app`), aby `call:crm*` nepokrylo i aplikační instance.
 - `call` na `@user` instanci jde udělit široce, protože OBO nepřidává práva. `call` na `@app`
   instanci se uděluje úzce. Na citlivé operace vzniká samostatná instance (`crm-write@app`).
 - Externí aplikaci jde přepnout na `delegated_use: restricted`, pokud cílové API kontroluje
@@ -229,19 +252,21 @@ v osobním prostoru má vlastník všechno a nic neschvaluje.
 - Manifest balíčku staticky vyjmenuje použité instance (API, MCP, repozitáře), commandy a
   jiné balíčky. Runtime nedovolí nic, co v manifestu není.
 - **Hash** pokrývá všechny členy, jejich konfiguraci a hashe odkazovaných instancí a balíčků.
-  Jakákoli změna, i v závislosti, vrací balíček do **draft**. Draft spouští jen editor a jen
-  se svými právy.
+  Jakákoli změna, i v závislosti, vrací balíček do **draft**. Draft spouští jen **autor
+  aktuální verze** a jen se svými právy. Schválení nese hash, který UI zobrazilo, a server ho
+  porovná s aktuálním.
 - **Schválit** smí `approver`, nebo ten, kdo má `approve` na balíček **a `call` na vše
   v manifestu** (instance, commandy, jiné balíčky).
-- **Běh:** volajícímu stačí `call` na balíček. Instance `@app` jedou na schválení, instance
-  `@user` na delegaci volajícího.
+- **Běh:** volajícímu stačí `call` na balíček. Space balíček má jen aplikační instance a ty
+  jedou na schválení.
 - **Skládání:** balíček A volá schválený balíček B. Své instance si nese B sám.
 - Skills z volání (`agent(slug, #{skill})`) jen ty vyjmenované v manifestu agenta.
-- Hook, cron a agent smí spouštět **jen schválené** balíčky. Hook a cron nemají vlastní
-  práva.
-- Statická kontrola při uložení hooku a cronu a při schválení: řetězec trigger → balíček →
-  agent → balíček nesmí obsahovat `@user` instanci tam, kde žádný uživatel nebude
-  (`requires: user`).
+- Space hook a cron spravuje `admin` (nemají vlastní hash, admin je důvěryhodný) a smí
+  spouštět **jen schválené** balíčky. Nemají vlastní práva.
+- **Surové credentialy** (`env_from`, token externího MCP, git token) dostane jen schválený
+  space balíček na serveru nebo space runneru. Osobní kontext používá space instance jen
+  voláním přes server (api_call nebo schválený space balíček). `env_from` míří na instanci
+  (má scope), nikdy na delegovanou.
 - **Ztráta práva schvalovatele** schválení nezneplatní, schvalovatel slouží pro audit. UI má
   report „schválení od lidí, kteří už právo nemají“ s hromadnou revokací.
 - **Čtyři oči** (schvalovatel ≠ poslední editor) jsou volitelné nastavení space, ve výchozím
@@ -251,11 +276,14 @@ v osobním prostoru má vlastník všechno a nic neschvaluje.
 
 ## 8. Secrets
 
-- Downstream tokeny se cachují **jen v paměti** per (subjekt, app, scope) do `exp − 60 s`
-  a nikdy se neukládají. Výjimkou je `.mcp.json` runu (sekce 6).
-- Všechny secrets (tokeny instancí aplikace, client secrets, klíče, refresh tokeny grantů) jsou v DB
+- Downstream tokeny se cachují **jen v paměti** per (grant, subjekt, app, scope) do
+  `exp − 60 s` a nikdy se neukládají. Platnost delegace se ověří před lookupem. Zrušení grantu
+  (logout, revoke) smaže jeho záznamy, takže hook ani systémový token nikdy netrefí delegovaný
+  token z cache. Výjimkou je `.mcp.json` runu (sekce 6).
+- Všechny secrets (tokeny autorizací, client secrets, klíče, refresh tokeny grantů) jsou v DB
   šifrované AES-256-GCM. Klíče jsou v `SY_SECRET_KEYS` (`kid:key,…`, první aktivní), sloupec
-  obsahuje `{kid, nonce, ct}`. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
+  obsahuje `{kid, nonce, ct}` a AAD je (tabulka, sloupec, id řádku), takže šifrovaný secret
+  nejde přesunout do jiného řádku. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
   Migrace zašifruje existující plaintext.
 
 ## 9. Chyby, které musí UI ukázat srozumitelně
@@ -263,5 +291,5 @@ v osobním prostoru má vlastník všechno a nic neschvaluje.
 - `interaction_required` / claims challenge (Conditional Access, MFA) z OBO → odkaz na nový
   login se zadanými claims.
 - Chybějící admin consent na downstream scope → chyba s názvem scope a app pro admina IdP.
-- `delegation_expired`, `no_user_assertion`, `no_connection`, instance aplikace `expired`/`revoked`
+- `delegation_expired`, `no_user_assertion`, `no_connection`, autorizace `expired`/`revoked`
   → co chybí a odkaz na nápravu (login, připojit účet, obnovit token).
