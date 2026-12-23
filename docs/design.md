@@ -241,7 +241,7 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
 - Session používá (čte, píše, pokračuje) **jen její iniciátor**. Výjimka je **sdílená
-  session** space agenta, do které smí zasahovat ti s `agents.<slug>.call`. Sdílená smí být
+  session** space agenta, do které smí zasahovat ti s `call:<agent>`. Sdílená smí být
   jen session agenta **bez delegovaných instancí** (`@user`, osobní `oauth`/`token`), jinak by
   ostatní jednali pod delegací iniciátora. Každá zpráva nese autora. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
@@ -250,8 +250,8 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
 
 ## 9. Skills a MCP
 
-- Skills a agenti jsou v DB, mají scope, stínění a práva (`skills.<slug>.call` = smí ho
-  přiložit k běhu). Packy je přenášejí. Obsah použitých skills a subagentů se ukládá do
+- Skills a agenti jsou v DB, mají scope a stínění. Skill je člen balíčku agenta, takže ho
+  mění a schvaluje `approve:<agent>`. Packy je přenášejí. Obsah použitých skills a subagentů se ukládá do
   `definition_snapshot` runu.
 - Endpoint tagovým výrazem vybírá api_calls, scripts, commands a oneshot agenty (stanou se
   MCP tools) a skills (stanou se MCP `prompts`). Session agenti se přes MCP nevystavují.
