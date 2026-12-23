@@ -275,6 +275,14 @@ odkud zpráva přišla.
   u UI: session používá jen její iniciátor, do sdílené space session zasahují ti s `call`.
 - Teď se neimplementuje víc než v1. Jde jen o to, aby UI chat nebyl jediný napevno
   zadrátovaný kanál.
+- **Nedořešené: otázky agenta a odpovědi.** Agent se může ptát strukturovaně (např.
+  `AskUserQuestion` s volbami) a tohle se do prostého „přijmi/odešli text“ nevejde. Otevřené
+  body:
+  - jak otázku s volbami reprezentovat v rozhraní a jak ji vykreslí UI nebo plugin,
+  - kdo smí odpovědět (iniciátor, kdokoli s `call` u sdílené session),
+  - co když nikdo neodpoví (timeout, výchozí volba, `waiting_input` do `idle_timeout`),
+  - oneshot režim a běh z hooku nebo cronu, kde nikdo odpovídat nemůže (zakázat nástroj,
+    nebo run ukončit s `question_unanswered`).
 
 ### Zobrazení
 
