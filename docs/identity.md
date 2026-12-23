@@ -32,10 +32,11 @@ Běh                                volání s krátkodobým tokenem
 ```
 
 - Jedna instance aplikace slouží libovolnému počtu instancí API, MCP a repozitářů.
-- **Instance je vázaná na origin** (`bound_origin`, I5): nastaví ho ten, kdo instanci
-  zakládá (má `use`). Změna `base_url`/URL definice instanci **zneplatní** a musí ji znovu
-  potvrdit někdo s `use`. Jinak by editor definice přesměroval OBO tokeny volajících na svůj
-  server.
+- **Každá space věc se schvaluje** (definice, instance aplikace, instance API/MCP/repozitáře,
+  balíček). Nová i jakkoli změněná je **draft** a volat jde jen schválená. Hash schválení
+  instance pokrývá i celou její definici (origin, path prefix, hlavičky, `owner/name`,
+  allowlist tools…). Změna definice tedy vrací do draftu všechny instance nad ní a všechny
+  balíčky, které je používají. Bez toho by editor definice přesměroval tokeny volajících.
 - **Scope / resource patří na instanci API/MCP**, protože OBO token se mintuje pro konkrétní
   cílový resource. Výjimka: osobní token (PAT) má scope zapečený.
 - Endpoint, agent i skript odkazují na **instance**, nikdy na definici. Identita je tak vždy
@@ -48,7 +49,7 @@ Příklad řetězce:
 
 ```
 uživatel ──T0 (Entra, aud=switchyard)──► switchyard MCP
-                                         │ tool "agent.reviewer"
+                                         │ tool "reviewer"
                                          ▼
                               instance agenta (delegace = T0)
    ├─ skript: api("crm.get")        → T1 = OBO(T0, crm)          server, jen v paměti
@@ -88,8 +89,7 @@ authorization server vlastní AS i login IdP.
 
 App registrace v IdP nebo forge. Obsahuje issuer (OIDC discovery) nebo typ forge, `client_id`,
 autentizaci klienta (`secret` / `private_key_jwt` / `federated` = k8s workload identity vůči
-Entra / GitHub App private key) a povolené toky. Patří space nebo uživateli, práva
-`view|edit`. Druhy: `oidc` (Entra, Keycloak, xmiksay/oauth),
+Entra / GitHub App private key) a povolené toky. Patří space nebo uživateli. Druhy: `oidc` (Entra, Keycloak, xmiksay/oauth),
 `github`, `gitlab`, `forgejo`, `generic_token` (služba bez OAuth, jen token).
 
 ### Toky
@@ -118,9 +118,12 @@ cílovém klientovi.
 | Druh | Obsah | Třída | Typické použití |
 |---|---|---|---|
 | `delegated` | tok `obo` / `token_exchange`, bez tokenu | delegovaná | volání jako uživatel s jeho právy |
-| `oauth` | refresh token z `authorization_code` | delegovaná (jen vlastník) | uživatel jako on sám (GitHub, Google…) |
-| `token` | ručně zadaný token s expirací (PAT, API klíč) | osobní = delegovaná (jen vlastník), space = aplikační | služba bez OAuth |
+| `oauth` | refresh token z `authorization_code` | osobní | uživatel jako on sám (GitHub, Google…) |
+| `token` | ručně zadaný token s expirací (PAT, API klíč) | osobní, nebo ve space aplikační | služba bez OAuth |
 | `app` | `client_credentials` / `app_installation` | aplikační | identita aplikace, webhooky |
+
+Osobní instance aplikace (`oauth`, osobní `token`) používá jen osobní prostor vlastníka.
+Space je nikdy nevolá a půjčovat je nejde. Zanikají s `user disable` vlastníka.
 
 UI ukazuje expiraci a stav (`active` / `expired` / `revoked`) a upozorní před vypršením.
 Zrušení instance aplikace okamžitě zastaví všechny instance a běhy, které ji používají.
@@ -130,7 +133,7 @@ Zrušení instance aplikace okamžitě zastaví všechny instance a běhy, kter�
 Instance API/MCP/repozitáře určuje instanci aplikace a scope, takže se nic nevybírá:
 
 - delegovaná instance aplikace → token z delegace běhu, jinak `no_user_assertion`,
-- `oauth` / osobní `token` → token vlastníka instance aplikace,
+- `oauth` / osobní `token` → token vlastníka (jen v jeho osobním prostoru),
 - `app` / space `token` → token aplikace.
 
 Mezi `@user` a `@app` se **nikdy nepadá automaticky**. Chybějící uživatel je chyba, ne přepnutí
@@ -197,45 +200,48 @@ běhu se zapíše do `.mcp.json` runu.
 
 ### Práva
 
-Model odpovídá na dvě otázky: **kdo schvaluje** a **kdo volá**.
+Model odpovídá na dvě otázky: **kdo schvaluje** a **kdo volá**. Platí jen pro space,
+v osobním prostoru má vlastník všechno a nic neschvaluje.
 
-| Claim | Na balíček (skript/agent/command) | Na instanci API/MCP/repozitáře | Na instanci aplikace |
-|---|---|---|---|
-| `call:<slug>` | spustit | přímo zavolat (UI, MCP) | — |
-| `approve:<slug>` | měnit a schválit | založit a měnit | navázat ji do instance (`use`) |
-| `admin` | vše | vše | vše |
+| Claim | Smí |
+|---|---|
+| `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
+| `call:<slug>` | volat schválenou space věc (balíček, instanci API/MCP/repozitáře) |
+| `approve:<slug>` | zakládat a měnit space věci odpovídající vzoru a schvalovat je |
+| `approver` | velký schvalovatel: schválit cokoli ve space |
+| `admin` | vše, včetně space runnerů, hooků, cronů a secrets |
 
-- Kdo nic nemá, jen čte space definice a pracuje ve svém osobním prostoru.
-- **Delegované** instance aplikace (OBO, token exchange) smí navázat kdokoli, protože OBO
-  nepřidává práva a rozhoduje cílová aplikace. Jde to per externí aplikace přepnout na
-  `delegated_use: restricted` (pokud cílové API kontroluje jen scope a cílová app nemá
-  Assignment required). **Aplikační** instance aplikace vyžadují `approve`.
-- `call` na `@user` instanci jde udělit široce, `call` na `@app` instanci úzce. Na citlivé
-  operace vzniká samostatná instance (např. `crm-write@app`).
-- Osobní instance aplikace (předplatné, osobní OAuth, PAT) smí navázat jen vlastník. Když ji
-  naváže do space instance, vědomě ji půjčuje všem, kdo mají na tu instanci `call`.
+- Instance aplikace (OBO, client credentials, space token…) zakládá a schvaluje `admin` nebo
+  `approve` na ni. Navázat ji do instance API/MCP/repozitáře smí jen ten, kdo má na instanci
+  aplikace `approve`, a výsledek se zase schvaluje. Zlovolnou instanci (jiný origin) tak
+  nikdo nezavolá, dokud ji neschválí oprávněný člověk.
+- `call` na `@user` instanci jde udělit široce, protože OBO nepřidává práva. `call` na `@app`
+  instanci se uděluje úzce. Na citlivé operace vzniká samostatná instance (`crm-write@app`).
+- Externí aplikaci jde přepnout na `delegated_use: restricted`, pokud cílové API kontroluje
+  jen scope a cílová app nemá Assignment required. `call` na `@user` instance pak jen
+  výslovně.
 
 ### Schvalování (definer rights)
 
-- Jednotkou schválení je **balíček**: skript nebo agent spolu se svými vlastními api_calls,
-  skills, subagenty a setupem. `edit` a `approve` se udělují na celý balíček, ne na jeho části.
+- Jednotkou schválení je **balíček**: skript, agent nebo command spolu se svými vlastními
+  api_calls, skills, **subagenty** (vždy členové, nikdy odkaz na cizí balíček) a setupem.
+  Mění a schvaluje se celý najednou.
 - Manifest balíčku staticky vyjmenuje použité instance (API, MCP, repozitáře), commandy a
   jiné balíčky. Runtime nedovolí nic, co v manifestu není.
-- **Hash** pokrývá všechny členy balíčku a jejich konfiguraci (metoda, path, `allowed_tools`,
-  skills, setup…) a odkazované instance včetně `bound_origin`. Změna kteréhokoli člena nebo
-  zneplatnění instance vrací balíček do **draft**. Draft spouští jen editor a jen se svými
-  právy.
-- **Schválit** smí ten, kdo má `approve:<balíček>` a `call` na všechny `@app` instance
-  v manifestu. `@user` instance schvalovatel nepotřebuje, protože běží s právy volajícího.
-- **Běh:** volajícímu stačí `call` na balíček. `@app` instance jedou na schválení, `@user`
-  instance na delegaci volajícího.
-- **Skládání:** balíček A volá schválený balíček B. Pro A je B jen `call`, své instance si
-  nese B sám.
+- **Hash** pokrývá všechny členy, jejich konfiguraci a hashe odkazovaných instancí a balíčků.
+  Jakákoli změna, i v závislosti, vrací balíček do **draft**. Draft spouští jen editor a jen
+  se svými právy.
+- **Schválit** smí `approver`, nebo ten, kdo má `approve` na balíček **a `call` na vše
+  v manifestu** (instance, commandy, jiné balíčky).
+- **Běh:** volajícímu stačí `call` na balíček. Instance `@app` jedou na schválení, instance
+  `@user` na delegaci volajícího.
+- **Skládání:** balíček A volá schválený balíček B. Své instance si nese B sám.
 - Skills z volání (`agent(slug, #{skill})`) jen ty vyjmenované v manifestu agenta.
-- Hook a agent smí spouštět **jen schválené** balíčky. Hook nemá vlastní práva, k uložení
-  hooku je potřeba `call` na cílový balíček.
-- Statická kontrola při uložení hooku a schválení: řetězec hook → skript → agent → skript
-  nesmí obsahovat `@user` instanci tam, kde žádný uživatel nebude (`requires: user`).
+- Hook, cron a agent smí spouštět **jen schválené** balíčky. Hook a cron nemají vlastní
+  práva.
+- Statická kontrola při uložení hooku a cronu a při schválení: řetězec trigger → balíček →
+  agent → balíček nesmí obsahovat `@user` instanci tam, kde žádný uživatel nebude
+  (`requires: user`).
 - **Ztráta práva schvalovatele** schválení nezneplatní, schvalovatel slouží pro audit. UI má
   report „schválení od lidí, kteří už právo nemají“ s hromadnou revokací.
 - **Čtyři oči** (schvalovatel ≠ poslední editor) jsou volitelné nastavení space, ve výchozím

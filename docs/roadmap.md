@@ -17,12 +17,12 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Skriptování | Rune (async). Rhai se odstraní, stávající skripty se přepíšou ručně. |
 | Definice | DB je zdroj pravdy, editor v SPA, import/export YAML packů. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
-| Credentials | Auth provider ve space i osobní. Osobní má u volání uživatele přednost. |
-| Login a práva | Jen OIDC. Claim obsahuje `call:<slug>`, `approve:<slug>` a `admin` (kdo volá, kdo schvaluje), snapshot při loginu. Space definice vidí všichni členové. Na vlastní výtvory má uživatel plné právo. |
+| Credentials | Jen přes instance aplikace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
+| Login a práva | Jen OIDC. Claim: `member`, `call:<slug>`, `approve:<slug>`, `approver` (velký schvalovatel), `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Server nic nespouští. Runner daemon (odchozí WS) a k8s Job (image z definice). |
 | Nasazení | Server v k8s, 1 replika ve v1. |
-| Runnery | Space runner jen space definice. Osobní runner jen definice a runy svého vlastníka, jde vypnout pro celý space. Správce runneru je důvěryhodný. |
+| Runnery | Space runner registruje `admin` a spouští jen schválené space věci. Osobní runner registruje kdokoli a spouští jen osobní definice vlastníka. Runner a provozovatel jsou důvěryhodní. |
 | Claude účet | Instance aplikace (`token` = API klíč / token předplatného, `runner_login` = existující přihlášení CLI na konkrétním runneru, za které ručí jeho provozovatel; switchyard `claude login` nikdy nevolá), povinná v instanci agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
 | Bez runneru | Fronta do `queue_ttl`, pak `expired`. |
 | Agent runtime | Trait `AgentRuntime`. Ve v1 jen Claude Code, další CLI (entanglement, Codex…) později. |
@@ -30,9 +30,10 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Agent režimy | `oneshot` s JSON schema a interaktivní `session` s plochým chatem. |
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Credentialy agent nikdy nedostane. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
+| Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen `@app`). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
 | Webhook presety v1 | Generic HMAC, static token, GitHub, GitLab. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
-| Externí aplikace | `external_app` (IdP i forge), instance aplikace (`delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + instance aplikace + scope; práva `use`/`call` a schvalování skriptů na hash (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace jen z tokenu v requestu (krátká) nebo z grantu session/MCP. Dlouhé běhy přes nedelegované instance aplikace a systémové tokeny. |
+| Externí aplikace | `external_app` (IdP i forge), instance aplikace (`delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + instance aplikace + scope; schvalování každé space věci, `call` na schválené instance a balíčky (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace jen z tokenu v requestu (krátká) nebo z grantu session/MCP. Dlouhé běhy přes nedelegované instance aplikace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
 | Externí MCP | Definice nad externí app, připojuje se přímo k agentovi. I4 pro ně vědomě neplatí. |
 | Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace). |
@@ -59,13 +60,15 @@ Modul `script` na Rune, port stdlib, golden test host API, přepis `examples/` a
 síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 
 ### Fáze 2 — Identita, scope, oprávnění
-Jen OIDC, snapshot claimu s TTL, `authz`, `owner_id` → scope, stínění, osobní i space
-credentialy, přepínač Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků.
-**Hotovo:** integrační testy matice (scope × verb × wildcard × superadmin), stínění, výběr
-credentialu a `tools/list` bez nepovolených toolů.
+Jen OIDC, snapshot claimu s TTL, `authz`, `owner_id` → scope, stínění, instance aplikace
+a instance API, balíčky a schvalování, šifrování secrets, přepínač Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků.
+**Hotovo:** integrační testy matice claimů (`member`, `call`, `approve`, `approver`, `admin`,
+wildcard) × scope, schvalování a draft po změně závislosti, stínění a `tools/list` bez
+neschválených a nepovolených toolů.
 
 ### Fáze 3 — Webhooky
 Entita `hook`, 4 presety, dedupe, 202 + asynchronní skript, retry policy, `event()`.
+Entita `schedule` (cron) se stejnými pravidly jako hook.
 Zavede základ sjednocených `runs` (stavy `queued`/`running`/terminální, `parent_run_id`,
 watchdog `max_duration`), na kterém staví Fáze 4.
 **Hotovo:** platný i neplatný podpis pro každý preset, duplicitní doručení, limit payloadu a
@@ -140,9 +143,9 @@ Pokud tyto body nejsou podstatné, levnější cesta je Windmill + vlastní Clau
 
 ## 4. Slepá místa a rizika
 
-Vyřešené v návrhu: izolace secrets serveru (runnery), I4 u agenta (jen MCP), běh v k8s
+Vyřešené v návrhu: izolace secrets serveru (runnery), I4 u agenta (jen MCP, s vědomými výjimkami), běh v k8s
 (server nic nespouští), náklady (limity a cena na run), zahlcení (fronta), retry s vedlejšími
-efekty (retry jen před zápisem), zastaralá práva (TTL), únik konfigurace hostitele
+efekty (retry jen před zápisem), únik konfigurace hostitele
 (`--setting-sources project`).
 
 Security review (Fable, PR #20) — zapracované nápravy: vazba instance ↔ origin, jeden model
@@ -184,11 +187,11 @@ Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
 
 Otevřená a přijatá rizika:
 
-1. **Prompt injection.** Text z webhooku (PR, issue) jde do agenta s nástroji na PC
-   vývojáře, pod jeho uživatelem a s jeho git credentials. 
+1. **Prompt injection.** Text z webhooku (PR, issue) jde do agenta s nástroji na space
+   runneru, s instancemi a tokeny schváleného balíčku.
    Zmírnění: payload se předává jako označená data (ne jako instrukce), agenti spouštění
-   z hooku mají úzký `allowed_tools`, hook runy nejdou na osobní runnery. v1 počítá jen
-   s důvěryhodnými repozitáři.
+   z hooku mají úzký `allowed_tools` a jen schválené instance. v1 počítá jen s důvěryhodnými
+   repozitáři.
    **Zbytkové riziko je reálné** a týká se hlavně veřejných repozitářů.
 2. **Claude účet.** Switchyard nehlídá, zda je použití účtu v souladu s podmínkami Anthropic
    (např. předplatné použité pro hooky ostatních). Odpovědnost nese provozovatel.
