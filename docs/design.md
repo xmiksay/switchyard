@@ -61,7 +61,8 @@ fází.
 
   Jediné per-slug právo je právo volat, ostatní pokrývají obecné role.
 
-  Např. `api.crm_obo.call`, `script.report_weekly.call`. Exact match, bez wildcardů. Auth nese
+  Např. `api.crm_obo.call`, `script.report_weekly.call`. Exact match, bez wildcardů. `admin` a `approver`
+  volají všechno i bez nich. Auth nese
   slug instance (`crm_obo`). Bez `member` se
   uživatel nepřihlásí. Space nikdy nevolá osobní objekty, osobní smí volat space. Delegovaná
   instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo

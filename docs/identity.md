@@ -262,6 +262,7 @@ neschvaluje.
   Zlovolnou instanci (jiný origin) tak nikdo nezavolá, dokud ji neschválí `approver`.
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
+- `admin` a `approver` smí volat všechno ve space i bez jednotlivých `*.call` práv.
 - Formát `<druh>.<slug>.call`, **exact match**, bez wildcardů: `api.crm_obo.call`,
   `script.report_weekly.call`, `agent.reviewer.call`, `command.check_dns.call`. Slug neobsahuje
   tečku. Hodnoty odpovídají běžným app roles v Entra (`Task.Read`).
