@@ -55,9 +55,13 @@ Běh                                volání s krátkodobým tokenem
 - **`@user` instance jede vždy na tokenu toho, kdo běh spustil.** Platí pro přímé volání
   toolu z UI nebo MCP, pro space balíček zavolaný uživatelem i pro osobní rutinu. Za jiného
   uživatele nevolá nikdo, ani `admin`.
-- **Hook a cron delegaci nemají**, takže `@user` instance v nich skončí `no_user_assertion`.
-  Statická kontrola to ohlásí už při uložení hooku, cronu nebo schválení balíčku
-  s triggerem.
+- **Space hook a cron delegaci nemají**, takže `@user` instance v nich skončí
+  `no_user_assertion`. Statická kontrola to ohlásí už při uložení.
+- **Osobní hook a cron** mají dvě cesty, jak dosáhnout na API jako uživatel (sekce 4):
+  - **uložený grant:** delegace z refresh tokenu login IdP, který si uživatel výslovně
+    povolil pro své triggery,
+  - **osobní token:** osobní instance nad stejnou službou (`cyberscore@token` s PAT nebo API
+    klíčem), pokud ho služba umí.
 - Riziko, že autor space balíčku zneužije delegaci volajícího, kryje přijaté pravidlo
   „schvalovatelé jsou důvěryhodní“.
 
@@ -86,7 +90,7 @@ osobní rutina uživatele (skript nad cyberscore@user) ──► stejně, na jeh
 | MCP přes vlastní AS | OAuth token switchyardu | grant vázaný na MCP grant (refresh token z consentu) |
 | MCP / API s tokenem login IdP | JWT od login IdP, `aud` = switchyard | jen ten token, **krátká instance** |
 | **systémový token** | token vydaný switchyardem s životností | žádná, jen nedelegované autorizace |
-| webhook | podpis hooku | žádná, jen nedelegované autorizace |
+| webhook, cron | podpis hooku / plán | space: žádná; osobní: trigger grant vlastníka, pokud ho povolil |
 
 **Systémový token** (`access_token`, nahrazuje dnešní service token) vydává switchyard
 uživateli nebo space. Má životnost, popis a omezení na endpointy. Uživatelský token má
@@ -172,8 +176,17 @@ na širší identitu aplikace.
   volání instance selžou s `delegation_expired`. Ostatní (nedelegované autorizace) běží dál.
 - Delegace z **grantu** (session, MCP grant) trvá, dokud grant žije. Logout, revoke nebo
   zrušení v IdP ji okamžitě ukončí.
-- **Dlouhé běhy se neřeší delegací**, ale autorizacemi `oauth`, `app`, `token` a systémovými
-  tokeny. Definice agenta nebo skriptu, která počítá s dlouhým během, má používat nedelegované autorizace.
+- **Uložený grant pro osobní triggery.** Uživatel může v UI výslovně povolit „moje crony a
+  hooky smí jednat mým jménem“. Switchyard pak (šifrovaně) drží jeho refresh token login IdP
+  (`offline_access`) jako **trigger grant** oddělený od session a z něj mintuje OBO / token
+  exchange pro jeho osobní hooky a crony.
+  - Jen osobní triggery a jen vlastník. Space hooky a crony trigger grant nikdy nepoužijí.
+  - Platí, dokud grant žije v IdP (u Entra klouzavě, omezuje Conditional Access a sign-in
+    frequency). Vypršení → `delegation_expired` a výzva k novému povolení.
+  - Odvolání: vypnutí v UI, `user disable`, zrušení v IdP. Vše smaže grant i jeho cache.
+  - Run zaznamená, že jel na trigger grantu, ne na interaktivní delegaci.
+- Druhá cesta pro dlouhé a neinteraktivní běhy jsou **nedelegované autorizace** (`oauth`,
+  `token`, `app`) a systémové tokeny.
 - Instance drží odkaz na grant, nikdy token. Run zaznamená použitý tok, app a subjekt
   (`oid`/`sub`).
 

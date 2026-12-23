@@ -79,7 +79,7 @@ fází.
 | `IdpToken` (access token login IdP přímo) | claim tokenu; jen klienti z `SY_OIDC_ALLOWED_CLIENTS` |
 | `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam `call:` |
 | `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
-| `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery), bez delegace |
+| `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery); delegace jen z trigger grantu U |
 | `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; `@user` instance na delegaci iniciátora |
 | `Cli` | vše |
 
@@ -146,7 +146,9 @@ ruční spuštění.
 Space schedule zakládá a mění `admin` a cílem je jen schválený space balíček. Osobní schedule
 má každý `member` nad svými balíčky.
 
-- Běh nemá delegaci. Cíl s `@user` instancí ohlásí statická kontrola při uložení.
+- Space cron nemá delegaci, cíl s `@user` instancí ohlásí statická kontrola při uložení.
+  Osobní cron jede na trigger grantu vlastníka, pokud ho povolil ([`identity.md`](identity.md)
+  §4), jinak platí stejná kontrola.
 - **Overlap:** pokud předchozí run ještě běží, nový se přeskočí (`skipped`, viditelné v
   historii). Volitelně `overlap: queue`.
 - **Výpadek:** zmeškané běhy se nedohánějí. Po startu se naplánuje jen nejbližší další.
