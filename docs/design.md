@@ -53,18 +53,19 @@ fází.
 
   | Claim | Smí |
   |---|---|
-  | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
-  | `call:<slug>` | volat schválenou space věc (balíček, instanci, agenta, command) |
-  | `approve:<slug>` | zakládat, měnit, schvalovat a volat space věci odpovídající vzoru |
-  | `approver` | velký schvalovatel: schválit a volat cokoli ve space |
-  | `admin` | vše, včetně registrace space runnerů, správy hooků, cronů a secrets |
+  | `member` | přihlásit se, číst space definice, mít osobní prostor a runner, navrhovat drafty ve space |
+  | `call:<slug>` | volat konkrétní API (instanci), skript, agenta nebo command |
+  | `approver` | schválit a volat cokoli ve space |
+  | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
+
+  Jediné per-slug právo je právo volat, ostatní pokrývají obecné role.
 
   `<slug>` smí obsahovat `*` (`call:crm-*`), který nematchuje `@` ani `:`. Bez `member` se
   uživatel nepřihlásí. Space nikdy nevolá osobní objekty, osobní smí volat space. `@user`
   instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
   ([`identity.md`](identity.md) §1).
 - Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
-- Jediný kontrolní bod `authz::check(caller, slug, action)` s `action ∈ {call, approve}`.
+- Jediný kontrolní bod `authz::check(caller, slug)` pro volání, ostatní akce kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
 - **Runy** čte jejich iniciátor a `admin`. `session_send` funguje jen do session ve stejném
@@ -324,7 +325,7 @@ odkud zpráva přišla.
 ## 9. Skills a MCP
 
 - Skills a agenti jsou v DB, mají scope a stínění. Skill je člen balíčku agenta, takže ho
-  mění a schvaluje ten, kdo má `approve` na agenta. Packy je přenášejí. Obsah použitých skills a subagentů se ukládá do
+  mění se s agentem a schvaluje ho `approver`. Packy je přenášejí. Obsah použitých skills a subagentů se ukládá do
   `definition_snapshot` runu.
 - Endpoint tagovým výrazem vybírá api_calls, scripts, commands a oneshot agenty (stanou se
   MCP tools) a skills (stanou se MCP `prompts`). Session agenti se přes MCP nevystavují.
@@ -358,7 +359,7 @@ packages:
   Jen veřejný webhook, žádný polling.
 - **Instalace** je import packu do space nebo do osobního prostoru. Všechny věci vzniknou
   jako **draft** a schvalují se jako cokoli jiného. Plugin nemá žádnou výjimku. Instalace do
-  space vyžaduje `approve` na každý zakládaný slug. Kolize s existující věcí, která
+  space smí `admin` (pluginy nesou hooky a autorizace). Kolize s existující věcí, která
   nepochází z téhož pluginu, je chyba. Hook a cron z packu založí jen `admin`.
 - **Konfigurace:** instalující vyplní autorizace a secret hooku. Secrets nikdy nejsou
   součástí packu.

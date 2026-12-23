@@ -241,23 +241,24 @@ běhu se zapíše do `.mcp.json` runu.
 
 ### Práva
 
-Model odpovídá na dvě otázky: **kdo schvaluje** a **kdo volá**. Platí jen pro space,
-v osobním prostoru má vlastník všechno a nic neschvaluje.
+Jediné per-slug právo je **právo volat**: API (instanci), skript nebo agenta. Všechno ostatní
+pokrývají obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic
+neschvaluje.
 
 | Claim | Smí |
 |---|---|
-| `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
-| `call:<slug>` | volat schválenou space věc (balíček, instanci API/MCP/repozitáře, command) |
-| `approve:<slug>` | zakládat, měnit, schvalovat **a volat** space věci odpovídající vzoru |
-| `approver` | velký schvalovatel: schválit a volat cokoli ve space |
-| `admin` | vše, včetně space runnerů, hooků, cronů a secrets |
+| `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner, navrhovat drafty ve space |
+| `call:<slug>` | volat konkrétní schválenou instanci API/MCP, skript, agenta nebo command |
+| `approver` | schválit cokoli ve space a volat cokoli |
+| `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
-- Autorizace (OBO, client credentials, space token…) zakládá a schvaluje `admin` nebo
-  `approve` na ni. Navázat ji do instance API/MCP/repozitáře smí jen ten, kdo má na instanci
-  aplikace `approve`, a výsledek se zase schvaluje. Zlovolnou instanci (jiný origin) tak
-  nikdo nezavolá, dokud ji neschválí oprávněný člověk.
-- Kdo může schválit, může i volat. Za jiného uživatele ale nevolá nikdo, ani `admin`: tokeny
-  uživatelů nikdo nezná a delegace patří vždy tomu, kdo běh spustil.
+- Draft ve space smí navrhnout každý `member`. Je to bezpečné, protože draft spouští jen jeho
+  autor se svými právy a do produkce se dostane až po schválení.
+- Autorizace (OBO, client credentials, space token…) zakládá `admin`, protože nese secrets.
+  Instanci nad ní (služba + autorizace) může navrhnout kdokoli, platí ale až po schválení.
+  Zlovolnou instanci (jiný origin) tak nikdo nezavolá, dokud ji neschválí `approver`.
+- Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
+  patří vždy tomu, kdo běh spustil.
 - `*` ve vzoru nematchuje `@` ani `:`. Právo na instanci vyžaduje explicitní příponu
   (`call:crm-*@user`, `call:crm@app`), aby `call:crm*` nepokrylo i aplikační instance.
 - `call` na `@user` instanci jde udělit široce, protože OBO nepřidává práva. `call` na `@app`
@@ -276,23 +277,8 @@ v osobním prostoru má vlastník všechno a nic neschvaluje.
 - **Hash** pokrývá všechny členy, jejich konfiguraci a hashe odkazovaných instancí a balíčků.
   Draft spouští jen **autor aktuální verze** a jen se svými právy. Schválení nese hash, který
   UI zobrazilo, a server ho porovná s aktuálním.
-
-### Verze
-
-- Každá space věc má **historii verzí**. Schválená verze je neměnná. Úprava vytvoří čekající
-  verzi vedle ní a produkce (hooky, crony, MCP) dál běží na schválené.
-- Změna závislosti (např. služby) vytvoří čekající verze všech závislých instancí a balíčků
-  jako jednu **sadu změn**. Schválení přepne celou sadu **atomicky**, takže nikdy neběží
-  nová služba se starým balíčkem.
-- **Kaskádu** schválí jedním krokem `approver`, nebo ten, kdo má `approve` na všechny věci
-  v sadě.
-- Schvalovací obrazovka vždy ukazuje **diff proti schválené verzi**, včetně změn
-  v závislostech (path, origin, tools, prompt…).
-- Run si pamatuje id verzí, na kterých běžel (nahrazuje dosavadní `definition_snapshot`).
-  Návrat ke starší verzi je nová čekající verze se starým obsahem.
-- Osobní prostor verze nemá a změna platí hned.
-- **Schválit** smí `approver`, nebo ten, kdo má `approve` na balíček **a `call` na vše
-  v manifestu** (instance, commandy, jiné balíčky).
+- **Schvaluje `approver`.** Čtyři oči (schvalovatel ≠ autor změny) jsou volitelné nastavení
+  space, ve výchozím stavu vypnuté.
 - **Běh:** volajícímu stačí `call` na balíček. Instance `@app` jedou na schválení, instance
   `@user` na delegaci volajícího.
 - **Skládání:** balíček A volá schválený balíček B. Své instance si nese B sám.
@@ -303,10 +289,21 @@ v osobním prostoru má vlastník všechno a nic neschvaluje.
   space balíček na serveru nebo space runneru. Osobní kontext používá space instance jen
   voláním přes server (api_call nebo schválený space balíček). `env_from` míří na instanci
   (má scope), nikdy na delegovanou.
-- **Ztráta práva schvalovatele** schválení nezneplatní, schvalovatel slouží pro audit. UI má
-  report „schválení od lidí, kteří už právo nemají“ s hromadnou revokací.
-- **Čtyři oči** (schvalovatel ≠ poslední editor) jsou volitelné nastavení space, ve výchozím
-  stavu vypnuté.
+- **Ztráta role schvalovatele** schválení nezneplatní, schvalovatel slouží pro audit. UI má
+  report „schválení od lidí, kteří už roli nemají“ s hromadnou revokací.
+
+### Verze
+
+- Každá space věc má **historii verzí**. Schválená verze je neměnná. Úprava vytvoří čekající
+  verzi vedle ní a produkce (hooky, crony, MCP) dál běží na schválené.
+- Změna závislosti (např. služby) vytvoří čekající verze všech závislých instancí a balíčků
+  jako jednu **sadu změn**. `approver` ji schválí jedním krokem a celá sada se přepne
+  **atomicky**, takže nikdy neběží nová služba se starým balíčkem.
+- Schvalovací obrazovka vždy ukazuje **diff proti schválené verzi**, včetně změn
+  v závislostech (path, origin, tools, prompt…).
+- Run si pamatuje id verzí, na kterých běžel. Návrat ke starší verzi je nová čekající verze
+  se starým obsahem.
+- Osobní prostor verze nemá a změna platí hned.
 
 ---
 
