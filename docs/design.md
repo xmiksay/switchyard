@@ -39,8 +39,8 @@ fází.
   ([`identity.md`](identity.md) §3). Žádný fallback osobní → space.
 - **Závislosti space definic se rozlišují vždy ve space kontextu, bez stínění.** Stínění platí
   jen pro osobní definice.
-- `definition_snapshot` runu zaznamenává scope každé použité definice. Stínění je tak v detailu
-  runu vidět.
+- Run zaznamenává verze a scope každé použité definice (viz [`identity.md`](identity.md) §7,
+  Verze). Stínění je tak v detailu runu vidět.
 
 ---
 
@@ -136,7 +136,9 @@ dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, vždy se 
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
 algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
 Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) dodávají pluginy (sekce 10).
-Hook bez secretu nejde uložit. Secret je write-only (UI ani API ho nevrátí). Retry jen při
+Hook bez secretu nejde uložit. **Přehrát doručení:** uložené doručení (nebo vložený
+payload) jde spustit proti draftu cílového balíčku, jen autorem draftu a s jeho právy.
+Tak se hook otestuje end-to-end před schválením. Secret je write-only (UI ani API ho nevrátí). Retry jen při
 selhání před prvním krokem se zápisem (api_call `write`, command, agent). Jinak `failed` a
 ruční spuštění.
 
@@ -164,7 +166,9 @@ má každý `member` nad svými balíčky.
 **První fáze:** commandy běží přímo na serveru (backend `server` za traitem `Executor`) a
 jen schválené space commandy. Proces commandu má prázdné env, ale běží pod stejným uid jako
 server, takže by mohl číst jeho prostředí přes `/proc`. To je přijaté, protože schvalovatelé
-jsou důvěryhodní. S runnery přibude backend `runner` a server pak nic nespouští.
+jsou důvěryhodní. Nástroje pro commandy (`curl`, `dig`, vlastní skripty) dodá **odvozený
+image** (`FROM ghcr.io/xmiksay/switchyard`), který si provozovatel sestaví sám. Ten se později
+stane základem image runneru. S runnery přibude backend `runner` a server pak nic nespouští.
 
 **Cílový stav:** commandy i agenti běží na runnerech, jedna binárka `switchyard-runner` má
 dva režimy:
@@ -375,7 +379,8 @@ v env agenta, token externího MCP v `.mcp.json`, git token z credential helperu
 po setupu. Výstup commandů chrání maskování `env_from`.
 `service` default headers nesmí obsahovat citlivé názvy (`Authorization`, `*-Key`, `*-Token`,
 `Cookie`), credential patří do autorizace.
-I7 je zrušený, zůstává jen pořadí fan-outu.
+I7 je zrušený, zůstává jen pořadí fan-outu. I8 (verzované definice) se zavádí pro space
+věci: schválená verze je neměnná a úpravy vznikají jako čekající verze.
 
 ---
 

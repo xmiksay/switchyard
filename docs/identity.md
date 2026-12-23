@@ -34,10 +34,12 @@ Běh                                volání s krátkodobým tokenem
 
 - Jedna autorizace slouží libovolnému počtu instancí API, MCP a repozitářů.
 - **Každá space věc se schvaluje** (definice, autorizace, instance API/MCP/repozitáře,
-  balíček). Nová i jakkoli změněná je **draft** a volat jde jen schválená. Hash schválení
+  balíček). Nová věc je **draft** a volat jde jen schválená. Úprava schválené věci vytvoří
+  **čekající verzi** a **schválená verze běží dál**, dokud se nová neschválí (sekce 7,
+  Verze). Hash schválení
   instance pokrývá i celou její definici (origin, path prefix, hlavičky, `owner/name`,
-  allowlist tools…). Změna definice tedy vrací do draftu všechny instance nad ní a všechny
-  balíčky, které je používají. Bez toho by editor definice přesměroval tokeny volajících.
+  allowlist tools…). Změna definice tedy vytvoří čekající verze všech instancí nad ní a všech
+  balíčků, které je používají. Bez toho by editor definice přesměroval tokeny volajících.
 - **Scope / resource patří na instanci API/MCP**, protože OBO token se mintuje pro konkrétní
   cílový resource. Výjimka: osobní token (PAT) má scope zapečený.
 - Endpoint, agent i skript odkazují na **instance**, nikdy na definici. Identita je tak vždy
@@ -272,9 +274,23 @@ v osobním prostoru má vlastník všechno a nic neschvaluje.
 - Manifest balíčku staticky vyjmenuje použité instance (API, MCP, repozitáře), commandy a
   jiné balíčky. Runtime nedovolí nic, co v manifestu není.
 - **Hash** pokrývá všechny členy, jejich konfiguraci a hashe odkazovaných instancí a balíčků.
-  Jakákoli změna, i v závislosti, vrací balíček do **draft**. Draft spouští jen **autor
-  aktuální verze** a jen se svými právy. Schválení nese hash, který UI zobrazilo, a server ho
-  porovná s aktuálním.
+  Draft spouští jen **autor aktuální verze** a jen se svými právy. Schválení nese hash, který
+  UI zobrazilo, a server ho porovná s aktuálním.
+
+### Verze
+
+- Každá space věc má **historii verzí**. Schválená verze je neměnná. Úprava vytvoří čekající
+  verzi vedle ní a produkce (hooky, crony, MCP) dál běží na schválené.
+- Změna závislosti (např. služby) vytvoří čekající verze všech závislých instancí a balíčků
+  jako jednu **sadu změn**. Schválení přepne celou sadu **atomicky**, takže nikdy neběží
+  nová služba se starým balíčkem.
+- **Kaskádu** schválí jedním krokem `approver`, nebo ten, kdo má `approve` na všechny věci
+  v sadě.
+- Schvalovací obrazovka vždy ukazuje **diff proti schválené verzi**, včetně změn
+  v závislostech (path, origin, tools, prompt…).
+- Run si pamatuje id verzí, na kterých běžel (nahrazuje dosavadní `definition_snapshot`).
+  Návrat ke starší verzi je nová čekající verze se starým obsahem.
+- Osobní prostor verze nemá a změna platí hned.
 - **Schválit** smí `approver`, nebo ten, kdo má `approve` na balíček **a `call` na vše
   v manifestu** (instance, commandy, jiné balíčky).
 - **Běh:** volajícímu stačí `call` na balíček. Instance `@app` jedou na schválení, instance

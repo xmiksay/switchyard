@@ -15,7 +15,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Základ | Evoluce `api2mcp` v témže repu. Breaking, bez kompatibility s 0.1. F13 migruje později, ručně. |
 | Název | `switchyard`: repo `xmiksay/switchyard`, binárky `switchyard` a `switchyard-runner`, prefix `SY_`, image `ghcr.io/xmiksay/switchyard{,-runner}`. |
 | Skriptování | Rune (async). Rhai se odstraní, stávající skripty se přepíšou ručně. |
-| Definice | DB je zdroj pravdy, editor v SPA, import/export YAML packů. |
+| Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
 | Login a práva | Jen OIDC. Claim: `member`, `call:<slug>`, `approve:<slug>`, `approver` (velký schvalovatel), `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
@@ -65,18 +65,20 @@ síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 Jen OIDC, claim (`member`, `call`, `approve`, `approver`, `admin`) se snapshotem a TTL,
 `authz`, `owner_id` → scope, stínění. Externí aplikace, autorizace (OBO, token exchange,
 client credentials, token), instance = služba + autorizace, `auth_provider` se ruší.
-Balíčky, schvalování a hash, draft. Šifrování secrets. Systémové tokeny. Přepínač
+Balíčky, schvalování a hash, verze (schválená běží dál, čekající verze, sady změn s atomickým
+přepnutím, kaskáda, diff). Šifrování secrets. Systémové tokeny. Přepínač
 Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků, stávající auth
 providery → autorizace `token` a instance.
 **Hotovo:** integrační testy matice claimů × scope (včetně wildcardu proti `@`), schvalování
-a draft po změně závislosti, stínění, OBO proti mock IdP, „space nikdy nevolá osobní
+a čekající verze po změně závislosti (produkce dál na schválené, atomické přepnutí sady), stínění, OBO proti mock IdP, „space nikdy nevolá osobní
 objekty“, `@user` na tokenu volajícího a `tools/list` bez neschválených a nepovolených toolů.
 
 ### Fáze 3 — Hooky, cron, pluginy
 Sjednocené `runs` (stavy `queued`/`running`/terminální, `parent_run_id`, watchdog
 `max_duration`). Entita `hook` (presety `hmac` s timestampem a `token`, dedupe, 202 +
 asynchronní balíček, retry jen před prvním zápisem, `event()`), entita `schedule` (cron,
-overlap, bez dohánění), pluginy z `plugins/` (GitHub, GitLab), registrace a správa v UI.
+overlap, bez dohánění), pluginy z `plugins/` (GitHub, GitLab), registrace a správa v UI,
+přehrání doručení proti draftu.
 **Hotovo:** platný i neplatný podpis pro každý preset, replay a duplicitní doručení, limit
 payloadu, cron přes restart (nic se neztratí ani nezdvojí), overlap a statická kontrola
 `requires: user`.
@@ -85,7 +87,8 @@ payloadu, cron přes restart (nic se neztratí ani nezdvojí), overlap a statick
 Entita `command`, backend `server` za traitem `Executor` (později přibude `runner`): argv bez
 shellu, typované parametry (hodnota nesmí začínat `-`), prázdné env kromě allowlistu a
 `env_from`, maskování `env_from` ve výstupu, procesní skupina a kill při `max_duration`.
-Na serveru běží jen **schválené space commandy**. Osobní commandy přijdou s runnery.
+Na serveru běží jen **schválené space commandy**. Nástroje dodá odvozený image
+(`FROM switchyard`), základ budoucího image runneru. Osobní commandy přijdou s runnery.
 **Hotovo:** testy timeoutu (zabití celé skupiny), ořezu a maskování výstupu, prázdného env.
 
 ### Fáze 5 — Runnery
