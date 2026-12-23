@@ -16,11 +16,12 @@ fází.
 
 | Entita | Obsah |
 |---|---|
-| `service`, `api_call`, `endpoint` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
+| `service`, `api_call` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
 | `script` | Rune zdroj, deklarované závislosti (api_calls, commands, agents), budgety. |
 | `command` | argv šablona (žádný shell), typované parametry (hodnota nesmí začínat `-`, pokud to parametr výslovně nepovolí), `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z autorizace), `max_duration`, limity výstupu. |
 | `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `account` (autorizace s Claude účtem, povinné), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (členové balíčku agenta), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
 | `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
+| `endpoint` | Explicitní seznam toolů, aliasy, rozpočty, strop read/write; zveřejní se přes MCP i HTTP API (sekce 9). |
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
 | `hook` | Preset ověření a secret (write-only), filtr událostí, cílový balíček, retry policy, limit payloadu. |
 | `schedule` | Plánovaná úloha (cron): výraz, časová zóna, cílový balíček, argumenty, overlap policy. Sekce 6. |
@@ -327,16 +328,42 @@ odkud zpráva přišla.
 
 ---
 
-## 9. Skills a MCP
+## 9. Endpointy (MCP a HTTP API)
 
-- Skills a agenti jsou v DB, mají scope a stínění. Skill je člen balíčku agenta, takže ho
-  mění se s agentem a schvaluje ho `approver`. Packy je přenášejí. Obsah použitých skills a subagentů se ukládá do
-  `definition_snapshot` runu.
-- Endpoint tagovým výrazem vybírá api_calls, scripts, commands a oneshot agenty (stanou se
-  MCP tools) a skills (stanou se MCP `prompts`). Session agenti se přes MCP nevystavují.
-- Agent dostane přes `.mcp.json` endpoint z definice s run tokenem. Token platí jen po dobu
-  runu a jeho práva jsou manifest agenta ∩ endpoint. Delegované instance jedou na delegaci
-  iniciátora.
+Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
+
+| Rozhraní | Cesta | Pro |
+|---|---|---|
+| MCP | `POST /mcp/{endpoint}` (`tools/list`, `tools/call`, `prompts/*`) | AI klienty (Claude, agenti) |
+| HTTP API | `POST /api/v1/{endpoint}/{tool}` s JSON argumenty | systémy bez MCP (interní aplikace, CI) |
+| Popis | `GET /api/v1/{endpoint}/openapi.json` | generování klientů |
+
+- Endpoint je space objekt s verzemi a schvalováním. Obsahuje **explicitní seznam** toolů
+  (instance API, skripty, agenti v režimu oneshot, commandy), aliasy názvů, rozpočty a strop
+  read/write. Seznam je součást hashe, takže je vždy přesně vidět, co je venku.
+- Skills ze seznamu se přes MCP zveřejní jako `prompts`. Session agenti se nezveřejňují
+  (MCP ani HTTP nemají kanál pro dlouhou konverzaci).
+- **Práva zůstávají na toolech.** Endpoint vlastní právo nemá. `tools/list` i OpenAPI
+  ukážou jen tools, na které má volající `.call` (nebo je `approver`/`admin`). Nepovolený
+  tool dostane stejnou odpověď jako neexistující.
+- **Autentizace** je u obou rozhraní stejná: session, OAuth token vlastního AS, access token
+  login IdP (OBO pro delegované instance) a systémový token omezený na endpointy.
+- Schémata pro MCP `inputSchema` i OpenAPI vznikají z jednoho zdroje (typované parametry),
+  takže se nerozjedou.
+- **Dlouhé běhy přes HTTP:** volání čeká do `wait` (výchozí 30 s, max. omezený serverem).
+  Pokud běh skončí, vrátí výsledek. Jinak vrátí `202` s `run_id` a výsledek jde přes
+  `GET /api/v1/runs/{id}` nebo SSE stream `GET /api/v1/runs/{id}/events`. Run čte jen
+  jeho iniciátor, `review` a `admin`.
+- MCP volání dlouhých běhů používá standardní progress notifikace MCP.
+- Agent dostane přes `.mcp.json` endpoint ze své definice s run tokenem. Token platí jen po
+  dobu runu a jeho práva jsou manifest agenta ∩ endpoint. Delegované instance jedou na
+  delegaci iniciátora.
+
+### Skills
+
+- Skills a agenti jsou v DB, mají scope a stínění. Skill je člen balíčku agenta, takže se
+  mění s agentem a schvaluje ho `approver`. Packy je přenášejí. Verze použitých skills a
+  subagentů se ukládají na run.
 
 ## 10. Pluginy
 

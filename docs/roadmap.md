@@ -13,6 +13,8 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 **Kdo systém používá:** běžní uživatelé ho prakticky nevidí. Volají hotové tools přes MCP
 (nebo je volají jejich hooky a rutiny) a nic nenastavují. Definice, instance, schvalování a
 triggery spravují **power useři** (`editor`, `approver`, `admin`). UI se navrhuje pro ně.
+Osobní agenti, osobní runnery a osobní napojení na GitHub/GitLab nejsou cílový use case.
+Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje ani nepřidává.
 
 | Téma | Rozhodnutí |
 |---|---|
@@ -35,6 +37,7 @@ triggery spravují **power useři** (`editor`, `approver`, `admin`). UI se navrh
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §11. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
+| Endpointy | Space objekt s explicitním seznamem toolů, zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Práva na toolech. HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
@@ -69,7 +72,8 @@ síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 Jen OIDC, claim (`member`, `<druh>.<slug>.call`, `editor`, `approver`, `admin`) se snapshotem a TTL,
 `authz`, `owner_id` → scope, stínění. Externí aplikace, autorizace (OBO, token exchange,
 client credentials, token), instance = služba + autorizace, `auth_provider` se ruší.
-Balíčky, schvalování a hash, verze (schválená běží dál, čekající verze, sady změn s atomickým
+Endpointy s explicitním seznamem toolů, HTTP API
+(`/api/v1/{endpoint}/{tool}`, `wait` → `run_id`, OpenAPI). Balíčky, schvalování a hash, verze (schválená běží dál, čekající verze, sady změn s atomickým
 přepnutím, kaskáda, diff). Šifrování secrets. Systémové tokeny. Přepínač
 Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků, stávající auth
 providery → autorizace `token` a instance.
