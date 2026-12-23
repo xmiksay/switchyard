@@ -20,7 +20,7 @@ fází.
 | `script` | Rune zdroj, deklarované závislosti (api_calls, commands, agents), budgety. |
 | `command` | argv šablona (žádný shell), typované parametry, `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z auth provideru), `max_duration`, limity výstupu. |
 | `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `provider_auth` (auth provider s tokenem/klíčem; prázdné = login runneru), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (odkazy na jiné `agent`), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
-| `external_app`, `repository`, `mcp_server`, `connection`, `access_token` | Viz [`identity.md`](identity.md). |
+| `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
 | `hook` | Preset ověření a secret, filtr událostí, cílový skript, retry policy, limit payloadu. |
 | `runner` | Registrovaný runner: `kind` (`daemon` / `k8s`), labely, scope (space / osobní), token (sha256), poslední heartbeat. |

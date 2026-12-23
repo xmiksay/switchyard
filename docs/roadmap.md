@@ -31,7 +31,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Webhook presety v1 | Generic HMAC, static token, GitHub, GitLab. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
-| Externí aplikace | `external_app` (IdP i forge), instance = připojení (`token` / `oauth` / `app`). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace jen z tokenu v requestu (krátká) nebo z grantu session/MCP. Dlouhé běhy přes připojení a systémové tokeny. |
+| Externí aplikace | `external_app` (IdP i forge), instance aplikace (`delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + instance aplikace + scope; práva `use`/`call` a schvalování skriptů na hash (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace jen z tokenu v requestu (krátká) nebo z grantu session/MCP. Dlouhé běhy přes nedelegované instance aplikace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
 | Externí MCP | Definice nad externí app, připojuje se přímo k agentovi. I4 pro ně vědomě neplatí. |
 | Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace). |
