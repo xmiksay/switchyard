@@ -36,6 +36,9 @@ Návrh: [`design.md`](design.md). Původní návrh api2mcp: [`../plan.md`](../pl
 
 ## 2. Fáze
 
+Priorita: **hooky, akce a MCP**. Agenti mohou přijít pomalu, kompatibilita s během `agent`
+není potřeba (`agent` běží, dokud ho Fáze 8 nenahradí).
+
 Každá fáze je jeden issue, jedna větev a jedno PR. Musí projít `make verify` a ve stejném PR
 aktualizovat `.claude/CLAUDE.md`, `docs/architecture.md`, `README` a `.env.example`.
 
@@ -55,18 +58,21 @@ credentialy, přepínač Space/Moje v SPA. Migrace: stávající data → osobn�
 **Hotovo:** integrační testy matice (scope × verb × wildcard × superadmin), stínění, výběr
 credentialu a `tools/list` bez nepovolených toolů.
 
-### Fáze 3 — Runy, runner daemon, commandy
-Sjednocené `runs` (stavy, lease, `parent_run_id`), entita `runner` a registrace tokenem,
+### Fáze 3 — Webhooky
+Entita `hook`, 4 presety, dedupe, 202 + asynchronní skript, retry policy, `event()`.
+Zavede základ sjednocených `runs` (stavy `queued`/`running`/terminální, `parent_run_id`,
+watchdog `max_duration`), na kterém staví Fáze 4.
+**Hotovo:** platný i neplatný podpis pro každý preset, duplicitní doručení, limit payloadu a
+retry jen před prvním zápisem.
+
+### Fáze 4 — Runy, runner daemon, commandy
+Sjednocené `runs` (lease, stavy `dispatched`/`waiting_input`/`expired`; základní stavy a
+`parent_run_id` zavedla už Fáze 3), entita `runner` a registrace tokenem,
 WS protokol, binárka `switchyard-runner daemon`, dispatch podle labelů, fronta s
 `queue_ttl`, entita `command`, vynucení limitů na runneru.
 **Hotovo:** integrační test se skutečným runnerem v procesu: command proběhne, timeout zabije
 procesní skupinu, ztráta heartbeatu → `interrupted`, `queue_ttl` → `expired`, výstup se ořízne
 a v env jsou jen povolené proměnné.
-
-### Fáze 4 — Webhooky
-Entita `hook`, 4 presety, dedupe, 202 + asynchronní skript, retry policy, `event()`.
-**Hotovo:** platný i neplatný podpis pro každý preset, duplicitní doručení, limit payloadu a
-retry jen před prvním zápisem.
 
 ### Fáze 5 — Agent oneshot, skills, subagenti, setup
 Entity `agent` a `skill`, `AgentRuntime` + `claude_code`, generování workspace (`.claude/`,
@@ -95,6 +101,20 @@ api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 ### Později
 Tool approvals v chatu, další agent runtimes, více replik serveru (LISTEN/NOTIFY), GitHub App
 a GitLab app tokeny, správa rolí v aplikaci (pokud claim nestačí).
+
+### F13 (api2mcp 0.1.x) se nesmí rozbít
+
+F13 nasazuje `ghcr.io/xmiksay/api2mcp` a Argo CD Image Updater na něm povoluje jen tagy
+`^0\.1\.\d+$` (`f13/deploy`: `apps/image-updaters.yaml`). Switchyard tento balíček ani řadu tagů
+nikdy nepoužije:
+
+- Před Fází 0 se z `master` vydá `v0.1.1` (současné opravy od `v0.1.0`) a založí větev
+  `release/0.1`. Na ní má `release.yml` natvrdo `ghcr.io/xmiksay/api2mcp`, protože po
+  přejmenování repa by `github.repository` ukazovalo na `switchyard`.
+- Hotfixy pro F13 jdou jen na `release/0.1` jako `v0.1.N`. `master` (switchyard) začíná na
+  `0.2.0` a publikuje `ghcr.io/xmiksay/switchyard`.
+- `f13/deploy` beze změny. Migrace F13 na switchyard je samostatný krok (nový chart, nové env
+  `SY_*`, migrace dat), až se rozhodneš.
 
 ---
 
@@ -144,6 +164,5 @@ Otevřená a přijatá rizika:
    používat wildcard role místo per-slug.
 8. **Rune:** malá komunita. Přesný pin verze a host API za tenkou vrstvou. Přepis z Rhai stojí
    čas bez nové funkce.
-9. **Rozsah.** Fáze 0–8 jsou dohromady víc práce než celý dosavadní api2mcp. Hodnotu pro
-   uživatele přináší až Fáze 5. Zvážit pořadí 0 → 2 → 3 → 5 → 1 (Rune až za agentem), pokud
-   chceš agenta dřív.
+9. **Rozsah.** Fáze 0–8 jsou dohromady víc práce než celý dosavadní api2mcp. První nová
+   hodnota (webhooky) přichází ve Fázi 3, po Rune a právech.
