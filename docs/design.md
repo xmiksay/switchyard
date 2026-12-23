@@ -129,7 +129,9 @@ Každý run vždy skončí v terminálním stavu:
 
 `POST /hooks/{slug}` (space), `POST /hooks/~{user}/{slug}` (osobní). Postup: ověření →
 dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, jinak sha256 těla) →
-uložení → **202** → asynchronní skript. Presety: `hmac`, `token`, `github`, `gitlab`.
+uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
+algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (header nebo query).
+Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) dodávají pluginy (sekce 10).
 Hook bez secretu nejde uložit. Secret je write-only (UI ani API ho nevrátí). Retry jen při
 selhání před prvním krokem se zápisem (api_call `write`, command, agent). Jinak `failed` a
 ruční spuštění.
@@ -287,7 +289,41 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
   runu a jeho práva jsou manifest schváleného agenta ∩ endpoint. `@user` instance jedou na
   delegaci iniciátora.
 
-## 10. Invarianty
+## 10. Pluginy
+
+Plugin je **verzovaný pack** (YAML, stejný formát jako dnes) s manifestem. Nový druh
+entity nevzniká, plugin jen balí existující věci:
+
+```yaml
+plugin: slack
+version: 1.2.0
+config:                              # vyplní instalující
+  bot_token: { kind: app_instance, app: slack, type: token }
+  signing_secret: { kind: hook_secret }
+definitions:
+  service: slack                     # https://slack.com/api
+  api_calls: [chat_post_message, conversations_history]
+  hook_preset: slack                 # parametrizace obecného `hmac` (v0 + timestamp)
+packages:
+  notify:                            # notify(channel, text)
+  on_message:                        # Slack event → #{user, channel, text, thread}
+```
+
+- **Výstup** (poslat zprávu) je balíček pluginu, který ostatní balíčky volají jako jakýkoli
+  jiný schválený balíček.
+- **Vstup** jde přes hook s presetem z pluginu → normalizační balíček → balíček uživatele.
+  Jen veřejný webhook, žádný polling.
+- **Instalace** je import packu do space nebo do osobního prostoru. Všechny věci vzniknou
+  jako **draft** a schvalují se jako cokoli jiného. Plugin nemá žádnou výjimku.
+- **Konfigurace:** instalující vyplní instance aplikace a secret hooku. Secrets nikdy nejsou
+  součástí packu.
+- **Aktualizace** na novou verzi mění hashe, takže dotčené věci jdou znovu do draftu.
+- První pluginy: GitHub, GitLab (místo dřívějších vestavěných presetů), Slack, Telegram.
+- **Otevřené:** odkud se pluginy berou (vestavěné v binárce, import z URL nebo gitu, registr).
+- **Později:** chat s agentem přes Slack nebo Telegram (vyžaduje svázat identitu uživatele
+  služby s uživatelem switchyardu).
+
+## 11. Invarianty
 
 I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na argv), I5 a I6 (rozšířeno
 o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: Claude `token`

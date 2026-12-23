@@ -31,7 +31,8 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Credentialy agent nikdy nedostane. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen `@app`). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
-| Webhook presety v1 | Generic HMAC, static token, GitHub, GitLab. |
+| Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
+| Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Distribuce otevřená, chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
 | Externí aplikace | `external_app` (IdP i forge), instance aplikace (`delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + instance aplikace + scope; schvalování každé space věci, `call` na schválené instance a balíčky (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace jen z tokenu v requestu (krátká) nebo z grantu session/MCP. Dlouhé běhy přes nedelegované instance aplikace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
@@ -67,7 +68,7 @@ wildcard) × scope, schvalování a draft po změně závislosti, stínění a `
 neschválených a nepovolených toolů.
 
 ### Fáze 3 — Webhooky
-Entita `hook`, 4 presety, dedupe, 202 + asynchronní skript, retry policy, `event()`.
+Entita `hook`, presety `hmac` a `token`, pluginy (pack s manifestem) GitHub a GitLab, dedupe, 202 + asynchronní skript, retry policy, `event()`.
 Entita `schedule` (cron) se stejnými pravidly jako hook.
 Zavede základ sjednocených `runs` (stavy `queued`/`running`/terminální, `parent_run_id`,
 watchdog `max_duration`), na kterém staví Fáze 4.
