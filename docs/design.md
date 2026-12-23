@@ -60,7 +60,8 @@ fází.
   | `admin` | vše, včetně registrace space runnerů, správy hooků, cronů a secrets |
 
   `<slug>` smí obsahovat `*` (`call:crm-*`), který nematchuje `@` ani `:`. Bez `member` se
-  uživatel nepřihlásí. Za jiného uživatele nevolá nikdo a space nikdy nepoužívá delegaci
+  uživatel nepřihlásí. Space nikdy nevolá osobní objekty, osobní smí volat space. `@user`
+  instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
   ([`identity.md`](identity.md) §1).
 - Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
 - Jediný kontrolní bod `authz::check(caller, slug, action)` s `action ∈ {call, approve}`.
@@ -79,7 +80,7 @@ fází.
 | `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam `call:` |
 | `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
 | `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery), bez delegace |
-| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; u osobního agenta navíc delegace iniciátora |
+| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; `@user` instance na delegaci iniciátora |
 | `Cli` | vše |
 
 ---
@@ -145,8 +146,7 @@ ruční spuštění.
 Space schedule zakládá a mění `admin` a cílem je jen schválený space balíček. Osobní schedule
 má každý `member` nad svými balíčky.
 
-- Běh nemá delegaci. Space cron cílí jen na space balíčky (ty `@user` nemají vůbec), osobní
-  cron s `@user` instancí ohlásí statická kontrola při uložení.
+- Běh nemá delegaci. Cíl s `@user` instancí ohlásí statická kontrola při uložení.
 - **Overlap:** pokud předchozí run ještě běží, nový se přeskočí (`skipped`, viditelné v
   historii). Volitelně `overlap: queue`.
 - **Výpadek:** zmeškané běhy se nedohánějí. Po startu se naplánuje jen nejbližší další.
@@ -308,8 +308,8 @@ odkud zpráva přišla.
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
 - Session používá (čte, píše, pokračuje) **jen její iniciátor**. Výjimka je **sdílená
-  session** space agenta, do které smí zasahovat ti s `call:<agent>`. Space agent nikdy nemá
-  delegované instance, takže sdílení je bezpečné. Každá zpráva nese autora a náklady se
+  session** space agenta, do které smí zasahovat ti s `call:<agent>`. Sdílená smí být jen
+  session agenta bez `@user` instancí, jinak by ostatní jednali pod delegací iniciátora. Každá zpráva nese autora a náklady se
   počítají autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
 
@@ -323,8 +323,8 @@ odkud zpráva přišla.
 - Endpoint tagovým výrazem vybírá api_calls, scripts, commands a oneshot agenty (stanou se
   MCP tools) a skills (stanou se MCP `prompts`). Session agenti se přes MCP nevystavují.
 - Agent dostane přes `.mcp.json` endpoint z definice s run tokenem. Token platí jen po dobu
-  runu a jeho práva jsou manifest agenta ∩ endpoint. Jen osobní agent smí mít `@user`
-  instance a ty jedou na delegaci iniciátora (jeho vlastníka).
+  runu a jeho práva jsou manifest agenta ∩ endpoint. `@user` instance jedou na delegaci
+  iniciátora.
 
 ## 10. Pluginy
 

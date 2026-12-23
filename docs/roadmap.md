@@ -69,8 +69,8 @@ Balíčky, schvalování a hash, draft. Šifrování secrets. Systémové tokeny
 Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků, stávající auth
 providery → autorizace `token` a instance.
 **Hotovo:** integrační testy matice claimů × scope (včetně wildcardu proti `@`), schvalování
-a draft po změně závislosti, stínění, OBO proti mock IdP, „space nikdy nevolá za
-uživatele“ a `tools/list` bez neschválených a nepovolených toolů.
+a draft po změně závislosti, stínění, OBO proti mock IdP, „space nikdy nevolá osobní
+objekty“, `@user` na tokenu volajícího a `tools/list` bez neschválených a nepovolených toolů.
 
 ### Fáze 3 — Hooky, cron, pluginy
 Sjednocené `runs` (stavy `queued`/`running`/terminální, `parent_run_id`, watchdog
@@ -166,8 +166,8 @@ iniciátora, runnery podle autora a iniciátora, allowlist tools externího MCP.
 Přijato po review:
 
 - **Schvalovatelé jsou důvěryhodní.** Kdo má `approve` na cokoli, má fakticky práva
-  provozovatele serveru nebo runneru (spuštění kódu). Za jiného uživatele ale nevolá nikdo,
-  space nikdy nepoužívá delegaci.
+  provozovatele serveru nebo runneru (spuštění kódu) a space balíček s `@user` instancí jede
+  na delegaci toho, kdo ho zavolá. Za jiného uživatele ale nevolá nikdo.
 - **Osobní triggery** (hook, cron, skript) smí volat vše, co smí volat jejich vlastník ze
   space.
 
