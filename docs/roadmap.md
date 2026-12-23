@@ -23,7 +23,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Exekuce | Server nic nespouští. Runner daemon (odchozí WS) a k8s Job (image z definice). |
 | Nasazení | Server v k8s, 1 replika ve v1. |
 | Runnery | Space runner jen space definice. Osobní runner jen definice a runy svého vlastníka, jde vypnout pro celý space. Správce runneru je důvěryhodný. |
-| Claude účet | Instance aplikace (`token` = API klíč / token předplatného, `runner_login` = login na konkrétním runneru), povinná v instanci agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
+| Claude účet | Instance aplikace (`token` = API klíč / token předplatného, `runner_login` = existující přihlášení CLI na konkrétním runneru, za které ručí jeho provozovatel; switchyard `claude login` nikdy nevolá), povinná v instanci agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
 | Bez runneru | Fronta do `queue_ttl`, pak `expired`. |
 | Agent runtime | Trait `AgentRuntime`. Ve v1 jen Claude Code, další CLI (entanglement, Codex…) později. |
 | Agent definice | system prompt, runtime, model, effort, budget, skills, subagenti, setup kroky (checkouty jako v GH Actions), allowlist nástrojů. |

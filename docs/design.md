@@ -218,8 +218,10 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
 - **Účet:** `account` je instance aplikace s Claude účtem a je povinný, nic se nedědí ze
   stroje. Druhy:
   - `token`: API klíč nebo token předplatného. Runner ho dostane s runem a nastaví env CLI.
-  - `runner_login`: `claude login` přímo na konkrétním runneru. Token stroj neopustí a instance
-    agenta s tímto účtem se dispatchuje jen na ten runner. Instanci zakládá správce runneru.
+  - `runner_login`: CLI použije přihlášení, které na konkrétním runneru už je. Switchyard
+    `claude login` **nikdy nevolá** a přihlášení nespravuje. Za jeho stav ručí provozovatel
+    runneru. Token stroj neopustí a instance agenta s tímto účtem se dispatchuje jen na ten
+    runner. Pokud CLI přihlášené není, run skončí `failed` s kindem `runner_not_logged_in`.
 
   Účet jde použít pro cokoli podle běžných práv (`use`/`call`). Je jedno, zda jde o login,
   nebo API klíč. **Za dodržení podmínek Anthropic ručí provozovatel.** Osobní předplatné na
