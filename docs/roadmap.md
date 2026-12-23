@@ -19,10 +19,11 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
 | Credentials | Auth provider ve space i osobní. Osobní má u volání uživatele přednost. |
 | Login a práva | Jen OIDC. Permission stringy `<kind>.<slug>.<verb>` přímo z IdP claimu, snapshot při loginu. Na vlastní výtvory má uživatel plné právo. |
-| Space hook | Plná práva ve space. |
+| Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Server nic nespouští. Runner daemon (odchozí WS) a k8s Job (image z definice). |
 | Nasazení | Server v k8s, 1 replika ve v1. |
-| Claude účet | Osobní runner = login vlastníka a smí obsluhovat i space runy (malý tým). Firemní nasazení = token přes `provider_auth`. |
+| Runnery | Space runner jen space definice. Osobní runner jen definice a runy svého vlastníka, jde vypnout pro celý space. Správce runneru je důvěryhodný. |
+| Claude účet | Osobní runner = login vlastníka. Space runner = token přes `provider_auth`. |
 | Bez runneru | Fronta do `queue_ttl`, pak `expired`. |
 | Agent runtime | Trait `AgentRuntime`. Ve v1 jen Claude Code, další CLI (entanglement, Codex…) později. |
 | Agent definice | system prompt, runtime, model, effort, budget, skills, subagenti, setup kroky (checkouty jako v GH Actions), allowlist nástrojů. |
@@ -104,8 +105,10 @@ Pack GitHub/GitLab: hook → skript → session agent se setup checkoutem → ko
 api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 
 ### Později
-Tool approvals v chatu, další agent runtimes, více replik serveru (LISTEN/NOTIFY), GitHub App
-a GitLab app tokeny, správa rolí v aplikaci (pokud claim nestačí).
+Tool approvals v chatu, další agent runtimes, více replik serveru (LISTEN/NOTIFY), git
+mechanika pro nedůvěryhodné repozitáře ([`identity.md`](identity.md) §5), správa rolí
+v aplikaci (pokud claim nestačí). Identita a instance ([`identity.md`](identity.md)) se zařadí
+do fází před Fázi 5.
 
 ### F13 (api2mcp 0.1.x)
 
@@ -142,15 +145,44 @@ Vyřešené v návrhu: izolace secrets serveru (runnery), I4 u agenta (jen MCP),
 efekty (retry jen před zápisem), zastaralá práva (TTL), únik konfigurace hostitele
 (`--setting-sources project`).
 
+Security review (Fable, PR #20) — zapracované nápravy: vazba instance ↔ origin, jeden model
+credentialů (bez `auth_provider` a fallbacku), schvalování po balíčcích s hashem přes
+závislosti, hook bez vlastních práv, run token = manifest ∩ endpoint, session jen pro
+iniciátora, runnery podle autora a iniciátora, allowlist tools externího MCP.
+
+Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
+
+- **Webhooky:** dedupe klíč vždy se sha256 těla, `hmac` s podepsaným timestampem a oknem,
+  retence dedupe ≥ okno, hlavičky do `event()` a úložiště jen přes allowlist (secret hooku
+  nesmí do skriptu ani logu), porovnání v konstantním čase.
+- **OAuth / MCP:** token vázaný na endpoint (RFC 8707), consent ukazuje hostitele redirect URI
+  a delegované downstreamy, přijímat jen access tokeny login IdP (ne ID token; `scp`, `iss`,
+  `tid`), max. životnost grantu, smazání refresh tokenu při logoutu.
+- **Runner:** server vynucuje `max_duration` i vlastním watchdogem, identita runneru na runu,
+  lokální allowlist v konfiguraci runneru.
+- **Náklady a DoS:** `max_concurrent` na agentovi a hooku, rezervace `max_budget_usd` proti
+  dennímu limitu při dispatchi, rate limit hooku, paměťový limit Rune.
+- **SSRF:** všechna odchozí spojení serveru (OIDC discovery, JWKS, token endpointy, forge)
+  přes guardovaný klient, in-cluster IdP jen explicitním allowlistem.
+- **Revokace:** kratší TTL snapshotu (dny, ne 30 dní), obnova claimu z refresh tokenu, při
+  revokaci vyprázdnit cache tokenů a poslat `cancel` běžícím runům, zdokumentovat zbytkovou
+  životnost downstream tokenů.
+- **Secrets:** AES-GCM s AAD (tabulka, sloupec, id řádku), token k8s Jobu přes Secret
+  s `ownerReference`, credentialy až přes WS.
+- **Audit:** tabulka schválení (kdo, hash, kdy), změn instancí a práv a mintování tokenů.
+- **Plán:** identitě (`identity.md`) přiřadit fázi **před** Fází 5, aby agenti s run tokenem
+  nevyšli dřív než definer rights.
+
 Otevřená a přijatá rizika:
 
 1. **Prompt injection.** Text z webhooku (PR, issue) jde do agenta s nástroji na PC
-   vývojáře, pod jeho uživatelem a s jeho git credentials. Space hook má plná práva.
+   vývojáře, pod jeho uživatelem a s jeho git credentials. 
    Zmírnění: payload se předává jako označená data (ne jako instrukce), agenti spouštění
-   z hooku mají úzký `allowed_tools`, osobní runner jde omezit na runy vlastníka (label).
+   z hooku mají úzký `allowed_tools`, hook runy nejdou na osobní runnery. v1 počítá jen
+   s důvěryhodnými repozitáři.
    **Zbytkové riziko je reálné** a týká se hlavně veřejných repozitářů.
-2. **Claude předplatné pro space runy.** Osobní runner obsluhuje i runy spuštěné někým jiným
-   ve space. Přijato pro malý tým. Pro firmu `provider_auth` s tokenem. Podmínky Anthropic je
+2. **Claude účet.** Space runy jedou přes `provider_auth` token. Osobní runner používá login
+   vlastníka jen pro jeho vlastní runy. Podmínky Anthropic je
    potřeba ověřit při firemním nasazení.
 3. **Runner na PC = práva vývojáře.** Agent může cokoli, co může uživatel PC, v mezích
    permission mode Claude Code. Bez sandboxu (bubblewrap) to v1 nevynucuje.

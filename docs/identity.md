@@ -32,6 +32,10 @@ Běh                                volání s krátkodobým tokenem
 ```
 
 - Jedna instance aplikace slouží libovolnému počtu instancí API, MCP a repozitářů.
+- **Instance je vázaná na origin** (`bound_origin`, I5): nastaví ho ten, kdo instanci
+  zakládá (má `use`). Změna `base_url`/URL definice instanci **zneplatní** a musí ji znovu
+  potvrdit někdo s `use`. Jinak by editor definice přesměroval OBO tokeny volajících na svůj
+  server.
 - **Scope / resource patří na instanci API/MCP**, protože OBO token se mintuje pro konkrétní
   cílový resource. Výjimka: osobní token (PAT) má scope zapečený.
 - Endpoint, agent i skript odkazují na **instance**, nikdy na definici. Identita je tak vždy
@@ -160,17 +164,17 @@ Definice: externí aplikace typu forge + `owner/name` + identita:
 Repozitáře se připojují k agentovi (`agent.repositories[]` = instance repozitářů, s volitelným výchozím `ref` a
 `path`). Běh = checkout ve workspace runu.
 
-Návrh k potvrzení:
+**K dořešení (v1 počítá jen s důvěryhodnými repozitáři):**
 
-- **Token na runneru:** runner ve workspace nastaví `credential.helper` na
-  `switchyard-runner credential`. Git si o token řekne při každém fetch/push a runner ho
-  získá od serveru přes WS: krátkodobý a omezený na daný repozitář. Klíč app zůstává na
-  serveru a agent token nevidí.
-- **Co smí agent:** vazba agent ↔ repozitář má `access: read | push_prefix | push`, default
-  `read`. `push_prefix` dovolí push jen do `sy/<run>/*` (vynucuje credential helper).
-  Chráněné větve hlídá forge.
-- **Cache:** runner drží bare mirror `{cache}/<repo>.git` a každý run si z něj udělá
-  worktree. k8s Job volitelně s PVC.
+- Jak runner získává a obnovuje token (návrh: credential helper přes server).
+- Agent s Bashem si token z credential helperu umí vytáhnout (`git credential fill`) a helper
+  nezná cílový ref, takže omezení pushe na `sy/*` jím vynutit nejde. Možné řešení: agent má jen
+  read token a push dělá runner jako post-krok s pevným refspec.
+- Checkout nedůvěryhodného refu (PR z forku) spustí kód útočníka (setup `run`, `.claude/`,
+  `CLAUDE.md`, gitattributes filtry, submoduly). Než se povolí cizí repozitáře: validace refu,
+  `protocol.ext.allow=never`, bez submodulů, žádné `env_from` u šablonovaných checkoutů a
+  filtr autora PR v presetech hooků.
+- Cache klonů (bare mirror + worktree) a její izolace mezi runy.
 
 ---
 
@@ -184,7 +188,8 @@ běhu se zapíše do `.mcp.json` runu.
   instance aplikace) a runner ho obnovuje přes server před vypršením.
 - **I4 pro externí MCP neplatí:** token leží ve workspace a agent na něj dosáhne. Zmírnění
   dává krátká životnost a omezený scope. Pokud to nebude stačit, přidá se proxy přes switchyard.
-- Ještě otevřené: allowlist tools (default vše / default nic) a stdio MCP servery na runneru.
+- Allowlist tools: **default nic**, povolené tools se vyjmenují. Stdio MCP servery na runneru jsou otevřené.
+- URL externího MCP jen `https`.
 
 ---
 
@@ -213,18 +218,23 @@ běhu se zapíše do `.mcp.json` runu.
 
 ### Schvalování (definer rights)
 
-- Manifest skriptu nebo agenta staticky vyjmenuje použité instance (API, MCP, repozitáře,
-  příkazy, vnořené skripty). Runtime nedovolí nic, co v manifestu není.
-- **Schválit** smí ten, kdo má `edit` na skript a `call` na všechny `@app` instance
-  v manifestu. Schválení se váže na **hash obsahu**. `@user` instance schvalovatel nepotřebuje,
-  protože běží s právy volajícího.
-- Jakákoli editace vrací skript do **draft**. Draft spouští jen editor a jen se svými právy.
-- **Běh schváleného skriptu:** volajícímu stačí `call` na skript. `@app` instance jedou na
-  schválení, `@user` instance na delegaci volajícího.
-- **Skládání:** skript A volá schválený skript B. Pro A je B jen `call`, své instance si nese
-  B sám.
-- Hook a agent smí spouštět **jen schválené** skripty. Agent se schvaluje stejně (repozitáře,
-  externí MCP, `@app` instance).
+- Jednotkou schválení je **balíček**: skript nebo agent spolu se svými vlastními api_calls,
+  skills, subagenty a setupem. `edit` a `approve` se udělují na celý balíček, ne na jeho části.
+- Manifest balíčku staticky vyjmenuje použité instance (API, MCP, repozitáře), commandy a
+  jiné balíčky. Runtime nedovolí nic, co v manifestu není.
+- **Hash** pokrývá všechny členy balíčku a jejich konfiguraci (metoda, path, `allowed_tools`,
+  skills, setup…) a odkazované instance včetně `bound_origin`. Změna kteréhokoli člena nebo
+  zneplatnění instance vrací balíček do **draft**. Draft spouští jen editor a jen se svými
+  právy.
+- **Schválit** smí ten, kdo má `approve` na balíček a `call` na všechny `@app` instance
+  v manifestu. `@user` instance schvalovatel nepotřebuje, protože běží s právy volajícího.
+- **Běh:** volajícímu stačí `call` na balíček. `@app` instance jedou na schválení, `@user`
+  instance na delegaci volajícího.
+- **Skládání:** balíček A volá schválený balíček B. Pro A je B jen `call`, své instance si
+  nese B sám.
+- Skills z volání (`agent(slug, #{skill})`) jen ty vyjmenované v manifestu agenta.
+- Hook a agent smí spouštět **jen schválené** balíčky. Hook nemá vlastní práva, k uložení
+  hooku je potřeba `call` na cílový balíček.
 - Statická kontrola při uložení hooku a schválení: řetězec hook → skript → agent → skript
   nesmí obsahovat `@user` instanci tam, kde žádný uživatel nebude (`requires: user`).
 - **Ztráta práva schvalovatele** schválení nezneplatní, schvalovatel slouží pro audit. UI má

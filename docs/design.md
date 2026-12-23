@@ -16,7 +16,7 @@ fází.
 
 | Entita | Obsah |
 |---|---|
-| `service`, `auth_provider`, `api_call`, `endpoint` | Jako v api2mcp, `owner_id` → scope (sekce 2). |
+| `service`, `api_call`, `endpoint` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
 | `script` | Rune zdroj, deklarované závislosti (api_calls, commands, agents), budgety. |
 | `command` | argv šablona (žádný shell), typované parametry, `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z auth provideru), `max_duration`, limity výstupu. |
 | `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `provider_auth` (auth provider s tokenem/klíčem; prázdné = login runneru), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (odkazy na jiné `agent`), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
@@ -33,8 +33,10 @@ fází.
   Unikátnost platí pro `(scope_kind, owner_id, slug)`.
 - **Space kontext** vidí jen space. **Osobní kontext** uživatele U vidí nejdřív svoje, pak
   space (pokud na to má právo). **Osobní stíní space.**
-- Credential pro volání space služby z osobního kontextu: osobní auth provider téže služby,
-  jinak space provider. I5 (vazba provider ↔ origin) platí pro oba.
+- Credential se nevybírá podle kontextu. Určuje ho instance API, na kterou se odkazuje
+  ([`identity.md`](identity.md) §3). Žádný fallback osobní → space.
+- **Závislosti space definic se rozlišují vždy ve space kontextu, bez stínění.** Stínění platí
+  jen pro osobní definice.
 - `definition_snapshot` runu zaznamenává scope každé použité definice. Stínění je tak v detailu
   runu vidět.
 
@@ -46,7 +48,9 @@ fází.
   oauth: app roles. Keycloak: client roles. Při každém loginu se ukládá jako snapshot
   `users.permissions`, který používají MCP OAuth tokeny, service tokeny a osobní hooky.
 - Formát `<kind>.<slug>.<verb>`. `kind` = `services | api_calls | scripts | commands | agents |
-  skills | hooks | endpoints | auth_providers | runners | runs`, `verb` = `view | call | edit`.
+  skills | hooks | endpoints | packages | external_apps | app_instances | instances | runners |
+  runs`, `verb` = `view | call | edit | use | approve`. Slug nesmí obsahovat tečku (jinak by
+  parsování bylo nejednoznačné). `runners.*.edit` je fakticky superadmin.
   `*` zastoupí jeden segment, samotný `"*"` = superadmin.
 - Pravidla platí jen pro space definice. **Na vše, co si uživatel vytvoří, má plné právo.**
 - Zakládat space definice smí kdo má `<kind>.*.edit`. `edit` ⇒ `view`; `call` ⇏ `view`.
@@ -60,9 +64,9 @@ fází.
 | `Session` (OIDC cookie) | snapshot |
 | `Oauth` (MCP klient) | snapshot vlastníka tokenu |
 | `AccessToken` (systémový token, [`identity.md`](identity.md)) | snapshot vydavatele ∩ endpointy tokenu |
-| `Hook(space)` | vše ve space, nic osobního |
-| `Hook(user U)` | jako U |
-| `RunToken` (MCP z běžícího agenta) | práva volajícího, který run spustil, ∩ endpoint z definice agenta |
+| `Hook(space)` | žádná vlastní práva: spustí jen schválený cílový skript, který běží na svém schválení |
+| `Hook(user U)` | jako U, cílový skript musí být schválený |
+| `RunToken` (MCP z běžícího agenta) | manifest schváleného agenta ∩ endpoint; `@user` instance na delegaci iniciátora |
 | `Cli` | vše |
 
 ---
@@ -134,8 +138,18 @@ Dispatch: definice má `runner` selektor (labely, např. `claude`, `kubectl`, `s
 Server vybere online daemon s odpovídajícími labely a scope, jinak založí k8s Job, pokud to
 definice dovoluje (`image` je vyplněné), jinak run čeká ve frontě do `queue_ttl`.
 
-- **Space runner** obslouží runy space a všech uživatelů. **Osobní runner** obslouží runy
-  svého vlastníka a space runy, na které má vlastník `call` právo.
+- **Space runner** spouští **jen space definice** (schválené balíčky). `image` k8s Jobu jen
+  z allowlistu space.
+- **Osobní runner** spouští osobní definice svého vlastníka a space runy, které **inicioval
+  vlastník**. Runy iniciované někým jiným (hook, kolega) na osobní runner nejdou.
+- Osobní definice commandů a agentů běží **jen na osobním runneru vlastníka**.
+- Osobní runnery jde pro celý space vypnout (`SY_PERSONAL_RUNNERS=false`). Osobní commandy a
+  agenti pak nejsou dostupné.
+- Labely a scope runneru přiděluje server při registraci, runner je nehlásí sám. Runner token
+  má expiraci a jde revokovat v UI.
+- **Přijatá důvěra:** správce runneru (a k8s clusteru) vidí do runů, které na něm běží, včetně
+  credentialů z `env_from` a tokenů v `.mcp.json`. Výstup runneru (výsledek, `exit_code`,
+  cena) je pro skript nedůvěryhodný vstup.
 - Runner dostává jen data potřebná pro run: definici, parametry, credentialy z `env_from`
   (jen commandy a setup kroky) a **run-scoped MCP token** pro agenta. Do DB ani k secrets
   serveru se nedostane.
@@ -201,8 +215,9 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
   `waiting_input` po eventu `result`. Konec: Stop, `idle_timeout`, `max_duration` nebo konec
   procesu. Session se po pádu nikdy neobnovuje sama. „Pokračovat“ vytvoří nový run
   s `--resume` ve stejném workspace.
-- **Účet:** `provider_auth` (token nebo API klíč z auth provideru, nastaví se env proměnná
-  CLI). Prázdné = login uživatele runneru.
+- **Účet:** `provider_auth` (instance aplikace s tokenem nebo API klíčem, nastaví se env
+  proměnná CLI). Prázdné = login uživatele runneru. **Výjimka z I4:** agent klíč v env vidí.
+  Používat dedikovaný klíč s limitem útraty.
 - **Náklady:** `total_cost_usd` z eventu `result` se ukládá na run. Denní limity per agent a
   per uživatel se kontrolují při dispatchi.
 
@@ -213,8 +228,10 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
 - Eventy s `parent_tool_use_id` se sbalí do jedné položky subagenta (`▸ Subagent "x" (14 tools)
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
-- Do session smí psát kdo má `agents.<slug>.call`. Každá zpráva nese autora, číst smí
-  `runs.agents.view`. Surové eventy se ukládají jen pro debug a mají retenci
+- Session používá (čte, píše, pokračuje) **jen její iniciátor**. Výjimka je **sdílená
+  session** space agenta, do které smí zasahovat ti s `agents.<slug>.call`. Sdílená smí být
+  jen session agenta **bez delegovaných instancí** (`@user`, osobní `oauth`/`token`), jinak by
+  ostatní jednali pod delegací iniciátora. Každá zpráva nese autora. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
 
 ---
