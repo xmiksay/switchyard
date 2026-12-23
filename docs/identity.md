@@ -265,6 +265,10 @@ neschvaluje.
   patří vždy tomu, kdo běh spustil.
 - `admin` a `approver` smí volat všechno ve space i bez jednotlivých `*.call` práv.
 - Runy čte jejich iniciátor, držitel `<druh>.<slug>.review` (runy dané věci) a `admin`.
+  `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
+- **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
+  uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
+  `cancel`.
   Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé právo.
 - Formát `<druh>.<slug>.call`, **exact match**, bez wildcardů: `api.crm_obo.call`,
   `script.report_weekly.call`, `agent.reviewer.call`, `command.check_dns.call`. Slug neobsahuje

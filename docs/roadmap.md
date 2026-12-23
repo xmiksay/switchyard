@@ -10,6 +10,10 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 
 ## 1. Rozhodnutí
 
+**Kdo systém používá:** běžní uživatelé ho prakticky nevidí. Volají hotové tools přes MCP
+(nebo je volají jejich hooky a rutiny) a nic nenastavují. Definice, instance, schvalování a
+triggery spravují **power useři** (`editor`, `approver`, `admin`). UI se navrhuje pro ně.
+
 | Téma | Rozhodnutí |
 |---|---|
 | Základ | Evoluce `api2mcp` v témže repu. Breaking, bez kompatibility s 0.1. F13 migruje později, ručně. |
@@ -172,7 +176,16 @@ Přijato po review:
   provozovatele serveru nebo runneru (spuštění kódu) a space balíček s delegovanou instancí jede
   na delegaci toho, kdo ho zavolá. Za jiného uživatele ale nevolá nikdo.
 - **Osobní triggery** (hook, cron, skript) smí volat vše, co smí volat jejich vlastník ze
-  space.
+  space. Osobní hook (i s uloženým grantem) nemá žádné povinné zabezpečení navíc: jedná
+  jménem uživatele a riziko nese on.
+- **Přístupy řídí IdP.** Každý nový tool (`<druh>.<slug>.call`) znamená app roli v IdP.
+  Switchyard přístupy sám nepřiděluje.
+- **Slugy jsou znovupoužitelné.** Nová věc se starým slugem zdědí práva z IdP, zachytí ji
+  ale schválení.
+- **Odchod uživatele** řeší smazání uživatele. Pro rychlé zablokování je `user disable`
+  (sekce identity).
+- **Admin vidí do osobních prostorů** (metadata, runy, ne secrets). Kvóty per uživatel zatím
+  nejsou.
 
 - **Runner a jeho provozovatel jsou důvěryhodní.** Výsledky, `exit_code` a cenu hlášené
   runnerem server přijímá.
