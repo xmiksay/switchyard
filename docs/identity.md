@@ -241,7 +241,7 @@ běhu se zapíše do `.mcp.json` runu.
 
 ### Práva
 
-Jediné per-slug právo je **právo volat**: API (instanci), skript nebo agenta. Všechno ostatní
+Per-slug jsou jen **právo volat** a **právo číst runy** (API, skript, agent, command). Všechno ostatní
 pokrývají obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic
 neschvaluje.
 
@@ -249,6 +249,7 @@ neschvaluje.
 |---|---|
 | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
 | `<druh>.<slug>.call` | volat konkrétní schválenou věc; `druh` = `api` (instance API), `script`, `agent`, `command` |
+| `<druh>.<slug>.review` | číst všechny runy dané věci (vstupy, výstupy, chyby), i cizí, kvůli ladění |
 | `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit cokoli ve space a volat cokoli |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
@@ -263,6 +264,8 @@ neschvaluje.
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
 - `admin` a `approver` smí volat všechno ve space i bez jednotlivých `*.call` práv.
+- Runy čte jejich iniciátor, držitel `<druh>.<slug>.review` (runy dané věci) a `admin`.
+  Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé právo.
 - Formát `<druh>.<slug>.call`, **exact match**, bez wildcardů: `api.crm_obo.call`,
   `script.report_weekly.call`, `agent.reviewer.call`, `command.check_dns.call`. Slug neobsahuje
   tečku. Hodnoty odpovídají běžným app roles v Entra (`Task.Read`).
@@ -291,7 +294,9 @@ neschvaluje.
 - **Skládání:** balíček A volá schválený balíček B. Své instance si nese B sám.
 - Skills z volání (`agent(slug, #{skill})`) jen ty vyjmenované v manifestu agenta.
 - Space hook a cron spravuje `admin` (nemají vlastní hash, admin je důvěryhodný) a smí
-  spouštět **jen schválené** balíčky bez delegovaných instancí. Nemají vlastní práva.
+  spouštět **jen schválené** balíčky bez delegovaných instancí. Kontrola je **tranzitivní**
+  přes celý strom manifestů (balíček → vnořený balíček → agent). Probíhá při uložení
+  triggeru i při schválení každé nové verze balíčku ve stromu. Nemají vlastní práva.
 - **Surové credentialy** (`env_from`, token externího MCP, git token) dostane jen schválený
   space balíček na serveru nebo space runneru. Osobní kontext používá space instance jen
   voláním přes server (api_call nebo schválený space balíček). `env_from` míří na instanci

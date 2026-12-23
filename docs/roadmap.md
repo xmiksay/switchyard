@@ -18,7 +18,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
-| Login a práva | Jen OIDC. Claim: `member`, `<druh>.<slug>.call` (jediné per-slug právo, exact match: volat API, skript, agenta, command), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
+| Login a práva | Jen OIDC. Claim: `member`, `<druh>.<slug>.call` a `<druh>.<slug>.review` (per-slug, exact match: volat, resp. číst runy API, skriptu, agenta, commandu), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Nejdřív příkazy přímo na serveru (jen schválené space commandy). Později runner daemon (odchozí WS) a k8s Job, pak server nic nespouští. |
 | Nasazení | Server v k8s, 1 replika ve v1. |

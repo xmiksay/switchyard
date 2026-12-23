@@ -55,11 +55,12 @@ fází.
   |---|---|
   | `member` | přihlásit se, číst space definice, mít osobní prostor a runner |
   | `<druh>.<slug>.call` | volat konkrétní API (instanci), skript, agenta nebo command |
+  | `<druh>.<slug>.review` | číst runy dané věci (ladění) |
   | `editor` | navrhovat a měnit drafty ve space |
   | `approver` | schválit a volat cokoli ve space |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
-  Jediné per-slug právo je právo volat, ostatní pokrývají obecné role.
+  Per-slug jsou jen práva volat (`call`) a číst runy (`review`), ostatní pokrývají obecné role.
 
   Např. `api.crm_obo.call`, `script.report_weekly.call`. Exact match, bez wildcardů. `admin` a `approver`
   volají všechno i bez nich. Auth nese
@@ -68,10 +69,10 @@ fází.
   instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
   ([`identity.md`](identity.md) §1).
 - Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
-- Jediný kontrolní bod `authz::check(caller, kind, slug)` pro volání, ostatní akce kontrolují roli.
+- Jediný kontrolní bod `authz::check(caller, kind, slug, verb)` s `verb ∈ {call, review}`, ostatní akce kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
-- **Runy** čte jejich iniciátor a `admin`. `session_send` funguje jen do session ve stejném
+- **Runy** čte jejich iniciátor, `<druh>.<slug>.review` a `admin`. `session_send` funguje jen do session ve stejném
   stromu runu.
 - Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
@@ -152,7 +153,8 @@ ruční spuštění.
 Space schedule zakládá a mění `admin` a cílem je jen schválený space balíček. Osobní schedule
 má každý `member` nad svými balíčky.
 
-- Space cron nemá delegaci, cíl s delegovanou instancí ohlásí statická kontrola při uložení.
+- Space cron nemá delegaci, cíl s delegovanou instancí (i tranzitivně) ohlásí statická
+  kontrola při uložení.
   Osobní cron jede na trigger grantu vlastníka, pokud ho povolil ([`identity.md`](identity.md)
   §4), jinak platí stejná kontrola.
 - **Overlap:** pokud předchozí run ještě běží, nový se přeskočí (`skipped`, viditelné v
