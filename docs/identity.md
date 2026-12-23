@@ -247,20 +247,25 @@ neschvaluje.
 
 | Claim | Smí |
 |---|---|
-| `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner, navrhovat drafty ve space |
-| `call:<slug>` | volat konkrétní schválenou instanci API/MCP, skript, agenta nebo command |
+| `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
+| `call:<druh>:<slug>` | volat konkrétní schválenou věc; `druh` = `api` (instance API), `script`, `agent`, `command` |
+| `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit cokoli ve space a volat cokoli |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
-- Draft ve space smí navrhnout každý `member`. Je to bezpečné, protože draft spouští jen jeho
-  autor se svými právy a do produkce se dostane až po schválení.
+- Drafty ve space navrhuje a mění jen `editor`. Draft spouští jen jeho autor se svými právy
+  a do produkce se dostane až po schválení `approver`em.
+- Externí MCP a repozitáře se přímo nevolají, používají je agenti. Pokrývá je schválení
+  agenta, vlastní `call` nemají.
 - Autorizace (OBO, client credentials, space token…) zakládá `admin`, protože nese secrets.
-  Instanci nad ní (služba + autorizace) může navrhnout kdokoli, platí ale až po schválení.
+  Instanci nad ní (služba + autorizace) navrhne `editor`, platí ale až po schválení.
   Zlovolnou instanci (jiný origin) tak nikdo nezavolá, dokud ji neschválí `approver`.
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
-- `*` ve vzoru nematchuje `@` ani `:`. Právo na instanci vyžaduje explicitní příponu
-  (`call:crm-*@user`, `call:crm@app`), aby `call:crm*` nepokrylo i aplikační instance.
+- Formát `call:<druh>:<slug>`, např. `call:api:crm@user`, `call:script:report-weekly`,
+  `call:agent:reviewer`, `call:command:check-dns`. Druh je vždy explicitní a `*` platí jen
+  uvnitř slugu a nematchuje `:` ani `@` (`call:api:crm-*@user`, `call:script:report-*`).
+  `call:api:crm*` tedy nikdy nepokryje `crm@app`.
 - `call` na `@user` instanci jde udělit široce, protože OBO nepřidává práva. `call` na `@app`
   instanci se uděluje úzce. Na citlivé operace vzniká samostatná instance (`crm-write@app`).
 - Externí aplikaci jde přepnout na `delegated_use: restricted`, pokud cílové API kontroluje

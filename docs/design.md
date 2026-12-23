@@ -31,7 +31,7 @@ fází.
 ## 2. Scope a jména
 
 - Každá definice i run má `scope_kind ∈ {space, user}` a `owner_id` (NULL pro space).
-  Slug je unikátní v rámci space napříč druhy, resp. v rámci osobního prostoru napříč druhy.
+  Slug je unikátní v rámci druhu (`api`, `script`, `agent`, `command`, …) a scope.
 - **Space kontext** vidí jen space a **nikdy nevolá osobní** definice ani instance.
   **Osobní kontext** uživatele U vidí nejdřív svoje, pak space. Space věci volá jen ty, na
   které má `call`. **Osobní stíní space.**
@@ -53,19 +53,21 @@ fází.
 
   | Claim | Smí |
   |---|---|
-  | `member` | přihlásit se, číst space definice, mít osobní prostor a runner, navrhovat drafty ve space |
-  | `call:<slug>` | volat konkrétní API (instanci), skript, agenta nebo command |
+  | `member` | přihlásit se, číst space definice, mít osobní prostor a runner |
+  | `call:<druh>:<slug>` | volat konkrétní API (instanci), skript, agenta nebo command |
+  | `editor` | navrhovat a měnit drafty ve space |
   | `approver` | schválit a volat cokoli ve space |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
   Jediné per-slug právo je právo volat, ostatní pokrývají obecné role.
 
-  `<slug>` smí obsahovat `*` (`call:crm-*`), který nematchuje `@` ani `:`. Bez `member` se
+  Např. `call:api:crm@user`, `call:script:report-*`. `*` platí jen uvnitř slugu a nematchuje
+  `:` ani `@`. Bez `member` se
   uživatel nepřihlásí. Space nikdy nevolá osobní objekty, osobní smí volat space. `@user`
   instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
   ([`identity.md`](identity.md) §1).
 - Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
-- Jediný kontrolní bod `authz::check(caller, slug)` pro volání, ostatní akce kontrolují roli.
+- Jediný kontrolní bod `authz::check(caller, kind, slug)` pro volání, ostatní akce kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
 - **Runy** čte jejich iniciátor a `admin`. `session_send` funguje jen do session ve stejném
@@ -315,7 +317,7 @@ odkud zpráva přišla.
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
 - Session používá (čte, píše, pokračuje) **jen její iniciátor**. Výjimka je **sdílená
-  session** space agenta, do které smí zasahovat ti s `call:<agent>`. Sdílená smí být jen
+  session** space agenta, do které smí zasahovat ti s `call:agent:<slug>`. Sdílená smí být jen
   session agenta bez `@user` instancí, jinak by ostatní jednali pod delegací iniciátora. Každá zpráva nese autora a náklady se
   počítají autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
