@@ -11,6 +11,11 @@ every time, with a bounded blast radius and a record of what happened.
 See [`../plan.md`](../plan.md) for the design document and [`../docs/architecture.md`](../docs/architecture.md)
 for the module-level map.
 
+**Direction:** the project is becoming **switchyard** (webhooks, Rune scripts, runners for commands
+and Claude Code agents, IdP permissions). Target design: [`../docs/design.md`](../docs/design.md);
+phases and decisions: [`../docs/roadmap.md`](../docs/roadmap.md). Until a phase lands, this brief
+and `architecture.md` describe the current code, not the target.
+
 ## Build & run
 
 Everything goes through `make` — see `make help`. Never retype the underlying cargo/npm commands.
