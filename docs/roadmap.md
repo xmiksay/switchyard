@@ -4,7 +4,7 @@
 na akce (API volání, příkaz, AI agent). Commandy a agenti běží na **runnerech** (PC vývojáře
 nebo k8s Job). Switchyard nahrazuje `projects/personal/agent`.
 
-Návrh: [`design.md`](design.md). Původní návrh api2mcp: [`../plan.md`](../plan.md) (historie).
+Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identity.md). Původní návrh api2mcp: [`../plan.md`](../plan.md) (historie).
 
 ---
 
@@ -30,6 +30,11 @@ Návrh: [`design.md`](design.md). Původní návrh api2mcp: [`../plan.md`](../pl
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Credentialy agent nikdy nedostane. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Webhook presety v1 | Generic HMAC, static token, GitHub, GitLab. |
+| Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
+| Externí aplikace | `external_app` (IdP i forge), instance = připojení (`token` / `oauth` / `app`). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace jen z tokenu v requestu (krátká) nebo z grantu session/MCP. Dlouhé běhy přes připojení a systémové tokeny. |
+| Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
+| Externí MCP | Definice nad externí app, připojuje se přímo k agentovi. I4 pro ně vědomě neplatí. |
+| Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace). |
 | Tokeny | Limity na run (`max_budget_usd`, `effort`), model per agent a denní limity z `total_cost_usd`. |
 
 ---
@@ -102,19 +107,12 @@ api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 Tool approvals v chatu, další agent runtimes, více replik serveru (LISTEN/NOTIFY), GitHub App
 a GitLab app tokeny, správa rolí v aplikaci (pokud claim nestačí).
 
-### F13 (api2mcp 0.1.x) se nesmí rozbít
+### F13 (api2mcp 0.1.x)
 
-F13 nasazuje `ghcr.io/xmiksay/api2mcp` a Argo CD Image Updater na něm povoluje jen tagy
-`^0\.1\.\d+$` (`f13/deploy`: `apps/image-updaters.yaml`). Switchyard tento balíček ani řadu tagů
-nikdy nepoužije:
-
-- Před Fází 0 se z `master` vydá `v0.1.1` (současné opravy od `v0.1.0`) a založí větev
-  `release/0.1`. Na ní má `release.yml` natvrdo `ghcr.io/xmiksay/api2mcp`, protože po
-  přejmenování repa by `github.repository` ukazovalo na `switchyard`.
-- Hotfixy pro F13 jdou jen na `release/0.1` jako `v0.1.N`. `master` (switchyard) začíná na
-  `0.2.0` a publikuje `ghcr.io/xmiksay/switchyard`.
-- `f13/deploy` beze změny. Migrace F13 na switchyard je samostatný krok (nový chart, nové env
-  `SY_*`, migrace dat), až se rozhodneš.
+F13 nasazuje `ghcr.io/xmiksay/api2mcp` a Image Updater povoluje jen tagy `^0\.1\.\d+$`.
+Switchyard publikuje `ghcr.io/xmiksay/switchyard` od `0.2.0`, takže F13 nic nezasáhne.
+Hotfixy 0.1.x se tu dělat nebudou: F13 buď převezme fork stávající verze (od tagu `v0.1.0`
+nebo aktuálního `master` před Fází 0), nebo přejde na switchyard. `f13/deploy` beze změny.
 
 ---
 
@@ -129,7 +127,10 @@ Switchyard ho v šíři neporazí. Má smysl, jen pokud je důležité tohle:
 2. **Kurátorované MCP s invarianty**: agent dosáhne jen na vybrané API a credential nikdy
    neuvidí.
 3. **Jeden model práv z IdP** pro UI, MCP, webhooky i runnery. Skills a agenti sdílení v týmu.
-4. **Runner na PC vývojáře** s jeho repy a jeho Claude účtem. Vývojáři nepotřebují sdílenou
+4. **Delegovaná identita (OBO / token exchange)**: API se volá jako konkrétní uživatel
+   s jeho právy v downstream systému a auditem na obou stranách. Pro firmu s Entra ID je to
+   hlavní argument, protože nevznikají sdílené servisní tokeny s plnými právy.
+5. **Runner na PC vývojáře** s jeho repy a jeho Claude účtem. Vývojáři nepotřebují sdílenou
    infrastrukturu, a přesto mají společné definice.
 
 Pokud tyto body nejsou podstatné, levnější cesta je Windmill + vlastní Claude Code worker.

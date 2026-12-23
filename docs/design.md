@@ -19,7 +19,8 @@ fází.
 | `service`, `auth_provider`, `api_call`, `endpoint` | Jako v api2mcp, `owner_id` → scope (sekce 2). |
 | `script` | Rune zdroj, deklarované závislosti (api_calls, commands, agents), budgety. |
 | `command` | argv šablona (žádný shell), typované parametry, `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z auth provideru), `max_duration`, limity výstupu. |
-| `agent` | `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `provider_auth` (auth provider s tokenem/klíčem; prázdné = login runneru), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (odkazy na jiné `agent`), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
+| `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `provider_auth` (auth provider s tokenem/klíčem; prázdné = login runneru), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (odkazy na jiné `agent`), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
+| `external_app`, `repository`, `mcp_server`, `connection`, `access_token` | Viz [`identity.md`](identity.md). |
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
 | `hook` | Preset ověření a secret, filtr událostí, cílový skript, retry policy, limit payloadu. |
 | `runner` | Registrovaný runner: `kind` (`daemon` / `k8s`), labely, scope (space / osobní), token (sha256), poslední heartbeat. |
@@ -58,7 +59,7 @@ fází.
 |---|---|
 | `Session` (OIDC cookie) | snapshot |
 | `Oauth` (MCP klient) | snapshot vlastníka tokenu |
-| `ServiceToken` | snapshot vlastníka ∩ grant endpointů |
+| `AccessToken` (systémový token, [`identity.md`](identity.md)) | snapshot vydavatele ∩ endpointy tokenu |
 | `Hook(space)` | vše ve space, nic osobního |
 | `Hook(user U)` | jako U |
 | `RunToken` (MCP z běžícího agenta) | práva volajícího, který run spustil, ∩ endpoint z definice agenta |
@@ -158,7 +159,7 @@ Každý run agenta dostane vlastní kořenový adresář `{runner_workdir_root}/
     agents/<slug>.md          ← subagenti z definice (z DB)
     skills/<slug>/SKILL.md    ← skills z definice + z volání (z DB)
     settings.json             ← generované: permissions z allowed/disallowed_tools
-  .mcp.json                   ← switchyard endpoint s run tokenem
+  .mcp.json                   ← switchyard endpoint s run tokenem + externí MCP z definice
   <checkouty ze setup kroků>  ← např. app/, infra/
 ```
 
@@ -168,19 +169,19 @@ do `workspace_ttl` od konce session).
 
 ### Setup
 
-`setup[]` funguje podobně jako steps v GitHub Actions a vykoná se před startem agenta:
+`setup[]` funguje podobně jako steps v GitHub Actions a vykoná se před startem agenta.
+Repozitáře připojené k agentovi (`agent.repositories`) se checkoutují automaticky. Setup je
+potřeba jen pro jiný ref, cestu nebo přídavné kroky:
 
 ```yaml
 setup:
-  - checkout: { repo: git@github.com:xmiksay/app.git, ref: "{event.pull_request.head.ref}", path: app }
-  - checkout: { repo: local:infra, worktree: true, branch: "sy/{run_id}", path: infra }
+  - checkout: { repository: app, ref: "{event.pull_request.head.ref}", path: app }
+  - checkout: { repository: infra, branch: "sy/{run_id}", path: infra }
   - run: { cmd: ["make", "deps"], cwd: app, max_duration: 5m }
 ```
 
-- `checkout` s `repo: local:<name>` vezme clone z configu runneru a založí `git worktree`.
-  URL repo se naklonuje pomocí git credentials runneru (daemon) nebo credentialu z `env_from`
-  (k8s).
-- Setup kroky dostávají credentialy, agent je nedostane nikdy (I4). API volá jen přes MCP.
+- Klonování, cache a tokeny repozitářů popisuje [`identity.md`](identity.md#repozitáře).
+- Setup `run` kroky dostávají credentialy z `env_from`, agent je nedostane nikdy (I4).
 - Selhání setupu → run `failed` s kindem `setup_failed`. Agent se nespustí a žádné tokeny se
   nespotřebují.
 
@@ -233,3 +234,8 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
 I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na argv), I4 (rozšířeno: agent
 credential nikdy nedostane), I5 a I6 (rozšířeno o `max_duration` a `max_budget_usd`) platí.
 I7 je zrušený, zůstává jen pořadí fan-outu.
+
+---
+
+Identita, externí aplikace, repozitáře, externí MCP a rozlišení definice/instance:
+[`identity.md`](identity.md).
