@@ -19,7 +19,7 @@ fází.
 | `service`, `api_call`, `endpoint` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
 | `script` | Rune zdroj, deklarované závislosti (api_calls, commands, agents), budgety. |
 | `command` | argv šablona (žádný shell), typované parametry, `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z auth provideru), `max_duration`, limity výstupu. |
-| `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `provider_auth` (auth provider s tokenem/klíčem; prázdné = login runneru), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (odkazy na jiné `agent`), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
+| `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `account` (instance aplikace s Claude účtem, povinné), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (odkazy na jiné `agent`), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
 | `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
 | `hook` | Preset ověření a secret, filtr událostí, cílový skript, retry policy, limit payloadu. |
@@ -215,9 +215,16 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
   `waiting_input` po eventu `result`. Konec: Stop, `idle_timeout`, `max_duration` nebo konec
   procesu. Session se po pádu nikdy neobnovuje sama. „Pokračovat“ vytvoří nový run
   s `--resume` ve stejném workspace.
-- **Účet:** `provider_auth` (instance aplikace s tokenem nebo API klíčem, nastaví se env
-  proměnná CLI). Prázdné = login uživatele runneru. **Výjimka z I4:** agent klíč v env vidí.
-  Používat dedikovaný klíč s limitem útraty.
+- **Účet:** `account` je instance aplikace s Claude účtem a je povinný, nic se nedědí ze
+  stroje. Druhy:
+  - `token`: API klíč nebo token předplatného. Runner ho dostane s runem a nastaví env CLI.
+  - `runner_login`: `claude login` přímo na konkrétním runneru. Token stroj neopustí a instance
+    agenta s tímto účtem se dispatchuje jen na ten runner. Instanci zakládá správce runneru.
+
+  Účet jde použít pro cokoli podle běžných práv (`use`/`call`). Je jedno, zda jde o login,
+  nebo API klíč. **Za dodržení podmínek Anthropic ručí provozovatel.** Osobní předplatné na
+  k8s Jobu není plánovaná varianta (technicky jde). **Výjimka z I4:** agent token v env vidí.
+  Pro `token` proto používat dedikovaný klíč s limitem útraty.
 - **Náklady:** `total_cost_usd` z eventu `result` se ukládá na run. Denní limity per agent a
   per uživatel se kontrolují při dispatchi.
 

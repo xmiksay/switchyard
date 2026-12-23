@@ -23,7 +23,7 @@ Návrh: [`design.md`](design.md), identita a připojení: [`identity.md`](identi
 | Exekuce | Server nic nespouští. Runner daemon (odchozí WS) a k8s Job (image z definice). |
 | Nasazení | Server v k8s, 1 replika ve v1. |
 | Runnery | Space runner jen space definice. Osobní runner jen definice a runy svého vlastníka, jde vypnout pro celý space. Správce runneru je důvěryhodný. |
-| Claude účet | Osobní runner = login vlastníka. Space runner = token přes `provider_auth`. |
+| Claude účet | Instance aplikace (`token` = API klíč / token předplatného, `runner_login` = login na konkrétním runneru), povinná v instanci agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
 | Bez runneru | Fronta do `queue_ttl`, pak `expired`. |
 | Agent runtime | Trait `AgentRuntime`. Ve v1 jen Claude Code, další CLI (entanglement, Codex…) později. |
 | Agent definice | system prompt, runtime, model, effort, budget, skills, subagenti, setup kroky (checkouty jako v GH Actions), allowlist nástrojů. |
@@ -181,9 +181,8 @@ Otevřená a přijatá rizika:
    z hooku mají úzký `allowed_tools`, hook runy nejdou na osobní runnery. v1 počítá jen
    s důvěryhodnými repozitáři.
    **Zbytkové riziko je reálné** a týká se hlavně veřejných repozitářů.
-2. **Claude účet.** Space runy jedou přes `provider_auth` token. Osobní runner používá login
-   vlastníka jen pro jeho vlastní runy. Podmínky Anthropic je
-   potřeba ověřit při firemním nasazení.
+2. **Claude účet.** Switchyard nehlídá, zda je použití účtu v souladu s podmínkami Anthropic
+   (např. předplatné použité pro hooky ostatních). Odpovědnost nese provozovatel.
 3. **Runner na PC = práva vývojáře.** Agent může cokoli, co může uživatel PC, v mezích
    permission mode Claude Code. Bez sandboxu (bubblewrap) to v1 nevynucuje.
 4. **Jedna replika serveru.** Restart podu přeruší Rune skripty a na chvíli i streamy
