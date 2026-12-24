@@ -22,7 +22,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Název | `switchyard`: repo `xmiksay/switchyard`, binárky `switchyard` a `switchyard-runner`, prefix `SY_`, image `ghcr.io/xmiksay/switchyard{,-runner}`. |
 | Skriptování | Rune (async). Rhai se odstraní, stávající skripty se přepíšou ručně. |
 | Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
-| Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
+| Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Slug je unikátní per druh v celém systému, stínění neexistuje. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
 | Login a práva | Jen OIDC. Claim: `member`, `endpoint.<slug>.call` a `endpoint.<slug>.review` (jednotkou přístupu je endpoint, exact match), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
@@ -37,7 +37,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §11. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
-| Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů (`api("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
+| Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů vlastní funkcí (`endpoint("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
@@ -70,7 +70,7 @@ síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 
 ### Fáze 2 — Oprávnění, autorizace, instance, schvalování
 Jen OIDC, claim (`member`, `endpoint.<slug>.call|review`, `editor`, `approver`, `admin`) se snapshotem a TTL,
-`authz`, `owner_id` → scope, stínění. Externí aplikace, autorizace (OBO, token exchange,
+`authz`, `owner_id` → scope, slug unikátní per druh v celém systému. Externí aplikace, autorizace (OBO, token exchange,
 client credentials, token), instance = služba + autorizace, `auth_provider` se ruší.
 Endpointy s explicitním seznamem toolů, HTTP API
 (`/api/v1/{endpoint}/{tool}`, `wait` → `run_id`, OpenAPI). Balíčky, schvalování a hash, verze (schválená běží dál, čekající verze, sady změn s atomickým
@@ -78,7 +78,7 @@ přepnutím, kaskáda, diff). Šifrování secrets. Systémové tokeny. Přepín
 Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků, stávající auth
 providery → autorizace `token` a instance.
 **Hotovo:** integrační testy matice claimů × scope (exact match), schvalování
-a čekající verze po změně závislosti (produkce dál na schválené, atomické přepnutí sady), stínění, OBO proti mock IdP, „space nikdy nevolá osobní
+a čekající verze po změně závislosti (produkce dál na schválené, atomické přepnutí sady), unikátnost slugů, OBO proti mock IdP, „space nikdy nevolá osobní
 objekty“, delegované instance na tokenu volajícího a `tools/list` bez neschválených a nepovolených toolů.
 
 ### Fáze 3 — Hooky, cron, pluginy
@@ -235,13 +235,11 @@ Otevřená a přijatá rizika:
 4. **Jedna replika serveru.** Restart podu přeruší Rune skripty a na chvíli i streamy
    (runner se znovu připojí). Dlouhé skripty by proto měly být tenké a dlouhou práci nechat
    v commandu nebo agentovi.
-5. **Stínění.** Nová osobní definice tiše změní chování existujících osobních skriptů.
-   Zmírnění: scope v run snapshotu a v detailu runu.
-6. **Formát stream-json** se mění mezi verzemi CLI. Tolerantní parser, fixtures z reálné verze
+5. **Formát stream-json** se mění mezi verzemi CLI. Tolerantní parser, fixtures z reálné verze
    a verze CLI uložená na každém runu.
-7. **Entra ID app roles:** počet rolí na aplikaci je omezený. Při velkém počtu instancí a
+6. **Entra ID app roles:** počet rolí na aplikaci je omezený. Při velkém počtu instancí a
    balíčků je potřeba to ověřit.
-8. **Rune:** malá komunita. Přesný pin verze a host API za tenkou vrstvou. Přepis z Rhai stojí
+7. **Rune:** malá komunita. Přesný pin verze a host API za tenkou vrstvou. Přepis z Rhai stojí
    čas bez nové funkce.
-9. **Rozsah.** Fáze 0–8 jsou dohromady víc práce než celý dosavadní api2mcp. První nová
+8. **Rozsah.** Fáze 0–8 jsou dohromady víc práce než celý dosavadní api2mcp. První nová
    hodnota (webhooky) přichází ve Fázi 3, po Rune a právech.

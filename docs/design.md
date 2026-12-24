@@ -34,16 +34,15 @@ fází.
 - Tagy jsou jen štítky pro hledání a filtrování v UI. Na práva ani obsah endpointů vliv
   nemají.
 - Každá definice i run má `scope_kind ∈ {space, user}` a `owner_id` (NULL pro space).
-  Slug je unikátní v rámci druhu (`api`, `script`, `agent`, `command`, …) a scope.
-- **Space kontext** vidí jen space a **nikdy nevolá osobní** definice ani instance.
-  **Osobní kontext** uživatele U vidí nejdřív svoje, pak space. Space věci volá jen ty, na
-  které má `call`. **Osobní stíní space.**
+- **Slug je unikátní per druh v celém systému** (`api`, `script`, `agent`, `command`,
+  `endpoint`, …), napříč space i všemi osobními prostory. **Stínění neexistuje**, každé jméno
+  určuje právě jednu věc.
+- **Space** nikdy nevolá osobní definice ani instance. **Osobní** prostor smí space věci
+  používat (endpointy, na které má `call`, a space definice pro osobní instance).
 - Credential se nevybírá podle kontextu. Určuje ho instance API, na kterou se odkazuje
   ([`identity.md`](identity.md) §3). Žádný fallback osobní → space.
-- **Závislosti space definic se rozlišují vždy ve space kontextu, bez stínění.** Stínění platí
-  jen pro osobní definice.
 - Run zaznamenává verze a scope každé použité definice (viz [`identity.md`](identity.md) §7,
-  Verze). Stínění je tak v detailu runu vidět.
+  Verze).
 
 ---
 
@@ -122,7 +121,8 @@ Každý run vždy skončí v terminálním stavu:
 
 | Host API | |
 |---|---|
-| `api`, `api_many`, `api_try` | jako dnes |
+| `api`, `api_many`, `api_try` | volání vlastní definice (jako dnes) |
+| `endpoint(name, tool, args)` | volání toolu přes endpoint: platí jeho právo, limity a audit |
 | `command(slug, args)` | `#{exit_code, stdout, stderr, duration_ms}` |
 | `agent(slug, #{prompt?, skill?, vars})` | oneshot, JSON validovaný proti `output_schema` |
 | `session(slug, #{prompt?, skill?, vars})` / `session_send(id, text)` | interaktivní session, nečeká |
@@ -245,9 +245,9 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
   toolu z vnořeného endpointu jde pod jeho právem, limity a auditem, takže volající
   potřebuje `call` i na vnořený endpoint. Cykly validace odmítne. Space endpoint nesmí
   obsahovat osobní endpoint.
-- **Volání ze skriptu** vždy pojmenuje endpoint: `api("cyberscore", "crm_obo.get", args)`.
+- **Volání ze skriptu** má vlastní funkci `endpoint("cyberscore", "crm_obo.get", args)`.
   Platí právo, limity (rozpočty, strop read/write) a audit toho endpointu. Vlastní definice
-  ve stejném prostoru se volají přímo, bez endpointu.
+  ve stejném prostoru se volají přes `api(...)`.
 - **Endpoint je jednotka přístupu.** `endpoint.<slug>.call` dovolí volat všechny jeho tools,
   `endpoint.<slug>.review` číst jejich runy. Volající bez práva dostane stejnou odpověď jako
   na neexistující endpoint. Obsah endpointu tvoří celé instance API (všechny jejich
@@ -267,7 +267,7 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 
 ### Skills
 
-- Skills a agenti jsou v DB, mají scope a stínění. Skill je člen balíčku agenta, takže se
+- Skills a agenti jsou v DB a mají scope. Skill je člen balíčku agenta, takže se
   mění s agentem a schvaluje ho `approver`. Packy je přenášejí. Verze použitých skills a
   subagentů se ukládají na run.
 
