@@ -348,7 +348,7 @@ trait na skutečný šev a dnes jedna implementace; žádné spekulativní obecn
 |---|---|---|---|
 | exekuce | `Executor` | server | runner daemon → k8s Job |
 | agent | `AgentRuntime` | — (Fáze 7) | Claude Code → další CLI |
-| skripty | `script::ScriptEngine` + host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` | jiný engine |
+| skripty | `script::ScriptEngine` = spustitelný balíček (vstup + host API → výsledek); host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` | deklarativní YAML pravidla (`on`/`when`/`steps`, viz [`roadmap.md`](roadmap.md) Později), jiný engine |
 | kryptografie | `secret::SecretBackend` | lokální keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (volitelně; šifrované hodnoty dál v Postgresu) |
 | získání tokenu | `credential::TokenExchanger` (token endpoint) | OAuth token endpoint: OBO, RFC 8693, client credentials | GitHub App installation, další toky |
 | token volajícího | `credential::SubjectTokens` | session a MCP granty (`server::grant`) | trigger grant (Fáze 3) |
