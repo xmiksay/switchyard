@@ -127,8 +127,9 @@ Každý run vždy skončí v terminálním stavu:
 | `api`, `api_many`, `api_try` | volání vlastní definice (jako dnes) |
 | `endpoint(name, tool, args)` | volání toolu přes endpoint: platí jeho právo, limity a audit |
 | `command(slug, args)` | `#{exit_code, stdout, stderr, duration_ms}` |
-| `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space). Oneshot vrátí JSON validovaný proti `output_schema`, session vrátí handle instance. Právo `agent.<slug>.call` |
-| `agent_send(handle, text)` / `agent_wait(handle)` | komunikace s běžící instancí: poslat zprávu, počkat na odpověď. Právo `agent.<slug>.write` |
+| `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space) a **nečeká**. Vrátí id instance (string, jde uložit a použít v jiném běhu). Právo `agent.<slug>.call` |
+| `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.review` nebo iniciátor |
+| `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
 | `event()` | payload a hlavičky webhooku |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
 
@@ -273,8 +274,9 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 
 | Akce | HTTP | Rune | Právo |
 |---|---|---|---|
-| spustit | `POST /api/v1/agents/{agent}` (oneshot vrátí výsledek, session `202` s id instance) | `agent(name, args)` | `agent.<slug>.call` |
-| komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send`, `agent_wait` | `agent.<slug>.write` |
+| spustit | `POST /api/v1/agents/{agent}` (`202` s id instance, volitelně `wait` jako u endpointu) | `agent(name, args)` | `agent.<slug>.call` |
+| stav | `GET /api/v1/agents/{agent}/instances/{id}` | `agent_status(id)` | iniciátor nebo `agent.<slug>.review` |
+| komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
 | číst runy | `GET /api/v1/runs/{id}` | — | `agent.<slug>.review` |
 
 - `write` je potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často spustí
@@ -283,6 +285,10 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
   rights), `write` volajícího nepotřebuje.
 - Do instance, která jede na **delegaci jiného uživatele** (delegované instance), smí psát
   jen ten uživatel. Jinak by ostatní jednali jeho jménem.
+- **Rune na agenta aktivně nečeká.** `agent()` jen spustí a vrátí id. Výsledek si skript
+  zjistí pollováním přes `agent_status(id)`, typicky v pozdějším běhu (cron, další hook),
+  protože id jde uložit. Skript tak nedrží běh otevřený po dobu práce agenta a nenarazí na
+  `max_duration`.
 - UI chat používá totéž API. Přes MCP se agenti nezveřejňují.
 
 ### Skills

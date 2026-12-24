@@ -122,7 +122,7 @@ prompty, Claude účet, `total_cost_usd` a limity.
 timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele.
 
 ### Fáze 7 — Session a chat UI
-`agent_send()`, `agent_wait()`, právo `agent.<slug>.write`, HTTP API instancí
+`agent_send()`, `agent_status()` (polling, Rune nečeká), právo `agent.<slug>.write`, HTTP API instancí
 (`/instances/{id}/messages`, SSE), stdin přes WS, `waiting_input`, idle timeout, „Pokračovat“ jako
 nový run s novým resolve, plochý chat se sbalenými subagenty.
 **Hotovo:** fake-claude testy multi-turnu, idle timeoutu, Stopu a pádu uprostřed turnu. Vue
