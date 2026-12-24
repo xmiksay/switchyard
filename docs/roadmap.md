@@ -6,6 +6,13 @@ nebo k8s Job). Switchyard nahrazuje `projects/personal/agent`.
 
 Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md), agenti: [`agents.md`](agents.md). Původní návrh api2mcp: [`../plan.md`](../plan.md) (historie).
 
+## Stav
+
+Návrh je uzavřený (3 kola security review, rozhodnutí v sekci 1). Další krok je **Fáze 0**
+(přejmenování) na vlastní větvi z `master` po merge tohoto plánu. Vědomě odložené: formát
+packu a pluginu, protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
+pluginy, stdio MCP, kvóty.
+
 ---
 
 ## 1. Rozhodnutí
