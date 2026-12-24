@@ -9,10 +9,10 @@ use chrono::{Duration as ChronoDuration, Utc};
 use common::ScratchDb;
 use sea_orm::EntityTrait;
 
-use api2mcp::config::Config;
-use api2mcp::entity::{service_tokens, users};
-use api2mcp::server::{auth, login};
-use api2mcp::store::{NewUser, Stores};
+use switchyard::config::Config;
+use switchyard::entity::{service_tokens, users};
+use switchyard::server::{auth, login};
+use switchyard::store::{NewUser, Stores};
 
 fn test_config() -> Config {
     Config {
@@ -248,7 +248,10 @@ async fn a_session_round_trips_and_logout_invalidates_it() -> Result<()> {
         .await?
         .expect("freshly created session resolves");
     assert_eq!(caller.id, user.id);
-    assert_eq!(caller.kind, api2mcp::server::identity::CallerKind::Session);
+    assert_eq!(
+        caller.kind,
+        switchyard::server::identity::CallerKind::Session
+    );
 
     auth::delete_session(&db.conn, &cookie).await?;
     assert!(auth::resolve_session(&db.conn, &cookie).await?.is_none());

@@ -24,7 +24,7 @@ pub use deny_table::{IpVerdict, classify};
 pub struct SsrfPolicy {
     /// Lets a literal loopback address through [`check_url`] regardless of [`classify`]'s
     /// verdict. Defaults to `false`; the C4 integration fixture (a real `axum::serve` on
-    /// `127.0.0.1:0`) sets it via `A2M_ALLOW_LOOPBACK_UPSTREAM=1` — production traffic never
+    /// `127.0.0.1:0`) sets it via `SY_ALLOW_LOOPBACK_UPSTREAM=1` — production traffic never
     /// needs this.
     pub allow_loopback: bool,
 }

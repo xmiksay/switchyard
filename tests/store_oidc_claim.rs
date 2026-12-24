@@ -9,7 +9,7 @@ mod common;
 use anyhow::Result;
 use common::ScratchDb;
 
-use api2mcp::store::{NewUser, StoreError, Stores};
+use switchyard::store::{NewUser, StoreError, Stores};
 
 /// The task's headline fix: a pending `--oidc-only` row is inert scaffolding until someone
 /// actually signs in for it. A verified-email match claims it — binds `(issuer, subject)` — and
@@ -104,7 +104,7 @@ async fn a_password_account_with_a_matching_verified_email_is_claimed_and_keeps_
     db.teardown().await
 }
 
-/// An unverified (or entirely absent — [`api2mcp::server::oidc::fetch_identity`] maps that to
+/// An unverified (or entirely absent — [`switchyard::server::oidc::fetch_identity`] maps that to
 /// `false` before it ever reaches the store) email assertion must never claim a matching row: an
 /// email is just a self-asserted string without verification, and claiming on it is exactly the
 /// account-takeover shape the task warns about. Since `ux_users_email` is global, the safe

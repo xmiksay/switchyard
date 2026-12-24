@@ -1,7 +1,7 @@
-//! `api2mcp user list|add|passwd|delete` — user account management. There is no admin/non-admin
+//! `switchyard user list|add|passwd|delete` — user account management. There is no admin/non-admin
 //! distinction (every account can read and write every definition); this exists because the
 //! system is genuinely multi-user now (a follow-up chunk gives every definition an `owner_id`),
-//! and running `api2mcp` locally is the only way to onboard a second person on a self-hosted
+//! and running `switchyard` locally is the only way to onboard a second person on a self-hosted
 //! box — there is no self-service signup route (see `server::login`'s own doc on why login is
 //! server-rendered, not an admin-API concern).
 //!
@@ -145,12 +145,12 @@ fn last_user_guard(total: usize, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// A password never appears on the command line (no `--password` flag) — `A2M_CLI_PASSWORD`
+/// A password never appears on the command line (no `--password` flag) — `SY_CLI_PASSWORD`
 /// for scripted/test use, else an interactive stdin prompt. The prompt is not
 /// terminal-masked: no dependency in the tree does that, so the value is echoed. Worth
 /// revisiting if this command ever gets used outside a trusted local shell.
 fn read_new_password() -> Result<String> {
-    if let Ok(v) = std::env::var("A2M_CLI_PASSWORD")
+    if let Ok(v) = std::env::var("SY_CLI_PASSWORD")
         && !v.is_empty()
     {
         return Ok(v);

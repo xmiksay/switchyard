@@ -1,7 +1,7 @@
 //! Integration tests for the read routes of chunk C14's admin JSON API — `GET /api/health`,
 //! `/api/me`, `/api/tags`, `/api/runs[/{id}]`, `/api/endpoints/{slug}/plan` — plus the structural
 //! authentication check every route in `server::api` shares: no route accepts a bearer service
-//! token because [`api2mcp::server::identity::Caller`] only ever extracts from a session cookie.
+//! token because [`switchyard::server::identity::Caller`] only ever extracts from a session cookie.
 //! CRUD write flows live in `tests/api_write.rs`; the test-run routes in `tests/api_test_run.rs`.
 
 mod api_support;
@@ -14,13 +14,13 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use api2mcp::model::{Access, ApiCall, EndpointDef, Origin, Pagination, Service, Tag, TagExpr};
-use api2mcp::store::Stores;
+use switchyard::model::{Access, ApiCall, EndpointDef, Origin, Pagination, Service, Tag, TagExpr};
+use switchyard::store::Stores;
 use uuid::Uuid;
 
 use api_support::{admin, anonymous, bearer, setup};
 
-fn slug(s: &str) -> api2mcp::model::Slug {
+fn slug(s: &str) -> switchyard::model::Slug {
     s.parse().expect("valid slug")
 }
 

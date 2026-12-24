@@ -7,8 +7,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use api2mcp::http::{self, SendParams, SsrfPolicy, StaticDns, UpstreamPool};
-use api2mcp::model::{Origin, Service, Slug};
+use switchyard::http::{self, SendParams, SsrfPolicy, StaticDns, UpstreamPool};
+use switchyard::model::{Origin, Service, Slug};
 
 use super::Fixture;
 

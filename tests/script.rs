@@ -24,8 +24,8 @@ mod support;
 
 use std::time::Duration;
 
-use api2mcp::model::{Budgets, Param, ParamLocation, ParamType};
-use api2mcp::script::{RunScriptError, ScriptFailureKind};
+use switchyard::model::{Budgets, Param, ParamLocation, ParamType};
+use switchyard::script::{RunScriptError, ScriptFailureKind};
 
 use fixture::harness::slug;
 use fixture::{Behavior, Fixture};

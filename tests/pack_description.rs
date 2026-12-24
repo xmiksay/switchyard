@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use common::ScratchDb;
 
-use api2mcp::model::{
+use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Service, Slug, Tag, TagExpr,
 };
-use api2mcp::pack;
-use api2mcp::store::Stores;
+use switchyard::pack;
+use switchyard::store::Stores;
 use uuid::Uuid;
 
 fn slug(s: &str) -> Slug {

@@ -5,8 +5,8 @@
 #![allow(dead_code)]
 
 use anyhow::{Context, Result};
-use api2mcp::db;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use switchyard::db;
 use uuid::Uuid;
 
 /// A scratch Postgres database created for one test. Every test using this harness must
@@ -19,7 +19,7 @@ pub struct ScratchDb {
 }
 
 impl ScratchDb {
-    /// Reads `TEST_DATABASE_URL`, creates `api2mcp_test_<uuid>` on the same server and
+    /// Reads `TEST_DATABASE_URL`, creates `switchyard_test_<uuid>` on the same server and
     /// connects to it. Returns `Ok(None)` when the env var is unset or blank.
     pub async fn create() -> Result<Option<Self>> {
         let Some(base_url) = std::env::var("TEST_DATABASE_URL")
@@ -30,7 +30,7 @@ impl ScratchDb {
         };
 
         let admin_url = with_db_name(&base_url, "postgres")?;
-        let name = format!("api2mcp_test_{}", Uuid::new_v4().simple());
+        let name = format!("switchyard_test_{}", Uuid::new_v4().simple());
 
         let admin = db::connect(&admin_url)
             .await
@@ -69,8 +69,8 @@ impl ScratchDb {
     /// FK target, and most integration tests have no session/CLI caller to derive one from.
     pub async fn create_user(&self) -> Result<Uuid> {
         let email = format!("{}@example.com", Uuid::new_v4());
-        let user = api2mcp::store::UserStore::new(self.conn.clone())
-            .create(api2mcp::store::NewUser {
+        let user = switchyard::store::UserStore::new(self.conn.clone())
+            .create(switchyard::store::NewUser {
                 email,
                 password: "correct horse battery staple".to_owned(),
             })

@@ -129,7 +129,7 @@ mod tests {
             slug: slug.parse().unwrap(),
             service_slug: service_slug.clone(),
             kind: AuthKind::StaticHeader,
-            credential: CredentialSource::Env("A2M_CRED_TEST_AUTH_BIND".into()),
+            credential: CredentialSource::Env("SY_CRED_TEST_AUTH_BIND".into()),
             header_name: "Authorization".into(),
             value_template: "Bearer {token}".into(),
             scopes: vec![],

@@ -146,11 +146,11 @@ mod tests {
         assert!(!looks_like_credential("application/json"));
         assert!(!looks_like_credential("Bearer {token}"));
         assert!(!looks_like_credential("https://example.com/api/v1"));
-        assert!(!looks_like_credential("A2M_CRED_DEMO_TOKEN"));
+        assert!(!looks_like_credential("SY_CRED_DEMO_TOKEN"));
     }
 
     #[test]
     fn does_not_flag_a_normal_env_key_name() {
-        assert!(!looks_like_credential("A2M_CRED_GITLAB_TOKEN"));
+        assert!(!looks_like_credential("SY_CRED_GITLAB_TOKEN"));
     }
 }

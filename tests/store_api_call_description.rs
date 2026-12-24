@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use common::ScratchDb;
 
-use api2mcp::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
-use api2mcp::store::Stores;
+use switchyard::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
+use switchyard::store::Stores;
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")

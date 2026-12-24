@@ -1,4 +1,4 @@
-//! `api2mcp migrate up|down [steps]|status` — connects with [`Config::from_env`] and drives
+//! `switchyard migrate up|down [steps]|status` — connects with [`Config::from_env`] and drives
 //! [`crate::migration::Migrator`] directly; the server does the same `up` at startup via
 //! [`crate::db::run_migrations_locked`].
 

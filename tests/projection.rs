@@ -3,9 +3,9 @@
 //! "does the whole thing hang together against something that looks like a real API response"
 //! pass the chunk's definition of done asks for as its own `cargo test --test projection` target.
 
-use api2mcp::model::{Cardinality, ParamType, Projection, ProjectionField};
-use api2mcp::project::{CompiledProjection, apply};
 use serde_json::json;
+use switchyard::model::{Cardinality, ParamType, Projection, ProjectionField};
+use switchyard::project::{CompiledProjection, apply};
 
 fn field(
     name: &str,

@@ -13,11 +13,11 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use api2mcp::model::{
+use switchyard::model::{
     Access, ApiCall, Budgets, Cardinality, EndpointDef, Origin, Pagination, Param, ParamLocation,
     ParamType, Projection, ProjectionField, ScriptDef, Service, Slug, Tag, TagExpr,
 };
-use api2mcp::store::Stores;
+use switchyard::store::Stores;
 use uuid::Uuid;
 
 use api_support::{admin, setup};

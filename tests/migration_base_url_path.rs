@@ -6,11 +6,11 @@ mod common;
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
-use api2mcp::migration::Migrator;
-use api2mcp::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
-use api2mcp::store::Stores;
 use common::ScratchDb;
 use sea_orm_migration::MigratorTrait;
+use switchyard::migration::Migrator;
+use switchyard::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
+use switchyard::store::Stores;
 
 /// Every migration up to and including m0009 — the schema this data was written under.
 const BEFORE_M0010: u32 = 9;

@@ -13,7 +13,7 @@ mod harness;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use api2mcp::store::{RunCallerKind, RunStatus};
+use switchyard::store::{RunCallerKind, RunStatus};
 
 use harness::{req, rpc, setup};
 

@@ -4,16 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use api2mcp::http::{SsrfPolicy, UrlTemplate};
-use api2mcp::model::{
+use switchyard::http::{SsrfPolicy, UrlTemplate};
+use switchyard::model::{
     Access, ApiCall, Budgets, Origin, Pagination, Param, ParamLocation, ParamType, ScriptDef, Slug,
 };
-use api2mcp::resolve::EndpointPlan;
-use api2mcp::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
-use api2mcp::runtime::budget::BudgetMeter;
-use api2mcp::runtime::dispatch::{self, AuthProviders, CallBudget, DispatchContext, DispatchError};
-use api2mcp::runtime::fanout::ConcurrencyLimits;
-use api2mcp::script::{RunScriptError, run_script};
+use switchyard::resolve::EndpointPlan;
+use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
+use switchyard::runtime::budget::BudgetMeter;
+use switchyard::runtime::dispatch::{
+    self, AuthProviders, CallBudget, DispatchContext, DispatchError,
+};
+use switchyard::runtime::fanout::ConcurrencyLimits;
+use switchyard::script::{RunScriptError, run_script};
 
 use crate::fixture::Fixture;
 use crate::fixture::harness::{service_for, slug};

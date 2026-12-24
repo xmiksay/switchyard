@@ -3,7 +3,7 @@
 //! `EndpointPlan::instructions` (a human-authored, per-endpoint addendum) after this.
 
 pub(super) const INSTRUCTIONS: &str = "\
-# api2mcp
+# switchyard
 
 This endpoint exposes a curated set of HTTP API calls as MCP tools — each one a narrow, \
 deterministic capability rather than a generic \"make an HTTP request\" tool. Call `tools/list` \

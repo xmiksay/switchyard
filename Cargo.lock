@@ -123,52 +123,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "api2mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "async-trait",
- "axum",
- "base64",
- "chrono",
- "clap",
- "dotenvy",
- "flate2",
- "futures",
- "hickory-resolver",
- "http",
- "http-body-util",
- "ipnet",
- "jsonptr",
- "mime_guess",
- "percent-encoding",
- "proptest",
- "rand 0.9.5",
- "regex",
- "reqwest",
- "rhai",
- "rust-embed",
- "sea-orm",
- "sea-orm-migration",
- "serde",
- "serde_json",
- "serde_json_path",
- "serde_norway",
- "sha2 0.11.0",
- "thiserror",
- "tokio",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "trybuild",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
 name = "argon2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3389,6 +3343,52 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "switchyard"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-trait",
+ "axum",
+ "base64",
+ "chrono",
+ "clap",
+ "dotenvy",
+ "flate2",
+ "futures",
+ "hickory-resolver",
+ "http",
+ "http-body-util",
+ "ipnet",
+ "jsonptr",
+ "mime_guess",
+ "percent-encoding",
+ "proptest",
+ "rand 0.9.5",
+ "regex",
+ "reqwest",
+ "rhai",
+ "rust-embed",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde",
+ "serde_json",
+ "serde_json_path",
+ "serde_norway",
+ "sha2 0.11.0",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "trybuild",
+ "url",
+ "uuid",
+ "zeroize",
+]
 
 [[package]]
 name = "syn"

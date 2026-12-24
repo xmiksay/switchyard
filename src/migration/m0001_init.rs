@@ -15,7 +15,7 @@
 //!
 //! `users.password_hash` is nullable and `oidc_issuer`/`oidc_subject` are new. A user typically
 //! has exactly one of a local password or a linked external OIDC identity, but a third state is
-//! also valid: both `NULL` — a pending account `api2mcp user add --oidc-only` pre-provisions,
+//! also valid: both `NULL` — a pending account `switchyard user add --oidc-only` pre-provisions,
 //! claimed by `store::user::find_or_create_by_oidc` the first time a verified-email OIDC
 //! sign-in matches it (`entity::users`'s own doc has the full reasoning). The `CHECK`
 //! constraint below therefore only enforces that `oidc_issuer`/`oidc_subject` are set *together

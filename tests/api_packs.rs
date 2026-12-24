@@ -1,7 +1,7 @@
 //! Integration tests for `GET /api/endpoints/{slug}/pack` and `POST /api/packs/import` —
 //! pack export/import over the HTTP API (`src/server/api/packs.rs`). Session-only and
 //! owner-scoped like every other route in `server::api`; the format is exactly what
-//! `api2mcp export`/`api2mcp import` produce and accept (see `pack`'s own module doc).
+//! `switchyard export`/`switchyard import` produce and accept (see `pack`'s own module doc).
 
 mod api_support;
 mod common;
@@ -130,11 +130,11 @@ async fn export_returns_yaml_naming_the_endpoints_own_definitions() -> Result<()
         "export must be served as text/yaml"
     );
 
-    let pack: api2mcp::pack::Pack = serde_norway::from_str(&body).expect("valid pack yaml");
+    let pack: switchyard::pack::Pack = serde_norway::from_str(&body).expect("valid pack yaml");
     assert!(pack.services.contains_key("svc-pack-export"));
     assert!(pack.api_calls.contains_key("call-pack-export"));
     assert!(pack.endpoints.contains_key("ep-pack-export"));
-    api2mcp::pack::validate(&pack).expect("exported pack is always valid");
+    switchyard::pack::validate(&pack).expect("exported pack is always valid");
 
     h.db.teardown().await
 }

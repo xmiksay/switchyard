@@ -1,7 +1,7 @@
 //! The pre-write gate every CRUD route in `server::api` funnels through, **except**
 //! `auth_providers.rs`: build a [`Pack`] snapshot of *every* definition currently in the
 //! database, apply the one pending change this request wants to make, and run
-//! [`crate::pack::validate`] over the result — the same function `api2mcp import` runs, so a
+//! [`crate::pack::validate`] over the result — the same function `switchyard import` runs, so a
 //! hand-authored YAML pack and a form submission are held to identical rules (URL templates
 //! compile, projections compile, tag expressions parse, a script's declared api_calls exist, a
 //! service's own origin is in its allowlist — see that module's own doc for the full list).

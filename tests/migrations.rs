@@ -10,12 +10,12 @@ mod common;
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
-use api2mcp::migration::Migrator;
-use api2mcp::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
-use api2mcp::store::{StoreError, Stores};
 use common::ScratchDb;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 use sea_orm_migration::MigratorTrait;
+use switchyard::migration::Migrator;
+use switchyard::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
+use switchyard::store::{StoreError, Stores};
 
 /// Every table the plan's "Database schema" section lists, across all seven migrations.
 const EXPECTED_TABLES: &[&str] = &[

@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 const DIST: &str = "web/dist";
 const PLACEHOLDER: &str = concat!(
-    "<!doctype html><meta charset=\"utf-8\"><title>api2mcp</title>",
+    "<!doctype html><meta charset=\"utf-8\"><title>switchyard</title>",
     "<body style=\"font:16px system-ui;padding:3rem;max-width:40rem\">",
     "<h1>UI not built</h1><p>Run <code>make ui</code> (or unset <code>SKIP_UI_BUILD</code>) ",
     "and reload. The API and the MCP endpoint are unaffected.</p>"
@@ -114,13 +114,13 @@ fn npm(args: &[&str]) -> Result<(), ()> {
 /// `DESIGN`-style version metadata without pulling in a date crate.
 fn emit_version_metadata() {
     println!("cargo:rerun-if-changed=.git/HEAD");
-    println!("cargo:rerun-if-env-changed=A2M_COMMIT");
+    println!("cargo:rerun-if-env-changed=SY_COMMIT");
     // A container build has no .git in its context, so the Dockerfile passes the commit in.
-    let from_env = std::env::var("A2M_COMMIT").ok().filter(|c| !c.is_empty());
+    let from_env = std::env::var("SY_COMMIT").ok().filter(|c| !c.is_empty());
     let commit = from_env.unwrap_or_else(git_commit);
-    println!("cargo:rustc-env=A2M_COMMIT={commit}");
+    println!("cargo:rustc-env=SY_COMMIT={commit}");
     let pkg = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
-    println!("cargo:rustc-env=A2M_LONG_VERSION={pkg} ({commit})");
+    println!("cargo:rustc-env=SY_LONG_VERSION={pkg} ({commit})");
 }
 
 fn git_commit() -> String {

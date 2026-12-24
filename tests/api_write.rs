@@ -194,7 +194,7 @@ async fn auth_providers_post_rejects_a_service_token() -> Result<()> {
         "slug": "provider-i5",
         "service": "svc-for-auth-i5",
         "kind": "static_header",
-        "credential_env_key": "A2M_CRED_I5_TEST",
+        "credential_env_key": "SY_CRED_I5_TEST",
         "header_name": "Authorization",
         "value_template": "Bearer {token}",
         "bound_origin": "https://svc-for-auth-i5.example.com"
@@ -254,14 +254,14 @@ async fn a_credential_shaped_value_is_rejected_and_never_echoed() -> Result<()> 
         "slug": "provider-clean",
         "service": "svc-for-leaky-cred",
         "kind": "static_header",
-        "credential_env_key": "A2M_CRED_CLEAN_TEST",
+        "credential_env_key": "SY_CRED_CLEAN_TEST",
         "header_name": "Authorization",
         "value_template": "Bearer {token}",
         "bound_origin": "https://svc-for-leaky-cred.example.com"
     });
     let (status, body) = admin(&h, Method::POST, "/api/auth_providers", Some(clean_body)).await;
     assert_eq!(status, StatusCode::CREATED, "body: {body:?}");
-    assert_eq!(body["credential_env_key"], json!("A2M_CRED_CLEAN_TEST"));
+    assert_eq!(body["credential_env_key"], json!("SY_CRED_CLEAN_TEST"));
     // `value_template` is a legitimate field (the header *template*, e.g. "Bearer {token}") —
     // what must never appear is a field meant to carry the credential's actual value.
     let keys: Vec<&str> = body

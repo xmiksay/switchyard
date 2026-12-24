@@ -15,11 +15,11 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
-use api2mcp::config::Config;
-use api2mcp::resolve::PlanCache;
-use api2mcp::server::auth::{SESSION_COOKIE_NAME, create_session};
-use api2mcp::server::{AppState, build_router};
-use api2mcp::store::{NewUser, Stores};
+use switchyard::config::Config;
+use switchyard::resolve::PlanCache;
+use switchyard::server::auth::{SESSION_COOKIE_NAME, create_session};
+use switchyard::server::{AppState, build_router};
+use switchyard::store::{NewUser, Stores};
 
 use super::common::ScratchDb;
 use super::fixture::harness::loopback_pool;
@@ -77,8 +77,8 @@ pub async fn setup() -> Result<Option<Harness>> {
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "A2M_DEFAULT_ENDPOINT" => Some("default".to_owned()),
-        "A2M_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
+        "SY_DEFAULT_ENDPOINT" => Some("default".to_owned()),
+        "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         _ => None,
     })?;
     let state = AppState::new(

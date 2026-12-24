@@ -12,7 +12,7 @@ use crate::secret::Secret;
 /// Prefix for upstream credential env vars. An `auth_provider` row either names one of these
 /// (`credential_env_key`) or stores its own value instead (`credential_value`, the per-owner
 /// case); see [`crate::model::CredentialSource`] and [`crate::secret`].
-pub const CREDENTIAL_PREFIX: &str = "A2M_CRED_";
+pub const CREDENTIAL_PREFIX: &str = "SY_CRED_";
 
 /// External OIDC provider configuration for human login (`server::oidc`). This crate is the
 /// relying party here — a *consumer* of someone else's identity provider — which is a different
@@ -70,9 +70,9 @@ impl Config {
 
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let get = |k: &str| get(k).filter(|v| !v.trim().is_empty());
-        let host = get("A2M_HOST").unwrap_or_else(|| "127.0.0.1".into());
-        let port = parse_or(get("A2M_PORT"), 8080, "A2M_PORT")?;
-        let base_url = get("A2M_BASE_URL")
+        let host = get("SY_HOST").unwrap_or_else(|| "127.0.0.1".into());
+        let port = parse_or(get("SY_PORT"), 8080, "SY_PORT")?;
+        let base_url = get("SY_BASE_URL")
             .map(|v| v.trim_end_matches('/').to_string())
             .unwrap_or_else(|| format!("http://{host}:{port}"));
         let oidc = build_oidc_config(&get, &base_url)?;
@@ -81,22 +81,22 @@ impl Config {
             base_url,
             host,
             port,
-            seed_email: get("A2M_SEED_EMAIL"),
-            seed_password: get("A2M_SEED_PASSWORD"),
+            seed_email: get("SY_SEED_EMAIL"),
+            seed_password: get("SY_SEED_PASSWORD"),
             run_retention_days: parse_or(
-                get("A2M_RUN_RETENTION_DAYS"),
+                get("SY_RUN_RETENTION_DAYS"),
                 30,
-                "A2M_RUN_RETENTION_DAYS",
+                "SY_RUN_RETENTION_DAYS",
             )?,
-            allow_loopback_upstream: parse_bool(get("A2M_ALLOW_LOOPBACK_UPSTREAM"))?,
+            allow_loopback_upstream: parse_bool(get("SY_ALLOW_LOOPBACK_UPSTREAM"))?,
             session_ttl: Duration::from_secs(
                 60 * 60
-                    * parse_or::<u64>(get("A2M_SESSION_TTL_HOURS"), 720, "A2M_SESSION_TTL_HOURS")?,
+                    * parse_or::<u64>(get("SY_SESSION_TTL_HOURS"), 720, "SY_SESSION_TTL_HOURS")?,
             ),
             max_request_bytes: parse_or(
-                get("A2M_MAX_REQUEST_BYTES"),
+                get("SY_MAX_REQUEST_BYTES"),
                 1024 * 1024,
-                "A2M_MAX_REQUEST_BYTES",
+                "SY_MAX_REQUEST_BYTES",
             )?,
             oidc,
         };
@@ -106,11 +106,11 @@ impl Config {
 
     fn validate(&self) -> Result<()> {
         if self.seed_email.is_some() != self.seed_password.is_some() {
-            bail!("A2M_SEED_EMAIL and A2M_SEED_PASSWORD must be set together or not at all");
+            bail!("SY_SEED_EMAIL and SY_SEED_PASSWORD must be set together or not at all");
         }
         if !self.base_url.starts_with("http://") && !self.base_url.starts_with("https://") {
             bail!(
-                "A2M_BASE_URL must start with http:// or https://, got {:?}",
+                "SY_BASE_URL must start with http:// or https://, got {:?}",
                 self.base_url
             );
         }
@@ -136,7 +136,7 @@ impl Config {
         );
         if self.allow_loopback_upstream {
             tracing::warn!(
-                "A2M_ALLOW_LOOPBACK_UPSTREAM is on — the SSRF guard accepts loopback upstreams"
+                "SY_ALLOW_LOOPBACK_UPSTREAM is on — the SSRF guard accepts loopback upstreams"
             );
         }
         // Decision 2's fallback must be visible, not just true: an operator who meant to
@@ -145,7 +145,7 @@ impl Config {
         match &self.oidc {
             Some(oidc) => tracing::info!(issuer = %oidc.issuer, "OIDC login provider configured"),
             None => tracing::info!(
-                "no OIDC provider configured (A2M_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET) — \
+                "no OIDC provider configured (SY_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET) — \
                  falling back to local password login only"
             ),
         }
@@ -153,22 +153,22 @@ impl Config {
 }
 
 /// Builds [`OidcConfig`] from the same testable `get` indirection [`Config::from_lookup`] uses
-/// for everything else. All three of `A2M_OIDC_ISSUER`/`A2M_OIDC_CLIENT_ID`/
-/// `A2M_OIDC_CLIENT_SECRET` or none — a partially configured provider is a startup error, not a
+/// for everything else. All three of `SY_OIDC_ISSUER`/`SY_OIDC_CLIENT_ID`/
+/// `SY_OIDC_CLIENT_SECRET` or none — a partially configured provider is a startup error, not a
 /// silent fallback to password login, because that's much more likely to be a typo than an
 /// intentional choice.
 fn build_oidc_config(
     get: &impl Fn(&str) -> Option<String>,
     base_url: &str,
 ) -> Result<Option<OidcConfig>> {
-    let issuer = get("A2M_OIDC_ISSUER");
-    let client_id = get("A2M_OIDC_CLIENT_ID");
-    let client_secret = get("A2M_OIDC_CLIENT_SECRET");
+    let issuer = get("SY_OIDC_ISSUER");
+    let client_id = get("SY_OIDC_CLIENT_ID");
+    let client_secret = get("SY_OIDC_CLIENT_SECRET");
     match (issuer, client_id, client_secret) {
         (None, None, None) => Ok(None),
         (Some(issuer), Some(client_id), Some(client_secret)) => {
             if !issuer.starts_with("http://") && !issuer.starts_with("https://") {
-                bail!("A2M_OIDC_ISSUER must start with http:// or https://, got {issuer:?}");
+                bail!("SY_OIDC_ISSUER must start with http:// or https://, got {issuer:?}");
             }
             Ok(Some(OidcConfig {
                 issuer: issuer.trim_end_matches('/').to_string(),
@@ -178,7 +178,7 @@ fn build_oidc_config(
             }))
         }
         _ => bail!(
-            "A2M_OIDC_ISSUER, A2M_OIDC_CLIENT_ID and A2M_OIDC_CLIENT_SECRET must be set \
+            "SY_OIDC_ISSUER, SY_OIDC_CLIENT_ID and SY_OIDC_CLIENT_SECRET must be set \
              together or not at all"
         ),
     }
@@ -265,21 +265,21 @@ mod tests {
     fn empty_value_falls_back_but_garbage_errors() {
         let ok = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_PORT", "  "),
+            ("SY_PORT", "  "),
         ]));
         assert_eq!(ok.unwrap().port, 8080);
         let bad = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_PORT", "eighty"),
+            ("SY_PORT", "eighty"),
         ]));
-        assert!(bad.unwrap_err().to_string().contains("A2M_PORT"));
+        assert!(bad.unwrap_err().to_string().contains("SY_PORT"));
     }
 
     #[test]
     fn base_url_loses_its_trailing_slash() {
         let c = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_BASE_URL", "https://tools.example.com/"),
+            ("SY_BASE_URL", "https://tools.example.com/"),
         ]))
         .unwrap();
         assert_eq!(c.base_url, "https://tools.example.com");
@@ -289,16 +289,16 @@ mod tests {
     fn base_url_must_carry_a_scheme() {
         let e = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_BASE_URL", "tools.example.com"),
+            ("SY_BASE_URL", "tools.example.com"),
         ]));
-        assert!(e.unwrap_err().to_string().contains("A2M_BASE_URL"));
+        assert!(e.unwrap_err().to_string().contains("SY_BASE_URL"));
     }
 
     #[test]
     fn first_user_seed_needs_both_halves() {
         let e = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_SEED_EMAIL", "a@b.c"),
+            ("SY_SEED_EMAIL", "a@b.c"),
         ]));
         assert!(e.is_err());
     }
@@ -313,8 +313,8 @@ mod tests {
     fn oidc_requires_all_three_vars_together() {
         let e = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_OIDC_ISSUER", "https://idp.example.com"),
-            ("A2M_OIDC_CLIENT_ID", "abc"),
+            ("SY_OIDC_ISSUER", "https://idp.example.com"),
+            ("SY_OIDC_CLIENT_ID", "abc"),
         ]));
         assert!(e.is_err());
     }
@@ -323,10 +323,10 @@ mod tests {
     fn oidc_configures_and_derives_the_redirect_uri() {
         let c = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_BASE_URL", "https://tools.example.com"),
-            ("A2M_OIDC_ISSUER", "https://idp.example.com/"),
-            ("A2M_OIDC_CLIENT_ID", "abc"),
-            ("A2M_OIDC_CLIENT_SECRET", "shh"),
+            ("SY_BASE_URL", "https://tools.example.com"),
+            ("SY_OIDC_ISSUER", "https://idp.example.com/"),
+            ("SY_OIDC_CLIENT_ID", "abc"),
+            ("SY_OIDC_CLIENT_SECRET", "shh"),
         ]))
         .unwrap();
         let oidc = c.oidc.expect("oidc configured");
@@ -342,11 +342,11 @@ mod tests {
     fn oidc_issuer_must_carry_a_scheme() {
         let e = Config::from_lookup(lookup(&[
             ("DATABASE_URL", "postgres://x/y"),
-            ("A2M_OIDC_ISSUER", "idp.example.com"),
-            ("A2M_OIDC_CLIENT_ID", "abc"),
-            ("A2M_OIDC_CLIENT_SECRET", "shh"),
+            ("SY_OIDC_ISSUER", "idp.example.com"),
+            ("SY_OIDC_CLIENT_ID", "abc"),
+            ("SY_OIDC_CLIENT_SECRET", "shh"),
         ]));
-        assert!(e.unwrap_err().to_string().contains("A2M_OIDC_ISSUER"));
+        assert!(e.unwrap_err().to_string().contains("SY_OIDC_ISSUER"));
     }
 
     #[test]
@@ -363,11 +363,11 @@ mod tests {
     fn credential_keys_are_filtered_and_sorted() {
         let keys = credential_env_keys(|| {
             vec![
-                ("A2M_CRED_Z".into(), "s".into()),
+                ("SY_CRED_Z".into(), "s".into()),
                 ("PATH".into(), "/bin".into()),
-                ("A2M_CRED_A".into(), "s".into()),
+                ("SY_CRED_A".into(), "s".into()),
             ]
         });
-        assert_eq!(keys, vec!["A2M_CRED_A", "A2M_CRED_Z"]);
+        assert_eq!(keys, vec!["SY_CRED_A", "SY_CRED_Z"]);
     }
 }

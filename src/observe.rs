@@ -11,7 +11,7 @@ use std::time::Instant;
 use tracing::Span;
 use tracing_subscriber::EnvFilter;
 
-const DEFAULT_FILTER: &str = "api2mcp=info,tower_http=info,sea_orm=warn,sqlx=warn,info";
+const DEFAULT_FILTER: &str = "switchyard=info,tower_http=info,sea_orm=warn,sqlx=warn,info";
 
 pub fn init_tracing() {
     let filter =

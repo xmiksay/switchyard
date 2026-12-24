@@ -1,4 +1,4 @@
-//! m0007 — seed the very first user from `A2M_SEED_EMAIL`/`A2M_SEED_PASSWORD`, so a fresh
+//! m0007 — seed the very first user from `SY_SEED_EMAIL`/`SY_SEED_PASSWORD`, so a fresh
 //! deployment has a way into the server-rendered login without a manual `INSERT`. There is no
 //! "admin" left to seed (see `entity::users`'s own doc): every user can read and write every
 //! definition, so this just creates *a* user, not a privileged one.
@@ -29,8 +29,8 @@ impl MigrationName for Migration {
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let (Some(email), Some(password)) = (
-            non_empty_env("A2M_SEED_EMAIL"),
-            non_empty_env("A2M_SEED_PASSWORD"),
+            non_empty_env("SY_SEED_EMAIL"),
+            non_empty_env("SY_SEED_PASSWORD"),
         ) else {
             return Ok(());
         };
@@ -58,7 +58,7 @@ impl MigrationTrait for Migration {
         // still deletes whatever row now has this email. Acceptable for a best-effort
         // dev/first-boot seed — the migration round-trip test never sets these env vars,
         // so both directions are no-ops there.
-        let Some(email) = non_empty_env("A2M_SEED_EMAIL") else {
+        let Some(email) = non_empty_env("SY_SEED_EMAIL") else {
             return Ok(());
         };
         manager

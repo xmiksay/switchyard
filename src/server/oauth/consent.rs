@@ -152,7 +152,7 @@ fn render_page(request_id: Uuid, req: &ConsentRequest, client_name: &str) -> Str
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Authorize — api2mcp</title>
+<title>Authorize — switchyard</title>
 <link rel="stylesheet" href="/static/auth.css">
 </head>
 <body>

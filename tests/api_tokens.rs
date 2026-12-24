@@ -9,7 +9,7 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use api2mcp::store::NewUser;
+use switchyard::store::NewUser;
 
 use api_support::{admin, bearer, setup};
 

@@ -197,7 +197,7 @@ pub(super) fn set_cookie_header(cfg: &Config, value: &str, max_age_secs: u64) ->
     // `value` is either empty (clearing the cookie) or `auth::new_token()`'s base64url
     // output, and every other component is a fixed literal — always valid header bytes.
     HeaderValue::from_str(&raw)
-        .unwrap_or_else(|_| HeaderValue::from_static("a2m_session=; Path=/; Max-Age=0"))
+        .unwrap_or_else(|_| HeaderValue::from_static("sy_session=; Path=/; Max-Age=0"))
 }
 
 /// Accepts only a same-site absolute path: starts with a single `/`, not `//` (a
@@ -241,12 +241,12 @@ fn render_page(next: &str, error: Option<&str>, oidc_link: Option<&(String, Stri
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in — api2mcp</title>
+<title>Sign in — switchyard</title>
 <link rel="stylesheet" href="/static/auth.css">
 </head>
 <body>
 <main>
-<h1>api2mcp</h1>
+<h1>switchyard</h1>
 <p class="sub">Sign in to manage your endpoints</p>
 {error_html}
 {oidc_html}

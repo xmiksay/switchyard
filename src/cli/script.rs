@@ -1,4 +1,4 @@
-//! `api2mcp script run <script_slug> --arg k=v ... [--endpoint <slug>]` — the script-composing
+//! `switchyard script run <script_slug> --arg k=v ... [--endpoint <slug>]` — the script-composing
 //! sibling of `cli::call`. See that module's own doc for why [`execute`] doesn't call
 //! [`crate::runtime::Executor::run_tool`] directly: `RunResult` never exposes the per-call
 //! breakdown a composed script needs to be debuggable, but [`crate::script::ScriptRun::calls`]
@@ -55,7 +55,7 @@ pub async fn execute(
     let script_slug: &Slug = match &tool.target {
         ToolTarget::Script(slug) => slug,
         ToolTarget::ApiCall(_) => {
-            bail!("{name:?} is an api_call, not a script — use `api2mcp call` instead")
+            bail!("{name:?} is an api_call, not a script — use `switchyard call` instead")
         }
     };
     // `tool.target` was resolved from `plan.tools`, which `resolve::build_plan` only ever

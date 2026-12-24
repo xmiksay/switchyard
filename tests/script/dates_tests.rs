@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use api2mcp::model::Budgets;
+use switchyard::model::Budgets;
 
 use crate::fixture::{Fixture, harness::slug};
 use crate::support::{plan_with_script, run, script_def};

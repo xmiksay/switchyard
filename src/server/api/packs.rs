@@ -1,6 +1,6 @@
 //! `GET /api/endpoints/{slug}/pack` and `POST /api/packs/import` — pack export/import over the
 //! HTTP API, sharing the exact same [`crate::pack::export_endpoint`]/[`crate::pack::validate`]/
-//! [`crate::pack::import`] functions `api2mcp export`/`api2mcp import` call on the CLI: one pack
+//! [`crate::pack::import`] functions `switchyard export`/`switchyard import` call on the CLI: one pack
 //! format, two entry points (see `pack`'s own module doc for why that format carries no auth
 //! providers at all). Both routes are session-only and owner-scoped like every other route in
 //! this module.

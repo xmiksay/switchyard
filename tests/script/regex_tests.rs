@@ -3,8 +3,8 @@
 //! (`script::regex_lib::tests::get_or_compile_returns_the_same_compiled_pattern_on_repeat_calls`),
 //! not here — timing an rhai loop would be flaky.
 
-use api2mcp::model::Budgets;
-use api2mcp::script::{RunScriptError, ScriptFailureKind};
+use switchyard::model::Budgets;
+use switchyard::script::{RunScriptError, ScriptFailureKind};
 
 use crate::fixture::{Fixture, harness::slug};
 use crate::support::{plan_with_script, run, script_def};

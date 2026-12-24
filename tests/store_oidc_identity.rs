@@ -8,7 +8,7 @@ mod common;
 use anyhow::Result;
 use common::ScratchDb;
 
-use api2mcp::store::Stores;
+use switchyard::store::Stores;
 
 #[tokio::test]
 async fn first_sign_in_creates_a_user_and_a_second_matches_by_issuer_and_subject() -> Result<()> {
@@ -133,7 +133,7 @@ async fn a_password_user_and_an_oidc_user_carry_the_expected_login_shape() -> Re
     let users = stores.user();
 
     let password_user = users
-        .create(api2mcp::store::NewUser {
+        .create(switchyard::store::NewUser {
             email: "pw-user@example.com".into(),
             password: "correct horse battery staple".into(),
         })
@@ -155,7 +155,7 @@ async fn a_password_user_and_an_oidc_user_carry_the_expected_login_shape() -> Re
     db.teardown().await
 }
 
-/// `api2mcp user add --oidc-only` (`UserStore::create_pending_oidc`): a real row with a real
+/// `switchyard user add --oidc-only` (`UserStore::create_pending_oidc`): a real row with a real
 /// email, no password, and no linked identity yet — the password-login path must refuse it, not
 /// panic on the `NULL` hash.
 #[tokio::test]
@@ -183,7 +183,7 @@ async fn a_pending_oidc_only_user_has_no_password_and_cannot_password_login() ->
     db.teardown().await
 }
 
-/// A duplicate email is a clean typed [`api2mcp::store::StoreError::Conflict`], the same
+/// A duplicate email is a clean typed [`switchyard::store::StoreError::Conflict`], the same
 /// shape `UserStore::create` already produces — never a raw unique-constraint violation
 /// reaching the caller.
 #[tokio::test]
@@ -201,12 +201,12 @@ async fn create_pending_oidc_rejects_a_duplicate_email() -> Result<()> {
         .create_pending_oidc("dup@example.com")
         .await
         .expect_err("a second call with the same email must fail");
-    assert!(matches!(err, api2mcp::store::StoreError::Conflict(_)));
+    assert!(matches!(err, switchyard::store::StoreError::Conflict(_)));
 
     // Also a conflict against an *existing password account's* email, in either direction —
     // `ux_users_email` is global regardless of login method.
     users
-        .create(api2mcp::store::NewUser {
+        .create(switchyard::store::NewUser {
             email: "mixed@example.com".into(),
             password: "correct horse battery staple".into(),
         })
@@ -215,7 +215,7 @@ async fn create_pending_oidc_rejects_a_duplicate_email() -> Result<()> {
         .create_pending_oidc("mixed@example.com")
         .await
         .expect_err("must conflict with an existing password account's email too");
-    assert!(matches!(err, api2mcp::store::StoreError::Conflict(_)));
+    assert!(matches!(err, switchyard::store::StoreError::Conflict(_)));
 
     db.teardown().await
 }

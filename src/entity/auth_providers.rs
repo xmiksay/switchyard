@@ -1,5 +1,5 @@
 //! `auth_providers` — a named credential binding. Exactly one of two columns names where the
-//! credential comes from: `credential_env_key`, the *name* of an `A2M_CRED_*` environment
+//! credential comes from: `credential_env_key`, the *name* of an `SY_CRED_*` environment
 //! variable that [`crate::secret`] resolves at runtime, or `credential_value`, the credential
 //! itself, held in plaintext for the per-owner case an environment variable cannot express. See
 //! [`crate::model::CredentialSource`] for why that trade is made and why I4 still holds.
@@ -24,7 +24,7 @@ pub struct Model {
     pub slug: String,
     /// `header` | `bearer` | `oauth2_client_credentials`.
     pub kind: String,
-    /// Name of an `A2M_CRED_*` env var. `NULL` iff this provider stores its value below.
+    /// Name of an `SY_CRED_*` env var. `NULL` iff this provider stores its value below.
     pub credential_env_key: Option<String>,
     /// The credential itself, in plaintext, for a provider whose value is not in the
     /// environment. `NULL` both for an env-backed provider and for a stored-source provider

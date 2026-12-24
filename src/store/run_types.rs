@@ -18,7 +18,7 @@ pub enum RunTargetKind {
 
 /// Mirrors `server::identity::CallerKind` one-for-one (`impl From<CallerKind> for
 /// RunCallerKind` lives there, since `server` already depends on `store` and not the other way
-/// around) — every way api2mcp can resolve a caller gets its own value here, so `runs.caller_kind`
+/// around) — every way switchyard can resolve a caller gets its own value here, so `runs.caller_kind`
 /// says what actually authenticated the call instead of collapsing distinct credentials onto
 /// whichever variant happened to be hardcoded at a given call site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum RunCallerKind {
     Oauth,
     /// A minted, hashed-at-rest bearer token.
     ServiceToken,
-    /// The trusted local operator invoking the `api2mcp` binary directly.
+    /// The trusted local operator invoking the `switchyard` binary directly.
     Cli,
 }
 

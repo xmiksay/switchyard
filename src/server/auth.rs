@@ -55,7 +55,7 @@ use crate::store::SessionStore;
 use super::identity::{Caller, CallerKind};
 
 /// Name of the browser session cookie set by [`super::login::post_login`].
-pub const SESSION_COOKIE_NAME: &str = "a2m_session";
+pub const SESSION_COOKIE_NAME: &str = "sy_session";
 
 /// A `401` bearer challenge: the `WWW-Authenticate` value pointing an MCP client at the
 /// protected-resource metadata so it can discover OAuth. Plain data — building the actual
@@ -336,8 +336,8 @@ mod tests {
 
     #[test]
     fn cookie_value_finds_a_named_cookie_among_several() {
-        let raw = "a2m_session=tok123; other=val; third=x";
-        assert_eq!(cookie_value(raw, "a2m_session"), Some("tok123"));
+        let raw = "sy_session=tok123; other=val; third=x";
+        assert_eq!(cookie_value(raw, "sy_session"), Some("tok123"));
         assert_eq!(cookie_value(raw, "other"), Some("val"));
         assert_eq!(cookie_value(raw, "missing"), None);
     }

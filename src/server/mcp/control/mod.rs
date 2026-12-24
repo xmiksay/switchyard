@@ -70,7 +70,7 @@ use crate::server::state::AppState;
 use super::rpc::{JsonRpcRequest, JsonRpcResponse};
 
 const INSTRUCTIONS: &str = "\
-# api2mcp — control plane
+# switchyard — control plane
 
 This is the factory, not a curated tool endpoint: it exists so you can define the services, \
 api_calls, scripts and endpoints that `/mcp/{slug}` then serves to a consuming agent. Nothing \

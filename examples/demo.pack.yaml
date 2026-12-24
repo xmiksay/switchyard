@@ -1,4 +1,4 @@
-# The pack `make seed` imports (see the Makefile's `seed` target) and `A2M_DEFAULT_ENDPOINT`
+# The pack `make seed` imports (see the Makefile's `seed` target) and `SY_DEFAULT_ENDPOINT`
 # in `.env.example` points at. Demoable with no credentials and no network: `demo-api`'s
 # base_url below is a placeholder loopback address meant to be pointed at a local fixture —
 # `tests/pack_roundtrip.rs`'s `demo_pack_resolves_and_runs_against_the_fixture` test loads this
@@ -104,7 +104,7 @@ endpoints:
     tag_expr: "has(demo)"
     write_ceiling: read
     instructions: >-
-      Demo endpoint for the api2mcp skeleton — backed by a local fixture, no credentials
+      Demo endpoint for the switchyard skeleton — backed by a local fixture, no credentials
       required.
     enabled: true
 

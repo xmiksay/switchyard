@@ -29,7 +29,7 @@ impl ScratchDb {
         };
 
         let admin_url = with_db_name(&base_url, "postgres")?;
-        let name = format!("api2mcp_store_test_{}", Uuid::new_v4().simple());
+        let name = format!("switchyard_store_test_{}", Uuid::new_v4().simple());
 
         let admin = db::connect(&admin_url)
             .await

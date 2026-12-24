@@ -5,7 +5,7 @@
 //! A user typically has exactly one of two logins: `password_hash` (argon2id PHC string, local
 //! password) or `(oidc_issuer, oidc_subject)` (a linked external identity, `server::oidc`). A
 //! third, deliberately valid state exists too: a row with both `password_hash` and the OIDC
-//! pair `NULL` — an account pre-provisioned by `api2mcp user add --oidc-only`
+//! pair `NULL` — an account pre-provisioned by `switchyard user add --oidc-only`
 //! (`store::user::create_pending_oidc`) that has no working login yet, pending its first
 //! sign-in: `store::user::find_or_create_by_oidc` claims such a row — binding `(issuer,
 //! subject)` to it — the first time an OIDC sign-in presents a *verified* email matching it

@@ -35,7 +35,7 @@ async fn initialize_returns_protocol_version_and_capabilities() -> Result<()> {
         resp["result"]["instructions"]
             .as_str()
             .unwrap()
-            .contains("api2mcp")
+            .contains("switchyard")
     );
 
     h.db.teardown().await

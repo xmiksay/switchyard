@@ -15,11 +15,11 @@ use chrono::Utc;
 use sea_orm::{ConnectionTrait, Statement};
 use serde_json::Value;
 
-use api2mcp::config::Config;
-use api2mcp::resolve::PlanCache;
-use api2mcp::server::auth::SESSION_COOKIE_NAME;
-use api2mcp::server::{self, AppState};
-use api2mcp::store::{NewOauthClient, NewUser, Stores};
+use switchyard::config::Config;
+use switchyard::resolve::PlanCache;
+use switchyard::server::auth::SESSION_COOKIE_NAME;
+use switchyard::server::{self, AppState};
+use switchyard::store::{NewOauthClient, NewUser, Stores};
 
 use common::ScratchDb;
 use wire::{get, location, pkce_pair, post_form, urldecode, urlenc};
@@ -49,7 +49,7 @@ async fn setup_with_initial_pair() -> Result<Option<(Harness, String, String)>> 
             password: "correct horse battery staple".into(),
         })
         .await?;
-    let session = api2mcp::server::auth::create_session(
+    let session = switchyard::server::auth::create_session(
         &db.conn,
         user.id,
         std::time::Duration::from_secs(3600),
@@ -73,7 +73,7 @@ async fn setup_with_initial_pair() -> Result<Option<(Harness, String, String)>> 
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "A2M_BASE_URL" => Some("http://test.local".to_owned()),
+        "SY_BASE_URL" => Some("http://test.local".to_owned()),
         _ => None,
     })?;
     let state = AppState::new(
@@ -130,10 +130,10 @@ async fn setup_with_initial_pair() -> Result<Option<(Harness, String, String)>> 
 
 /// No outbound HTTP happens in any test in this file (only the token endpoint is exercised),
 /// so an empty pool with no DNS backend is a safe placeholder — `AppState` still needs one.
-fn dummy_upstream_pool() -> api2mcp::http::UpstreamPool {
-    api2mcp::http::UpstreamPool::new(
-        std::sync::Arc::new(api2mcp::http::StaticDns::new()),
-        api2mcp::http::SsrfPolicy {
+fn dummy_upstream_pool() -> switchyard::http::UpstreamPool {
+    switchyard::http::UpstreamPool::new(
+        std::sync::Arc::new(switchyard::http::StaticDns::new()),
+        switchyard::http::SsrfPolicy {
             allow_loopback: true,
         },
     )

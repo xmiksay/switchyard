@@ -375,7 +375,7 @@ mod tests {
             slug: slug.parse().unwrap(),
             service_slug: service_slug.clone(),
             kind: AuthKind::StaticHeader,
-            credential: CredentialSource::Env("A2M_CRED_TEST".into()),
+            credential: CredentialSource::Env("SY_CRED_TEST".into()),
             header_name: "Authorization".into(),
             value_template: "Bearer {token}".into(),
             scopes: vec!["read".into()],
@@ -479,7 +479,7 @@ mod tests {
         );
 
         let mut back_to_env = provider.clone();
-        back_to_env.credential = CredentialSource::Env("A2M_CRED_TEST".into());
+        back_to_env.credential = CredentialSource::Env("SY_CRED_TEST".into());
         store.update(&back_to_env).await.expect("switch to env");
         let row = auth_providers::Entity::find()
             .filter(auth_providers::Column::OwnerId.eq(owner_id))

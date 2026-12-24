@@ -1,6 +1,6 @@
 //! Integration tests for `script::serde_stdlib` exercised through `run_script`.
 
-use api2mcp::model::Budgets;
+use switchyard::model::Budgets;
 
 use crate::fixture::{Fixture, harness::slug};
 use crate::support::{plan_with_script, run, script_def};
@@ -63,8 +63,8 @@ async fn invalid_json_is_a_catchable_error_naming_a_position() {
         .await
         .expect_err("malformed JSON must be a catchable script failure");
     match err {
-        api2mcp::script::RunScriptError::Script(f) => {
-            assert_eq!(f.kind, api2mcp::script::ScriptFailureKind::Runtime);
+        switchyard::script::RunScriptError::Script(f) => {
+            assert_eq!(f.kind, switchyard::script::ScriptFailureKind::Runtime);
             assert!(f.message.contains("line"), "{}", f.message);
         }
         other => panic!("expected a script failure, got {other:?}"),

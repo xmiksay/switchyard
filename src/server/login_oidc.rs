@@ -4,7 +4,7 @@
 //! [`super::login::post_login`] already issues (via [`super::login::set_cookie_header`]) —
 //! everything downstream of that point is unchanged.
 //!
-//! **The flow cookie (`a2m_oidc_flow`) is the CSRF/PKCE anchor.** `start` picks a random
+//! **The flow cookie (`sy_oidc_flow`) is the CSRF/PKCE anchor.** `start` picks a random
 //! `state` and a PKCE verifier, sends the provider only their public halves (`state` itself,
 //! and the S256 `code_challenge`), and stashes both privately in an `HttpOnly` cookie scoped to
 //! `/login/oidc`. `callback` requires the query string's `state` to equal the cookie's — an
@@ -31,7 +31,7 @@ use crate::store::UserStore;
 use super::login::{set_cookie_header, validate_next};
 use super::{auth, oidc};
 
-const OIDC_FLOW_COOKIE_NAME: &str = "a2m_oidc_flow";
+const OIDC_FLOW_COOKIE_NAME: &str = "sy_oidc_flow";
 const FLOW_TTL_SECS: u64 = 600;
 
 #[derive(Debug, Deserialize)]
@@ -212,7 +212,7 @@ fn flow_cookie_header(cfg: &Config, value: &str, max_age_secs: u64) -> HeaderVal
          Max-Age={max_age_secs}{secure}"
     );
     HeaderValue::from_str(&raw)
-        .unwrap_or_else(|_| HeaderValue::from_static("a2m_oidc_flow=; Path=/login/oidc; Max-Age=0"))
+        .unwrap_or_else(|_| HeaderValue::from_static("sy_oidc_flow=; Path=/login/oidc; Max-Age=0"))
 }
 
 fn encode_flow(flow: &FlowState) -> String {

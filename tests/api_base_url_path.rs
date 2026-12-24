@@ -12,7 +12,7 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use api2mcp::model::{
+use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Pagination, Param, ParamLocation, ParamType, Slug, Tag,
     TagExpr,
 };

@@ -65,7 +65,7 @@ use crate::server::state::AppState;
 use instructions::INSTRUCTIONS;
 use rpc::{JsonRpcRequest, JsonRpcResponse, parse_request};
 
-const SERVER_NAME: &str = "api2mcp";
+const SERVER_NAME: &str = "switchyard";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PROTOCOL_VERSION: &str = "2025-03-26";
 
@@ -279,7 +279,7 @@ fn unauthorized(challenge: BearerChallenge) -> Response {
 
 /// The generic [`INSTRUCTIONS`] text, plus `plan`'s own human-authored
 /// `EndpointPlan::instructions` when the definer set one — the one part of `initialize`'s
-/// response that's specific to *this* endpoint rather than to api2mcp in general.
+/// response that's specific to *this* endpoint rather than to switchyard in general.
 fn initialize_result(plan: &EndpointPlan) -> Value {
     let instructions = match &plan.instructions {
         Some(extra) => format!(

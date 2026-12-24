@@ -38,7 +38,7 @@ pub struct UserRecord {
     pub email: String,
     /// `true` for a local-password account. `false` covers both a linked OIDC account
     /// (`oidc_issuer`/`oidc_subject` set) and a pending, not-yet-linked one created by
-    /// `api2mcp user add --oidc-only` (both `None`) — see [`UserStore::create_pending_oidc`].
+    /// `switchyard user add --oidc-only` (both `None`) — see [`UserStore::create_pending_oidc`].
     pub has_password: bool,
     pub oidc_issuer: Option<String>,
     pub oidc_subject: Option<String>,
@@ -83,7 +83,7 @@ impl UserStore {
             .ok_or_else(|| StoreError::Internal("user disappeared immediately after insert".into()))
     }
 
-    /// Pre-provisions an account with no password (`api2mcp user add --oidc-only`), for an
+    /// Pre-provisions an account with no password (`switchyard user add --oidc-only`), for an
     /// operator onboarding someone who will sign in externally. `oidc_issuer`/`oidc_subject`
     /// stay `NULL` too — nothing to link to yet. The row has no working login until
     /// [`Self::find_or_create_by_oidc`] *claims* it (binds `(issuer, subject)` in one atomic

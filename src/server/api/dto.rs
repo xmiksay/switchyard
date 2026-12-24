@@ -5,7 +5,7 @@
 //! is already exactly the credential-free, database-id-free document shape this API wants to
 //! accept and return, and it is already `Serialize + Deserialize`. Reusing it here also means a
 //! definition round-trips identically whether it arrives via `POST /api/api_calls` or
-//! `api2mcp import` — one JSON shape, two entry points.
+//! `switchyard import` — one JSON shape, two entry points.
 //!
 //! A `Create` body carries `slug` because a pack's own map key isn't a JSON field; an `Update`
 //! body doesn't — the slug is already fixed by the URL path, and this API does not support

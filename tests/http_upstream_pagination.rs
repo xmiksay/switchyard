@@ -4,10 +4,10 @@
 
 mod fixture;
 
-use api2mcp::http::{self, PaginateError, SsrfPolicy};
-use api2mcp::model::Pagination;
 use fixture::harness::{bound_get, loopback_pool, send_params, service_for};
 use fixture::{Behavior, Fixture};
+use switchyard::http::{self, PaginateError, SsrfPolicy};
+use switchyard::model::Pagination;
 
 fn cursor_pagination() -> Pagination {
     Pagination::Cursor {

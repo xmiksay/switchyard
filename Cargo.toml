@@ -1,17 +1,17 @@
 [package]
-name = "api2mcp"
-version = "0.1.0"
+name = "switchyard"
+version = "0.2.0"
 edition = "2024"
 description = "MCP Tool Factory — turns curated HTTP API calls into MCP tools"
-default-run = "api2mcp"
+default-run = "switchyard"
 
 [lib]
-name = "api2mcp"
+name = "switchyard"
 path = "src/lib.rs"
 
 [[bin]]
-name = "api2mcp"
-path = "src/bin/api2mcp.rs"
+name = "switchyard"
+path = "src/bin/switchyard.rs"
 
 [dependencies]
 # Async / web

@@ -62,10 +62,10 @@ pub fn build_engine(deadline: Option<Instant>, execution_start: DateTime<Utc>) -
     // `print`/`debug` must never reach the model's context or a run's audit body (I4-adjacent: a
     // script could otherwise use `print` as a side channel around projection/redaction). Routed
     // to `tracing::debug!` only.
-    engine.on_print(|text| tracing::debug!(target: "api2mcp::script", "{text}"));
+    engine.on_print(|text| tracing::debug!(target: "switchyard::script", "{text}"));
     engine.on_debug(|text, source, pos| {
         tracing::debug!(
-            target: "api2mcp::script",
+            target: "switchyard::script",
             source = source.unwrap_or(""),
             position = %pos,
             "{text}"

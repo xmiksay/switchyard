@@ -21,7 +21,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 
-use api2mcp::store::NewOauthClient;
+use switchyard::store::NewOauthClient;
 
 use harness::{REDIRECT_URI, login_cookie, setup};
 use wire::{get, location, pkce_pair, qs, send};

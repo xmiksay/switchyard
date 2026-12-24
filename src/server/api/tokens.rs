@@ -1,6 +1,6 @@
 //! `POST/GET /api/tokens`, `DELETE /api/tokens/{id}` — self-service access-token management,
 //! the SPA's answer to "I'm signed in, how do I get a token for my agent" (previously only
-//! `api2mcp token mint` on the CLI, `cli::token`'s own doc). Session-only, same as every route
+//! `switchyard token mint` on the CLI, `cli::token`'s own doc). Session-only, same as every route
 //! in `server::api` (see this module's parent doc) — a service token can never mint, list or
 //! revoke a token, because a token that can issue tokens makes revocation meaningless.
 //!

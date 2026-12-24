@@ -18,11 +18,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use api2mcp::config::Config;
-use api2mcp::model::{Access, Budgets, EndpointDef, Slug, Tag, TagExpr};
-use api2mcp::resolve::PlanCache;
-use api2mcp::server::{AppState, build_router};
-use api2mcp::store::{NewUser, Stores};
+use switchyard::config::Config;
+use switchyard::model::{Access, Budgets, EndpointDef, Slug, Tag, TagExpr};
+use switchyard::resolve::PlanCache;
+use switchyard::server::{AppState, build_router};
+use switchyard::store::{NewUser, Stores};
 
 use common::ScratchDb;
 use fixture::harness::loopback_pool;
@@ -102,8 +102,8 @@ async fn setup() -> Result<Option<Grants>> {
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "A2M_DEFAULT_ENDPOINT" => Some("grant-a".to_owned()),
-        "A2M_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
+        "SY_DEFAULT_ENDPOINT" => Some("grant-a".to_owned()),
+        "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         _ => None,
     })?;
     let state = AppState::new(

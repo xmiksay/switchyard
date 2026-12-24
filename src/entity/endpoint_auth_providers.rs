@@ -1,6 +1,6 @@
 //! `endpoint_auth_providers` — I5's human-set join: which auth providers an endpoint is
 //! permitted to bind to. Written only through `store::endpoint`, by a human: the
-//! `/api/endpoints` routes or a pack import (`api2mcp import`, `POST /api/packs/import`). The
+//! `/api/endpoints` routes or a pack import (`switchyard import`, `POST /api/packs/import`). The
 //! control-plane MCP `endpoint.*` tools cannot choose it — they pin it empty on create and
 //! preserve the existing set on update.
 

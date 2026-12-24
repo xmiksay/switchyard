@@ -13,7 +13,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use api2mcp::model::{
+use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
     ScriptDef, Service, Slug, Tag, TagExpr,
 };

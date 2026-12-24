@@ -10,9 +10,9 @@ use anyhow::Result;
 use common::ScratchDb;
 use sea_orm::EntityTrait;
 
-use api2mcp::entity::service_token_endpoints;
-use api2mcp::model::{Access, Budgets, EndpointDef, Slug, TagExpr};
-use api2mcp::store::{NewUser, StoreError, Stores};
+use switchyard::entity::service_token_endpoints;
+use switchyard::model::{Access, Budgets, EndpointDef, Slug, TagExpr};
+use switchyard::store::{NewUser, StoreError, Stores};
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
@@ -25,7 +25,7 @@ fn minimal_endpoint(owner_id: uuid::Uuid, name: &str) -> EndpointDef {
         // No api_call carries this tag — the plan this endpoint resolves to is simply empty,
         // which is fine: these tests only need the endpoint row and its id to exist, never a
         // working plan.
-        tag_expr: TagExpr::Has(api2mcp::model::Tag(slug("unused-tag"))),
+        tag_expr: TagExpr::Has(switchyard::model::Tag(slug("unused-tag"))),
         write_ceiling: Access::Read,
         budgets: Budgets::default(),
         instructions: None,

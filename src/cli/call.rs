@@ -1,4 +1,4 @@
-//! `api2mcp call <api_call_slug> --arg k=v ... [--raw] [--endpoint <slug>]` — the fastest
+//! `switchyard call <api_call_slug> --arg k=v ... [--raw] [--endpoint <slug>]` — the fastest
 //! debugging loop the crate has: resolve the endpoint's plan, dispatch exactly once, print the
 //! result.
 //!
@@ -63,7 +63,7 @@ pub struct CallOutcome {
 }
 
 /// The endpoint slug `cli::call`/`cli::script run` fall back to when `--endpoint` is omitted.
-/// Used to live as `Config::default_endpoint` (the env var `A2M_DEFAULT_ENDPOINT`), back when
+/// Used to live as `Config::default_endpoint` (the env var `SY_DEFAULT_ENDPOINT`), back when
 /// bare `POST /mcp` resolved to it too; now that bare `/mcp` is the control plane instead (see
 /// `server::mcp`'s module doc), there is no server-side notion of a "default endpoint" left to
 /// share — this is purely a CLI convenience for a single-endpoint deployment.

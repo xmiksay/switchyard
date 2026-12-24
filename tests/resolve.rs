@@ -19,11 +19,11 @@ use std::sync::Arc;
 use anyhow::Result;
 use common::ScratchDb;
 
-use api2mcp::model::{
+use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, ScriptDef, Slug, Tag, TagExpr,
 };
-use api2mcp::resolve::{PlanCache, ResolveError, build_plan};
-use api2mcp::store::Stores;
+use switchyard::resolve::{PlanCache, ResolveError, build_plan};
+use switchyard::store::Stores;
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
@@ -33,13 +33,13 @@ fn tag(s: &str) -> Tag {
     Tag(slug(s))
 }
 
-fn service(owner_id: uuid::Uuid, name: &str, allow_self: bool) -> api2mcp::model::Service {
+fn service(owner_id: uuid::Uuid, name: &str, allow_self: bool) -> switchyard::model::Service {
     let base_url: url::Url = format!("https://{name}.example.com/").parse().unwrap();
     let mut origin_allowlist = BTreeSet::new();
     if allow_self {
         origin_allowlist.insert(Origin::of(&base_url).unwrap());
     }
-    api2mcp::model::Service {
+    switchyard::model::Service {
         owner_id,
         slug: slug(name),
         base_url,

@@ -13,18 +13,18 @@ mod fixture;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use api2mcp::entity::{run_calls, runs};
-use api2mcp::http::{SsrfPolicy, UrlTemplate};
-use api2mcp::model::{Access, ApiCall, Budgets, Origin, Pagination, Slug};
-use api2mcp::resolve::EndpointPlan;
-use api2mcp::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
-use api2mcp::runtime::budget::{BudgetAxis, BudgetMeter};
-use api2mcp::runtime::dispatch::{AuthProviders, DispatchContext};
-use api2mcp::runtime::fanout::ConcurrencyLimits;
-use api2mcp::runtime::partial::{BatchStatus, run_batch};
-use api2mcp::runtime::{Executor, RunStatusView};
-use api2mcp::store::{RunCallerKind, Stores};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use switchyard::entity::{run_calls, runs};
+use switchyard::http::{SsrfPolicy, UrlTemplate};
+use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Slug};
+use switchyard::resolve::EndpointPlan;
+use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
+use switchyard::runtime::budget::{BudgetAxis, BudgetMeter};
+use switchyard::runtime::dispatch::{AuthProviders, DispatchContext};
+use switchyard::runtime::fanout::ConcurrencyLimits;
+use switchyard::runtime::partial::{BatchStatus, run_batch};
+use switchyard::runtime::{Executor, RunStatusView};
+use switchyard::store::{RunCallerKind, Stores};
 
 use common::ScratchDb;
 use fixture::harness::{loopback_pool, service_for, slug};
@@ -243,7 +243,7 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     db.migrate_up().await.expect("migrate");
 
     unsafe {
-        std::env::set_var("A2M_TEST_RUNTIME_BUDGETS_CRED", "sh-super-secret-token");
+        std::env::set_var("SY_TEST_RUNTIME_BUDGETS_CRED", "sh-super-secret-token");
     }
 
     let owner_id = db.create_user().await.expect("create user");
@@ -257,8 +257,8 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     // stands in for what `resolve::build_plan` would have set from a real endpoint row.
     plan.owner_id = owner_id;
 
-    let pool = std::sync::Arc::new(api2mcp::http::UpstreamPool::new(
-        std::sync::Arc::new(api2mcp::http::StaticDns::new()),
+    let pool = std::sync::Arc::new(switchyard::http::UpstreamPool::new(
+        std::sync::Arc::new(switchyard::http::StaticDns::new()),
         SsrfPolicy {
             allow_loopback: true,
         },
@@ -328,7 +328,7 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     assert!(!raw.contains("sh-super-secret-token"));
 
     unsafe {
-        std::env::remove_var("A2M_TEST_RUNTIME_BUDGETS_CRED");
+        std::env::remove_var("SY_TEST_RUNTIME_BUDGETS_CRED");
     }
     db.teardown().await.expect("teardown");
 }

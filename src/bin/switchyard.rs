@@ -4,9 +4,9 @@ use clap::Parser;
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    api2mcp::observe::init_tracing();
-    let cli = api2mcp::cli::Cli::parse();
-    match api2mcp::cli::run(cli).await {
+    switchyard::observe::init_tracing();
+    let cli = switchyard::cli::Cli::parse();
+    match switchyard::cli::run(cli).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {
             // `{err:#}` renders the whole anyhow context chain on one line.

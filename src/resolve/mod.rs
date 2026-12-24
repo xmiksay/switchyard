@@ -258,7 +258,7 @@ mod tests {
             slug: "prov-e2e".parse().unwrap(),
             service_slug: service.slug.clone(),
             kind: AuthKind::StaticHeader,
-            credential: CredentialSource::Env("A2M_CRED_TEST_RESOLVE_E2E".into()),
+            credential: CredentialSource::Env("SY_CRED_TEST_RESOLVE_E2E".into()),
             header_name: "Authorization".into(),
             value_template: "Bearer {token}".into(),
             scopes: vec![],

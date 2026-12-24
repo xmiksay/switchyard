@@ -19,29 +19,29 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sea_orm::EntityTrait;
 
-use api2mcp::config::Config;
-use api2mcp::entity::{sessions, users};
-use api2mcp::resolve::PlanCache;
-use api2mcp::server::auth::SESSION_COOKIE_NAME;
-use api2mcp::server::{AppState, build_router};
-use api2mcp::store::{NewUser, UserStore};
+use switchyard::config::Config;
+use switchyard::entity::{sessions, users};
+use switchyard::resolve::PlanCache;
+use switchyard::server::auth::SESSION_COOKIE_NAME;
+use switchyard::server::{AppState, build_router};
+use switchyard::store::{NewUser, UserStore};
 
 use common::ScratchDb;
 use fixture::harness::loopback_pool;
 use idp::MockIdp;
 
-const FLOW_COOKIE: &str = "a2m_oidc_flow";
+const FLOW_COOKIE: &str = "sy_oidc_flow";
 const CLIENT_SECRET: &str = "s3cr3t-value-that-must-never-leak";
 
 async fn build_state(idp: &MockIdp, db_url_conn: &sea_orm::DatabaseConnection) -> Result<AppState> {
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "A2M_BASE_URL" => Some("http://test.local:8080".to_owned()),
-        "A2M_DEFAULT_ENDPOINT" => Some("default".to_owned()),
-        "A2M_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
-        "A2M_OIDC_ISSUER" => Some(idp.base_url.clone()),
-        "A2M_OIDC_CLIENT_ID" => Some("test-client".to_owned()),
-        "A2M_OIDC_CLIENT_SECRET" => Some(CLIENT_SECRET.to_owned()),
+        "SY_BASE_URL" => Some("http://test.local:8080".to_owned()),
+        "SY_DEFAULT_ENDPOINT" => Some("default".to_owned()),
+        "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
+        "SY_OIDC_ISSUER" => Some(idp.base_url.clone()),
+        "SY_OIDC_CLIENT_ID" => Some("test-client".to_owned()),
+        "SY_OIDC_CLIENT_SECRET" => Some(CLIENT_SECRET.to_owned()),
         _ => None,
     })?;
     Ok(AppState::new(
@@ -253,7 +253,7 @@ async fn callback_rejects_a_code_verifier_that_does_not_match_the_challenge() ->
     db.teardown().await
 }
 
-/// The end-to-end shape of the task's headline fix: `api2mcp user add --oidc-only` pre-provisions
+/// The end-to-end shape of the task's headline fix: `switchyard user add --oidc-only` pre-provisions
 /// a row with no way to log in; the person it was made for signs in over real OIDC and the
 /// callback claims that row instead of creating a second account next to it.
 #[tokio::test]

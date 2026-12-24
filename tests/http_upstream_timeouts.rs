@@ -6,9 +6,9 @@ mod fixture;
 
 use std::time::Duration;
 
-use api2mcp::http::{self, CallError, SsrfPolicy};
 use fixture::harness::{bound_get, loopback_pool, send_params, service_for};
 use fixture::{Behavior, Fixture};
+use switchyard::http::{self, CallError, SsrfPolicy};
 
 #[tokio::test]
 async fn a_hang_is_cut_off_by_the_deadline() {

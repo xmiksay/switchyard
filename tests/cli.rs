@@ -1,4 +1,4 @@
-//! Integration tests for chunk C8's `api2mcp call`/`api2mcp script run`, driven through
+//! Integration tests for chunk C8's `switchyard call`/`switchyard script run`, driven through
 //! `cli::call::execute`/`cli::script::execute` directly rather than `cli::call::run`/
 //! `cli::script::run` (which read `Config::from_env()` and would fight over process-global
 //! environment variables between concurrently running tests — see those modules' own doc
@@ -18,13 +18,13 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 use serde_json::json;
 
-use api2mcp::cli::{call, script};
-use api2mcp::http::SsrfPolicy;
-use api2mcp::model::{ScriptDef, Slug, Tag};
-use api2mcp::pack::{self, Pack};
-use api2mcp::resolve::{EndpointPlan, build_plan};
-use api2mcp::script::RunScriptError;
-use api2mcp::store::{RunCallerKind, RunStatus, Stores};
+use switchyard::cli::{call, script};
+use switchyard::http::SsrfPolicy;
+use switchyard::model::{ScriptDef, Slug, Tag};
+use switchyard::pack::{self, Pack};
+use switchyard::resolve::{EndpointPlan, build_plan};
+use switchyard::script::RunScriptError;
+use switchyard::store::{RunCallerKind, RunStatus, Stores};
 use uuid::Uuid;
 
 use common::ScratchDb;

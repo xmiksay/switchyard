@@ -18,15 +18,15 @@ use axum::http::{Method, StatusCode};
 use common::ScratchDb;
 use serde_json::json;
 
-use api2mcp::http::{SsrfPolicy, UpstreamPool};
-use api2mcp::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Service, Slug, Tag, TagExpr,
-};
-use api2mcp::pack::{self, Pack};
-use api2mcp::resolve::build_plan;
-use api2mcp::store::Stores;
 use fixture::harness::loopback_pool;
 use fixture::{Behavior, Fixture};
+use switchyard::http::{SsrfPolicy, UpstreamPool};
+use switchyard::model::{
+    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Service, Slug, Tag, TagExpr,
+};
+use switchyard::pack::{self, Pack};
+use switchyard::resolve::build_plan;
+use switchyard::store::Stores;
 use uuid::Uuid;
 
 fn slug(s: &str) -> Slug {
@@ -117,7 +117,7 @@ async fn pack_export_reimport_reproduces_everything_but_the_auth_binding() -> Re
         "slug": "prov-authbind",
         "service": "svc-authbind",
         "kind": "static_header",
-        "credential_env_key": "A2M_CRED_TEST_ROUNDTRIP",
+        "credential_env_key": "SY_CRED_TEST_ROUNDTRIP",
         "header_name": "Authorization",
         "value_template": "Bearer {token}",
         "bound_origin": "https://svc-authbind.example.com",
@@ -270,7 +270,7 @@ fn validation_reports_multiple_independent_failures_at_once() {
         scripts: BTreeMap::new(),
         endpoints: BTreeMap::from([(
             "ep-bad".to_owned(),
-            api2mcp::pack::PackEndpoint {
+            switchyard::pack::PackEndpoint {
                 tag_expr: "has(".to_owned(), // failure #2: malformed tag_expr
                 write_ceiling: "read".to_owned(),
                 budgets: Default::default(),
@@ -279,7 +279,7 @@ fn validation_reports_multiple_independent_failures_at_once() {
                 // failure #3: alias target this pack never declares
                 aliases: BTreeMap::from([(
                     "renamed".to_owned(),
-                    api2mcp::pack::PackEndpointTarget::ApiCall("ghost-call".to_owned()),
+                    switchyard::pack::PackEndpointTarget::ApiCall("ghost-call".to_owned()),
                 )]),
                 auth_providers: BTreeSet::new(),
             },
@@ -364,10 +364,10 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
         .calls
         .get(&slug("list-items"))
         .expect("list-items planned");
-    let args = api2mcp::schema::bind_args(&list.api_call.params, &serde_json::json!({}))?;
-    let bound = api2mcp::http::bind(&list.api_call, &list.service, &args)?;
+    let args = switchyard::schema::bind_args(&list.api_call.params, &serde_json::json!({}))?;
+    let bound = switchyard::http::bind(&list.api_call, &list.service, &args)?;
     let client = pool.client_for(&list.service).await?;
-    let send_params = api2mcp::http::SendParams {
+    let send_params = switchyard::http::SendParams {
         allowlist: &list.service.origin_allowlist,
         policy: &policy,
         auth: None,
@@ -375,7 +375,7 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
         deadline: std::time::Duration::from_secs(5),
         max_redirects: 5,
     };
-    let response = api2mcp::http::send(&client, bound, send_params).await?;
+    let response = switchyard::http::send(&client, bound, send_params).await?;
     let body: serde_json::Value = serde_json::from_slice(&response.body)?;
     let first_id = body["items"][0]["id"]
         .as_str()
@@ -385,10 +385,10 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
     // `get-item`, with a path param and a definer-fixed query param, projected on the way out.
     let get = plan.calls.get(&slug("get-item")).expect("get-item planned");
     let args =
-        api2mcp::schema::bind_args(&get.api_call.params, &serde_json::json!({"id": first_id}))?;
-    let bound = api2mcp::http::bind(&get.api_call, &get.service, &args)?;
+        switchyard::schema::bind_args(&get.api_call.params, &serde_json::json!({"id": first_id}))?;
+    let bound = switchyard::http::bind(&get.api_call, &get.service, &args)?;
     let client = pool.client_for(&get.service).await?;
-    let send_params = api2mcp::http::SendParams {
+    let send_params = switchyard::http::SendParams {
         allowlist: &get.service.origin_allowlist,
         policy: &policy,
         auth: None,
@@ -396,15 +396,15 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
         deadline: std::time::Duration::from_secs(5),
         max_redirects: 5,
     };
-    let response = api2mcp::http::send(&client, bound, send_params).await?;
+    let response = switchyard::http::send(&client, bound, send_params).await?;
     let body: serde_json::Value = serde_json::from_slice(&response.body)?;
-    let compiled = api2mcp::project::CompiledProjection::compile(
+    let compiled = switchyard::project::CompiledProjection::compile(
         get.api_call
             .projection
             .as_ref()
             .expect("get-item has a projection"),
     )?;
-    let projected = api2mcp::project::apply(&compiled, &body)?;
+    let projected = switchyard::project::apply(&compiled, &body)?;
     assert_eq!(projected["id"], serde_json::json!("1"));
     assert_eq!(projected["title"], serde_json::json!("One"));
 

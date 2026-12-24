@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use api2mcp::store::NewUser;
+use switchyard::store::NewUser;
 
 use cp::{api_call_body, call_tool, endpoint_body, is_error, service_body, setup, tool_json};
 use fixture::Behavior;

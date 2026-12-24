@@ -1,4 +1,4 @@
-//! `api2mcp export --endpoint <slug>` writes YAML to stdout; `api2mcp import <path>
+//! `switchyard export --endpoint <slug>` writes YAML to stdout; `switchyard import <path>
 //! [--dry-run]` validates and imports it. Validation always runs first and reports every
 //! failure it finds — see [`crate::pack::validate`] — so a hand-written pack doesn't need
 //! repeated fix-and-retry cycles to surface every problem.

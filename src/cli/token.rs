@@ -1,4 +1,4 @@
-//! `api2mcp token mint|list|revoke` — service-token lifecycle management, run directly
+//! `switchyard token mint|list|revoke` — service-token lifecycle management, run directly
 //! against the database (`server::api::tokens` is the same lifecycle over HTTP, session-
 //! authenticated, for a signed-in user to self-serve). `mint` is the only place in the CLI
 //! allowed to print a plaintext token — `list` never prints anything secret, since
@@ -177,7 +177,7 @@ async fn resolve_owner(stores: &Stores, owner_email: Option<&str>) -> Result<Use
     let mut users = stores.user().list().await.context("listing users")?;
     match users.len() {
         0 => bail!(
-            "no users exist yet — set A2M_SEED_EMAIL/A2M_SEED_PASSWORD before running \
+            "no users exist yet — set SY_SEED_EMAIL/SY_SEED_PASSWORD before running \
              migrations, then retry"
         ),
         1 => Ok(users.remove(0)),

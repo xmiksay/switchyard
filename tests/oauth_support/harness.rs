@@ -13,12 +13,12 @@ use anyhow::Result;
 use axum::Router;
 use serde_json::json;
 
-use api2mcp::config::Config;
-use api2mcp::pack::{self, Pack};
-use api2mcp::resolve::PlanCache;
-use api2mcp::server::auth::SESSION_COOKIE_NAME;
-use api2mcp::server::{self, AppState};
-use api2mcp::store::{NewUser, Stores};
+use switchyard::config::Config;
+use switchyard::pack::{self, Pack};
+use switchyard::resolve::PlanCache;
+use switchyard::server::auth::SESSION_COOKIE_NAME;
+use switchyard::server::{self, AppState};
+use switchyard::store::{NewUser, Stores};
 
 use crate::common::ScratchDb;
 use crate::fixture::harness::loopback_pool;
@@ -69,8 +69,8 @@ pub async fn setup() -> Result<Option<Harness>> {
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "A2M_BASE_URL" => Some("http://test.local".to_owned()),
-        "A2M_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
+        "SY_BASE_URL" => Some("http://test.local".to_owned()),
+        "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         _ => None,
     })?;
     let state = AppState::new(
@@ -107,7 +107,7 @@ pub async fn login_cookie(h: &Harness, email: &str) -> Result<String> {
         })
         .await?;
     pack::import(&h.stores, &h.demo, false, user.id).await?;
-    let token = api2mcp::server::auth::create_session(
+    let token = switchyard::server::auth::create_session(
         &h.db.conn,
         user.id,
         std::time::Duration::from_secs(3600),

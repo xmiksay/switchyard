@@ -1,4 +1,4 @@
-//! The `api2mcp` command line.
+//! The `switchyard` command line.
 //!
 //! Subcommands are the local-process entry points for everything an agent must never be able to
 //! do: importing definitions, minting and revoking tokens, managing users, running migrations.
@@ -17,7 +17,7 @@ pub mod token;
 pub mod user;
 
 #[derive(Parser, Debug)]
-#[command(name = "api2mcp", version = crate::version::LONG_VERSION, about = "MCP Tool Factory")]
+#[command(name = "switchyard", version = crate::version::LONG_VERSION, about = "MCP Tool Factory")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -150,7 +150,7 @@ pub enum TokenAction {
 #[derive(Subcommand, Debug)]
 pub enum UserAction {
     List,
-    /// Create a user. Password from `A2M_CLI_PASSWORD` or an interactive prompt (same as
+    /// Create a user. Password from `SY_CLI_PASSWORD` or an interactive prompt (same as
     /// `passwd`), unless `--oidc-only`.
     Add {
         email: String,
@@ -223,7 +223,7 @@ pub(crate) async fn resolve_user(
     let mut users = stores.user().list().await.context("listing users")?;
     match users.len() {
         0 => bail!(
-            "no users exist yet — set A2M_SEED_EMAIL/A2M_SEED_PASSWORD before running \
+            "no users exist yet — set SY_SEED_EMAIL/SY_SEED_PASSWORD before running \
              migrations, then retry"
         ),
         1 => Ok(users.remove(0)),

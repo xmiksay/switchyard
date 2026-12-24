@@ -2,7 +2,7 @@
 //! in the server's environment.
 //!
 //! Why the schema now holds a credential at all: every definition here is owned, and each owner
-//! needs their own token for the same upstream. A process-wide `A2M_CRED_*` env var cannot
+//! needs their own token for the same upstream. A process-wide `SY_CRED_*` env var cannot
 //! express that, and adding a user would mean editing the server's environment and restarting it.
 //! The value is stored in plaintext — a deliberate, accepted trade, documented in
 //! `model::auth`'s module doc: anyone with read access to this database, or to a backup of it,

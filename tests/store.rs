@@ -13,12 +13,12 @@ use chrono::{Duration as ChronoDuration, Utc};
 use common::ScratchDb;
 use sea_orm::EntityTrait;
 
-use api2mcp::entity::service_tokens;
-use api2mcp::model::{
+use switchyard::entity::service_tokens;
+use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
     Service, Slug, TagExpr,
 };
-use api2mcp::store::{NewUser, ServiceTokenStore, StoreError, Stores};
+use switchyard::store::{NewUser, ServiceTokenStore, StoreError, Stores};
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
@@ -173,7 +173,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         max_pages: Some(2),
         max_concurrency: Some(1),
     };
-    let script = api2mcp::model::ScriptDef {
+    let script = switchyard::model::ScriptDef {
         owner_id,
         slug: slug("aggregate"),
         source: "let r = api(\"first\", #{}); r".to_owned(),
@@ -334,10 +334,10 @@ async fn endpoint_round_trips_tag_expr_and_budgets() -> Result<()> {
         owner_id,
         slug: slug("demo"),
         tag_expr: TagExpr::And(
-            Box::new(TagExpr::Has(api2mcp::model::Tag(slug("read")))),
-            Box::new(TagExpr::Not(Box::new(TagExpr::Has(api2mcp::model::Tag(
-                slug("deprecated"),
-            ))))),
+            Box::new(TagExpr::Has(switchyard::model::Tag(slug("read")))),
+            Box::new(TagExpr::Not(Box::new(TagExpr::Has(
+                switchyard::model::Tag(slug("deprecated")),
+            )))),
         ),
         write_ceiling: Access::Read,
         budgets: Budgets {

@@ -11,10 +11,10 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use api2mcp::config::Config;
-use api2mcp::resolve::PlanCache;
-use api2mcp::server::{AppState, build_router};
-use api2mcp::store::{NewUser, Stores};
+use switchyard::config::Config;
+use switchyard::resolve::PlanCache;
+use switchyard::server::{AppState, build_router};
+use switchyard::store::{NewUser, Stores};
 
 use crate::common::ScratchDb;
 use crate::fixture::Fixture;
@@ -75,7 +75,7 @@ pub async fn setup() -> Result<Option<Cp>> {
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "A2M_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
+        "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         _ => None,
     })?;
     let state = AppState::new(
@@ -150,7 +150,7 @@ pub fn is_error(resp: &Value) -> bool {
 }
 
 pub async fn create_minimal_endpoint(stores: &Stores, owner_id: Uuid, slug: &str) -> Result<()> {
-    use api2mcp::model::{Access, Budgets, EndpointDef, Tag, TagExpr};
+    use switchyard::model::{Access, Budgets, EndpointDef, Tag, TagExpr};
     stores
         .endpoint()
         .create(&EndpointDef {

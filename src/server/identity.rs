@@ -1,4 +1,4 @@
-//! Caller identity: who is making a request, in whichever of the four ways api2mcp can
+//! Caller identity: who is making a request, in whichever of the four ways switchyard can
 //! resolve one ([`CallerKind`]).
 //!
 //! **Authorization is binary, not role-based.** A [`Caller`] resolved from a session cookie
@@ -45,7 +45,7 @@ pub const SCOPE_MCP: &str = "mcp";
 pub enum CallerKind {
     /// A server-rendered browser session (the `/login` cookie).
     Session,
-    /// A minted, hashed-at-rest bearer token (`api2mcp token mint`).
+    /// A minted, hashed-at-rest bearer token (`switchyard token mint`).
     ServiceToken,
     /// An OAuth 2.1 access token (`server::oauth`'s own token endpoint). Deliberately its own
     /// variant, not folded into `Session`: `server::auth::authenticate_mcp`'s OAuth branch
@@ -54,7 +54,7 @@ pub enum CallerKind {
     /// OAuth token over `/mcp`" is not "presented a cookie in a browser" even when both name the
     /// same person.
     Oauth,
-    /// The trusted local operator running the `api2mcp` binary directly. Never reachable
+    /// The trusted local operator running the `switchyard` binary directly. Never reachable
     /// from a network request — there is no transport that produces this variant.
     Cli,
 }
@@ -104,7 +104,7 @@ impl Caller {
     }
 
     /// The trusted local operator. `id` is the nil UUID: a CLI invocation has no session or
-    /// token row to point at. A process that can run `api2mcp` at all already has full access
+    /// token row to point at. A process that can run `switchyard` at all already has full access
     /// to the database and every credential env var, so gating it further at this layer would
     /// be theatre.
     pub fn cli() -> Self {

@@ -2,10 +2,10 @@
 //! script param the caller omitted is bound as `()` (issue #8), and a `()` a script passes to an
 //! omittable api_call param means "omitted" — for a script only, never a direct caller's `null`.
 
-use api2mcp::model::{Budgets, Param, ParamLocation, ParamType};
-use api2mcp::runtime::dispatch::DispatchError;
-use api2mcp::schema::ValidationError;
-use api2mcp::script::{RunScriptError, ScriptFailureKind};
+use switchyard::model::{Budgets, Param, ParamLocation, ParamType};
+use switchyard::runtime::dispatch::DispatchError;
+use switchyard::schema::ValidationError;
+use switchyard::script::{RunScriptError, ScriptFailureKind};
 
 use crate::fixture::{Behavior, Fixture, harness::slug};
 use crate::support::{dispatch_direct, plan_with_script, run, script_def};

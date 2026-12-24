@@ -1,4 +1,4 @@
-//! api2mcp — MCP Tool Factory.
+//! switchyard — MCP Tool Factory.
 //!
 //! Turns curated HTTP API calls into MCP tools. A human defines a [`model::Service`], an
 //! [`model::AuthProvider`], [`model::ApiCall`]s and [`model::ScriptDef`]s; an

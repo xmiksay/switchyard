@@ -17,10 +17,10 @@ use sea_orm::{
 use serde_json::json;
 use uuid::Uuid;
 
-use api2mcp::entity::run_calls;
-use api2mcp::model::Slug;
-use api2mcp::server::retention;
-use api2mcp::store::{
+use switchyard::entity::run_calls;
+use switchyard::model::Slug;
+use switchyard::server::retention;
+use switchyard::store::{
     NewRun, NewRunCall, RunCallerKind, RunFilter, RunStatus, RunTargetKind, SessionStore, Stores,
 };
 

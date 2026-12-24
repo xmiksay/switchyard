@@ -12,11 +12,13 @@ mod fixture;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use api2mcp::http::{SsrfPolicy, UrlTemplate};
-use api2mcp::model::{Access, ApiCall, Budgets, Origin, Pagination};
-use api2mcp::resolve::EndpointPlan;
-use api2mcp::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
-use api2mcp::runtime::dispatch::{self, AuthProviders, CallBudget, DispatchContext, DispatchError};
+use switchyard::http::{SsrfPolicy, UrlTemplate};
+use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination};
+use switchyard::resolve::EndpointPlan;
+use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
+use switchyard::runtime::dispatch::{
+    self, AuthProviders, CallBudget, DispatchContext, DispatchError,
+};
 
 use fixture::harness::{loopback_pool, service_for, slug};
 use fixture::{Behavior, Fixture};

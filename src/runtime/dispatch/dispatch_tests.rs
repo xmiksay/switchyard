@@ -168,7 +168,7 @@ async fn two_api_calls_on_one_service_share_its_provider_with_no_per_call_wiring
         slug: "shared-prov".parse().unwrap(),
         service_slug: svc.slug.clone(),
         kind: crate::model::AuthKind::StaticHeader,
-        credential: crate::model::CredentialSource::Env("A2M_CRED_TEST_DISPATCH_SHARED".into()),
+        credential: crate::model::CredentialSource::Env("SY_CRED_TEST_DISPATCH_SHARED".into()),
         header_name: "Authorization".into(),
         value_template: "Bearer {token}".into(),
         scopes: vec![],
