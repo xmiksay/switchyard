@@ -286,10 +286,86 @@ async fn a_token_bound_to_one_endpoint_reaches_only_it() -> Result<()> {
     )
     .await;
     assert!(serde_json::from_slice::<serde_json::Value>(&a)?["error"].is_null());
-    let (_, _, b) = wire::post_json(&d.router, "/mcp/ep-b", body.into_bytes(), Some(&token)).await;
+    let (_, _, b) = wire::post_json(
+        &d.router,
+        "/mcp/ep-b",
+        body.clone().into_bytes(),
+        Some(&token),
+    )
+    .await;
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&b)?["error"]["code"],
         json!(-32001)
+    );
+    // Nor the control plane: from there it could write definitions and test-run `ep-b`.
+    let test_run = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "script.test", "arguments": {"slug": "x", "endpoint": "ep-b"}}})
+    .to_string();
+    for req in [body, test_run] {
+        let (_, _, cp) = wire::post_json(&d.router, "/mcp", req.into_bytes(), Some(&token)).await;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&cp)?["error"]["code"],
+            json!(-32001),
+            "a resource-bound token reaches no control plane"
+        );
+    }
+    d.db.teardown().await
+}
+
+/// The consent screen lists an endpoint's delegated instances only to a caller who may call that
+/// endpoint: Alice asking for Bob's personal endpoint learns nothing about it.
+#[tokio::test]
+async fn consent_for_someone_elses_endpoint_shows_no_downstreams() -> Result<()> {
+    let Some(d) = setup().await? else {
+        return Ok(());
+    };
+    let alice = login_as(&d.router, &d.idp, "alice", &["member", "admin"])
+        .await
+        .expect("login");
+    let bob = login_as(&d.router, &d.idp, "bob", &["member"])
+        .await
+        .expect("login");
+    d.space_service(&alice).await;
+    created(
+        &d.router,
+        &bob,
+        "/api/authorizations",
+        json!({"slug": "bob-obo", "kind": "delegated", "flow": "obo"}),
+    )
+    .await;
+    d.instance_and_endpoint(&bob, "personal", "bob-crm", "bob-obo", &[], "bob-ep")
+        .await;
+    let client_id = register_client(&d.router).await;
+    let consent_page = |cookie: String| {
+        let router = d.router.clone();
+        let client_id = client_id.clone();
+        async move {
+            let query = wire::qs(&[
+                ("response_type", "code"),
+                ("client_id", &client_id),
+                ("redirect_uri", delegation_support::REDIRECT_URI),
+                (
+                    "code_challenge",
+                    "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                ),
+                ("code_challenge_method", "S256"),
+                ("scope", "mcp"),
+                ("resource", "http://test.local:8080/mcp/bob-ep"),
+            ]);
+            let (_, headers, _) =
+                wire::get(&router, &format!("/oauth/authorize?{query}"), Some(&cookie)).await;
+            let consent = wire::location(&headers);
+            assert!(consent.starts_with("/oauth/consent?"), "{consent}");
+            let (_, _, body) = wire::get(&router, &consent, Some(&cookie)).await;
+            String::from_utf8(body).expect("utf-8 page")
+        }
+    };
+    let own = consent_page(bob.clone()).await;
+    assert!(own.contains("bob-crm (crm)"), "the owner sees it: {own}");
+    let foreign = consent_page(alice.clone()).await;
+    assert!(
+        !foreign.contains("bob-crm") && !foreign.contains("as you"),
+        "someone else's endpoint is described to nobody: {foreign}"
     );
     d.db.teardown().await
 }

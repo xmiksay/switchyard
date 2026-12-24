@@ -160,10 +160,13 @@ async fn oauth_token(
         };
     }
     let grants = resource_grants(&state.cfg.base_url, record.resource.as_deref());
+    // RFC 8707: a token issued for `{base}/mcp/{slug}` reaches that endpoint only — the control
+    // plane (bare `/mcp`) would let it write definitions and test-run other endpoints.
+    let control_plane = matches!(grants, EndpointGrants::All);
     match principal(stores, &state.cfg, record.user_id, grants).await {
         Some(p) => Ok(ResolvedCredential {
             caller: Caller::new(CallerKind::Oauth, p).with_delegation(delegation),
-            control_plane: true,
+            control_plane,
         }),
         None => Err(challenge(&state.cfg)),
     }

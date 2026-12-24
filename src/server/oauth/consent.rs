@@ -41,10 +41,10 @@ pub async fn get_consent(
 ) -> Result<Response, OAuthError> {
     let request_id = parse_request_id(q.request_id.as_deref())?;
 
-    if current_caller(&state, &headers).await.is_none() {
+    let Some(caller) = current_caller(&state, &headers).await else {
         let next = format!("/oauth/consent?request_id={request_id}");
         return Ok(Redirect::to(&format!("/login?next={}", percent_encode(&next))).into_response());
-    }
+    };
 
     let store = state.stores().oauth();
     let req = load_live_request(&store, request_id).await?;
@@ -52,7 +52,8 @@ pub async fn get_consent(
         .get_client(req.client_id)
         .await?
         .ok_or_else(|| OAuthError::bad("invalid_client", "unknown client"))?;
-    let downstreams = delegated_downstreams(&state, req.resource.as_deref()).await;
+    let downstreams =
+        delegated_downstreams(&state, &caller.principal, req.resource.as_deref()).await;
 
     Ok(Html(render_page(
         request_id,
@@ -200,7 +201,13 @@ fn html_escape(s: &str) -> String {
 
 /// For a token bound to one endpoint (RFC 8707 `resource` = `/mcp/{slug}`), the instances it
 /// lists that act as the caller (delegated authorizations) — what the user lends the client.
-async fn delegated_downstreams(state: &AppState, resource: Option<&str>) -> Vec<String> {
+/// Only an endpoint `caller` may call is described: anyone else's looks exactly like a missing
+/// one, and the token could not reach it anyway.
+async fn delegated_downstreams(
+    state: &AppState,
+    caller: &crate::authz::Principal,
+    resource: Option<&str>,
+) -> Vec<String> {
     let crate::authz::EndpointGrants::Only(slugs) =
         crate::server::auth::resource_grants(&state.cfg.base_url, resource)
     else {
@@ -212,6 +219,13 @@ async fn delegated_downstreams(state: &AppState, resource: Option<&str>) -> Vec<
         let Ok(Some(scope)) = stores.endpoint().scope_of(&slug).await else {
             continue;
         };
+        let endpoint = crate::authz::EndpointRef {
+            slug: &slug,
+            scope: &scope,
+        };
+        if crate::authz::check(caller, endpoint, "", crate::authz::Verb::Call).is_err() {
+            continue;
+        }
         let Ok(Some(endpoint)) = stores.endpoint().get(scope, &slug).await else {
             continue;
         };
