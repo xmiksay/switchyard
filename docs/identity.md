@@ -260,6 +260,13 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 | `approver` | schválit cokoli ve space a volat cokoli |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
+- **Neveřejná konfigurace:** API (definice i instance) a autorizace mají vedle veřejné části
+  oddělenou sekci `private`: vlastní hlavičky, query parametry a extra parametry tokenu
+  (`resource`, `audience`, …). Není to secret, ale běžný `member` ji nevidí. Vidí ji
+  `editor`, `approver`, `admin` a držitel `endpoint.<slug>.review` endpointu, který věc
+  obsahuje. Je součástí hashe a diffu při schválení. Nikdy se nezobrazí přes MCP, OpenAPI
+  ani modelu a v runech je redigovaná. Do packu se neexportuje. Secrets dál patří jen do
+  autorizace (šifrované, write-only).
 - **Endpoint je kolekce:** celé instance API (všechny jejich api_calls, např. `crm_obo`) a
   jednotlivé skripty, agenti a commandy. Jedna IdP role tak pokryje celou kolekci, ne
   jednotlivé api_calls.
