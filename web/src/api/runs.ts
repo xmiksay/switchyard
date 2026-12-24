@@ -1,7 +1,7 @@
 // `GET /api/runs` (filtered, paged), `GET /api/runs/{id}` and `POST /api/runs/{id}/cancel` —
 // mirrors `src/server/api/runs.rs`.
 import { api } from "./client";
-import type { RunDetailView, RunFilterParams, RunSummaryView } from "./types";
+import type { RunDetailView, RunFilterParams, RunSummaryView } from "./types_runs";
 
 function query(params: RunFilterParams): string {
   const sp = new URLSearchParams();

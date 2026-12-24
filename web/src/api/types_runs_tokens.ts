@@ -1,6 +1,6 @@
 // Wire shapes for the test-run and access-token routes — split from `types.ts` to keep each
 // file under the 400-line cap. Re-exported through `@/api`.
-import type { RunOutcome, RunStatus } from "./types";
+import type { RunOutcome, RunStatus } from "./types_runs";
 
 // --- Test-run routes (POST /api/api_calls/{slug}/test, /api/scripts/{slug}/test) -----------------
 // A test run is an ordinary run (channel `test`). Raw upstream bodies only with `include_raw`.
