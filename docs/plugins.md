@@ -1,10 +1,17 @@
 # switchyard — pluginy
 
-Část návrhu ([`design.md`](design.md)). Formát packu a pluginu je zatím otevřený
-([`roadmap.md`](roadmap.md), Otevřené otázky).
+Část návrhu ([`design.md`](design.md)). **Zatím se s pluginy jen počítá do budoucna,
+implementace přijde, až se systém ustálí.** Formát není uzavřený.
 
-Plugin je **verzovaný pack** (YAML, stejný formát jako dnes) s manifestem. Nový druh
-entity nevzniká, plugin jen balí existující věci:
+Co platí už teď, aby se pozdější implementace nemusela vracet:
+
+- Existuje entita **`plugin`**, která drží svůj YAML (manifest a verzi).
+- Každý objekt vzniklý instalací pluginu (služba, instance, hook, balíček…) na plugin
+  **odkazuje** (`source_plugin_id`). Odinstalace a aktualizace tak ví, co plugin vytvořil.
+- Objekty bez pluginu mají odkaz prázdný.
+
+Předběžná představa: plugin je **verzovaný pack** (YAML) s manifestem, který balí existující
+věci:
 
 ```yaml
 plugin: slack

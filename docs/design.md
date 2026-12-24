@@ -70,7 +70,7 @@ fází.
   | `agent.<slug>.read` | číst instance a runy agenta |
   | `agent.<slug>.write` | komunikovat s běžící instancí agenta |
   | `editor` | navrhovat a měnit drafty ve space |
-  | `approver` | schválit a volat cokoli ve space, číst všechny runy (jako `review` všude) |
+  | `approver` | schválit a volat cokoli ve space (runy čte jen s výslovným `review`) |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
   Jednotkou přístupu je endpoint (sekce 9). Exact match, bez wildcardů. `admin` a `approver`
@@ -85,7 +85,8 @@ fází.
   volající. Ostatní akce kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
-- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.read`, `approver` a `admin`.
+- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.read` a `admin`.
+  `approver` jen s výslovným `review`.
   Do běžící instance agenta píše jen držitel `agent.<slug>.write` (sekce 9, Agenti).
 - Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu i bez obnovy grantu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
@@ -154,7 +155,8 @@ agentů pro polling, hesla k ověření…).
   (namespace) + klíč. Space skript nesáhne do osobního úložiště a osobní skript do space
   úložiště. **V rámci prostoru je přístup volný**, každý schválený skript prostoru čte a
   píše cokoli v jeho úložišti.
-- **Draft a stav:** každá verze objektu má vlastní id (uuid). Draft běh space skriptu čte
+- **Draft a stav:** každá verze má vlastní id verze (objekt má stálé id, viz
+  [`identity.md`](identity.md) §7, Verze). Draft běh space skriptu čte
   produkční stav, ale **zapisuje do vrstvy svého draftu** (klíčované id verze). Vrstva
   zaniká se schválením nebo zahozením verze. Neschválený kód tak nikdy nepřepíše stav, ze
   kterého čtou schválené běhy.
@@ -194,7 +196,8 @@ agentů pro polling, hesla k ověření…).
 dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, vždy se sha256 těla) →
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
 algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
-Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) dodávají pluginy ([`plugins.md`](plugins.md)).
+Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) budou dodávat pluginy
+([`plugins.md`](plugins.md)), zatím se nastavují ručně nad `hmac` a `token`.
 Hook bez secretu nejde uložit. **Přehrát doručení:** uložené doručení (nebo vložený
 payload) jde spustit proti draftu cílového balíčku, jen autorem draftu a s jeho právy.
 Tak se hook otestuje end-to-end před schválením. Secret je write-only (UI ani API ho nevrátí). Retry jen při

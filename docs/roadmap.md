@@ -8,11 +8,11 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0, 1 a 4 jsou připravené k implementaci (4 kola security review). Fáze 2 čeká na potvrzení
-delegace přes vlastní OAuth server, Fáze 3 na otázky v sekci **Otevřené otázky** (konec
-dokumentu). Další krok je **Fáze 0**
-(přejmenování) na vlastní větvi z `master` po merge tohoto plánu. Vědomě odložené: formát
-packu a pluginu, protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
+Fáze 0, 1, 2 a 4 jsou připravené k implementaci (4 kola security review). Fáze 3 čeká na otázku v sekci **Otevřené
+otázky** (konec dokumentu). Další krok je **Fáze 0**
+(přejmenování) na vlastní větvi z `master` po merge tohoto plánu.
+Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: pluginy
+(jen entita a odkazy, [`plugins.md`](plugins.md)), formát packu, protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 
 **Databáze se nemigruje.** Přechod na switchyard maže a zakládá DB znovu, žádná migrace dat
@@ -52,7 +52,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů vlastní funkcí (`endpoint("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Stav | Key-value DB pro skripty, oddělená per space a uživatel, klíč = namespace + klíč, volný přístup v rámci prostoru, TTL, režimy `value` a `hash` (write/compare), CAS přes verzi. UI: editor čte, approver a admin čtou a upravují. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
-| Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
+| Pluginy | Zatím jen do budoucna: entita `plugin` s YAML, vzniklé objekty na ni odkazují; implementace, až se systém ustálí. Předběžně: verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „co“, nikdy token. Autorizace nese „jak“. Instance = služba + autorizace. Běh nese identitu a mintuje krátkodobé tokeny až při použití. |
 | Externí aplikace | `external_app` (IdP i forge), autorizace (`none` / `delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + autorizace + scope; schvalování každé space věci, přístup přes endpointy (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace z tokenu v requestu (krátká), z grantu session/MCP, nebo pro osobní triggery z výslovně povoleného trigger grantu. Dlouhé běhy přes nedelegované autorizace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
@@ -116,8 +116,7 @@ Rozdělená do čtyř PR, každé s vlastním `make verify`:
 ### Fáze 3 — Hooky, cron, pluginy
 Entita `hook` (presety `hmac` s timestampem a `token`, dedupe, 202 + asynchronní balíček,
 retry jen před prvním zápisem, `event()`), entita `schedule` (cron, overlap, bez dohánění),
-trigger grant pro osobní triggery, pluginy z `plugins/` (GitHub, GitLab), registrace a správa
-v UI, přehrání doručení proti draftu. Před začátkem je potřeba uzavřít otevřené otázky
+trigger grant pro osobní triggery, registrace a správa v UI, přehrání doručení proti draftu. Před začátkem je potřeba uzavřít otevřené otázky
 k Fázi 3.
 **Hotovo:** platný i neplatný podpis pro každý preset, replay a duplicitní doručení, limit
 payloadu, cron přes restart (nic se neztratí ani nezdvojí), overlap a statická kontrola, že
@@ -293,10 +292,5 @@ Otevřená a přijatá rizika:
 
 ## Otevřené otázky
 
-K Fázi 2:
-1. **Delegace přes vlastní OAuth server** ([`identity.md`](identity.md) §2): potvrdit návrh.
-
 K Fázi 3:
-2. **Formát pluginu a packu** (je odložený, ale Fáze 3 dodává pluginy GitHub a GitLab), nebo
-   pluginy z Fáze 3 vyjmout a nechat jen jádrové presety.
-3. **Filtr událostí** hooku (jazyk), `delivery_id` u obecného presetu, tvar `event()`.
+1. **Filtr událostí** hooku (jazyk), `delivery_id` u obecného presetu, tvar `event()`.

@@ -114,7 +114,7 @@ Práva čte přímo z claimu tokenu.
 Protected resource metadata (`/.well-known/oauth-protected-resource`) uvádí jako
 authorization server vlastní AS i login IdP.
 
-### Delegace přes vlastní OAuth server (návrh k potvrzení)
+### Delegace přes vlastní OAuth server
 
 Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je důvěrný klient.
 
@@ -250,7 +250,7 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 | `agent.<slug>.read` | číst instance a runy agenta (vždy, i iniciátor) |
 | `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |
 | `editor` | navrhovat a měnit drafty ve space |
-| `approver` | schválit cokoli ve space, volat cokoli a číst všechny runy |
+| `approver` | schválit a volat cokoli ve space (runy jen s výslovným `review`) |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
 - **Vlastní hlavičky a konfigurace:** veřejné a pevné (verze API, `Accept`) patří do služby,
@@ -284,7 +284,7 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
 - Runy čte jejich iniciátor, držitel `endpoint.<slug>.review` (runy, které vznikly přes
-  daný endpoint), `approver` a `admin`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
+  daný endpoint) a `admin`. `approver` runy nečte, pokud nemá výslovné `review`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
   právo. `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
 - **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
   uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
@@ -325,6 +325,9 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 
 ### Verze
 
+- **Identita:** objekt má stálé **id objektu** (uuid), každá verze má vlastní **id verze**
+  (uuid) a čas vytvoření. Všechny verze objektu `cyberscore` sdílejí id objektu. Odkazy mezi
+  objekty (piny) míří na id verze, run zaznamenává id verzí, na kterých běžel.
 - Každá space věc má **historii verzí**. Schválená verze je neměnná. Úprava vytvoří čekající
   verzi vedle ní a produkce (hooky, crony, MCP) dál běží na schválené.
 - **Piny:** každá verze pinuje konkrétní verze svých závislostí. Schválená verze tak běží
