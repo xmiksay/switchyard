@@ -326,22 +326,27 @@ impl EndpointStore {
             };
             match target {
                 AliasTarget::Method { instance, method } => {
+                    let no_method = || {
+                        StoreError::Conflict(format!(
+                            "alias {alias:?}: instance {:?} has no method {:?}",
+                            instance.as_str(),
+                            method.as_str()
+                        ))
+                    };
                     let instance_id = self.instance_id(scope, instance).await?;
+                    // A broken instance (its service was deleted) has no methods at all.
                     let service_id = instances::Entity::find_by_id(instance_id)
                         .one(&self.db)
                         .await
                         .map_err(db_err("endpoint::replace_aliases"))?
                         .ok_or(StoreError::NotFound)?
-                        .service_id;
+                        .service_id
+                        .ok_or_else(no_method)?;
                     let api_call_id = ApiCallStore::new(self.db.clone())
                         .id_on_service(service_id, method)
                         .await
                         .map_err(|e| match e {
-                            StoreError::NotFound => StoreError::Conflict(format!(
-                                "alias {alias:?}: instance {:?} has no method {:?}",
-                                instance.as_str(),
-                                method.as_str()
-                            )),
+                            StoreError::NotFound => no_method(),
                             e => e,
                         })?;
                     row.target_kind = Set("method".to_owned());

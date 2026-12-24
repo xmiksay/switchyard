@@ -45,7 +45,7 @@ pub use authorization::{AuthorizationStore, StoredAuthorization};
 pub use endpoint::EndpointStore;
 pub use external_app::ExternalAppStore;
 pub use grant::{GrantRecord, GrantStore, NewGrant};
-pub use instance::{InstanceRow, InstanceStore};
+pub use instance::{InstanceRow, InstanceService, InstanceStore};
 pub use meta::MetaStore;
 pub use oauth::{
     ConsentRequest, NewConsentRequest, NewOauthClient, NewOauthCode, OauthClient, OauthCode,

@@ -171,7 +171,8 @@ fn next_dispatch(e: &DispatchError) -> Option<DispatchError> {
     use DispatchError::*;
     match e {
         NotDeclared { .. } => Some(NotAnApiCall { name: s("a") }),
-        NotAnApiCall { .. } => Some(Delegation {
+        NotAnApiCall { .. } => Some(ServiceDeleted { instance: s("i") }),
+        ServiceDeleted { .. } => Some(Delegation {
             error: DelegationError::NoUserAssertion,
         }),
         Delegation { .. } => Some(Args(ValidationError::NotAnObject)),
@@ -205,6 +206,7 @@ pub fn expected_kind(e: &DispatchError) -> &'static str {
     match e {
         NotDeclared { .. } => "not_declared",
         NotAnApiCall { .. } => "not_an_api_call",
+        ServiceDeleted { .. } => "service_deleted",
         // Its own kind replaces `delegation` in the error object (`error_object`).
         Delegation { error } => delegation_kind(error),
         Args(_) => "args",

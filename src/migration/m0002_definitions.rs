@@ -14,6 +14,13 @@
 //! authorizations) span tables, so `authz::scope_rules` enforces them on write and `resolve`
 //! re-checks them; the schema only holds the per-row pairs (kind ↔ flow ↔ app).
 //!
+//! **A personal instance outlives its service** (roadmap 2b decision): `service_id` is
+//! `ON DELETE SET NULL`, so an admin deleting a space service detaches other users' instances
+//! instead of being blocked by them; a `NULL` service is a *broken* instance (calls fail
+//! `service_deleted`) its owner cleans up. A space instance never detaches
+//! (`ck_instances_space_service`): `ServiceStore::delete` deletes the service's space instances
+//! first, so those keep the old cascade (and the `RESTRICT` of an endpoint that lists them).
+//!
 //! **External apps.** `login` is reserved: the built-in app synthesised from `SY_OIDC_*`, which a
 //! `delegated` authorization always uses (`external_app_id IS NULL`). `federated` client auth is
 //! a space-only setting. `private_key_jwt`, the forge kinds, `oauth` and `runner_login` are
@@ -129,7 +136,7 @@ const UP: &[&str] = &[
         scope_kind       text        NOT NULL CHECK (scope_kind IN ('space', 'user')),
         owner_id         uuid        NULL REFERENCES users(id) ON DELETE CASCADE,
         slug             text        NOT NULL,
-        service_id       uuid        NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+        service_id       uuid        NULL REFERENCES services(id) ON DELETE SET NULL,
         authorization_id uuid        NULL REFERENCES authorizations(id) ON DELETE RESTRICT,
         scopes           jsonb       NOT NULL DEFAULT '[]',
         audience         text        NULL,
@@ -137,7 +144,8 @@ const UP: &[&str] = &[
         source_plugin_id uuid        NULL REFERENCES plugins(id) ON DELETE RESTRICT,
         created_at       timestamptz NOT NULL DEFAULT now(),
         updated_at       timestamptz NOT NULL DEFAULT now(),
-        CONSTRAINT ck_instances_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL))
+        CONSTRAINT ck_instances_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
+        CONSTRAINT ck_instances_space_service CHECK (scope_kind = 'user' OR service_id IS NOT NULL)
     )",
     "CREATE UNIQUE INDEX ux_instances_slug ON instances (slug)",
     "CREATE INDEX ix_instances_service ON instances (service_id)",

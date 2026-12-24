@@ -150,11 +150,19 @@ není 2c (schvalování), zapisuje do space jen `admin`. Podfáze se nevydávaj�
     (30 dní); retention smaže grant hodinu po zániku jeho posledního tokenu.
   - **Vault/OpenBao:** volitelná budoucí komponenta, ve 2b neimplementovaná; jen šev
     `SecretBackend` s lokálním keyringem jako jedinou implementací.
+  - **Smazání space služby s cizími osobními instancemi:** odpojit a označit jako rozbité.
+    Služba se smaže, osobní instance (`service_id` → `NULL`) a jejich položky v osobních
+    endpointech zůstanou; volání skončí `service_deleted`, API/UI ukáže `broken`, vlastník
+    instanci opraví nebo smaže. Žádný člen tak smazání neblokuje. Space instance a api_calls nad
+    službou smazání dál odmítnou (validace), space instance se nikdy neodpojí
+    ([`identity.md`](identity.md) §1).
 - **2c – Balíčky, schvalování, verze:** manifest, hash, draft (jen schválené závislosti),
   čekající verze s piny, sady změn přepínané v jedné transakci, diff, `approver`.
   **Hotovo:** produkce dál na schválené verzi, atomické přepnutí sady, draft nikdy nepoužije
   neschválenou instanci s aplikační autorizací, volání space věcí v draftu se autorizuje
   jako volání autora (editor bez práva nezavolá schválenou aplikační instanci).
+  **Balíček má sloupec `kind`** (např. `language`, `CHECK IN ('rune')`), aby šla později přidat
+  deklarativní YAML pravidla bez změny schématu a API (viz Později).
   **Otevřené:** testovací běh skriptu (`/api/scripts/{slug}/test`, MCP `script.test`) do 2c
   zapisuje do ostrého stavu vlastníka (přijato jako přechod). Ve 2c rozhodnout, zda test
   píše do vrstvy draftu, nebo do zahazované vrstvy.
@@ -230,6 +238,11 @@ api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 Otázky agenta a odpovědi (`AskUserQuestion`, [`agents.md`](agents.md)), napojení pluginů (Slack, Telegram)
 na rozhraní zpráv session agenta, tool approvals v chatu, další agent runtimes, více replik
 serveru (LISTEN/NOTIFY), git mechanika pro nedůvěryhodné repozitáře ([`agents.md`](agents.md#repozitáře)), správa rolí v aplikaci (pokud claim nestačí).
+
+**No-code napojení (dlouhodobý cíl, bez fáze):** spojení skládaná z deklarativních YAML pravidel
+(`on` / `when` / `steps` volající `api` / `endpoint` / `state_*`) jako druhá implementace
+spustitelného balíčku vedle Rune ([`design.md`](design.md) §11). Stejné host API, stejná práva;
+schválení, hash i verze shodné (balíček = obsah + `kind`). Výhodou je statická validace.
 
 ### F13 (api2mcp 0.1.x)
 

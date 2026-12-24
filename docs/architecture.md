@@ -163,7 +163,12 @@ Definitions, each in one scope, plus identity, grants, tokens and audit.
 
 Tags are labels for finding things; they select nothing. Deleting an instance or script an
 endpoint lists, an authorization an instance uses, or an external app an authorization uses is
-refused (`RESTRICT`), naming the user — an endpoint never changes silently.
+refused (`RESTRICT`), naming the user — an endpoint never changes silently. Deleting a space
+service never waits on users' personal instances over it: they are detached
+(`instances.service_id` `ON DELETE SET NULL`) and **broken** — no methods, `resolve` keeps them in
+`EndpointPlan::broken_instances`, a script's call fails `service_deleted`, the API reads
+`broken: true` and their owner repairs or deletes them. Space instances never detach
+(`ck_instances_space_service`); `ServiceStore::delete` deletes them with the service.
 
 **Scope** (design §2): every definition and every `run` and `state_entries` row carries
 `scope_kind` (`space` | `user`) and a nullable `owner_id`, kept consistent by a `CHECK`. Slugs are

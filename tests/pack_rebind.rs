@@ -86,7 +86,7 @@ async fn assert_binding_unchanged(h: &api_support::Harness) -> Result<()> {
         .get(h.admin_scope(), &slug("crm"))
         .await?
         .expect("crm still exists");
-    assert_eq!(row.service_slug, slug("svc-crm"));
+    assert_eq!(row.service_slug, Some(slug("svc-crm")));
     assert_eq!(row.authorization, Some(slug("tok-crm")));
     assert_eq!(
         row.bound_origin,

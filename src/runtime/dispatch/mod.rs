@@ -7,7 +7,8 @@
 //! - a script's `api(instance, method, ..)` ([`CallName::Method`], `caller_script = Some`): the
 //!   instance must be in the script's manifest (`plan.script_instances`) and the method one the
 //!   plan planned for that instance under this endpoint's write ceiling — I1's data structure;
-//!   a name outside it never reaches HTTP.
+//!   a name outside it never reaches HTTP. A manifest instance whose service was deleted is
+//!   `service_deleted`, whatever the method.
 //! - a directly-invoked tool ([`CallName::Tool`], `caller_script = None`), resolved against the
 //!   plan's own tools (aliases applied). A script tool cannot be dispatched directly — running a
 //!   script is [`crate::script::run_script`]'s job.
@@ -121,6 +122,11 @@ pub fn resolve<'a>(
             let manifest = plan.script_instances.get(script).ok_or_else(not_declared)?;
             if !manifest.contains(&instance) {
                 return Err(not_declared());
+            }
+            if plan.broken_instances.contains(&instance) {
+                return Err(DispatchError::ServiceDeleted {
+                    instance: instance.as_str().to_owned(),
+                });
             }
             plan.method(&instance, &method).ok_or_else(not_declared)
         }

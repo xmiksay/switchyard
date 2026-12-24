@@ -8,7 +8,7 @@
 //! `serde_json`'s `Map` is never built with `preserve_order` crate-wide, so
 //! `serde_json::to_vec` on the snapshot below is byte-stable across runs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -25,6 +25,7 @@ pub fn compute(
     write_ceiling: Access,
     endpoint_budgets: Budgets,
     instances: &BTreeMap<Slug, PlannedInstance>,
+    broken_instances: &BTreeSet<Slug>,
     scripts: &BTreeMap<Slug, ScriptDef>,
     tools: &[PlannedTool],
 ) -> String {
@@ -36,6 +37,7 @@ pub fn compute(
             .iter()
             .map(|(slug, i)| (slug.as_str().to_owned(), instance_json(i)))
             .collect::<BTreeMap<_, _>>(),
+        "broken_instances": broken_instances.iter().map(Slug::as_str).collect::<Vec<_>>(),
         "scripts": scripts
             .iter()
             .map(|(slug, s)| (slug.as_str().to_owned(), script_json(s)))

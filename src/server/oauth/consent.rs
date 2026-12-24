@@ -248,7 +248,10 @@ async fn delegated_downstreams(
                 out.push(format!(
                     "{} ({})",
                     instance.as_str(),
-                    row.instance.service_slug.as_str()
+                    row.instance
+                        .service_slug
+                        .as_ref()
+                        .map_or("service deleted", |s| s.as_str())
                 ));
             }
         }

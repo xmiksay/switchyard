@@ -128,6 +128,7 @@ pub async fn build_plan(
         })?;
 
     let mut instances = BTreeMap::new();
+    let mut broken_instances: BTreeSet<Slug> = BTreeSet::new();
     let mut exposed: BTreeSet<Slug> = BTreeSet::new();
     let mut scripts: BTreeMap<Slug, ScriptDef> = BTreeMap::new();
     for item in &endpoint.items {
@@ -141,8 +142,15 @@ pub async fn build_plan(
                     endpoint.write_ceiling,
                 )
                 .await?;
-                exposed.insert(instance.clone());
-                instances.insert(instance.clone(), planned);
+                match planned {
+                    Some(planned) => {
+                        exposed.insert(instance.clone());
+                        instances.insert(instance.clone(), planned);
+                    }
+                    None => {
+                        broken_instances.insert(instance.clone());
+                    }
+                }
             }
             EndpointItem::Script(script) => {
                 let def = load_script(stores, endpoint.scope, script).await?;
@@ -156,7 +164,7 @@ pub async fn build_plan(
     let mut script_instances = BTreeMap::new();
     for (slug, script) in &scripts {
         for instance in &script.instances {
-            if !instances.contains_key(instance) {
+            if !instances.contains_key(instance) && !broken_instances.contains(instance) {
                 let planned = instance_bind::plan_instance(
                     stores,
                     script.scope,
@@ -165,7 +173,14 @@ pub async fn build_plan(
                     endpoint.write_ceiling,
                 )
                 .await?;
-                instances.insert(instance.clone(), planned);
+                match planned {
+                    Some(planned) => {
+                        instances.insert(instance.clone(), planned);
+                    }
+                    None => {
+                        broken_instances.insert(instance.clone());
+                    }
+                }
             }
         }
         script_instances.insert(slug.clone(), script.instances.clone());
@@ -184,6 +199,7 @@ pub async fn build_plan(
         endpoint.write_ceiling,
         endpoint.budgets,
         &instances,
+        &broken_instances,
         &scripts,
         &tools,
     );
@@ -195,6 +211,7 @@ pub async fn build_plan(
         instructions: endpoint.instructions,
         tools,
         instances,
+        broken_instances,
         scripts,
         script_instances,
         origins,

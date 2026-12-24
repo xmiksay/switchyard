@@ -2,6 +2,9 @@
 //! and its human-set origin (I5). Session only; the MCP control plane only reads them. The scope
 //! rules (`authz::scope_rules`) are enforced by the store: a personal instance over a space
 //! authorization is refused, one over another user's authorization answers "not found".
+//!
+//! A personal instance whose service was deleted reads back `"service": null, "broken": true`;
+//! its owner deletes it or repairs it with a `PUT` naming a service.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -25,7 +28,9 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceBody {
-    pub service: String,
+    /// Required on a write; `null` on read means broken (the service was deleted).
+    #[serde(default)]
+    pub service: Option<String>,
     /// `null` is the `none` authorization.
     #[serde(default)]
     pub authorization: Option<String>,
@@ -52,6 +57,8 @@ pub struct InstanceView {
     pub slug: String,
     #[serde(flatten)]
     pub scope: ScopeView,
+    /// Its service was deleted: calls fail `service_deleted` until it is repaired or deleted.
+    pub broken: bool,
     #[serde(flatten)]
     pub def: InstanceBody,
 }
@@ -60,8 +67,9 @@ pub(crate) fn to_view(i: &Instance) -> InstanceView {
     InstanceView {
         slug: i.slug.as_str().to_owned(),
         scope: i.scope.into(),
+        broken: i.is_broken(),
         def: InstanceBody {
-            service: i.service_slug.as_str().to_owned(),
+            service: i.service_slug.as_ref().map(|s| s.as_str().to_owned()),
             authorization: i.authorization.as_ref().map(|a| a.as_str().to_owned()),
             scopes: i.scopes.clone(),
             audience: i.audience.clone(),
@@ -77,7 +85,11 @@ async fn from_body(
     slug: Slug,
     body: InstanceBody,
 ) -> Result<Instance, ApiError> {
-    let service_slug = parse_slug(&body.service).map_err(ApiError::BadRequest)?;
+    let service = body
+        .service
+        .as_deref()
+        .ok_or_else(|| ApiError::BadRequest("an instance needs a service".to_owned()))?;
+    let service_slug = parse_slug(service).map_err(ApiError::BadRequest)?;
     let bound_origin = match &body.bound_origin {
         Some(o) => parse_origin(o).map_err(ApiError::BadRequest)?,
         None => {
@@ -90,9 +102,7 @@ async fn from_body(
                 // Only this user's or the space's: never read another user's service. The store
                 // then decides whether the reference is allowed (the scope rules).
                 .filter(|s| s.is_space() || *s == scope || Some(*s) == caller_scope)
-                .ok_or_else(|| {
-                    ApiError::NotFound(format!("service {:?} not found", body.service))
-                })?;
+                .ok_or_else(|| ApiError::NotFound(format!("service {service:?} not found")))?;
             let service = services
                 .get_by_slug(service_scope, &service_slug)
                 .await
@@ -104,7 +114,7 @@ async fn from_body(
     Ok(Instance {
         scope,
         slug,
-        service_slug,
+        service_slug: Some(service_slug),
         authorization: body
             .authorization
             .as_deref()

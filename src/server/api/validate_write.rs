@@ -52,7 +52,13 @@ pub enum PendingChange {
 /// the "current state of the world" a pending change is validated against. Scoped, not the
 /// whole database: a definition references only definitions in its own scope, so the snapshot a
 /// form submission is checked against must never let another scope's slugs or references in.
-pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, StoreError> {
+///
+/// Also returns the scope's broken instances (their service was deleted), which a pack cannot
+/// express: they are left out, and [`strip_broken`] drops the references to them.
+pub async fn build_full_pack(
+    stores: &Stores,
+    scope: Scope,
+) -> Result<(Pack, BTreeSet<String>), StoreError> {
     let services = stores.service().list(scope).await?;
     let mut services_map = BTreeMap::new();
     for svc in &services {
@@ -89,23 +95,28 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
     // A personal instance may run over a space service (identity §1); its service and methods
     // join the snapshot so references to it validate, without being written anywhere.
     let mut instances_map = BTreeMap::new();
+    let mut broken = BTreeSet::new();
     for i in &instances {
-        instances_map.insert(
-            i.slug.as_str().to_owned(),
+        let (Some(packed), Some(service_slug)) = (
             crate::pack::convert::instance_to_pack(i),
-        );
-        let service_key = i.service_slug.as_str().to_owned();
+            i.service_slug.as_ref(),
+        ) else {
+            broken.insert(i.slug.as_str().to_owned());
+            continue;
+        };
+        instances_map.insert(i.slug.as_str().to_owned(), packed);
+        let service_key = service_slug.as_str().to_owned();
         if services_map.contains_key(&service_key) {
             continue;
         }
         if let Some(svc) = stores
             .service()
-            .get_by_slug(Scope::Space, &i.service_slug)
+            .get_by_slug(Scope::Space, service_slug)
             .await?
         {
             services_map.insert(service_key, super::convert::service_to_pack(&svc));
             for t in stores.api_call().list_all(Scope::Space).await? {
-                if t.api_call.service_slug == i.service_slug {
+                if &t.api_call.service_slug == service_slug {
                     api_calls.insert(
                         t.api_call.slug.as_str().to_owned(),
                         api_call_to_pack(&t.api_call, &t.tags),
@@ -121,7 +132,7 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
         endpoints_map.insert(e.slug.as_str().to_owned(), endpoint_to_pack(e));
     }
 
-    Ok(Pack {
+    let pack = Pack {
         version: crate::pack::PACK_VERSION,
         services: services_map,
         api_calls,
@@ -129,7 +140,25 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
         scripts,
         endpoints: endpoints_map,
         tags,
-    })
+    };
+    Ok((pack, broken))
+}
+
+/// Drops every endpoint item, alias and script manifest entry naming a broken instance, so a
+/// broken instance its owner has not cleaned up yet never blocks an unrelated write — nor an
+/// edit of the very endpoint or script that still lists it (resolve tolerates it).
+fn strip_broken(pack: &mut Pack, broken: &BTreeSet<String>) {
+    use crate::pack::{PackAliasTarget, PackEndpointItem};
+    for e in pack.endpoints.values_mut() {
+        e.items
+            .retain(|item| !matches!(item, PackEndpointItem::Instance(i) if broken.contains(i)));
+        e.aliases.retain(|_, target| {
+            !matches!(target, PackAliasTarget::Method { instance, .. } if broken.contains(instance))
+        });
+    }
+    for s in pack.scripts.values_mut() {
+        s.instances.retain(|i| !broken.contains(i));
+    }
 }
 
 /// Applies `change` to `pack` in place, then recomputes `pack.tags` from the (possibly just
@@ -182,10 +211,11 @@ pub async fn validate_change(
     scope: Scope,
     change: PendingChange,
 ) -> Result<(), Vec<String>> {
-    let mut pack = build_full_pack(stores, scope)
+    let (mut pack, broken) = build_full_pack(stores, scope)
         .await
         .map_err(|e| vec![e.to_string()])?;
     apply_change(&mut pack, change);
+    strip_broken(&mut pack, &broken);
     crate::pack::validate(&pack).map_err(|errors| errors.iter().map(|e| e.to_string()).collect())
 }
 
@@ -205,6 +235,29 @@ mod tests {
             rate_limit_per_min: None,
             max_response_bytes: 1_000_000,
         }
+    }
+
+    #[test]
+    fn strip_broken_drops_only_references_to_broken_instances() {
+        use crate::pack::{PackAliasTarget, PackEndpoint, PackEndpointItem};
+        let mut pack: Pack = serde_norway::from_str(
+            "version: 2\nendpoints:\n  ep:\n    items:\n      - instance: gone\n      - instance: ok\n    aliases:\n      a:\n        method: {instance: gone, method: m}\n      b:\n        method: {instance: ok, method: m}\nscripts:\n  s:\n    source: ''\n    instances: [gone, ok]\n",
+        )
+        .expect("test pack parses");
+        strip_broken(&mut pack, &BTreeSet::from(["gone".to_owned()]));
+        let ep: &PackEndpoint = &pack.endpoints["ep"];
+        assert_eq!(ep.items, vec![PackEndpointItem::Instance("ok".to_owned())]);
+        assert_eq!(
+            ep.aliases.values().collect::<Vec<_>>(),
+            vec![&PackAliasTarget::Method {
+                instance: "ok".to_owned(),
+                method: "m".to_owned()
+            }]
+        );
+        assert_eq!(
+            pack.scripts["s"].instances,
+            BTreeSet::from(["ok".to_owned()])
+        );
     }
 
     #[tokio::test]

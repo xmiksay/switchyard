@@ -4,6 +4,9 @@
 //! its methods: every api_call of its service whose `access` is within the endpoint's write
 //! ceiling (T6 — a method above it is not a tool, and a script under this endpoint cannot call it
 //! either).
+//!
+//! A broken instance (its service was deleted, roadmap 2b) plans as `None`: no methods, no tools,
+//! and `runtime::dispatch` answers a script's call to it with `service_deleted`.
 
 use std::collections::BTreeMap;
 
@@ -27,14 +30,14 @@ fn rule(instance: &Slug, e: scope_rules::ScopeRuleError) -> ResolveError {
 }
 
 /// Plans instance `slug` as seen from an object in `referrer` (the endpoint or a script — always
-/// the same scope as the instance itself).
+/// the same scope as the instance itself). `None`: the instance is broken.
 pub(super) async fn plan_instance(
     stores: &Stores,
     referrer: Scope,
     referrer_kind: &'static str,
     slug: &Slug,
     write_ceiling: Access,
-) -> Result<PlannedInstance, ResolveError> {
+) -> Result<Option<PlannedInstance>, ResolveError> {
     let not_found = || ResolveError::InstanceNotFound {
         instance: slug.as_str().to_owned(),
     };
@@ -56,16 +59,19 @@ pub(super) async fn plan_instance(
         None => return Err(not_found()),
     };
     let instance = row.instance;
+    let (Some(service_ref), Some(service_slug)) = (row.service, &instance.service_slug) else {
+        return Ok(None);
+    };
     scope_rules::check(
         Reference::InstanceService,
         instance.scope,
-        row.service_scope,
+        service_ref.scope,
     )
     .map_err(|e| rule(slug, e))?;
 
     let service = stores
         .service()
-        .get_by_slug(row.service_scope, &instance.service_slug)
+        .get_by_slug(service_ref.scope, service_slug)
         .await
         .map_err(store_err)?
         .ok_or_else(not_found)?;
@@ -137,7 +143,7 @@ pub(super) async fn plan_instance(
     let mut methods = BTreeMap::new();
     for api_call in stores
         .api_call()
-        .list_for_service(row.service_id)
+        .list_for_service(service_ref.id)
         .await
         .map_err(store_err)?
     {
@@ -148,12 +154,12 @@ pub(super) async fn plan_instance(
         methods.insert(api_call.slug.clone(), planned);
     }
 
-    Ok(PlannedInstance {
+    Ok(Some(PlannedInstance {
         slug: instance.slug,
         scope: instance.scope,
         service,
         origin,
         auth,
         methods,
-    })
+    }))
 }

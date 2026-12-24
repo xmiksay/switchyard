@@ -15,7 +15,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::entity::services;
+use crate::entity::{instances, services};
 use crate::model::{Scope, Service, Slug};
 
 use super::meta::MetaStore;
@@ -108,14 +108,21 @@ impl ServiceStore {
     pub async fn delete(&self, scope: Scope, slug: &Slug) -> Result<(), StoreError> {
         let id = self.id_by_slug(scope, slug).await?;
         let txn = self.db.begin().await.map_err(db_err("service::delete"))?;
-        // Its instances cascade, but an instance an endpoint lists is `RESTRICT`ed.
+        let in_use = super::in_use_err("service::delete", format!("service {:?}", slug.as_str()));
+        // Its space instances go with it (an instance a space endpoint or script lists is
+        // `RESTRICT`ed, so that refuses the delete). A personal instance is detached instead
+        // (`ON DELETE SET NULL`) and left broken for its owner: no user's object can block the
+        // space's admin (roadmap 2b).
+        instances::Entity::delete_many()
+            .filter(instances::Column::ServiceId.eq(Some(id)))
+            .filter(instances::Column::OwnerId.is_null())
+            .exec(&txn)
+            .await
+            .map_err(&in_use)?;
         services::Entity::delete_by_id(id)
             .exec(&txn)
             .await
-            .map_err(super::in_use_err(
-                "service::delete",
-                format!("service {:?}", slug.as_str()),
-            ))?;
+            .map_err(&in_use)?;
         MetaStore::bump_generation_in(&txn).await?;
         txn.commit().await.map_err(db_err("service::delete"))
     }

@@ -83,7 +83,8 @@ export type Creatable<D> = D & { scope?: ScopeKind };
 // secret is write-only: a read reports only whether one is set.
 
 export interface InstanceDef {
-  service: string;
+  /** Required on a write; `null` on read means its service was deleted (broken). */
+  service: string | null;
   /** `null` is the `none` authorization: the instance sends no credential. */
   authorization: string | null;
   scopes: string[];
@@ -93,6 +94,8 @@ export interface InstanceDef {
 }
 export interface InstanceView extends InstanceDef, ScopeFields {
   slug: string;
+  /** Its service was deleted: calls fail `service_deleted`. Repair (pick a service) or delete it. */
+  broken: boolean;
 }
 
 export type AuthorizationKind = "delegated" | "app" | "token";

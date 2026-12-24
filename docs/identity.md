@@ -42,6 +42,15 @@ Běh                                volání s krátkodobým tokenem
   balíčků, které je používají. Bez toho by editor definice přesměroval tokeny volajících.
 - **Scope / resource patří na instanci API/MCP**, protože OBO token se mintuje pro konkrétní
   cílový resource. Výjimka: osobní token (PAT) má scope zapečený.
+- **Smazání space služby nečeká na osobní instance (rozhodnutí 2b).** Admin smaže space službu
+  i tehdy, když nad ní stojí osobní instance jiných uživatelů (a jejich endpointy či skripty je
+  uvádějí): instance se **odpojí a označí jako rozbitá** (`instances.service_id` → `NULL`,
+  `ON DELETE SET NULL`), osobní endpointy a skripty zůstanou. Rozbitá instance nemá metody ani
+  tooly, resolve ji toleruje a volání ze skriptu skončí typovanou chybou `service_deleted`
+  (jen slug instance, nic o smazané službě). API a UI ji ukazují jako `broken`; vlastník ji
+  opraví (`PUT` s novou službou) nebo smaže. Space instance se neodpojují
+  (`ck_instances_space_service`): smazání space služby dál odmítne, dokud ji používají space
+  objekty (api_calls, instance), a smazaná služba bere své space instance s sebou.
 - Endpoint, agent i skript odkazují na **instance**, nikdy na definici. Identita je tak vždy
   pevně daná spotřebitelem a nikdy ji nevolí volající ani model.
 - Běh při startu **zmrazí snapshot** použitých definic a instancí, nese **iniciátora**
@@ -364,3 +373,5 @@ Schvalování (definer rights, balíčky, hash) a verze space věcí (piny, sady
 - Chybějící admin consent na downstream scope → chyba s názvem scope a app pro admina IdP.
 - `delegation_expired`, `no_user_assertion`, `no_connection`, autorizace `expired`/`revoked`
   → co chybí a odkaz na nápravu (login, připojit účet, obnovit token).
+- `service_deleted` (rozbitá osobní instance, §1) → instance v seznamu označená „broken“
+  s nabídkou opravit (vybrat službu) nebo smazat.

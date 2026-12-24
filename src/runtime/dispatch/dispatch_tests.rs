@@ -111,6 +111,30 @@ fn a_script_reaches_only_its_manifest_instances() {
 }
 
 #[test]
+fn a_broken_manifest_instance_is_service_deleted_for_any_method() {
+    let mut plan = bare_plan();
+    let script_slug: Slug = "script-a".parse().unwrap();
+    plan.broken_instances.insert("gone".parse().unwrap());
+    plan.script_instances.insert(
+        script_slug.clone(),
+        BTreeSet::from(["crm".parse().unwrap(), "gone".parse().unwrap()]),
+    );
+    for name in [method("gone", "call-a"), method("gone", "anything")] {
+        let err = resolve(&plan, Some(&script_slug), &name).unwrap_err();
+        assert!(
+            matches!(&err, DispatchError::ServiceDeleted { instance } if instance == "gone"),
+            "{name}: {err:?}"
+        );
+    }
+    // Outside the manifest it stays not declared — broken-ness is no oracle.
+    let other: Slug = "script-b".parse().unwrap();
+    plan.script_instances
+        .insert(other.clone(), BTreeSet::from(["crm".parse().unwrap()]));
+    let err = resolve(&plan, Some(&other), &method("gone", "call-a")).unwrap_err();
+    assert!(matches!(err, DispatchError::NotDeclared { .. }));
+}
+
+#[test]
 fn a_script_without_a_manifest_entry_reaches_nothing() {
     let plan = bare_plan();
     let script_slug: Slug = "unknown-script".parse().unwrap();

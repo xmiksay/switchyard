@@ -149,6 +149,7 @@ Every element `api_many` returns, and everything `api_try` returns:
   |---|---|
   | `not_declared` | The instance is not in the manifest, or it has no such method under this endpoint's write ceiling — I1 refusing before HTTP. `Err` from all three functions. |
   | `not_an_api_call` | The name resolves to a script, not an api_call. |
+  | `service_deleted` | The manifest instance is broken: an admin deleted the space service under this personal instance (roadmap 2b). Any method; no request is made. The owner repairs or deletes the instance. |
   | `no_user_assertion` | A delegated instance called without a user (a service token, the CLI) — never falls back to an app identity. |
   | `delegation_expired` | The caller's delegation ended (signed out, MCP grant revoked, `invalid_grant`). |
   | `interaction_required` | The IdP wants the user back (MFA, Conditional Access); carries `claims`. |

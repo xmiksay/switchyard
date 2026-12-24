@@ -109,7 +109,11 @@ kinds: `delegated` (`obo` / `token_exchange` over the built-in `login` app — `
 in the DB; a user may own one, O2), `app` (`client_credentials` of an external app, minted through
 the SSRF-guarded client), `token` (a sealed value with expiry and revoke). `none` is an instance
 with `authorization_id NULL`; `oauth` and `runner_login` are reserved (O4). `resolve::instance_bind`
-enforces I5 (the instance's `bound_origin` must be the service's origin). `runtime::credentials`
+enforces I5 (the instance's `bound_origin` must be the service's origin). An admin deleting a
+space service detaches users' personal instances over it (`service_id` `ON DELETE SET NULL`):
+they turn **broken** (`Instance::service_slug == None`, API `broken: true`), plan with no methods
+(`EndpointPlan::broken_instances`), a script's call fails `service_deleted`, and their owner
+repairs (`PUT` with a service) or deletes them; `validate_write` strips references to them. `runtime::credentials`
 turns the authorization into a ready header once per call, before `http::send` (a redirect hop only
 re-checks the origin); minted tokens live in the in-memory `credential::TokenCache` (single-flight,
 until `exp − 60 s`, purged on logout/revoke/`invalid_grant`).

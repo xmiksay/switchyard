@@ -184,7 +184,7 @@ pub async fn instance_for(
         .create_without_authorization(&switchyard::model::Instance {
             scope: service.scope,
             slug: slug.clone(),
-            service_slug: service.slug.clone(),
+            service_slug: Some(service.slug.clone()),
             authorization: None,
             scopes: Vec::new(),
             audience: None,

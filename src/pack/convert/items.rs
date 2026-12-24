@@ -109,12 +109,13 @@ pub(crate) fn script_from_pack(
     })
 }
 
-/// An instance never carries its authorization into a pack (I4, I5).
-pub(crate) fn instance_to_pack(i: &Instance) -> PackInstance {
-    PackInstance {
-        service: i.service_slug.as_str().to_owned(),
+/// An instance never carries its authorization into a pack (I4, I5). `None`: it is broken (its
+/// service was deleted), which no pack can express.
+pub(crate) fn instance_to_pack(i: &Instance) -> Option<PackInstance> {
+    Some(PackInstance {
+        service: i.service_slug.as_ref()?.as_str().to_owned(),
         bound_origin: Some(i.bound_origin.to_string()),
-    }
+    })
 }
 
 /// `default_origin` is the service's own origin, used when the pack names none.
@@ -127,7 +128,7 @@ pub(crate) fn instance_from_pack(
     Ok(Instance {
         scope,
         slug,
-        service_slug: parse_slug(&i.service)?,
+        service_slug: Some(parse_slug(&i.service)?),
         authorization: None,
         scopes: Vec::new(),
         audience: None,

@@ -10,7 +10,8 @@ pub struct Model {
     pub scope_kind: String,
     pub owner_id: Option<Uuid>,
     pub slug: String,
-    pub service_id: Uuid,
+    /// `None`: the service was deleted — a broken personal instance.
+    pub service_id: Option<Uuid>,
     pub authorization_id: Option<Uuid>,
     #[sea_orm(column_type = "JsonBinary")]
     pub scopes: Json,

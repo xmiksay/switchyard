@@ -192,7 +192,7 @@ async fn two_instances_with_one_method_name_collide_unless_aliased() -> Result<(
         .create_without_authorization(&switchyard::model::Instance {
             scope: Scope::User(owner),
             slug: b.clone(),
-            service_slug: slug("svc-dup"),
+            service_slug: Some(slug("svc-dup")),
             authorization: None,
             scopes: vec![],
             audience: None,

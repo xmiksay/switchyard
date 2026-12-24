@@ -49,6 +49,10 @@ pub enum DispatchError {
     NotDeclared { name: String },
     #[error("{name:?} is a script, not an api_call — it cannot be dispatched directly")]
     NotAnApiCall { name: String },
+    /// The instance's service was deleted (roadmap 2b): its owner has to repair or delete it.
+    /// Names only the instance — nothing about the deleted service leaks.
+    #[error("instance {instance:?} is broken: its service was deleted")]
+    ServiceDeleted { instance: String },
     /// The instance's authorization could not produce a credential. Its own `kind`
     /// (`no_user_assertion`, `delegation_expired`, …) replaces `delegation` in the error object
     /// (`runtime::error_object`).

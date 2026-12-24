@@ -5,6 +5,9 @@
 //! Both references are checked with `authz::scope_rules` on every write: a space instance names
 //! only space objects, a personal instance only its owner's authorization (a space service is
 //! fine). A reference into another user's personal space is "not found".
+//!
+//! A personal instance whose service was deleted stays, *broken* (`service_id IS NULL`,
+//! [`Instance::is_broken`]); updating it with a service repairs it.
 
 use chrono::Utc;
 use sea_orm::{
@@ -25,12 +28,19 @@ use super::{
     json_string_array, parse_origin, parse_slug, slug_taken, strings_to_json,
 };
 
+/// The row id and scope of an instance's service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstanceService {
+    pub id: Uuid,
+    pub scope: Scope,
+}
+
 /// An instance with the row ids and scopes of what it references, as `resolve` needs them.
 #[derive(Debug, Clone)]
 pub struct InstanceRow {
     pub instance: Instance,
-    pub service_id: Uuid,
-    pub service_scope: Scope,
+    /// `None`: the instance is broken (its service was deleted).
+    pub service: Option<InstanceService>,
     pub authorization_id: Option<Uuid>,
 }
 
@@ -96,7 +106,7 @@ impl InstanceStore {
             return Ok(0);
         };
         instances::Entity::find()
-            .filter(instances::Column::ServiceId.eq(service.id))
+            .filter(instances::Column::ServiceId.eq(Some(service.id)))
             .filter(instances::Column::AuthorizationId.is_not_null())
             .count(&self.db)
             .await
@@ -227,15 +237,19 @@ impl InstanceStore {
         instance: &Instance,
         id: Uuid,
     ) -> Result<instances::ActiveModel, StoreError> {
+        let Some(service_slug) = &instance.service_slug else {
+            return Err(StoreError::Conflict(format!(
+                "instance {:?} needs a service",
+                instance.slug.as_str()
+            )));
+        };
         let services = ServiceStore::new(self.db.clone());
         let service_scope = check_reference(
             Reference::InstanceService,
             instance.scope,
-            services.scope_of(&instance.service_slug).await?,
+            services.scope_of(service_slug).await?,
         )?;
-        let service_id = services
-            .id_by_slug(service_scope, &instance.service_slug)
-            .await?;
+        let service_id = services.id_by_slug(service_scope, service_slug).await?;
         let authorization_id = match &instance.authorization {
             None => None,
             Some(slug) => {
@@ -252,7 +266,7 @@ impl InstanceStore {
             scope_kind: Set(instance.scope.kind().as_db().to_owned()),
             owner_id: Set(instance.scope.owner_id()),
             slug: Set(instance.slug.as_str().to_owned()),
-            service_id: Set(service_id),
+            service_id: Set(Some(service_id)),
             authorization_id: Set(authorization_id),
             scopes: Set(strings_to_json(&instance.scopes)),
             audience: Set(instance.audience.clone()),
@@ -262,11 +276,16 @@ impl InstanceStore {
     }
 
     async fn to_row(&self, row: instances::Model) -> Result<InstanceRow, StoreError> {
-        let service = services::Entity::find_by_id(row.service_id)
-            .one(&self.db)
-            .await
-            .map_err(db_err("instance::to_row"))?
-            .ok_or_else(|| StoreError::Malformed("instances: dangling service".into()))?;
+        let service = match row.service_id {
+            None => None,
+            Some(id) => Some(
+                services::Entity::find_by_id(id)
+                    .one(&self.db)
+                    .await
+                    .map_err(db_err("instance::to_row"))?
+                    .ok_or_else(|| StoreError::Malformed("instances: dangling service".into()))?,
+            ),
+        };
         let authorization = match row.authorization_id {
             None => None,
             Some(id) => Some(
@@ -280,13 +299,15 @@ impl InstanceStore {
             ),
         };
         Ok(InstanceRow {
-            service_id: service.id,
-            service_scope: Scope::from_owner(service.owner_id),
+            service: service.as_ref().map(|s| InstanceService {
+                id: s.id,
+                scope: Scope::from_owner(s.owner_id),
+            }),
             authorization_id: row.authorization_id,
             instance: Instance {
                 scope: Scope::from_owner(row.owner_id),
                 slug: parse_slug(&row.slug)?,
-                service_slug: parse_slug(&service.slug)?,
+                service_slug: service.map(|s| parse_slug(&s.slug)).transpose()?,
                 authorization: authorization.map(|a| parse_slug(&a.slug)).transpose()?,
                 scopes: json_string_array(&row.scopes, "instances.scopes")?,
                 audience: row.audience,

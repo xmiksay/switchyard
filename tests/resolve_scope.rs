@@ -146,7 +146,7 @@ async fn an_instance_bound_to_another_origin_fails_the_plan() -> Result<()> {
         .create_without_authorization(&Instance {
             scope,
             slug: slug("inst-i5"),
-            service_slug: svc.slug.clone(),
+            service_slug: Some(svc.slug.clone()),
             authorization: None,
             scopes: vec![],
             audience: None,
@@ -186,7 +186,7 @@ async fn a_personal_instance_over_a_space_service_resolves() -> Result<()> {
         .create_without_authorization(&Instance {
             scope: Scope::User(owner),
             slug: slug("my-shared"),
-            service_slug: svc.slug.clone(),
+            service_slug: Some(svc.slug.clone()),
             authorization: None,
             scopes: vec![],
             audience: None,

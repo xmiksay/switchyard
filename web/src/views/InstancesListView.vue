@@ -53,7 +53,8 @@ function open(row: InstanceView): void {
       <ScopeBadge :item="row" />
     </template>
     <template #cell-service="{ row }">
-      <RouterLink :to="`/services/${row.service}`" class="text-read hover:underline" @click.stop>{{ row.service }}</RouterLink>
+      <span v-if="row.broken" class="text-error" title="Its service was deleted; repair or delete this instance.">broken: service deleted</span>
+      <RouterLink v-else :to="`/services/${row.service}`" class="text-read hover:underline" @click.stop>{{ row.service }}</RouterLink>
     </template>
     <template #cell-authorization="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ row.authorization ?? "none" }}</span>

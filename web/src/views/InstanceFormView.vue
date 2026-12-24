@@ -26,6 +26,7 @@ const authorizations = useAuthorizationsStore();
 
 const slugInput = ref(props.slug ?? "");
 const scope = ref<ScopeKind>("personal");
+const broken = ref(false);
 const form = ref<InstanceDef>({ service: "", authorization: null, scopes: [], audience: null });
 const submitting = ref(false);
 const errors = ref<string[]>([]);
@@ -37,7 +38,9 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      form.value = { ...existing };
+      const { broken: isBroken, ...def } = existing;
+      form.value = def;
+      broken.value = isBroken;
       scope.value = existing.scope;
     }
     loading.value = false;
@@ -110,6 +113,9 @@ async function remove(): Promise<void> {
             <ScopeSelect v-model="scope" />
           </FormField>
           <FormField label="service" required>
+            <p v-if="broken" class="text-sm text-error">
+              Its service was deleted, so every call fails with <code>service_deleted</code>. Pick a service to repair it, or delete it.
+            </p>
             <select v-model="form.service" :class="fieldClass + ' max-w-64'">
               <option v-for="s in services.items" :key="s.slug" :value="s.slug">{{ s.slug }} ({{ s.scope }})</option>
             </select>

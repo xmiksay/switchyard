@@ -24,6 +24,8 @@ pub enum ExportError {
     Store(String),
     #[error("{kind} {slug:?} does not exist")]
     Missing { kind: &'static str, slug: String },
+    #[error("instance {0:?} is broken (its service was deleted); repair or remove it first")]
+    BrokenInstance(String),
 }
 
 fn store_err(e: StoreError) -> ExportError {
@@ -83,17 +85,21 @@ pub async fn export_endpoint(
                 kind: "instance",
                 slug: i.as_str().to_owned(),
             })?;
-        instances.insert(
-            i.as_str().to_owned(),
+        let (Some(service_ref), Some(packed), Some(service_slug_ref)) = (
+            row.service,
             convert::instance_to_pack(&row.instance),
-        );
-        let service_slug = row.instance.service_slug.as_str().to_owned();
+            row.instance.service_slug.as_ref(),
+        ) else {
+            return Err(ExportError::BrokenInstance(i.as_str().to_owned()));
+        };
+        instances.insert(i.as_str().to_owned(), packed);
+        let service_slug = service_slug_ref.as_str().to_owned();
         if services.contains_key(&service_slug) {
             continue;
         }
         let service = stores
             .service()
-            .get_by_slug(row.service_scope, &row.instance.service_slug)
+            .get_by_slug(service_ref.scope, service_slug_ref)
             .await
             .map_err(store_err)?
             .ok_or_else(|| ExportError::Missing {
@@ -103,13 +109,13 @@ pub async fn export_endpoint(
         services.insert(service_slug, convert::service_to_pack(&service));
         for call in stores
             .api_call()
-            .list_for_service(row.service_id)
+            .list_for_service(service_ref.id)
             .await
             .map_err(store_err)?
         {
             let tagged = stores
                 .api_call()
-                .get(row.service_scope, &call.service_slug, &call.slug)
+                .get(service_ref.scope, &call.service_slug, &call.slug)
                 .await
                 .map_err(store_err)?;
             let call_tags = tagged.map(|t| t.tags).unwrap_or_default();

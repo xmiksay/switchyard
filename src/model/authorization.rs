@@ -145,7 +145,10 @@ impl Authorization {
 pub struct Instance {
     pub scope: Scope,
     pub slug: Slug,
-    pub service_slug: Slug,
+    /// `None`: the service was deleted under this personal instance (roadmap 2b) — it is
+    /// *broken*, offers no methods, and a call to it fails `service_deleted`. Never `None` on
+    /// a write: an instance is created or repaired by naming a service.
+    pub service_slug: Option<Slug>,
     /// `None` is the `none` authorization: the instance sends no credential.
     pub authorization: Option<Slug>,
     /// The resource/scopes requested for a minted token (OBO, token exchange, client
@@ -155,6 +158,13 @@ pub struct Instance {
     pub audience: Option<String>,
     /// I5: human-set; `resolve` requires it to equal the service's origin.
     pub bound_origin: Origin,
+}
+
+impl Instance {
+    /// Its service was deleted (see [`Self::service_slug`]).
+    pub fn is_broken(&self) -> bool {
+        self.service_slug.is_none()
+    }
 }
 
 #[cfg(test)]

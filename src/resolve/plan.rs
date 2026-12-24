@@ -145,6 +145,10 @@ pub struct EndpointPlan {
     /// allows.
     pub instances: BTreeMap<Slug, PlannedInstance>,
 
+    /// Listed or manifest instances whose service was deleted (roadmap 2b): they offer no
+    /// methods, and `runtime::dispatch` answers a call to one with `service_deleted`.
+    pub broken_instances: BTreeSet<Slug>,
+
     /// The endpoint's listed scripts, keyed by their own slug.
     pub scripts: BTreeMap<Slug, crate::model::ScriptDef>,
 
@@ -255,6 +259,7 @@ impl EndpointPlan {
                 .collect(),
             scripts: scripts.into_iter().map(|s| (s.slug.clone(), s)).collect(),
             instances: instances.into_iter().map(|i| (i.slug.clone(), i)).collect(),
+            broken_instances: BTreeSet::new(),
             origins,
             budgets: Budgets::default(),
             digest: "test".to_owned(),
