@@ -58,6 +58,9 @@ fází.
   | `member` | přihlásit se, číst space definice, mít osobní prostor a runner |
   | `endpoint.<slug>.call` | volat všechny tools endpointu |
   | `endpoint.<slug>.review` | číst runy tools endpointu (ladění) |
+  | `agent.<slug>.call` | spustit agenta |
+  | `agent.<slug>.write` | komunikovat s běžící instancí agenta |
+  | `agent.<slug>.review` | číst runy agenta |
   | `editor` | navrhovat a měnit drafty ve space |
   | `approver` | schválit a volat cokoli ve space |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
@@ -124,9 +127,8 @@ Každý run vždy skončí v terminálním stavu:
 | `api`, `api_many`, `api_try` | volání vlastní definice (jako dnes) |
 | `endpoint(name, tool, args)` | volání toolu přes endpoint: platí jeho právo, limity a audit |
 | `command(slug, args)` | `#{exit_code, stdout, stderr, duration_ms}` |
-| `agent(slug, #{prompt?, skill?, vars})` | vlastní agent, oneshot, JSON validovaný proti `output_schema` |
-| `session(slug, #{prompt?, skill?, vars})` / `session_send(id, text)` | vlastní agent, interaktivní session, nečeká |
-| `endpoint(name, agent, #{…})` / `endpoint_session(name, agent, #{…})` | agent přes endpoint (oneshot / session): platí právo, limity a audit endpointu |
+| `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space). Oneshot vrátí JSON validovaný proti `output_schema`, session vrátí handle instance. Právo `agent.<slug>.call` |
+| `agent_send(handle, text)` / `agent_wait(handle)` | komunikace s běžící instancí: poslat zprávu, počkat na odpověď. Právo `agent.<slug>.write` |
 | `event()` | payload a hlavičky webhooku |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
 
@@ -238,16 +240,11 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 | Popis | `GET /api/v1/{endpoint}/openapi.json` | generování klientů |
 
 - Endpoint je space objekt s verzemi a schvalováním. Obsahuje **explicitní seznam** toolů
-  (instance API, skripty, agenti v obou režimech, commandy), aliasy názvů, rozpočty a strop
+  (instance API, skripty, commandy), aliasy názvů, rozpočty a strop
   read/write. Seznam je součást hashe, takže je vždy přesně vidět, co je venku.
 - Skills ze seznamu se přes MCP zveřejní jako `prompts`.
-- **Agent se volá stejně jako cokoli jiného v endpointu, se stejnými právy**
-  (`endpoint.<slug>.call`, limity, audit, `review`):
-  - oneshot agent je tool (MCP `tools/call`, HTTP `POST /api/v1/{endpoint}/{agent}`),
-  - session agent se spouští přes HTTP `POST /api/v1/{endpoint}/{agent}/sessions`, zprávy
-    jdou přes `…/sessions/{id}/messages` (rozhraní zpráv, [`agents.md`](agents.md)) a eventy
-    přes SSE. UI používá totéž API. Přes MCP se session nezveřejňuje, protože MCP nemá kanál
-    pro dlouhou konverzaci.
+- **Endpoint obsahuje jen deterministické věci** (API, skripty, commandy). Agent není
+  deterministický, a proto má vlastní práva a vlastní API (sekce Agenti níže).
 - **Skládání endpointů:** endpoint může obsahovat jiný endpoint, celý jako kolekci. Volání
   toolu z vnořeného endpointu jde pod jeho právem, limity a auditem, takže volající
   potřebuje `call` i na vnořený endpoint. Cykly validace odmítne. Space endpoint nesmí
@@ -258,7 +255,7 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 - **Endpoint je jednotka přístupu.** `endpoint.<slug>.call` dovolí volat všechny jeho tools,
   `endpoint.<slug>.review` číst jejich runy. Volající bez práva dostane stejnou odpověď jako
   na neexistující endpoint. Obsah endpointu tvoří celé instance API (všechny jejich
-  api_calls) a jednotlivé skripty, agenti a commandy.
+  api_calls) a jednotlivé skripty a commandy.
 - **Autentizace** je u obou rozhraní stejná: session, OAuth token vlastního AS, access token
   login IdP (OBO pro delegované instance) a systémový token omezený na endpointy.
 - Schémata pro MCP `inputSchema` i OpenAPI vznikají z jednoho zdroje (typované parametry),
@@ -271,6 +268,22 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 - Agent dostane přes `.mcp.json` endpoint ze své definice s run tokenem. Token platí jen po
   dobu runu a jeho práva jsou manifest agenta ∩ endpoint. Delegované instance jedou na
   delegaci iniciátora.
+
+### Agenti
+
+| Akce | HTTP | Rune | Právo |
+|---|---|---|---|
+| spustit | `POST /api/v1/agents/{agent}` (oneshot vrátí výsledek, session `202` s id instance) | `agent(name, args)` | `agent.<slug>.call` |
+| komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send`, `agent_wait` | `agent.<slug>.write` |
+| číst runy | `GET /api/v1/runs/{id}` | — | `agent.<slug>.review` |
+
+- `write` je potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často spustí
+  automaticky schválený skript a člověk do něj pak zasahuje.
+- Schválený skript, který agenta spustil, s ním komunikuje na své schválení (definer
+  rights), `write` volajícího nepotřebuje.
+- Do instance, která jede na **delegaci jiného uživatele** (delegované instance), smí psát
+  jen ten uživatel. Jinak by ostatní jednali jeho jménem.
+- UI chat používá totéž API. Přes MCP se agenti nezveřejňují.
 
 ### Skills
 

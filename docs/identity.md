@@ -256,6 +256,9 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
 | `endpoint.<slug>.call` | volat všechny tools endpointu (přes MCP, HTTP API i z osobních skriptů a rutin) |
 | `endpoint.<slug>.review` | číst všechny runy tools endpointu (vstupy, výstupy, chyby), i cizí, kvůli ladění |
+| `agent.<slug>.call` | spustit agenta |
+| `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |
+| `agent.<slug>.review` | číst runy agenta |
 | `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit cokoli ve space a volat cokoli |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
@@ -265,8 +268,9 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   autorizace, která smí nastavit libovolné hlavičky a parametry a je šifrovaná a write-only.
   Hlavičky od volajícího zůstávají typované parametry api_callu s allowlistem jako dnes.
   Samostatná neveřejná sekce zatím není.
-- **Endpoint je kolekce:** celé instance API (všechny jejich api_calls, např. `crm_obo`) a
-  jednotlivé skripty, agenti a commandy. Jedna IdP role tak pokryje celou kolekci, ne
+- **Endpoint je kolekce deterministických věcí:** celé instance API (všechny jejich
+  api_calls, např. `crm_obo`) a jednotlivé skripty a commandy. Agenti jsou
+  nedeterminističtí, a proto mají vlastní práva `agent.<slug>.call|write|review`. Jedna IdP role tak pokryje celou kolekci, ne
   jednotlivé api_calls.
 - Space tool smí uživatel zavolat odkudkoli (MCP, HTTP API, osobní skript, rutina, hook),
   pokud je v **některém endpointu, na který má `call`**. Jeden mechanismus pro všechny cesty.

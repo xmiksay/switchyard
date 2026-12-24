@@ -31,7 +31,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Slug je unikátní per druh v celém systému, stínění neexistuje. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
-| Login a práva | Jen OIDC. Claim: `member`, `endpoint.<slug>.call` a `endpoint.<slug>.review` (jednotkou přístupu je endpoint, exact match), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
+| Login a práva | Jen OIDC. Claim: `member`, `endpoint.<slug>.call|review` (deterministické věci), `agent.<slug>.call|write|review` (agenti), exact match, `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Nejdřív příkazy přímo na serveru (jen schválené space commandy). Později runner daemon (odchozí WS) a k8s Job, pak server nic nespouští. |
 | Nasazení | Server v k8s, 1 replika ve v1. |
@@ -115,14 +115,15 @@ heartbeatu → `interrupted`, `queue_ttl` → `expired`, zpráva k cizímu lease
 
 ### Fáze 6 — Agent oneshot, skills, subagenti, setup
 Entity `agent` a `skill`, `AgentRuntime` + `claude_code`, workspace (`.claude/`, `.mcp.json`),
-`setup`, run token a MCP do agenta, `agent()` a `endpoint()` v Rune, oneshot přes MCP a HTTP API, skills jako MCP
+`setup`, run token a MCP do agenta, `agent()` v Rune, HTTP API agentů (`/api/v1/agents/{agent}`),
+práva `agent.<slug>.call|review`, skills jako MCP
 prompty, Claude účet, `total_cost_usd` a limity.
 **Hotovo:** fake `claude` (nahraný stream-json): úspěch, schema violation, `setup_failed`,
 timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele.
 
 ### Fáze 7 — Session a chat UI
-`session()`, `endpoint_session()`, `session_send()`, HTTP API session endpointu
-(`/sessions`, `/messages`, SSE), stdin přes WS, `waiting_input`, idle timeout, „Pokračovat“ jako
+`agent_send()`, `agent_wait()`, právo `agent.<slug>.write`, HTTP API instancí
+(`/instances/{id}/messages`, SSE), stdin přes WS, `waiting_input`, idle timeout, „Pokračovat“ jako
 nový run s novým resolve, plochý chat se sbalenými subagenty.
 **Hotovo:** fake-claude testy multi-turnu, idle timeoutu, Stopu a pádu uprostřed turnu. Vue
 testy sbalování podle `parent_tool_use_id`.
