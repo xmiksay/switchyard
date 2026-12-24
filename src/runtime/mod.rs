@@ -42,7 +42,7 @@ use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::model::StateLimits;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::ToolTarget;
-use crate::script::{ScriptHost, StateAccess, run_script};
+use crate::script::{ScriptEngine, ScriptHost, StateAccess, run_script};
 use crate::store::{RunCaller, RunStatus, StoreError, Stores};
 
 use budget::{BudgetAxis, BudgetMeter};
@@ -128,6 +128,7 @@ pub struct Executor {
     policy: SsrfPolicy,
     max_redirects: u8,
     state_limits: StateLimits,
+    engine: Arc<dyn ScriptEngine>,
 }
 
 impl Executor {
@@ -138,6 +139,7 @@ impl Executor {
             policy,
             max_redirects: 5,
             state_limits: StateLimits::default(),
+            engine: crate::script::default_engine(),
         }
     }
 
@@ -190,6 +192,7 @@ impl Executor {
                     }
                 })?;
                 let host = ScriptHost {
+                    engine: Arc::clone(&self.engine),
                     plan,
                     ctx: &ctx,
                     limits: &limits,

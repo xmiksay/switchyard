@@ -193,6 +193,7 @@ pub async fn run_with_state(
     let meter = BudgetMeter::new(budgets);
 
     let host = ScriptHost {
+        engine: switchyard::script::default_engine(),
         plan,
         ctx: &ctx,
         limits: &limits,

@@ -91,6 +91,7 @@ pub async fn execute(
     let meter = BudgetMeter::new(tool.budgets);
 
     let host = crate::script::ScriptHost {
+        engine: crate::script::default_engine(),
         plan,
         ctx: &ctx,
         limits: &limits,
