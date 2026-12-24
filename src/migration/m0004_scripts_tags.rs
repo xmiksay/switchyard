@@ -1,4 +1,4 @@
-//! m0004 — Rhai `scripts` + their `script_params`, `script_api_calls` (I1's *declarative*
+//! m0004 — `scripts` (now Rune) + their `script_params`, `script_api_calls` (I1's *declarative*
 //! half: the fixed set of api_calls a script may reach, under a per-script alias —
 //! `runtime::dispatch` resolves every `api()`/`api_many()` name through this join, and
 //! nothing else can reach `http::send`), and `tags` + the two tag-membership joins that
@@ -7,10 +7,10 @@
 //! `script_params` mirrors `api_call_params`'s typed-input shape (`data_type`, `required`,
 //! `default_value`, `enum_values`, `position`, `description`) but drops `location`/
 //! `fixed_value`/`body_path`: those describe *where in an HTTP request* a value lands,
-//! which is meaningless for a script input — a script receives its params as plain Rhai
+//! which is meaningless for a script input — a script receives its params as plain script
 //! bindings, not something bound into a template.
 //!
-//! `scripts` has no `projection` column: a script returns its own already-composed Rhai
+//! `scripts` has no `projection` column: a script returns its own already-composed script
 //! value, so there is nothing here for a declarative JSONPath projection to act on — that
 //! is strictly an `api_call` concept. Its budget is five nullable columns
 //! (`max_calls`/`max_bytes`/`wall_clock_ms`/`max_pages`/`max_concurrency`), not one

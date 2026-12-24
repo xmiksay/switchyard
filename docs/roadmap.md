@@ -118,6 +118,9 @@ není 2c (schvalování), zapisuje do space jen `admin`. Podfáze se nevydávaj�
   **Hotovo:** produkce dál na schválené verzi, atomické přepnutí sady, draft nikdy nepoužije
   neschválenou instanci s aplikační autorizací, volání space věcí v draftu se autorizuje
   jako volání autora (editor bez práva nezavolá schválenou aplikační instanci).
+  **Otevřené:** testovací běh skriptu (`/api/scripts/{slug}/test`, MCP `script.test`) do 2c
+  zapisuje do ostrého stavu vlastníka (přijato jako přechod). Ve 2c rozhodnout, zda test
+  píše do vrstvy draftu, nebo do zahazované vrstvy.
 - **2d – Endpointy, HTTP API, runy:** sjednocené `runs` (stavy `queued` / `running` /
   terminální, `parent_run_id`, watchdog `max_duration`, endpoint, přes který run vznikl),
   vnořené endpointy, MCP, HTTP API (`wait` → `202` + `run_id`, SSE),
