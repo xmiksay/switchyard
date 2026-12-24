@@ -317,8 +317,8 @@ o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: 
 v env agenta, token externího MCP v `.mcp.json`, git token z credential helperu a soubory
 po setupu. Výstup commandů chrání maskování `env_from`.
 Veřejné `service` default headers nesmí obsahovat citlivé názvy (`Authorization`, `*-Key`, `*-Token`,
-`Cookie`). Credential patří do autorizace, neveřejné hlavičky a parametry do sekce
-`private` ([`identity.md`](identity.md) §7).
+`Cookie`). Credential a citlivé vlastní hlavičky patří do autorizace
+([`identity.md`](identity.md) §7).
 I7 je zrušený, zůstává jen pořadí fan-outu. I8 (verzované definice) se zavádí pro space
 věci: schválená verze je neměnná a úpravy vznikají jako čekající verze.
 
