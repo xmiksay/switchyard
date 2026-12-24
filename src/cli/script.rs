@@ -3,7 +3,7 @@
 //! [`crate::runtime::Executor::run_tool`] directly: `RunResult` never exposes the per-call
 //! breakdown a composed script needs to be debuggable, but [`crate::script::ScriptRun::calls`]
 //! does, so this assembles the same building blocks `run_tool`'s script branch uses
-//! ([`AuthProviders`], [`ConcurrencyLimits`], [`BudgetMeter`], [`crate::script::run_script`],
+//! (`RunCredentials`, [`ConcurrencyLimits`], [`BudgetMeter`], [`crate::script::run_script`],
 //! [`recorder::record`]) directly — and, same reasoning as `cli::call`, is why `execute` (not
 //! `run`) is what `tests/cli.rs` drives.
 

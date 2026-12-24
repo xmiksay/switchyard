@@ -5,8 +5,8 @@
 //!
 //! Three properties are non-negotiable (`plan.md` §6 restated in the C13 brief):
 //! - **A pack never contains a credential, nor a reference to one.** There is no field anywhere
-//!   in this module a secret *value*, or even an auth-provider *reference*, could occupy — a
-//!   pack carries no auth providers at all (see this module's own note below).
+//!   in this module a secret *value*, or even an authorization *reference*, could occupy — a
+//!   pack carries no authorization at all (see this module's own note below).
 //!   [`validate_credentials`] is the backstop for the one way that guarantee could still be
 //!   defeated: a human pasting a live token into a free-text field that wasn't meant to hold one.
 //! - **A pack never contains database ids or timestamps.** Every reference here is a slug

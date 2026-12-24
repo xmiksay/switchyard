@@ -8,8 +8,9 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0 (přejmenování), Fáze 1 (Rune a stav) a **Fáze 2a** (identita a práva) jsou hotové. Další
-krok je **Fáze 2b** (autorizace a instance). Fáze 2–4 jsou připravené k implementaci (4 kola
+Fáze 0 (přejmenování), Fáze 1 (Rune a stav), **Fáze 2a** (identita a práva) a **Fáze 2b**
+(autorizace, instance, delegace) jsou hotové. Další krok je **Fáze 2c** (balíčky, schvalování,
+verze). Fáze 2–4 jsou připravené k implementaci (4 kola
 security review).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
 pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
@@ -57,7 +58,8 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Externí aplikace | `external_app` (IdP i forge), autorizace (`none` / `delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + autorizace + scope; schvalování každé space věci, přístup přes endpointy (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace z tokenu v requestu (krátká), z grantu session/MCP, nebo pro osobní triggery z výslovně povoleného trigger grantu. Dlouhé běhy přes nedelegované autorizace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
 | Externí MCP | Definice nad externí app, připojuje se přímo k agentovi. I4 pro ně vědomě neplatí. |
-| Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace). |
+| Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace) přes šev `SecretBackend`. **Vault/OpenBao volitelně, později** (kryptografie: Transit encrypt/decrypt a rotace klíče za `SecretBackend`, šifrované hodnoty dál v Postgresu). |
+| Vyměnitelné vrstvy | Kritické části sedí za traitem, aby šel backend vyměnit nebo přidat: kryptografie (`SecretBackend`), získání tokenu (`TokenExchanger`), token volajícího (`SubjectTokens`), validace IdP tokenu (`AccessTokenValidator`), skriptovací engine (`ScriptEngine`), později `Executor` a `AgentRuntime`. Jeden trait na skutečný šev, jedna implementace, žádné spekulativní vrstvy ([`design.md`](design.md) §11). |
 | Tokeny | Limity na run (`max_budget_usd`, `effort`), model per agent a denní limity z `total_cost_usd`. |
 
 ---
@@ -134,6 +136,20 @@ není 2c (schvalování), zapisuje do space jen `admin`. Podfáze se nevydávaj�
   bez logiky ([`plugins.md`](plugins.md)).
   **Hotovo:** OBO a token exchange proti mock IdP, osobní instance nad space autorizací
   odmítnuta, šifrování a rotace, „space nikdy nevolá osobní“.
+  **Rozhodnutí 2b** (otevřené body cíleného návrhu):
+  - **O1 – klient delegovaných toků:** OBO a token exchange jedou přes vestavěnou externí
+    aplikaci `login` sestavenou z `SY_OIDC_*` (rezervovaný slug, žádný secret v DB). `delegated`
+    autorizace se na jinou aplikaci neodkazuje.
+  - **O2 – osobní `delegated` autorizace:** ano. Běžný uživatel si ji založí nad `login` a použije
+    ve své osobní instanci (i nad space službou); OBO jede na jeho vlastním tokenu.
+  - **O3 – credential z env:** zrušen (`SY_CRED_*` je pryč). Všechny secrets jsou jen zapečetěné
+    v DB a `secrets rotate` pokryje všechny.
+  - **O4 – druh `oauth`:** ve 2b jen rezervovaný ve schématu (stejně jako `runner_login`);
+    tok „Připojit účet“ přijde s prvním pluginem, který ho potřebuje.
+  - **O5 – životnost MCP grantu:** bez vlastního stropu. Absolutní TTL OAuth rodiny tokenů
+    (30 dní); retention smaže grant hodinu po zániku jeho posledního tokenu.
+  - **Vault/OpenBao:** volitelná budoucí komponenta, ve 2b neimplementovaná; jen šev
+    `SecretBackend` s lokálním keyringem jako jedinou implementací.
 - **2c – Balíčky, schvalování, verze:** manifest, hash, draft (jen schválené závislosti),
   čekající verze s piny, sady změn přepínané v jedné transakci, diff, `approver`.
   **Hotovo:** produkce dál na schválené verzi, atomické přepnutí sady, draft nikdy nepoužije

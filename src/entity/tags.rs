@@ -1,4 +1,4 @@
-//! `tags` — the vocabulary an `endpoint.tag_expr` selects api_calls and scripts over.
+//! `tags` — labels on api_calls and scripts, for finding them; they select nothing (2b).
 
 use sea_orm::entity::prelude::*;
 

@@ -276,7 +276,7 @@ mod tests {
         );
     }
 
-    /// A pack carries no auth providers to smuggle a credential-shaped value through any more
+    /// A pack carries no authorization to smuggle a credential-shaped value through
     /// (see this module's own doc), but the heuristic still has to catch one pasted into a field
     /// a pack author fully controls, like an api_call's own fixed query parameters.
     #[test]

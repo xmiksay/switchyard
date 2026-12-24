@@ -1,9 +1,8 @@
 //! Conversions between the wire ([`super::Pack*`]) shapes and [`crate::model`] types. Split into
 //! this file (scalars, `Param`/`Projection`/`Pagination`/`Budgets`/`Service`) and [`items`]
 //! (`ApiCall`/`ScriptDef`/`EndpointDef`, which compose the former) to keep both under the
-//! workspace's 400-line cap. No `AuthProvider` conversion lives here: a pack carries no auth
-//! providers at all (see `pack`'s own module doc) — `server::api::convert`'s own
-
+//! workspace's 400-line cap. No authorization conversion lives here: a pack carries no
+//! authorization at all (see `pack`'s own module doc).
 //!
 //! Deliberately not `crate::store`'s `parse_slug`/`parse_url`/`parse_origin`/`access_to_str`/
 //! `str_to_access` even though those already exist: they return `StoreError`, and threading that

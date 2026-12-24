@@ -124,7 +124,11 @@ authorization server vlastní AS i login IdP.
 - Grant session se obnovuje **líně při použití session** po vypršení `access_expires_at`, pod
   zámkem řádku, takže souběžné požadavky udělají jediné volání `/token`. `invalid_grant` smaže
   grant i session.
-- **Holý token login IdP na `/mcp`** (resource server výše) přijde až ve 2b spolu s OBO.
+- **Holý token login IdP na `/mcp`** (2b): jen access token login IdP (ne ID token), podepsaný
+  klíčem z JWKS (RS256/ES256/PS256), `iss`, `aud` ∈ `SY_OIDC_AUDIENCES`, `azp`/`appid` ∈
+  `SY_OIDC_ALLOWED_CLIENTS` (prázdné = vypnuto), volitelně `tid` = `SY_OIDC_TENANT_ID`. Účet musí
+  existovat (neznámý `sub` → 401), práva se berou z claimu tokenu při každém požadavku (snapshot
+  se nepřepisuje), control plane nikdy. Token deleguje sám za sebe.
 - **Heslový login** je jen pro vývoj a testy, ve výchozím stavu vypnutý. Heslové uživatele a
   jejich lokální seznam práv zakládá CLI (`switchyard user add --perms`). Projde stejnou bránou
   (`member`, `disabled_at`), TTL se na lokální seznam nevztahuje. S vypnutým `SY_PASSWORD_LOGIN`
@@ -186,6 +190,10 @@ permissions a consent, jinak OBO selže (`consent_required`). Pravidla *kdo co s
 `roles`/`scp`) a cílové API při volání. U Keycloaku určují token exchange permissions na
 cílovém klientovi.
 
+**Vestavěná aplikace `login` (2b, O1).** Delegované toky jedou přes aplikaci `login`
+syntetizovanou z `SY_OIDC_*` (rezervovaný slug, žádný secret v DB). `delegated` autorizace se
+na externí aplikaci neodkazuje vůbec.
+
 ### Autorizace
 
 | Druh | Obsah | Třída | Typické použití |
@@ -203,6 +211,13 @@ Space je nikdy nevolá a půjčovat je nejde. Zanikají s `user disable` vlastn�
 **Uživatel nikdy nepoužije space aplikační autorizaci.** Osobní instance smí odkazovat jen na
 autorizace téhož vlastníka (nebo `none`). Space aplikační autorizace (`app`, space `token`) se
 používají výhradně přes schválené space instance. Validace to vynucuje při uložení.
+
+**Osobní `delegated` autorizace (2b, O2)** je dovolená: uživatel si ji založí nad `login` a
+použije ve své osobní instanci (i nad space službou). OBO tak jede na jeho vlastním tokenu,
+práva nepřidává.
+
+**`oauth` (2b, O4)** je ve 2b jen rezervovaná hodnota schématu (stejně jako `runner_login`);
+validace ji odmítne. Tok „Připojit účet“ přijde, až ho bude potřebovat první plugin.
 
 UI ukazuje expiraci a stav (`active` / `expired` / `revoked`) a upozorní před vypršením.
 Zrušení autorizace okamžitě zastaví všechny instance a běhy, které ji používají.
@@ -381,6 +396,18 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   šifrované AES-256-GCM. Klíče jsou v `SY_SECRET_KEYS` (`kid:key,…`, první aktivní), sloupec
   obsahuje `{kid, nonce, ct}` a AAD je (tabulka, sloupec, id řádku), takže šifrovaný secret
   nejde přesunout do jiného řádku. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
+- **Žádný credential z env (2b, O3).** `SY_CRED_*` je pryč: každý secret je zapečetěný v DB.
+  Jedinou výjimkou je client secret login IdP (`SY_OIDC_CLIENT_SECRET`), konfigurace provozovatele.
+- **Šev `SecretBackend` (2b).** Pečetění a otevírání jde přes trait `secret::SecretBackend`;
+  dnes jediná implementace je lokální keyring. Vault/OpenBao Transit je **volitelná budoucí**
+  komponenta (encrypt/decrypt/rewrap a rotace klíče v Transitu, šifrované hodnoty dál v
+  Postgresu); formát `{kid, nonce, ct}` se nemění, Transit kid bude `vault:<key>:v<N>`.
+- **Rotace:** nový klíč dát na první místo `SY_SECRET_KEYS`, restart, `switchyard secrets
+  rotate`, `switchyard secrets status` ověří, že pod starým kid nic nezbylo, pak starý klíč
+  odebrat. Rotace je idempotentní, běží i za chodu serveru a nečitelné hodnoty nikdy nemaže.
+- **MCP grant (2b, O5)** nemá vlastní strop životnosti: žije, dokud žije OAuth rodina tokenů
+  (absolutně 30 dní); retention ho smaže hodinu po zániku posledního tokenu. Revoke v UI
+  („MCP klienti“) ho smaže okamžitě i s jeho tokeny.
 
 ## 9. Chyby, které musí UI ukázat srozumitelně
 

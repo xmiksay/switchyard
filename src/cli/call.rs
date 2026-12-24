@@ -6,7 +6,7 @@
 //! deliberately narrow (`run_id`/`status`/`value`/`error`, see that type's own module docs) and
 //! never exposes the pre-projection [`crate::runtime::dispatch::DispatchOutcome`], so `--raw`
 //! would have nothing to show. Instead it assembles the same public building blocks `run_tool`
-//! itself uses for an api_call target — [`AuthProviders`], [`ConcurrencyLimits`],
+//! itself uses for an api_call target — `RunCredentials`, [`ConcurrencyLimits`],
 //! [`BudgetMeter`], [`partial::run_batch`], [`recorder::record`] — which is exactly one HTTP
 //! dispatch and one recorded `runs`/`run_calls` row, identical in shape to what `run_tool` would
 //! have produced. `runtime::dispatch`'s own module doc names "the CLI" as one of the direct

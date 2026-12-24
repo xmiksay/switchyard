@@ -1,8 +1,9 @@
 # switchyard — project brief
 
-**MCP Tool Factory.** Turns curated HTTP API calls into MCP tools. A human defines a service, at
-most one auth provider for it, api_calls and scripts; an endpoint selects a subset of them by tag
-expression; an agent connects over MCP and sees only that subset.
+**MCP Tool Factory.** Turns curated HTTP API calls into MCP tools. A human defines a service and its
+api_calls, binds the service to an authorization as an **instance**, and writes scripts; an
+endpoint lists the instances (every method a tool) and scripts it exposes; an agent connects over
+MCP and sees only those tools.
 
 The value is **persistence, determinism, narrowing and auditability** — not reach. An agent with a
 generic HTTP tool can already call any API; what it cannot do is call a *specific* one the same way
@@ -13,8 +14,9 @@ for the module-level map.
 
 **Direction:** this is **switchyard** (renamed from its predecessor in roadmap Phase 0), growing
 towards webhooks, runners for commands and Claude Code agents, and IdP permissions. Roadmap Fáze 1
-(Rune scripts and the script state store) and Fáze 2a (identity, permissions, scopes, encrypted
-secrets) have landed.
+(Rune scripts and the script state store), Fáze 2a (identity, permissions, scopes, encrypted
+secrets) and Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`) have
+landed.
 Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md),
 [`../docs/agents.md`](../docs/agents.md) and [`../docs/plugins.md`](../docs/plugins.md); phases and
 decisions: [`../docs/roadmap.md`](../docs/roadmap.md). The layers and contracts that must stay
@@ -37,6 +39,9 @@ make dev-user     # local password admin for SY_PASSWORD_LOGIN=true (dev only)
 make image        # container image switchyard:dev (same Dockerfile the release workflow pushes)
 ```
 
+Key rotation: `switchyard secrets status` / `switchyard secrets rotate [--dry-run]` (CLI only; put
+the new key first in `SY_SECRET_KEYS`, rotate, check status, drop the old key).
+
 `DATABASE_URL` and `SY_SECRET_KEYS` are required; copy `.env.example` to `.env`. The database is a **Postgres you run
 locally** — there is no container for it. `make db-create` sets up the role and database
 idempotently; `make db-reset` drops and recreates it.
@@ -51,6 +56,10 @@ refresh token is a sealed **session grant** (`grants`), refreshed lazily on sess
 access token expired (`server::grant`, row-locked so racing requests make one `/token` call);
 `invalid_grant` ends the session, a refresh without an ID token keeps the snapshot, an ID token
 without the claim empties it (`[]`, access ends at once), and `SY_PERMS_TTL_HOURS` bounds its age.
+**A raw login-IdP access token on `/mcp`** (a JWT, only with `SY_OIDC_ALLOWED_CLIENTS`) is
+validated against the JWKS (`credential::jwks`; `iss`, `aud` ∈ `SY_OIDC_AUDIENCES`, `azp`/`appid`,
+optional `tid`, access token only), must belong to an existing account, takes its permissions from
+its own claim per request (`principal::gate_idp`) and never reaches the control plane.
 **Password login is dev/test only** — `SY_PASSWORD_LOGIN=true`, users from `switchyard user add <email> --perms member,admin`, local list, no TTL.
 
 **One gate for every entry point:** `server::principal::load_principal` — exists, not
@@ -68,41 +77,61 @@ another user's metadata and runs, nothing else. A refusal on someone else's obje
 like a missing one (`404` / MCP `-32001`). `server::api::access` applies it to every API route and
 the MCP control plane (which writes personal by default, `scope: space` for admin only).
 
+**Delegation runs on the caller's own token** (`credential::Delegation` on `Caller`): the
+session's grant (UI test runs), the **MCP grant** an OAuth token was issued on, or the raw IdP
+token presented. Approving an MCP client as an OIDC user runs a separate OIDC round
+(`server::mcp_grant`: `prompt=none`, then interactive; one callback URI) storing an `mcp` grant of
+that client; its tokens refresh it lazily and die with it (`/api/grants` revokes). A service token
+and the CLI have no user assertion: a delegated instance fails `no_user_assertion`, never falls
+back to an app identity. An OAuth token issued for `{base}/mcp/{slug}` reaches only that endpoint
+(RFC 8707).
+
 **The session cookie works only on `/api/*` (the SPA's admin API).** `Caller`'s extractor reads
 only the cookie and refuses `/api/v1/*`; `/mcp*` and the `/api/v1/*` stub (2d) authenticate bearer
 only (`server::auth::authenticate_bearer`) and never read the cookie. A service token carries its
 owner's current permissions ∩ its endpoint grants (`EndpointGrants`, empty = nothing).
 
 **Every definition has a scope** — the shared space or one user's personal space (`model::Scope`;
-`scope_kind` + nullable `owner_id` on `services`, `auth_providers`, `api_calls`, `scripts`,
-`endpoints`, `runs`, `state_entries`). **Slugs are unique per kind across every scope**; endpoint
-slugs `agents`, `runs`, `openapi` are reserved. A definition references only definitions in its own
-scope. Create defaults to `personal` (`scope` in the body; `?scope=` on lists).
+`scope_kind` + nullable `owner_id` on `services`, `external_apps`, `authorizations`, `instances`,
+`api_calls`, `scripts`, `endpoints`, `runs`, `state_entries`). **Slugs are unique per kind across
+every scope**; endpoint slugs `agents`, `runs`, `openapi` and the external-app slug `login` are
+reserved. **`authz::scope_rules` decides cross-scope references**, enforced by the stores on write
+and again by `resolve`: the space never uses anything personal; a personal instance uses only its
+owner's authorization (a space service is fine); an authorization uses an external app of its own
+scope; endpoint items and script manifests stay in their own scope. A reference into another
+user's space answers "not found". Create defaults to `personal` (`scope` in the body; `?scope=` on
+lists).
 
-**Auth belongs to the service, not the api_call.** `auth_providers.service_id` is `UNIQUE` — a
-service has at most one provider, and every api_call on that service uses it automatically; an
-api_call names no provider of its own (`model::ApiCall` has no such field at all). An api_call on
-a provider-less service simply sends no credential — a normal state (exactly what a freshly
-imported pack looks like), not a validation failure. `resolve::auth_bind` still enforces I5 (the
-provider's `bound_origin` must match the service's origin), once per service now rather than once
-per api_call.
+**Instance = service + authorization** (identity §1, §3). An api_call is a *method* of every
+instance over its service; the instance, not the api_call, decides the credential. Authorization
+kinds: `delegated` (`obo` / `token_exchange` over the built-in `login` app — `SY_OIDC_*`, no secret
+in the DB; a user may own one, O2), `app` (`client_credentials` of an external app, minted through
+the SSRF-guarded client), `token` (a sealed value with expiry and revoke). `none` is an instance
+with `authorization_id NULL`; `oauth` and `runner_login` are reserved (O4). `resolve::instance_bind`
+enforces I5 (the instance's `bound_origin` must be the service's origin). `runtime::credentials`
+turns the authorization into a ready header once per call, before `http::send` (a redirect hop only
+re-checks the origin); minted tokens live in the in-memory `credential::TokenCache` (single-flight,
+until `exp − 60 s`, purged on logout/revoke/`invalid_grant`).
 
-**A credential is either an env var name or a stored value.** `auth_providers` names exactly one
-source: `credential_env_key` (a variable the server reads at send time — only `SY_CRED_*`, checked
-on write and again in `Secret::load`; **space providers only**, a user never uses a process-wide
-credential) or `credential_value` (a personal provider's own credential, **sealed** with the
-keyring). **Secrets are AES-256-GCM-sealed** (`secret::Keyring`, `SY_SECRET_KEYS` = `kid:base64,…`,
-first active) as `{kid, nonce, ct}` with AAD `(table, column, row id)`; `Keyring::seal` is the only
-way a `Secret` reaches the database. I4: the API returns only `has_stored_credential`, and no
-MCP control-plane tool can read, create or modify an auth provider or any credential (endpoint
-views expose only the slugs of the providers an endpoint is scoped to).
+**Endpoints are explicit item lists** (`endpoint_items`: whole instances and scripts; tag
+expressions are gone, tags are labels). A method above the write ceiling is not a tool, and a
+script under that endpoint cannot call it either. Two listed instances offering a method of the
+same name collide unless one is aliased (`AliasTarget::Method{instance, method}`). Deleting an
+instance or script an endpoint lists is refused (`RESTRICT`), naming the endpoint.
 
-**A pack carries no auth providers at all** — not the definitions, and not even a reference to one
-from an api_call (`PackApiCall` has no `auth_provider` field; `Pack` has no `auth_providers` map,
-and `#[serde(deny_unknown_fields)]` rejects one from an older pack outright rather than silently
-ignoring it). Importing a pack never creates or touches a credential; a provider is wired up
-afterwards, per service, through `/api/auth_providers` (the web UI's auth-provider screens) — a
-signed-in session is the only way to create, change or delete one; there is no CLI command for it.
+**Every secret is sealed in the database** (`SY_CRED_*` is gone, O3): `authorizations.credential`,
+`external_apps.client_secret`, `grants.refresh_token` — all through `secret::SecretBackend`
+(AES-256-GCM `Keyring`, `SY_SECRET_KEYS` = `kid:base64,…`, first active) as `{kid, nonce, ct}` with
+AAD `(table, column, row id)`. A sealed column is `COMMENT … 'sealed'` and listed in
+`store::sealed::SEALED_COLUMNS` (tested equal). I4: the API returns only `has_credential` /
+`has_client_secret`; the MCP control plane only lists instance and authorization metadata and
+cannot create or change either; only a signed-in session (`/api/authorizations`,
+`/api/instances`, `/api/external_apps`) binds a credential to an origin — there is no CLI for it.
+
+**A pack carries no authorization at all** (format 2): `instances` travel as service + origin and
+import as `none` (re-importing never touches an existing binding), endpoints as `items`, scripts
+with their `instances` manifest. A format-1 `callable`, `tag_expr` or `auth_providers` is refused
+by `pack::validate`.
 
 **Sharing is via packs.** Export/import is a CLI pair (`switchyard export --endpoint <slug>`,
 `switchyard import --space|--user <email|id> <pack>`) and an HTTP pair (`GET
@@ -152,10 +181,11 @@ deployment-specific lives here.
   the script-visible names (host API, stdlib, and the `std::fs`/`std::env`/`std::process`/
   `std::net`/`timestamp()` names that must stay absent) catches an accidental addition. Never add
   the `rune-modules` crate.
-- **The host API is `api` / `api_many` / `api_try` and `state_get` / `state_set` /
-  `state_delete` / `state_compare` / `state_cas`** — all `async`, all returning a Rune `Result`
-  (`api(..).await?`). It is a contract (architecture: replaceable layers); `bindings::BINDING_NAMES`
-  lists it. See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
+- **The host API is `api` / `api_many` / `api_try` (`(instance, method, args)`, roadmap 2b) and
+  `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all `async`, all
+  returning a Rune `Result` (`api("crm", "get-item", #{..}).await?`). It is a contract
+  (architecture: replaceable layers); `bindings::BINDING_NAMES` lists it. The engine itself sits
+  behind `script::ScriptEngine` (`RuneEngine`). See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
 - **The VM runs on a blocking thread** (`spawn_blocking` + `Handle::block_on`) and reaches the run
   only through the bridge channel; Rune values are `!Send`, so nothing but JSON and
   `ScriptFailure` crosses back. A CPU loop is stopped by the instruction budget, not the
@@ -172,11 +202,20 @@ deployment-specific lives here.
   `Store::scope_of(slug)`; every other lookup still filters by scope (`store::in_scope`) so a
   reference can never cross scopes.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
-  `m0003_runs_state`) that the Fáze 2 sub-phases may still edit; append-only applies from the
-  first switchyard release.
+  `m0003_endpoints`, `m0004_runs_state`) that the Fáze 2 sub-phases may still edit (an existing dev
+  database needs `make db-reset`); append-only applies from the first switchyard release.
+- **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
+  that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
+- **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the
+  public `InstanceStore::create_without_authorization` (`tests/common::instance_for`) or binds an
+  authorization through the session API.
 - **Tests:** `Config::for_tests()` (with `password_login: true`, unlike production),
   `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
-  list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`.
+  list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`
+  (+ `idp_grants.rs`: RS256 access tokens, `/jwks`, `/authorize`, OBO / token exchange / client
+  credentials); `tests/delegation_support` drives the OAuth dance and delegated test runs. Set
+  `TEST_DATABASE_URL` (e.g. `postgres://switchyard:switchyard@localhost:5432/switchyard`) or the
+  integration tests skip themselves.
 
 ## Conventions & invariants
 
@@ -196,6 +235,12 @@ snapshot of the definition that actually executed.
   `Serialize`.
 - **No `.unwrap()`/`.expect()`/`panic!`** on a path reachable from I/O, config, network or the DB.
 - **400-line cap per file.** Split on a natural seam; never grow a file already over it.
+- **Critical parts sit behind a trait** (design §11) so a backend can be swapped or added:
+  `secret::SecretBackend` (crypto), `credential::TokenExchanger` (token acquisition),
+  `credential::SubjectTokens` (the caller's token), `credential::jwks::AccessTokenValidator` (IdP
+  token validation), `script::ScriptEngine` (scripts); later `Executor`, `AgentRuntime`. One trait
+  per real seam with one implementation today — no speculative generic layers. Vault/OpenBao
+  Transit is an optional later `SecretBackend`, not built.
 - **`BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet`,** anywhere iteration order can be observed.
 - Tests ship with the change: inline `#[cfg(test)]` for pure logic, `tests/` for HTTP/DB flows.
   Integration tests skip themselves when `TEST_DATABASE_URL` is unset.

@@ -369,13 +369,20 @@ Plugin jako verzovaný pack, instalace, konfigurace a zdroj: [`plugins.md`](plug
 
 ## 11. Vyměnitelné vrstvy
 
-| Vrstva | Rozhraní | Vyměnitelná implementace |
-|---|---|---|
-| exekuce | `Executor` | server → runner daemon → k8s Job |
-| agent | `AgentRuntime` | Claude Code → další CLI |
-| skripty | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rune → jiný engine |
-| autorizace | druh autorizace | nové toky a IdP |
-| vstupy | hook, cron, MCP, HTTP API, rozhraní zpráv | další kanály a pluginy |
+**Princip:** kritické části systému sedí za traitem, aby šel backend vyměnit nebo přidat. Jeden
+trait na skutečný šev a dnes jedna implementace; žádné spekulativní obecné vrstvy navíc.
+
+| Vrstva | Rozhraní (trait / kontrakt) | Dnes | Později |
+|---|---|---|---|
+| exekuce | `Executor` | server | runner daemon → k8s Job |
+| agent | `AgentRuntime` | — (Fáze 7) | Claude Code → další CLI |
+| skripty | `script::ScriptEngine` + host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` | jiný engine |
+| kryptografie | `secret::SecretBackend` | lokální keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (volitelně; šifrované hodnoty dál v Postgresu) |
+| získání tokenu | `credential::TokenExchanger` (token endpoint) | OAuth token endpoint: OBO, RFC 8693, client credentials | GitHub App installation, další toky |
+| token volajícího | `credential::SubjectTokens` | session a MCP granty (`server::grant`) | trigger grant (Fáze 3) |
+| validace IdP tokenu | `credential::jwks::AccessTokenValidator` | JWKS login IdP | další IdP |
+| autorizace | druh autorizace (`delegated`, `app`, `token`) | jeden kód v `runtime::credentials` | `oauth`, `runner_login`, `app_installation` |
+| vstupy | hook, cron, MCP, HTTP API, rozhraní zpráv | MCP, admin API | další kanály a pluginy |
 
 **Kontrakty, které se mění jen vědomě:** datový model jádra (objekty, verze, piny, `authz`),
 formát claimů v IdP, HTTP API `/api/v1`, jména MCP toolů a host API skriptů.
