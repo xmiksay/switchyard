@@ -24,7 +24,7 @@ use switchyard::model::{Scope, ScriptDef, Slug, StateLimits, Tag};
 use switchyard::pack::{self, Pack};
 use switchyard::resolve::{EndpointPlan, build_plan};
 use switchyard::script::RunScriptError;
-use switchyard::store::{RunCallerKind, RunStatus, Stores};
+use switchyard::store::{RunCallerKind, RunOutcome, Stores};
 use uuid::Uuid;
 
 use common::ScratchDb;
@@ -98,7 +98,7 @@ async fn call_prints_the_projected_value_and_raw_shows_what_it_dropped() -> Resu
     )
     .await?;
 
-    assert_eq!(outcome.status, RunStatus::Ok);
+    assert_eq!(outcome.status, RunOutcome::Ok);
     assert_eq!(outcome.error, None);
     assert_eq!(outcome.projected, Some(json!({"id": "1", "title": "One"})));
     assert_eq!(
@@ -116,7 +116,7 @@ async fn call_prints_the_projected_value_and_raw_shows_what_it_dropped() -> Resu
         .await?
         .expect("the run was recorded");
     assert_eq!(summary.summary.tool_name, "get-item");
-    assert_eq!(summary.summary.status, RunStatus::Ok);
+    assert_eq!(summary.summary.outcome, Some(RunOutcome::Ok));
     // A CLI invocation is the trusted local operator, never a token/session/OAuth caller —
     // `cli::call::execute` must record `RunCallerKind::Cli`, not a hardcoded literal borrowed
     // from a different caller kind.
@@ -154,7 +154,7 @@ async fn call_on_a_script_tool_fails_cleanly_rather_than_dispatching_it() -> Res
     // `item-summary` is the demo pack's script tool — `call` targets api_calls only and must
     // refuse it rather than silently misdispatch (`dispatch::resolve`'s own `NotAnApiCall`).
     let outcome = call::execute(&stores, &pool, policy(), &plan, "item-summary", json!({})).await?;
-    assert_eq!(outcome.status, RunStatus::Error);
+    assert_eq!(outcome.status, RunOutcome::Error);
     assert!(outcome.error.unwrap().contains("script"));
 
     db.teardown().await
@@ -180,7 +180,7 @@ async fn script_run_composes_two_api_calls_in_input_order_with_a_breakdown() -> 
     )
     .await?;
 
-    assert_eq!(outcome.status, RunStatus::Ok);
+    assert_eq!(outcome.status, RunOutcome::Ok);
     assert!(outcome.error.is_none());
     assert_eq!(
         outcome.value,
@@ -253,10 +253,10 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
     )
     .await?;
 
-    assert_eq!(outcome.status, RunStatus::Error);
+    assert_eq!(outcome.status, RunOutcome::Error);
     assert_ne!(
         outcome.status,
-        RunStatus::Ok,
+        RunOutcome::Ok,
         "cli::script::run must exit non-zero on exactly this status"
     );
     match outcome.error {

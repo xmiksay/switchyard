@@ -20,6 +20,7 @@ use super::support::{api_error_outcome, outcome_of, parse_args};
 struct RunListArgs {
     endpoint: Option<String>,
     status: Option<String>,
+    outcome: Option<String>,
     limit: Option<u64>,
     offset: Option<u64>,
 }
@@ -27,6 +28,9 @@ struct RunListArgs {
 #[derive(Deserialize)]
 struct RunGetArgs {
     id: Uuid,
+    /// Raw upstream bodies are opt-in here (issue #9).
+    #[serde(default)]
+    include_raw: Option<bool>,
 }
 
 pub(super) fn descriptors() -> Vec<Value> {
@@ -35,12 +39,16 @@ pub(super) fn descriptors() -> Vec<Value> {
             "name": "run.list",
             "description": "List your own recent tool runs (both real and api_call.test/\
                 script.test runs), newest last-page-offset first — the audit trail for what \
-                your own tools actually did. Filter by endpoint slug and/or status.",
+                your own tools actually did. Filter by endpoint slug, status (the lifecycle) and/or outcome.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "endpoint": {"type": "string", "description": "Filter to one endpoint slug."},
                     "status": {
+                        "enum": ["queued", "running", "succeeded", "failed", "timed_out",
+                            "cancelled", "interrupted", "expired"]
+                    },
+                    "outcome": {
                         "enum": ["ok", "partial", "error", "denied", "budget_exceeded", "timeout"]
                     },
                     "limit": {
@@ -57,11 +65,18 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "run.get",
             "description": "Full detail for one run by id: the compiled definition it ran from, \
-                every upstream call it made (with raw response bodies), and its budget snapshot \
-                — everything run.list's summary leaves out.",
+                every upstream call it made (status code and size; raw response bodies with \
+                include_raw), its child runs and its budget snapshot — everything run.list's \
+                summary leaves out.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"id": {"type": "string", "description": "Run id (a UUID)."}},
+                "properties": {
+                    "id": {"type": "string", "description": "Run id (a UUID)."},
+                    "include_raw": {
+                        "type": "boolean",
+                        "description": "Also return each call's raw upstream body (default false)."
+                    }
+                },
                 "required": ["id"]
             }
         }),
@@ -86,7 +101,9 @@ pub(super) async fn dispatch(
             Err(o) => o,
         },
         "run.get" => match parse_args::<RunGetArgs>(args) {
-            Ok(a) => outcome_of(runs::get_visible(state, caller, a.id).await),
+            Ok(a) => outcome_of(
+                runs::get_visible(state, caller, a.id, a.include_raw.unwrap_or(false)).await,
+            ),
             Err(o) => o,
         },
         "tag.list" => outcome_of(crate::server::api::tags::list_visible(state, caller).await),
@@ -103,10 +120,15 @@ async fn list(state: &AppState, caller: &Caller, a: RunListArgs) -> ToolOutcome 
         Ok(s) => s,
         Err(e) => return api_error_outcome(e),
     };
+    let outcome = match a.outcome.as_deref().map(runs::parse_outcome).transpose() {
+        Ok(s) => s,
+        Err(e) => return api_error_outcome(e),
+    };
     let filter = RunFilter {
         scope: None,
         endpoint_slug,
         status,
+        outcome,
         limit: a.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
         offset: a.offset.unwrap_or(0),
     };

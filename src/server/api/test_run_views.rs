@@ -25,6 +25,7 @@ pub struct ScriptCallView {
     pub service_slug: String,
     pub status_code: Option<u16>,
     pub response_bytes: Option<u64>,
+    /// The raw upstream body — only when the test asked for it (`include_raw`, issue #9).
     pub raw: Option<Value>,
     /// The same tagged `{kind, message, status, ...}` object the script itself saw
     /// (`runtime::error_object`); `None` for a successful call.
@@ -39,6 +40,7 @@ pub(super) async fn script_call_views(
     script_slug: &Slug,
     run_id: Uuid,
     entries: &[BatchEntry],
+    include_raw: bool,
 ) -> Result<Vec<ScriptCallView>, ApiError> {
     let found = stores
         .run()
@@ -63,7 +65,7 @@ pub(super) async fn script_call_views(
                     service_slug: c.service_slug.as_str().to_owned(),
                     status_code: c.status_code,
                     response_bytes: c.response_bytes,
-                    raw: c.response_body,
+                    raw: c.response_body.filter(|_| include_raw),
                     error,
                 },
                 None => {

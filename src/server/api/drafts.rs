@@ -78,7 +78,7 @@ pub(crate) async fn propose(
     caller: &Caller,
     changes: Vec<DraftChange>,
 ) -> Result<Vec<VersionRecord>, ApiError> {
-    versioning::propose(&state.stores(), caller.principal.user_id, changes)
+    versioning::propose(&state.stores(), caller.principal.user_id(), changes)
         .await
         .map_err(draft_err)
 }

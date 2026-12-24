@@ -308,6 +308,9 @@ pub(crate) async fn plan_visible(
                     Some(instance.as_str().to_owned()),
                 ),
                 ToolTarget::Script(s) => ("script", s.as_str().to_owned(), None),
+                ToolTarget::Nested { endpoint, tool } => {
+                    ("endpoint", endpoint.as_str().to_owned(), Some(tool.clone()))
+                }
             };
             ToolView {
                 name: t.name.clone(),

@@ -166,17 +166,36 @@ async fn api_call_test_run_returns_raw_and_projected_side_by_side_and_writes_a_r
         &h,
         Method::POST,
         "/api/api_calls/get-item/test",
-        Some(json!({"args": {"id": "1"}, "endpoint": "ep-test-run"})),
+        Some(json!({"args": {"id": "1"}, "endpoint": "ep-test-run", "include_raw": true})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
-    assert_eq!(body["status"], json!("ok"));
+    assert_eq!(body["status"], json!("succeeded"));
+    assert_eq!(body["outcome"], json!("ok"));
     assert_eq!(body["projected"], json!({"id": "1", "title": "One"}));
     assert_eq!(
         body["raw"],
         json!({"id": "1", "title": "One", "internal_note": "dropped by projection"})
     );
+    assert_eq!(body["status_code"], json!(200));
+    assert!(body["response_bytes"].as_u64().is_some_and(|b| b > 0));
     let run_id = body["run_id"].as_str().expect("run_id present");
+
+    // Issue #9: raw bodies are opt-in; status code and size are always there.
+    let (status, lean) = admin(
+        &h,
+        Method::POST,
+        "/api/api_calls/get-item/test",
+        Some(json!({"args": {"id": "1"}, "endpoint": "ep-test-run"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {lean:?}");
+    assert!(
+        lean["raw"].is_null(),
+        "no raw without include_raw: {lean:?}"
+    );
+    assert_eq!(lean["status_code"], json!(200));
+    assert_eq!(lean["projected"], json!({"id": "1", "title": "One"}));
 
     let (summary, calls) = h
         .stores
@@ -185,6 +204,12 @@ async fn api_call_test_run_returns_raw_and_projected_side_by_side_and_writes_a_r
         .await?
         .expect("the test run was persisted");
     assert_eq!(summary.summary.tool_name, "get-item");
+    assert_eq!(
+        summary.summary.channel,
+        switchyard::store::RunChannel::Test,
+        "a test run is an ordinary run with channel = test"
+    );
+    assert!(summary.summary.finished_at.is_some());
     assert_eq!(calls.len(), 1);
 
     // An api_call not exposed by the endpoint is a 404, not a 500.
@@ -267,7 +292,8 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
         &h,
         Method::POST,
         "/api/scripts/item-summary/test",
-        Some(json!({"args": {}, "endpoint": "ep-script-run"})),
+        // Issue #10: no `args` at all means `{}`.
+        Some(json!({"endpoint": "ep-script-run", "include_raw": true})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
@@ -281,6 +307,18 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
     assert_eq!(calls[1]["api_call_slug"], json!("get-item"));
     assert_eq!(calls[0]["status_code"], json!(200));
     assert!(calls[0]["raw"].is_object());
+
+    let (status, lean) = admin(
+        &h,
+        Method::POST,
+        "/api/scripts/item-summary/test",
+        Some(json!({"args": null, "endpoint": "ep-script-run"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {lean:?}");
+    let calls = lean["calls"].as_array().expect("calls array");
+    assert!(calls.iter().all(|c| c["raw"].is_null()), "raw is opt-in");
+    assert!(calls.iter().all(|c| c["response_bytes"].is_u64()));
 
     h.db.teardown().await
 }

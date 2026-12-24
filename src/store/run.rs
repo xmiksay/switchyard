@@ -4,29 +4,31 @@
 //! plain, scalar-only request/response types, same reasoning as `store::user`.
 
 use chrono::{DateTime, Duration, Utc};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
 };
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::entity::{run_calls, runs};
-use crate::model::{Scope, Slug};
+use crate::model::Slug;
 
-use super::run_types::{
-    caller_kind_to_str, status_to_str, str_to_caller_kind, str_to_status, str_to_target_kind,
-    target_kind_to_str,
+use super::run_codec::{
+    caller_kind_to_str, channel_to_str, outcome_to_str, state_to_str, target_kind_to_str,
 };
-use super::{StoreError, db_err, in_scope, parse_slug};
+use super::run_rows::{call_to_model, detail_to_model, insert_call, summary_to_model};
+use super::{StoreError, db_err, in_scope};
 
 pub use super::run_types::{
-    NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunDetail, RunFilter, RunStatus,
-    RunSummary, RunTargetKind, RunVisibility,
+    NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunChannel, RunDetail, RunFilter,
+    RunFinish, RunOutcome, RunState, RunSummary, RunTargetKind, RunVisibility,
 };
 
 #[derive(Clone)]
 pub struct RunStore {
-    db: DatabaseConnection,
+    pub(super) db: DatabaseConnection,
 }
 
 impl RunStore {
@@ -34,14 +36,21 @@ impl RunStore {
         Self { db }
     }
 
-    pub async fn create(&self, run: &NewRun, calls: &[NewRunCall]) -> Result<Uuid, StoreError> {
+    /// Writes a run as it starts (`running`, roadmap 2d T2): a parent must exist before its
+    /// children, a `202` needs an id, and a cancel needs a row to mark.
+    pub async fn start(&self, run: &NewRun) -> Result<Uuid, StoreError> {
         let id = Uuid::new_v4();
-        let txn = self.db.begin().await.map_err(db_err("run::create"))?;
+        let lineage: Vec<Value> = run
+            .review_lineage
+            .iter()
+            .map(|s| Value::String(s.as_str().to_owned()))
+            .collect();
         runs::ActiveModel {
             id: Set(id),
             scope_kind: Set(run.scope.kind().as_db().to_owned()),
             owner_id: Set(run.scope.owner_id()),
             initiator_user_id: Set(run.initiator_user_id),
+            initiator_token_id: Set(run.initiator_token_id),
             endpoint_slug: Set(run.endpoint_slug.as_str().to_owned()),
             tool_name: Set(run.tool_name.clone()),
             target_kind: Set(target_kind_to_str(run.target_kind).to_owned()),
@@ -55,49 +64,79 @@ impl RunStore {
             definition_snapshot: Set(run.definition_snapshot.clone()),
             definition_digest: Set(run.definition_digest.clone()),
             input_redacted: Set(run.input_redacted.clone()),
-            output_redacted: Set(run.output_redacted.clone()),
-            status: Set(status_to_str(run.status).to_owned()),
-            errors: Set(run.errors.clone()),
-            calls_made: Set(run.calls_made as i32),
-            bytes_in: Set(run.bytes_in as i64),
-            pages_fetched: Set(run.pages_fetched as i32),
-            budget_snapshot: Set(run.budget_snapshot.clone()),
-            timings: Set(run.timings.clone()),
+            output_redacted: Set(None),
+            status: Set(state_to_str(RunState::Running).to_owned()),
+            outcome: Set(None),
+            parent_run_id: Set(run.parent_run_id),
+            channel: Set(channel_to_str(run.channel).to_owned()),
+            review_lineage: Set(Value::Array(lineage)),
+            deadline_at: Set(run.deadline_at.into()),
+            cancel_requested_at: Set(None),
+            finished_at: Set(None),
+            errors: Set(None),
+            calls_made: Set(0),
+            bytes_in: Set(0),
+            pages_fetched: Set(0),
+            budget_snapshot: Set(None),
+            timings: Set(None),
             draft: Set(run.draft),
             versions: Set(run.versions.clone()),
             state_layer: Set(run.state_layer),
             ..Default::default()
         }
-        .insert(&txn)
+        .insert(&self.db)
         .await
-        .map_err(db_err("run::create"))?;
+        .map_err(db_err("run::start"))?;
+        Ok(id)
+    }
 
+    /// Ends a running run: its terminal state, outcome, output and counters, and one `run_calls`
+    /// row per attempted request — in one transaction. A run already terminal (the startup sweep
+    /// marked it `interrupted`) keeps that state; its calls are still recorded.
+    pub async fn finish(
+        &self,
+        id: Uuid,
+        finish: &RunFinish,
+        calls: &[NewRunCall],
+    ) -> Result<(), StoreError> {
+        let txn = self.db.begin().await.map_err(db_err("run::finish"))?;
+        let outcome = finish.outcome.map(outcome_to_str);
+        txn.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE runs SET status = $2, outcome = $3, output_redacted = $4, errors = $5, \
+             calls_made = $6, bytes_in = $7, pages_fetched = $8, budget_snapshot = $9, \
+             timings = $10, finished_at = now() \
+             WHERE id = $1 AND status IN ('queued', 'running')",
+            [
+                id.into(),
+                state_to_str(finish.status).into(),
+                outcome.map(str::to_owned).into(),
+                finish.output_redacted.clone().into(),
+                finish.errors.clone().into(),
+                (finish.calls_made as i32).into(),
+                (finish.bytes_in as i64).into(),
+                (finish.pages_fetched as i32).into(),
+                finish.budget_snapshot.clone().into(),
+                finish.timings.clone().into(),
+            ],
+        ))
+        .await
+        .map_err(db_err("run::finish"))?;
         for call in calls {
-            run_calls::ActiveModel {
-                id: Set(Uuid::new_v4()),
-                run_id: Set(id),
-                seq: Set(call.seq),
-                instance_slug: Set(call.instance_slug.as_ref().map(|s| s.as_str().to_owned())),
-                auth: Set(call.auth.clone()),
-                api_call_slug: Set(call.api_call_slug.as_str().to_owned()),
-                service_slug: Set(call.service_slug.as_str().to_owned()),
-                method: Set(call.method.to_string()),
-                url_redacted: Set(call.url_redacted.clone()),
-                headers_redacted: Set(call.headers_redacted.clone()),
-                body_redacted: Set(call.body_redacted.clone()),
-                status_code: Set(call.status_code.map(|v| v as i32)),
-                response_bytes: Set(call.response_bytes.map(|v| v as i64)),
-                response_truncated: Set(call.response_truncated),
-                error: Set(call.error.clone()),
-                timings: Set(call.timings.clone()),
-                ..Default::default()
-            }
-            .insert(&txn)
-            .await
-            .map_err(db_err("run::create"))?;
+            insert_call(&txn, id, call).await?;
         }
+        txn.commit().await.map_err(db_err("run::finish"))
+    }
 
-        txn.commit().await.map_err(db_err("run::create"))?;
+    /// A run that starts and finishes at once (the CLI's own dispatch).
+    pub async fn create(
+        &self,
+        run: &NewRun,
+        finish: &RunFinish,
+        calls: &[NewRunCall],
+    ) -> Result<Uuid, StoreError> {
+        let id = self.start(run).await?;
+        self.finish(id, finish, calls).await?;
         Ok(id)
     }
 
@@ -164,7 +203,10 @@ impl RunStore {
             query = query.filter(runs::Column::EndpointSlug.eq(slug.as_str()));
         }
         if let Some(status) = filter.status {
-            query = query.filter(runs::Column::Status.eq(status_to_str(status)));
+            query = query.filter(runs::Column::Status.eq(state_to_str(status)));
+        }
+        if let Some(outcome) = filter.outcome {
+            query = query.filter(runs::Column::Outcome.eq(outcome_to_str(outcome)));
         }
         let rows = query
             .order_by_desc(runs::Column::CreatedAt)
@@ -202,8 +244,11 @@ impl RunStore {
                 .db
                 .execute(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
+                    // Only terminal runs: a live run is never swept from under its task. A child
+                    // goes with its parent (`ON DELETE CASCADE`).
                     "DELETE FROM runs WHERE id IN \
-                     (SELECT id FROM runs WHERE created_at < $1 LIMIT $2)",
+                     (SELECT id FROM runs WHERE created_at < $1 \
+                      AND status NOT IN ('queued', 'running') LIMIT $2)",
                     [cutoff.into(), (batch_size as i64).into()],
                 ))
                 .await
@@ -218,11 +263,15 @@ impl RunStore {
     }
 }
 
-/// The SQL twin of `authz::can_read_run`: the initiator, the owner of a personal run, and the
-/// holder of `endpoint.<slug>.review` for a space run made through that endpoint.
-fn visibility_cond(visibility: &RunVisibility) -> Condition {
+/// The SQL twin of `authz::can_read_run`: the initiator, the owner of a personal run, the holder
+/// of `endpoint.<slug>.review` for a space run made through that endpoint or under an ancestor
+/// run through one (O3), and a space token for the runs it started.
+pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
     match visibility {
         RunVisibility::All => Condition::all(),
+        RunVisibility::Token(token_id) => {
+            Condition::all().add(runs::Column::InitiatorTokenId.eq(*token_id))
+        }
         RunVisibility::For {
             user_id,
             review_slugs,
@@ -231,10 +280,22 @@ fn visibility_cond(visibility: &RunVisibility) -> Condition {
                 .add(runs::Column::OwnerId.eq(*user_id))
                 .add(runs::Column::InitiatorUserId.eq(*user_id));
             if !review_slugs.is_empty() {
+                let placeholders: Vec<String> =
+                    (1..=review_slugs.len()).map(|i| format!("${i}")).collect();
+                // `?|` would read as a placeholder; the function is the same operator.
+                let lineage = Expr::cust_with_values(
+                    format!(
+                        "jsonb_exists_any(review_lineage, ARRAY[{}]::text[])",
+                        placeholders.join(", ")
+                    ),
+                    review_slugs.iter().cloned(),
+                );
                 any = any.add(
-                    Condition::all()
-                        .add(runs::Column::OwnerId.is_null())
-                        .add(runs::Column::EndpointSlug.is_in(review_slugs.iter().cloned())),
+                    Condition::all().add(runs::Column::OwnerId.is_null()).add(
+                        Condition::any()
+                            .add(runs::Column::EndpointSlug.is_in(review_slugs.iter().cloned()))
+                            .add(lineage),
+                    ),
                 );
             }
             any
@@ -252,87 +313,6 @@ fn cutoff_for(retention_days: u32) -> Option<DateTime<Utc>> {
     } else {
         Some(Utc::now() - Duration::days(retention_days.into()))
     }
-}
-
-fn summary_to_model(row: runs::Model) -> Result<RunSummary, StoreError> {
-    Ok(RunSummary {
-        id: row.id,
-        scope: Scope::from_owner(row.owner_id),
-        initiator_user_id: row.initiator_user_id,
-        endpoint_slug: parse_slug(&row.endpoint_slug)?,
-        tool_name: row.tool_name,
-        target_kind: str_to_target_kind(&row.target_kind)?,
-        target_slug: parse_slug(&row.target_slug)?,
-        status: str_to_status(&row.status)?,
-        calls_made: row.calls_made as u32,
-        bytes_in: row.bytes_in as u64,
-        pages_fetched: row.pages_fetched as u32,
-        created_at: row.created_at.with_timezone(&Utc),
-    })
-}
-
-/// Builds the detail-route model. Clones `row` into [`summary_to_model`] rather than splitting
-/// its fields by hand — `runs::Model` is a plain data row (`Clone`-derived, no I/O), so the clone
-/// costs nothing worth avoiding, and this keeps the summary's own field mapping defined in
-/// exactly one place.
-fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError> {
-    let caller_kind = str_to_caller_kind(&row.caller_kind)?;
-    let caller_id = row.caller_id.clone();
-    let delegation = row.delegation.clone();
-    let delegation_subject = row.delegation_subject.clone();
-    let request_id = row.request_id.clone();
-    let execution_start = row.execution_start.with_timezone(&Utc);
-    let definition_snapshot = row.definition_snapshot.clone();
-    let definition_digest = row.definition_digest.clone();
-    let input_redacted = row.input_redacted.clone();
-    let output_redacted = row.output_redacted.clone();
-    let errors = row.errors.clone();
-    let budget_snapshot = row.budget_snapshot.clone();
-    let timings = row.timings.clone();
-    let (draft, versions, state_layer) = (row.draft, row.versions.clone(), row.state_layer);
-    Ok(RunDetail {
-        summary: summary_to_model(row)?,
-        caller_kind,
-        caller_id,
-        delegation,
-        delegation_subject,
-        request_id,
-        execution_start,
-        definition_snapshot,
-        definition_digest,
-        input_redacted,
-        output_redacted,
-        errors,
-        budget_snapshot,
-        timings,
-        draft,
-        versions,
-        state_layer,
-    })
-}
-
-fn call_to_model(row: run_calls::Model) -> Result<RunCall, StoreError> {
-    let method = row.method.parse().map_err(|_| {
-        StoreError::Malformed(format!(
-            "run_calls.method: {:?} is not a valid HTTP method",
-            row.method
-        ))
-    })?;
-    Ok(RunCall {
-        seq: row.seq,
-        instance_slug: row.instance_slug.as_deref().map(parse_slug).transpose()?,
-        auth: row.auth,
-        api_call_slug: parse_slug(&row.api_call_slug)?,
-        service_slug: parse_slug(&row.service_slug)?,
-        method,
-        url_redacted: row.url_redacted,
-        headers_redacted: row.headers_redacted,
-        status_code: row.status_code.map(|v| v as u16),
-        response_bytes: row.response_bytes.map(|v| v as u64),
-        response_truncated: row.response_truncated,
-        error: row.error,
-        response_body: row.body_redacted,
-    })
 }
 
 #[cfg(test)]

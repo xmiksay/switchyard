@@ -1,6 +1,7 @@
-//! `Executor::run_tool` — the single entry point shared by the MCP data plane, the `invoke`
-//! dispatcher and the CLI (all three are later chunks; this one only has to make sure the entry
-//! point exists and behaves correctly in isolation).
+//! The [`Executor`] — the single entry point shared by the MCP data plane, the HTTP API
+//! (`/api/v1`), test runs and the CLI. A run is a row from its start (roadmap 2d): [`run`] starts
+//! it, executes its body under the watchdog and a cancel signal, and finishes it; a server runs
+//! it in a task of the [`registry`], so it outlives the request that started it.
 //!
 //! The module is laid out exactly along the seams the plan calls out:
 //! - [`budget`] — I6's dynamic half: atomic counters + deadline, built from the plan's already-
@@ -23,6 +24,7 @@
 //! since a script run can make more than one batch's worth of calls.
 
 pub mod budget;
+mod child;
 pub mod credentials;
 pub mod dispatch;
 pub mod error_object;
@@ -30,99 +32,85 @@ pub mod fanout;
 mod minter;
 pub mod partial;
 pub mod recorder;
+pub mod registry;
+pub mod run;
 pub mod snapshot;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use serde::Serialize;
 use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::model::StateLimits;
-use crate::resolve::EndpointPlan;
-use crate::resolve::plan::ToolTarget;
-use crate::script::{ScriptEngine, ScriptHost, StateAccess, run_script};
-use crate::store::{RunCaller, RunStatus, StoreError, Stores};
+use crate::script::{ScriptEngine, ScriptFailure};
+use crate::store::{RunOutcome, RunState, StoreError, Stores};
 
-use budget::{BudgetAxis, BudgetMeter};
-use credentials::{Minter, RunCredentials};
-use dispatch::{CallName, DispatchContext};
-use fanout::ConcurrencyLimits;
-use partial::{BatchStatus, run_batch};
-use recorder::RunRecord;
+use budget::BudgetAxis;
+use credentials::Minter;
+use partial::{BatchEntry, BatchStatus};
 
-/// Errors from [`Executor::run_tool`] itself — resolving the tool name, loading auth, and
-/// persisting the run. Per-item upstream failures never surface here: those are folded into a
-/// successful [`RunResult`] with a non-`Ok` [`RunStatus`], per "one bad call never hard-fails a
-/// run".
+pub use registry::{RunEvent, RunEvents, RunHandle, RunRegistry};
+pub use run::{ParentRun, RunLink, RunSpec};
+
+/// Errors that keep a run from starting at all — an unknown tool name, or its `runs` row could
+/// not be written. Everything after the start (bad arguments, upstream failure, a budget trip, a
+/// cancel, the watchdog) is folded into a [`RunResult`] with a terminal status instead, per
+/// "one bad call never hard-fails a run".
 #[derive(Debug, Error)]
 pub enum ExecutorError {
     #[error("tool {name:?} is not defined on this endpoint")]
     ToolNotFound { name: String },
-    #[error("tool {name:?} names a script that is not on this endpoint's plan")]
-    ScriptNotOnPlan { name: String },
     #[error("recording the run: {0}")]
     Record(StoreError),
 }
 
-/// What a completed (or partially-completed) run hands back to its caller.
-#[derive(Debug, Clone, Serialize)]
+/// What a finished run hands back to its caller: its terminal state and outcome, the value (or
+/// why there is none), a script's structured failure, and every upstream call it made (input
+/// order) — so a test run needs no pipeline of its own.
+#[derive(Debug, Clone)]
 pub struct RunResult {
     pub run_id: Uuid,
-    pub status: RunStatusView,
+    pub status: RunState,
+    /// `None` for a run that never came to an outcome (cancelled).
+    pub outcome: Option<RunOutcome>,
     pub value: Option<Value>,
-    /// Populated whenever the single item this run dispatched didn't succeed — the direct-
-    /// invocation case is always exactly one item, so "the" error is unambiguous here. A future
-    /// script-batch run instead has its own `errors[]` array (already persisted by `recorder`) and
-    /// wouldn't use this field the same way.
+    /// Populated whenever the run did not succeed: the single failed item's message, the
+    /// script's failure message, or why the run was stopped.
     pub error: Option<String>,
+    pub failure: Option<ScriptFailure>,
+    pub calls: Vec<BatchEntry>,
 }
 
-/// A `Serialize`-friendly mirror of `store::run::RunStatus` (which deliberately isn't
-/// `Serialize` — it's a DB-mapping type, not a model-visible one) for [`RunResult`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunStatusView {
-    Ok,
-    Partial,
-    Error,
-    Denied,
-    BudgetExceeded,
-    Timeout,
-}
-
-fn to_status_view(status: RunStatus) -> RunStatusView {
-    match status {
-        RunStatus::Ok => RunStatusView::Ok,
-        RunStatus::Partial => RunStatusView::Partial,
-        RunStatus::Error => RunStatusView::Error,
-        RunStatus::Denied => RunStatusView::Denied,
-        RunStatus::BudgetExceeded => RunStatusView::BudgetExceeded,
-        RunStatus::Timeout => RunStatusView::Timeout,
+impl RunResult {
+    pub fn succeeded(&self) -> bool {
+        self.outcome == Some(RunOutcome::Ok)
     }
 }
 
-/// Maps a batch's outcome to a `RunStatus`. The plan pins down budget *mechanics* precisely but
-/// not this taxonomy; see `runtime::partial`'s module docs for the judgment call this encodes:
-/// a mid-batch budget trip with at least one success is `Partial` (the plan's own wording), a
-/// budget trip that wiped out an entire batch is `BudgetExceeded`/`Timeout`, and a batch that
-/// failed for ordinary (non-budget) reasons with zero successes is `Error`.
-fn to_run_status(status: BatchStatus) -> RunStatus {
+/// Maps a batch's outcome to a [`RunOutcome`]. The plan pins down budget *mechanics* precisely
+/// but not this taxonomy; see `runtime::partial`'s module docs for the judgment call this
+/// encodes: a mid-batch budget trip with at least one success is `Partial` (the plan's own
+/// wording), a budget trip that wiped out an entire batch is `BudgetExceeded`/`Timeout`, and a
+/// batch that failed for ordinary (non-budget) reasons with zero successes is `Error`.
+pub fn batch_outcome(status: BatchStatus) -> RunOutcome {
     match status {
-        BatchStatus::Ok => RunStatus::Ok,
-        BatchStatus::Partial => RunStatus::Partial,
-        BatchStatus::AllFailedOnBudget(BudgetAxis::WallClock) => RunStatus::Timeout,
-        BatchStatus::AllFailedOnBudget(_) => RunStatus::BudgetExceeded,
-        BatchStatus::AllFailed => RunStatus::Error,
+        BatchStatus::Ok => RunOutcome::Ok,
+        BatchStatus::Partial => RunOutcome::Partial,
+        BatchStatus::AllFailedOnBudget(BudgetAxis::WallClock) => RunOutcome::Timeout,
+        BatchStatus::AllFailedOnBudget(_) => RunOutcome::BudgetExceeded,
+        BatchStatus::AllFailed => RunOutcome::Error,
     }
 }
 
-/// The single entry point shared by the MCP data plane, the `invoke` dispatcher and the CLI
-/// (later chunks all call through this same type rather than reassembling budget/dispatch/fanout
-/// themselves).
+/// The default server-side watchdog (`SY_RUN_MAX_DURATION`).
+pub const DEFAULT_MAX_DURATION: Duration = Duration::from_secs(300);
+
+/// The single entry point shared by the MCP data plane, the HTTP API, test runs and the CLI.
+/// [`run`] holds the run itself (start, body, finish); [`registry`] the in-process task that
+/// owns one and outlives the request that started it.
 pub struct Executor {
     stores: Stores,
     pool: Arc<UpstreamPool>,
@@ -131,6 +119,7 @@ pub struct Executor {
     state_limits: StateLimits,
     engine: Arc<dyn ScriptEngine>,
     minter: Arc<Minter>,
+    max_duration: Duration,
 }
 
 impl Executor {
@@ -143,6 +132,7 @@ impl Executor {
             state_limits: StateLimits::default(),
             engine: crate::script::default_engine(),
             minter: Arc::new(Minter::offline()),
+            max_duration: DEFAULT_MAX_DURATION,
         }
     }
 
@@ -159,125 +149,18 @@ impl Executor {
         self
     }
 
-    /// Runs `tool_name` against `plan` with `args`, recording exactly one `runs` row (plus one
-    /// `run_calls` row per attempted upstream request) before returning. Never panics: every
-    /// failure this function's own logic can produce (bad name, auth-loading failure, a DB write
-    /// failure) is a typed [`ExecutorError`]; every failure the *tool call itself* can produce
-    /// (bad arguments, upstream failure, a budget trip) is folded into a successful [`RunResult`]
-    /// with a non-`Ok` status instead.
-    pub async fn run_tool(
-        &self,
-        plan: &EndpointPlan,
-        tool_name: &str,
-        args: Value,
-        caller: RunCaller,
-        delegation: crate::credential::Delegation,
-    ) -> Result<RunResult, ExecutorError> {
-        let started = Instant::now();
+    /// The watchdog: no run lives longer than this, whatever its `wall_clock` (design §4, T8).
+    pub fn with_max_duration(mut self, max: Duration) -> Self {
+        self.max_duration = max;
+        self
+    }
 
-        let tool = plan
-            .tool(tool_name)
-            .ok_or_else(|| ExecutorError::ToolNotFound {
-                name: tool_name.to_owned(),
-            })?;
-        let credentials = RunCredentials::new(
-            Arc::clone(&self.minter),
-            Some(self.stores.clone()),
-            delegation,
-        );
-        let ctx = DispatchContext {
-            pool: &self.pool,
-            policy: &self.policy,
-            credentials: &credentials,
-            max_redirects: self.max_redirects,
-        };
-        let limits = ConcurrencyLimits::build(plan, tool.budgets.max_concurrency);
-        let meter = BudgetMeter::new(tool.budgets);
-
-        // A script and an api_call differ only in how the value is produced; budgets, auth,
-        // concurrency and the audit record are identical, which is why both paths converge on
-        // the same recorder call below.
-        let (status, value, error, entries) = match &tool.target {
-            ToolTarget::Script(script_slug) => {
-                let script = plan.scripts.get(script_slug).ok_or_else(|| {
-                    ExecutorError::ScriptNotOnPlan {
-                        name: tool_name.to_owned(),
-                    }
-                })?;
-                let host = ScriptHost {
-                    engine: Arc::clone(&self.engine),
-                    plan,
-                    ctx: &ctx,
-                    limits: &limits,
-                    meter: &meter,
-                    state: Some(StateAccess {
-                        store: self.stores.state(),
-                        scope: plan.scope,
-                        layer: plan.draft.as_ref().map(|d| d.layer),
-                        limits: self.state_limits,
-                    }),
-                };
-                let run = run_script(&host, script_slug, script, args.clone()).await;
-                match run.outcome {
-                    Ok(value) => (RunStatus::Ok, Some(value), None, run.calls),
-                    Err(e) => (RunStatus::Error, None, Some(e.to_string()), run.calls),
-                }
-            }
-            ToolTarget::Method { .. } => {
-                let batch = run_batch(
-                    plan,
-                    &ctx,
-                    &limits,
-                    &meter,
-                    None,
-                    vec![(CallName::Tool(tool_name.to_owned()), args.clone())],
-                )
-                .await;
-                let status = to_run_status(batch.status);
-                let value = batch
-                    .entries
-                    .first()
-                    .and_then(|e| e.outcome.dispatch_outcome())
-                    .map(|o| o.value.clone());
-                let error = if status == RunStatus::Ok {
-                    None
-                } else {
-                    batch.entries.first().map(entry_error_string)
-                };
-                (status, value, error, batch.entries)
-            }
-        };
-
-        let request_id = Uuid::new_v4().to_string();
-        let run_id = recorder::record(
-            &self.stores,
-            RunRecord {
-                plan,
-                tool,
-                caller,
-                delegation: credentials.delegation(),
-                request_id,
-                args,
-                output_redacted: value.clone(),
-                status,
-                entries: &entries,
-                meter: &meter,
-                elapsed: Some(started.elapsed()),
-            },
-        )
-        .await
-        .map_err(ExecutorError::Record)?;
-
-        Ok(RunResult {
-            run_id,
-            status: to_status_view(status),
-            value,
-            error,
-        })
+    pub fn stores(&self) -> &Stores {
+        &self.stores
     }
 }
 
-fn entry_error_string(entry: &partial::BatchEntry) -> String {
+pub(crate) fn entry_error_string(entry: &partial::BatchEntry) -> String {
     match &entry.outcome {
         partial::ItemOutcome::Ok(_) => String::new(),
         partial::ItemOutcome::Failed(e) => e.to_string(),
@@ -297,33 +180,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_view_mirrors_every_run_status_variant() {
-        for status in [
-            RunStatus::Ok,
-            RunStatus::Partial,
-            RunStatus::Error,
-            RunStatus::Denied,
-            RunStatus::BudgetExceeded,
-            RunStatus::Timeout,
-        ] {
-            // Just exercising every arm — a missing match arm would fail to compile, not fail a
-            // runtime assertion, but this keeps the mapping under a named test regardless.
-            let _ = to_status_view(status);
-        }
-    }
-
-    #[test]
     fn batch_status_mapping_matches_the_documented_judgment_call() {
-        assert_eq!(to_run_status(BatchStatus::Ok), RunStatus::Ok);
-        assert_eq!(to_run_status(BatchStatus::Partial), RunStatus::Partial);
+        assert_eq!(batch_outcome(BatchStatus::Ok), RunOutcome::Ok);
+        assert_eq!(batch_outcome(BatchStatus::Partial), RunOutcome::Partial);
         assert_eq!(
-            to_run_status(BatchStatus::AllFailedOnBudget(BudgetAxis::WallClock)),
-            RunStatus::Timeout
+            batch_outcome(BatchStatus::AllFailedOnBudget(BudgetAxis::WallClock)),
+            RunOutcome::Timeout
         );
         assert_eq!(
-            to_run_status(BatchStatus::AllFailedOnBudget(BudgetAxis::Calls)),
-            RunStatus::BudgetExceeded
+            batch_outcome(BatchStatus::AllFailedOnBudget(BudgetAxis::Calls)),
+            RunOutcome::BudgetExceeded
         );
-        assert_eq!(to_run_status(BatchStatus::AllFailed), RunStatus::Error);
+        assert_eq!(batch_outcome(BatchStatus::AllFailed), RunOutcome::Error);
     }
 }

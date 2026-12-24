@@ -118,7 +118,7 @@ async fn a_404_response_still_writes_a_run_calls_row_and_names_the_failure() -> 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
-    assert_eq!(body["status"], json!("error"), "a 404 is a failed call");
+    assert_eq!(body["outcome"], json!("error"), "a 404 is a failed call");
     let run_id: uuid::Uuid = body["run_id"].as_str().expect("run_id present").parse()?;
 
     // This is the regression itself: before the fix, `calls_made: 1` (the whole-batch
@@ -203,7 +203,7 @@ async fn bad_arguments_fail_before_sending_and_write_no_run_calls_row() -> Resul
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
-    assert_eq!(body["status"], json!("error"));
+    assert_eq!(body["outcome"], json!("error"));
     let run_id: uuid::Uuid = body["run_id"].as_str().expect("run_id present").parse()?;
 
     let (summary, calls) = h

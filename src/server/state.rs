@@ -6,7 +6,7 @@
 //! One field the skeleton plan sketched for this struct doesn't appear, because nothing in the
 //! crate as built needs it held centrally:
 //! - `limits` (a `runtime::fanout::ConcurrencyLimits`): built fresh per tool call from *that
-//!   call's* `EndpointPlan` (`ConcurrencyLimits::build`, inside `Executor::run_tool`) — there is
+//!   call's* `EndpointPlan` (`ConcurrencyLimits::build`, inside `runtime::run`) — there is
 //!   no cross-request concurrency state to hold, only a per-run one already owned elsewhere.
 //!
 //! Noted here rather than silently dropped so a later chunk that actually needs request-scoped
@@ -22,6 +22,7 @@ use crate::credential::jwks::{AccessTokenPolicy, AccessTokenValidator, JwksValid
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
 use crate::runtime::credentials::{LoginApp, Minter};
+use crate::runtime::{Executor, RunRegistry};
 use crate::secret::SecretBackend;
 use crate::store::Stores;
 
@@ -45,6 +46,8 @@ pub struct AppState {
     /// Raw login-IdP access tokens on `/mcp` (2b) — `None` unless `SY_OIDC_ALLOWED_CLIENTS` is
     /// set.
     pub idp_tokens: Option<Arc<dyn AccessTokenValidator>>,
+    /// The runs this process is running (roadmap 2d): cancel, wait and event streams.
+    pub runs: Arc<RunRegistry>,
 }
 
 impl AppState {
@@ -109,7 +112,18 @@ impl AppState {
             tokens,
             minter,
             idp_tokens,
+            runs: Arc::new(RunRegistry::new()),
         })
+    }
+
+    /// The executor every run of this process goes through, configured from `cfg`.
+    pub fn executor(&self) -> Arc<Executor> {
+        Arc::new(
+            Executor::new(self.stores(), self.upstream.clone(), self.ssrf_policy())
+                .with_state_limits(self.cfg.state)
+                .with_minter(self.minter.clone())
+                .with_max_duration(self.cfg.run_max_duration),
+        )
     }
 
     /// One façade per aggregate, built fresh from the shared connection — see `store::Stores`'s

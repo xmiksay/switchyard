@@ -1,8 +1,14 @@
 //! m0004 — the run log (`runs`, `run_calls`) and the script state store (`state_entries`).
 //!
 //! **`runs`** carry the scope of the endpoint they ran through (who may read them, identity §7),
-//! `initiator_user_id` (the person who started the run — `NULL` for the CLI or a deleted user)
-//! and `endpoint_slug` (what `endpoint.<slug>.review` matches).
+//! `initiator_user_id` (the person who started the run — `NULL` for the CLI or a deleted user),
+//! `initiator_token_id` (a space token that started it) and `endpoint_slug` (what
+//! `endpoint.<slug>.review` matches). A run is written when it starts (roadmap 2d): `status` is
+//! its lifecycle (`running` until a terminal state; `queued` / `expired` arrive with commands),
+//! `outcome` the finer result once it finished. `parent_run_id` makes the tree of a nested tool or
+//! an `endpoint()` call; `review_lineage` holds the ancestors' space endpoints, whose reviewers
+//! read the child too (O3). `deadline_at` is the watchdog; `cancel_requested_at` the request the
+//! server's sweeper acts on.
 //!
 //! **`state_entries`** are partitioned by scope: `UNIQUE NULLS NOT DISTINCT (owner_id, namespace,
 //! key)` makes the space (`owner_id IS NULL`) one partition like any user's. `mode` decides which
@@ -32,7 +38,8 @@ const UP: &[&str] = &[
         initiator_user_id   uuid        NULL REFERENCES users(id) ON DELETE SET NULL,
         endpoint_slug       text        NOT NULL,
         tool_name           text        NOT NULL,
-        target_kind         text        NOT NULL CHECK (target_kind IN ('api_call', 'script')),
+        target_kind         text        NOT NULL
+                                        CHECK (target_kind IN ('api_call', 'script', 'endpoint')),
         target_slug         text        NOT NULL,
         caller_kind         text        NOT NULL
                                         CHECK (caller_kind IN ('session', 'oauth', 'idp_token', 'service_token', 'cli')),
@@ -47,7 +54,18 @@ const UP: &[&str] = &[
         input_redacted      jsonb       NOT NULL,
         output_redacted     jsonb       NULL,
         status              text        NOT NULL
-                                        CHECK (status IN ('ok', 'partial', 'error', 'denied', 'budget_exceeded', 'timeout')),
+                                        CHECK (status IN ('queued', 'running', 'succeeded', 'failed',
+                                            'timed_out', 'cancelled', 'interrupted', 'expired')),
+        outcome             text        NULL
+                                        CHECK (outcome IN ('ok', 'partial', 'error', 'denied', 'budget_exceeded', 'timeout')),
+        parent_run_id       uuid        NULL REFERENCES runs(id) ON DELETE CASCADE,
+        channel             text        NOT NULL
+                                        CHECK (channel IN ('mcp', 'http', 'test', 'cli', 'nested', 'script')),
+        initiator_token_id  uuid        NULL REFERENCES service_tokens(id) ON DELETE SET NULL,
+        review_lineage      jsonb       NOT NULL DEFAULT '[]',
+        deadline_at         timestamptz NOT NULL,
+        cancel_requested_at timestamptz NULL,
+        finished_at         timestamptz NULL,
         errors              jsonb       NULL,
         calls_made          integer     NOT NULL DEFAULT 0,
         bytes_in            bigint      NOT NULL DEFAULT 0,
@@ -55,9 +73,13 @@ const UP: &[&str] = &[
         budget_snapshot     jsonb       NULL,
         timings             jsonb       NULL,
         created_at          timestamptz NOT NULL DEFAULT now(),
-        CONSTRAINT ck_runs_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL))
+        CONSTRAINT ck_runs_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
+        CONSTRAINT ck_runs_finished CHECK ((status IN ('queued', 'running')) = (finished_at IS NULL)),
+        CONSTRAINT ck_runs_outcome CHECK (outcome IS NULL OR finished_at IS NOT NULL)
     )",
     "CREATE INDEX ix_runs_created_at ON runs (created_at)",
+    "CREATE INDEX ix_runs_parent ON runs (parent_run_id)",
+    "CREATE INDEX ix_runs_active ON runs (status) WHERE status IN ('queued', 'running')",
     "CREATE INDEX ix_runs_owner_created_at ON runs (owner_id, created_at)",
     "CREATE INDEX ix_runs_initiator_created_at ON runs (initiator_user_id, created_at)",
     "CREATE INDEX ix_runs_endpoint_slug_created_at ON runs (endpoint_slug, created_at)",

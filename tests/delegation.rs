@@ -53,7 +53,7 @@ async fn obo_and_token_exchange_run_on_the_callers_own_token() -> Result<()> {
     )
     .await;
     let (run, header) = d.whoami(&alice, "ep-obo").await;
-    assert_eq!(run["status"], json!("ok"), "{run:?}");
+    assert_eq!(run["outcome"], json!("ok"), "{run:?}");
     let header = header.expect("a credential was sent");
     assert!(
         header.starts_with("Bearer dt|obo|alice|api://crm/.default|"),
@@ -93,7 +93,7 @@ async fn obo_and_token_exchange_run_on_the_callers_own_token() -> Result<()> {
     )
     .await;
     let (run, te) = d.whoami(&alice, "ep-te").await;
-    assert_eq!(run["status"], json!("ok"), "{run:?}");
+    assert_eq!(run["outcome"], json!("ok"), "{run:?}");
     assert!(
         te.expect("te credential")
             .starts_with("Bearer dt|token_exchange|alice|crm.read|")
@@ -154,7 +154,7 @@ async fn concurrent_cold_calls_make_one_exchange() -> Result<()> {
     .await;
     let calls: Vec<_> = (0..10).map(|_| d.whoami(&alice, "ep-many")).collect();
     for (run, header) in futures::future::join_all(calls).await {
-        assert_eq!(run["status"], json!("ok"), "{run:?}");
+        assert_eq!(run["outcome"], json!("ok"), "{run:?}");
         assert!(header.expect("header").contains("|alice|"));
     }
     assert_eq!(d.idp.grant_calls("obo"), 1, "single-flight per key");
@@ -192,7 +192,7 @@ async fn idp_refusals_are_typed_and_a_service_token_never_falls_back() -> Result
         Some("{\"access_token\":{\"acrs\":{\"essential\":true}}}"),
     )));
     let (run, header) = d.whoami(&alice, "ep-err").await;
-    assert_eq!(run["status"], json!("error"));
+    assert_eq!(run["outcome"], json!("error"));
     assert!(header.is_none(), "nothing reached the upstream");
     let errors = d.run_errors(run["run_id"].as_str().unwrap()).await;
     assert_eq!(
@@ -249,6 +249,7 @@ async fn idp_refusals_are_typed_and_a_service_token_never_falls_back() -> Result
         scope: None,
         endpoint_slug: Some("ep-err".parse()?),
         status: None,
+        outcome: None,
         limit: 10,
         offset: 0,
     };
@@ -295,7 +296,7 @@ async fn an_app_authorization_uses_client_credentials() -> Result<()> {
     )
     .await;
     let (run, header) = d.whoami(&alice, "ep-app").await;
-    assert_eq!(run["status"], json!("ok"), "{run:?}");
+    assert_eq!(run["outcome"], json!("ok"), "{run:?}");
     assert!(
         header
             .expect("header")

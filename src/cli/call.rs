@@ -37,7 +37,7 @@ use crate::runtime::dispatch::{CallName, DispatchContext};
 use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::{self, BatchEntry, BatchStatus, ItemOutcome};
 use crate::runtime::recorder::{self, RunRecord};
-use crate::store::{RunCaller, RunCallerKind, RunStatus, Stores};
+use crate::store::{RunCaller, RunCallerKind, RunOutcome, Stores};
 
 /// Every upstream request this CLI makes crosses `dispatch::dispatch` with this fixed redirect
 /// cap — `Executor::new`'s own default, duplicated here since `Executor`'s fields are private to
@@ -57,7 +57,7 @@ pub(crate) const CALLER_ID: &str = "cli";
 #[derive(Debug)]
 pub struct CallOutcome {
     pub run_id: Uuid,
-    pub status: RunStatus,
+    pub status: RunOutcome,
     pub raw: Option<Value>,
     pub projected: Option<Value>,
     pub error: Option<String>,
@@ -168,9 +168,8 @@ pub async fn execute(
     let projected = outcome.map(|o| o.value.clone());
     let raw = outcome.map(|o| raw_from_pages(&o.pages));
     let status = batch_status_to_run_status(batch.status);
-    let error = (status != RunStatus::Ok).then(|| entry_error_string(entry));
+    let error = (status != RunOutcome::Ok).then(|| entry_error_string(entry));
 
-    let request_id = Uuid::new_v4().to_string();
     let run_id = recorder::record(
         stores,
         RunRecord {
@@ -183,12 +182,12 @@ pub async fn execute(
                 kind: RunCallerKind::Cli,
                 id: CALLER_ID.to_owned(),
                 user_id: None,
+                token_id: None,
             },
             delegation: &Delegation::None,
-            request_id,
             args,
             output_redacted: projected.clone(),
-            status,
+            outcome: status,
             entries: &batch.entries,
             meter: &meter,
             elapsed: None,
@@ -231,7 +230,7 @@ pub async fn run(
         println!("\n{}", render(outcome.projected.as_ref()));
     }
 
-    if outcome.status != RunStatus::Ok {
+    if outcome.status != RunOutcome::Ok {
         bail!(
             "run {} did not succeed: {}",
             outcome.run_id,
@@ -243,26 +242,26 @@ pub async fn run(
 
 /// Mirrors `runtime::to_run_status` (private to that module, hence duplicated) — see that
 /// function's own docs for the judgment call this taxonomy encodes.
-fn batch_status_to_run_status(status: BatchStatus) -> RunStatus {
+fn batch_status_to_run_status(status: BatchStatus) -> RunOutcome {
     match status {
-        BatchStatus::Ok => RunStatus::Ok,
-        BatchStatus::Partial => RunStatus::Partial,
+        BatchStatus::Ok => RunOutcome::Ok,
+        BatchStatus::Partial => RunOutcome::Partial,
         BatchStatus::AllFailedOnBudget(crate::runtime::budget::BudgetAxis::WallClock) => {
-            RunStatus::Timeout
+            RunOutcome::Timeout
         }
-        BatchStatus::AllFailedOnBudget(_) => RunStatus::BudgetExceeded,
-        BatchStatus::AllFailed => RunStatus::Error,
+        BatchStatus::AllFailedOnBudget(_) => RunOutcome::BudgetExceeded,
+        BatchStatus::AllFailed => RunOutcome::Error,
     }
 }
 
-pub(crate) fn status_label(status: RunStatus) -> &'static str {
+pub(crate) fn status_label(status: RunOutcome) -> &'static str {
     match status {
-        RunStatus::Ok => "ok",
-        RunStatus::Partial => "partial",
-        RunStatus::Error => "error",
-        RunStatus::Denied => "denied",
-        RunStatus::BudgetExceeded => "budget_exceeded",
-        RunStatus::Timeout => "timeout",
+        RunOutcome::Ok => "ok",
+        RunOutcome::Partial => "partial",
+        RunOutcome::Error => "error",
+        RunOutcome::Denied => "denied",
+        RunOutcome::BudgetExceeded => "budget_exceeded",
+        RunOutcome::Timeout => "timeout",
     }
 }
 

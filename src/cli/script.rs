@@ -23,7 +23,7 @@ use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::BatchEntry;
 use crate::runtime::recorder::{self, RunRecord};
 use crate::script::{RunScriptError, ScriptFailure};
-use crate::store::{RunCaller, RunCallerKind, RunStatus, Stores};
+use crate::store::{RunCaller, RunCallerKind, RunOutcome, Stores};
 
 use super::call::{self, CALLER_ID, MAX_REDIRECTS};
 use crate::model::StateLimits;
@@ -36,7 +36,7 @@ use crate::model::StateLimits;
 #[derive(Debug)]
 pub struct ScriptOutcome {
     pub run_id: Uuid,
-    pub status: RunStatus,
+    pub status: RunOutcome,
     pub value: Option<Value>,
     pub calls: Vec<BatchEntry>,
     pub error: Option<RunScriptError>,
@@ -60,6 +60,9 @@ pub async fn execute(
         ToolTarget::Script(slug) => slug,
         ToolTarget::Method { .. } => {
             bail!("{name:?} is an api_call, not a script — use `switchyard call` instead")
+        }
+        ToolTarget::Nested { endpoint, .. } => {
+            bail!("{name:?} is a tool of nested endpoint {endpoint:?}; run it there")
         }
     };
     // `tool.target` was resolved from `plan.tools`, which `resolve::build_plan` only ever
@@ -107,16 +110,16 @@ pub async fn execute(
             layer: plan.draft.as_ref().map(|d| d.layer),
             limits: state_limits,
         }),
+        link: None,
     };
     let script_result = crate::script::run_script(&host, script_slug, script, args.clone()).await;
 
     let calls = script_result.calls;
     let (status, value, error) = match script_result.outcome {
-        Ok(value) => (RunStatus::Ok, Some(value), None),
-        Err(e) => (RunStatus::Error, None, Some(e)),
+        Ok(value) => (RunOutcome::Ok, Some(value), None),
+        Err(e) => (RunOutcome::Error, None, Some(e)),
     };
 
-    let request_id = Uuid::new_v4().to_string();
     let run_id = recorder::record(
         stores,
         RunRecord {
@@ -128,12 +131,12 @@ pub async fn execute(
                 kind: RunCallerKind::Cli,
                 id: CALLER_ID.to_owned(),
                 user_id: None,
+                token_id: None,
             },
             delegation: &Delegation::None,
-            request_id,
             args,
             output_redacted: value.clone(),
-            status,
+            outcome: status,
             entries: &calls,
             meter: &meter,
             elapsed: None,

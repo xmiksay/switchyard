@@ -183,9 +183,11 @@ fn resolve_name<'a>(
                 ToolTarget::Method { instance, method } => {
                     plan.method(instance, method).ok_or_else(not_declared)
                 }
-                ToolTarget::Script(_) => Err(DispatchError::NotAnApiCall {
-                    name: name.to_string(),
-                }),
+                ToolTarget::Script(_) | ToolTarget::Nested { .. } => {
+                    Err(DispatchError::NotAnApiCall {
+                        name: name.to_string(),
+                    })
+                }
             }
         }
         _ => Err(not_declared()),

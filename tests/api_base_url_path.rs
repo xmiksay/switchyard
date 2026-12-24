@@ -116,11 +116,11 @@ async fn an_api_call_on_a_base_url_with_a_path_requests_the_prefixed_path() -> R
         &h,
         Method::POST,
         "/api/api_calls/get-prefixed-item/test",
-        Some(json!({"args": {"id": "7"}, "endpoint": "ep-prefixed"})),
+        Some(json!({"args": {"id": "7"}, "endpoint": "ep-prefixed", "include_raw": true})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
-    assert_eq!(body["status"], json!("ok"), "body: {body:?}");
+    assert_eq!(body["outcome"], json!("ok"), "body: {body:?}");
     assert_eq!(body["raw"], json!({"id": "7"}));
 
     let seen = fixture.seen();

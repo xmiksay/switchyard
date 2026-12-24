@@ -74,8 +74,12 @@ fn pack_api_call_schema() -> Value {
 struct TestArgs {
     slug: String,
     endpoint: String,
+    /// Missing or `null`: `{}` (issue #10).
     #[serde(default)]
-    args: Value,
+    args: Option<Value>,
+    /// Raw upstream bodies are opt-in here (issue #9): a paging run's can be megabytes.
+    #[serde(default)]
+    include_raw: Option<bool>,
 }
 
 pub(super) fn descriptors() -> Vec<Value> {
@@ -123,8 +127,9 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "api_call.test",
             "description": "Run an api_call for real against its live upstream, through a named \
-                endpoint that exposes it, and return both the raw upstream response and (if the \
-                api_call has a projection) the projected shape a caller would actually see. Use \
+                endpoint that exposes it, and return the projected shape a caller would actually see, \
+                the upstream status code and response size, and (with include_raw) the raw \
+                upstream response. Use \
                 this before considering any api_call definition done, and again after any change \
                 to its params, projection or service.",
             "inputSchema": {
@@ -139,7 +144,12 @@ pub(super) fn descriptors() -> Vec<Value> {
                     "args": {
                         "type": "object",
                         "description": "Arguments for the api_call's own model-visible params, \
-                            as tools/call would send them."
+                            as tools/call would send them. Omitted: {}."
+                    },
+                    "include_raw": {
+                        "type": "boolean",
+                        "description": "Also return the raw upstream body (default false); \
+                            status_code and response_bytes are always returned."
                     }
                 },
                 "required": ["slug", "endpoint"]
@@ -193,7 +203,18 @@ async fn test(state: &AppState, caller: &Caller, a: TestArgs) -> ToolOutcome {
     let Ok(api_call_slug) = a.slug.parse() else {
         return ToolOutcome::error(format!("invalid api_call slug {:?}", a.slug));
     };
-    match run_api_call_test(state, &endpoint_slug, &api_call_slug, a.args, caller).await {
+    match run_api_call_test(
+        state,
+        &endpoint_slug,
+        &api_call_slug,
+        crate::server::api::test_run::TestOptions {
+            args: a.args,
+            include_raw: a.include_raw.unwrap_or(false),
+        },
+        caller,
+    )
+    .await
+    {
         Ok(result) => super::support::ok_value(result),
         Err(err) => api_error_outcome(err),
     }

@@ -121,7 +121,7 @@ async fn import_pack(
     crate::pack::validate(&pack)
         .map_err(|errors| ApiError::Validation(errors.iter().map(|e| e.to_string()).collect()))?;
     let scope = super::access::create_scope(&caller, super::access::Kind::Endpoint, query.scope)?;
-    let author = caller.principal.user_id;
+    let author = caller.principal.user_id();
     let report = crate::pack::import(&state.stores(), &pack, query.dry_run, scope, author)
         .await
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;

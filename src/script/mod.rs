@@ -59,6 +59,9 @@ pub struct ScriptHost<'a, 'b> {
     pub limits: &'a ConcurrencyLimits,
     pub meter: &'a BudgetMeter,
     pub state: Option<StateAccess>,
+    /// The run this script belongs to (its audit sink, events and child runs); `None` outside a
+    /// server or CLI run (unit tests).
+    pub link: Option<&'a crate::runtime::RunLink<'a>>,
 }
 
 /// The script-runner seam (design §11, *Vyměnitelné vrstvy*). An engine gets the script's
@@ -132,9 +135,10 @@ pub async fn run_script(
     let handle = tokio::runtime::Handle::current();
     let join = tokio::task::spawn_blocking(move || engine.run(job, &handle));
 
-    let audit = Mutex::new(Vec::new());
-    bridge::service(rx, host, caller_script, &audit).await;
-    let calls = audit.into_inner().unwrap_or_default();
+    let local = Mutex::new(Vec::new());
+    let audit = host.link.map_or(&local, |l| l.audit);
+    bridge::service(rx, host, caller_script, audit).await;
+    let calls = audit.lock().map(|c| c.clone()).unwrap_or_default();
 
     let outcome = match join.await {
         Ok(Ok(value)) => Ok(value),

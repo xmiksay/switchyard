@@ -19,10 +19,9 @@ pub const LIST_TOOLS_NAME: &str = "list_tools";
 
 /// The full `tools/list` payload: every tool `plan`'s tag selection produced, plus the two
 /// synthetic dispatcher tools every endpoint exposes.
-pub fn tool_list(plan: &EndpointPlan) -> Value {
+pub fn tool_list(plan: &EndpointPlan, who: &crate::authz::Principal) -> Value {
     let mut tools: Vec<Value> = plan
-        .tools
-        .iter()
+        .visible_tools(who)
         .map(|tool| tool_descriptor(plan, tool))
         .collect();
     tools.push(invoke_descriptor());
@@ -66,6 +65,14 @@ fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
             .get(slug)
             .and_then(|s| s.description.clone())
             .unwrap_or_else(|| format!("script: {}", tool.name)),
+        ToolTarget::Nested {
+            endpoint,
+            tool: inner,
+        } => plan
+            .nested
+            .get(endpoint)
+            .and_then(|n| n.tool(inner).map(|t| describe(n, t)))
+            .unwrap_or_else(|| tool.name.clone()),
     }
 }
 
@@ -115,6 +122,7 @@ mod tests {
             input_schema: json!({"type": "object", "properties": {}, "required": []}),
             target,
             budgets: crate::model::Budgets::default(),
+            gate: Default::default(),
         }
     }
 
@@ -168,7 +176,7 @@ mod tests {
     #[test]
     fn tool_list_always_carries_the_two_synthetic_dispatcher_tools() {
         let plan = empty_plan();
-        let list = tool_list(&plan);
+        let list = tool_list(&plan, &crate::authz::Principal::cli());
         let names: Vec<&str> = list["tools"]
             .as_array()
             .unwrap()
@@ -206,7 +214,7 @@ mod tests {
         let desc = describe(&plan, tool);
         assert_eq!(desc, "Fetch one item by id; returns title, url and owner.");
 
-        let list = tool_list(&plan);
+        let list = tool_list(&plan, &crate::authz::Principal::cli());
         let get_item = list["tools"]
             .as_array()
             .unwrap()

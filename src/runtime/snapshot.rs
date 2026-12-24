@@ -64,6 +64,18 @@ pub fn build_snapshot(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
                 "instances": instances,
             })
         }
+        // The child run on the nested endpoint records the definition it ran; the parent
+        // records only what it handed over, and the nested plan's digest.
+        ToolTarget::Nested {
+            endpoint,
+            tool: inner,
+        } => json!({
+            "kind": "endpoint",
+            "target_slug": endpoint.as_str(),
+            "tool": inner,
+            "budgets": budgets_json(&tool.budgets),
+            "endpoint_digest": plan.nested.get(endpoint).map(|p| p.digest.clone()),
+        }),
     }
 }
 

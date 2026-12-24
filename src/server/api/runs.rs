@@ -4,14 +4,18 @@
 //! place (see that module's own doc); this layer only renders them as JSON.
 
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::server::state::AppState;
-use crate::store::{RunCall, RunCallerKind, RunFilter, RunStatus, RunSummary};
+use crate::store::{
+    RunCall, RunCallerKind, RunFilter, RunOutcome, RunState, RunSummary, channel_to_str,
+    outcome_to_str, state_to_str,
+};
 
 use super::convert::parse_slug;
 use super::{ApiError, Caller};
@@ -20,6 +24,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/runs", get(list))
         .route("/runs/{id}", get(get_one))
+        .route("/runs/{id}/cancel", post(cancel))
 }
 
 pub(crate) const DEFAULT_LIMIT: u64 = 50;
@@ -31,39 +36,33 @@ struct RunsQuery {
     scope: Option<crate::model::ScopeKind>,
     endpoint: Option<String>,
     status: Option<String>,
+    outcome: Option<String>,
     limit: Option<u64>,
     offset: Option<u64>,
 }
 
-pub(crate) fn parse_status(s: &str) -> Result<RunStatus, ApiError> {
-    match s {
-        "ok" => Ok(RunStatus::Ok),
-        "partial" => Ok(RunStatus::Partial),
-        "error" => Ok(RunStatus::Error),
-        "denied" => Ok(RunStatus::Denied),
-        "budget_exceeded" => Ok(RunStatus::BudgetExceeded),
-        "timeout" => Ok(RunStatus::Timeout),
-        other => Err(ApiError::BadRequest(format!(
-            "status {other:?}: expected one of ok|partial|error|denied|budget_exceeded|timeout"
-        ))),
-    }
+pub(crate) fn parse_status(s: &str) -> Result<RunState, ApiError> {
+    crate::store::RunState::parse(s).ok_or_else(|| {
+        ApiError::BadRequest(format!(
+            "status {s:?}: expected one of queued|running|succeeded|failed|timed_out|cancelled|\
+             interrupted|expired"
+        ))
+    })
 }
 
-pub(crate) fn status_str(s: RunStatus) -> &'static str {
-    match s {
-        RunStatus::Ok => "ok",
-        RunStatus::Partial => "partial",
-        RunStatus::Error => "error",
-        RunStatus::Denied => "denied",
-        RunStatus::BudgetExceeded => "budget_exceeded",
-        RunStatus::Timeout => "timeout",
-    }
+pub(crate) fn parse_outcome(s: &str) -> Result<RunOutcome, ApiError> {
+    crate::store::RunOutcome::parse(s).ok_or_else(|| {
+        ApiError::BadRequest(format!(
+            "outcome {s:?}: expected one of ok|partial|error|denied|budget_exceeded|timeout"
+        ))
+    })
 }
 
 pub(crate) fn target_kind_str(k: crate::store::RunTargetKind) -> &'static str {
     match k {
         crate::store::RunTargetKind::ApiCall => "api_call",
         crate::store::RunTargetKind::Script => "script",
+        crate::store::RunTargetKind::Endpoint => "endpoint",
     }
 }
 
@@ -87,11 +86,17 @@ pub(crate) struct RunSummaryView {
     tool_name: String,
     target_kind: &'static str,
     target_slug: String,
+    /// The lifecycle (design §4).
     status: &'static str,
+    /// How it came out, once finished.
+    outcome: Option<&'static str>,
+    parent_run_id: Option<Uuid>,
+    channel: &'static str,
     calls_made: u32,
     bytes_in: u64,
     pages_fetched: u32,
     created_at: String,
+    finished_at: Option<String>,
 }
 
 pub(crate) fn summary_view(s: &RunSummary) -> RunSummaryView {
@@ -103,11 +108,15 @@ pub(crate) fn summary_view(s: &RunSummary) -> RunSummaryView {
         tool_name: s.tool_name.clone(),
         target_kind: target_kind_str(s.target_kind),
         target_slug: s.target_slug.as_str().to_owned(),
-        status: status_str(s.status),
+        status: state_to_str(s.status),
+        outcome: s.outcome.map(outcome_to_str),
+        parent_run_id: s.parent_run_id,
+        channel: channel_to_str(s.channel),
         calls_made: s.calls_made,
         bytes_in: s.bytes_in,
         pages_fetched: s.pages_fetched,
         created_at: s.created_at.to_rfc3339(),
+        finished_at: s.finished_at.map(|t| t.to_rfc3339()),
     }
 }
 
@@ -141,6 +150,7 @@ async fn list(
         .transpose()
         .map_err(ApiError::BadRequest)?;
     let status = q.status.as_deref().map(parse_status).transpose()?;
+    let outcome = q.outcome.as_deref().map(parse_outcome).transpose()?;
     let scope = q.scope.map(|k| match k {
         crate::model::ScopeKind::Space => crate::model::Scope::Space,
         crate::model::ScopeKind::Personal => caller.personal_scope(),
@@ -149,6 +159,7 @@ async fn list(
         scope,
         endpoint_slug,
         status,
+        outcome,
         limit: q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
         offset: q.offset.unwrap_or(0),
     };
@@ -175,7 +186,7 @@ pub(crate) struct RunCallView {
     raw: Option<Value>,
 }
 
-pub(crate) fn call_view(c: &RunCall) -> RunCallView {
+pub(crate) fn call_view(c: &RunCall, include_raw: bool) -> RunCallView {
     RunCallView {
         seq: c.seq,
         api_call_slug: c.api_call_slug.as_str().to_owned(),
@@ -187,7 +198,7 @@ pub(crate) fn call_view(c: &RunCall) -> RunCallView {
         response_bytes: c.response_bytes,
         response_truncated: c.response_truncated,
         error: c.error.clone(),
-        raw: c.response_body.clone(),
+        raw: c.response_body.clone().filter(|_| include_raw),
     }
 }
 
@@ -222,7 +233,11 @@ pub(crate) struct RunDetailView {
     draft: bool,
     versions: Value,
     state_layer: Option<Uuid>,
+    deadline_at: String,
+    cancel_requested_at: Option<String>,
     calls: Vec<RunCallView>,
+    /// The child runs (a nested tool, `endpoint()` calls) this caller may read.
+    children: Vec<RunSummaryView>,
 }
 
 /// The real logic behind `get_one`, reused by `server::mcp::control::runs`'s `run.get` tool —
@@ -231,14 +246,19 @@ pub(crate) async fn get_visible(
     state: &AppState,
     caller: &Caller,
     id: Uuid,
+    include_raw: bool,
 ) -> Result<RunDetailView, ApiError> {
-    let (detail, calls) = state
-        .stores()
-        .run()
-        .get(&super::access::run_visibility(caller), id)
+    let visibility = super::access::run_visibility(caller);
+    let runs = state.stores().run();
+    let (detail, calls) = runs
+        .get(&visibility, id)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("run {id} not found")))?;
+    let children = runs
+        .children(&visibility, id)
+        .await
+        .map_err(ApiError::from_store)?;
     Ok(RunDetailView {
         summary: summary_view(&detail.summary),
         caller_kind: caller_kind_str(detail.caller_kind),
@@ -255,7 +275,10 @@ pub(crate) async fn get_visible(
         draft: detail.draft,
         versions: detail.versions,
         state_layer: detail.state_layer,
-        calls: calls.iter().map(call_view).collect(),
+        deadline_at: detail.deadline_at.to_rfc3339(),
+        cancel_requested_at: detail.cancel_requested_at.map(|t| t.to_rfc3339()),
+        calls: calls.iter().map(|c| call_view(c, include_raw)).collect(),
+        children: children.iter().map(summary_view).collect(),
     })
 }
 
@@ -264,5 +287,49 @@ async fn get_one(
     caller: Caller,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RunDetailView>, ApiError> {
-    Ok(Json(get_visible(&state, &caller, id).await?))
+    Ok(Json(get_visible(&state, &caller, id, true).await?))
+}
+
+/// Stops the run tree `id` belongs to: its initiator (a person or a space token) or `admin`. A
+/// run the caller cannot read is "not found"; one they read but did not start is "forbidden".
+/// The server running it is signalled at once; the request is also kept on the row, so the
+/// sweeper stops it even when another process holds the task.
+pub(crate) async fn cancel_visible(
+    state: &AppState,
+    caller: &Caller,
+    id: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
+    let visibility = super::access::run_visibility(caller);
+    let runs = state.stores().run();
+    let (detail, _) = runs
+        .get(&visibility, id)
+        .await
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::NotFound(format!("run {id} not found")))?;
+    let p = &caller.principal;
+    let s = &detail.summary;
+    let initiator = (p.user_id().is_some() && s.initiator_user_id == p.user_id())
+        || (p.space_token_id().is_some() && s.initiator_token_id == p.space_token_id());
+    if !(initiator || p.is_admin()) {
+        return Err(ApiError::Forbidden(
+            "only the run's initiator or an admin may cancel it".into(),
+        ));
+    }
+    let root = runs
+        .request_cancel(&visibility, id)
+        .await
+        .map_err(ApiError::from_store)?;
+    if let Some(root) = root {
+        state.runs.cancel(root);
+    }
+    Ok(root)
+}
+
+async fn cancel(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    cancel_visible(&state, &caller, id).await?;
+    Ok(StatusCode::ACCEPTED)
 }

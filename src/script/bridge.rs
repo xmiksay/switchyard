@@ -14,11 +14,9 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::model::Slug;
-use crate::resolve::EndpointPlan;
-use crate::runtime::budget::{BudgetAxis, BudgetMeter};
-use crate::runtime::dispatch::{self, CallName, DispatchContext};
+use crate::runtime::budget::BudgetAxis;
+use crate::runtime::dispatch::{self, CallName};
 use crate::runtime::error_object;
-use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::{BatchEntry, BatchStatus, ItemOutcome, run_batch};
 use std::sync::Mutex;
 
@@ -81,16 +79,7 @@ pub async fn service(
         // channel is not this loop's problem to report.
         match call {
             HostCall::Api(call) => {
-                let reply = service_one(
-                    host.plan,
-                    host.ctx,
-                    host.limits,
-                    host.meter,
-                    caller_script,
-                    &call,
-                    audit,
-                )
-                .await;
+                let reply = service_one(host, caller_script, &call, audit).await;
                 let _ = call.reply.send(reply);
             }
             HostCall::State(call) => {
@@ -102,14 +91,12 @@ pub async fn service(
 }
 
 async fn service_one(
-    plan: &EndpointPlan,
-    ctx: &DispatchContext<'_>,
-    limits: &ConcurrencyLimits,
-    meter: &BudgetMeter,
+    host: &super::ScriptHost<'_, '_>,
     caller_script: &Slug,
     call: &BindingCall,
     audit: &Mutex<Vec<BatchEntry>>,
 ) -> BridgeReply {
+    let (plan, meter) = (host.plan, host.meter);
     if call.batch.len() > MAX_BATCH {
         return BridgeReply::Refused(error_object::refusal(
             "batch_too_large",
@@ -135,7 +122,15 @@ async fn service_one(
         .cloned()
         .map(|args| (name.clone(), args))
         .collect();
-    let outcome = run_batch(plan, ctx, limits, meter, Some(caller_script), items).await;
+    let outcome = run_batch(
+        plan,
+        host.ctx,
+        host.limits,
+        meter,
+        Some(caller_script),
+        items,
+    )
+    .await;
 
     // Every upstream call a script makes still has to reach the audit trail, or a script tool
     // would record a run with zero `run_calls` rows and the auditability claim would be false
@@ -144,11 +139,20 @@ async fn service_one(
     // `run_calls` is keyed `UNIQUE(run_id, seq)`.
     if let Ok(mut sink) = audit.lock() {
         let base = sink.len();
-        sink.extend(outcome.entries.iter().enumerate().map(|(i, e)| BatchEntry {
-            index: base + i,
-            name: e.name.clone(),
-            outcome: e.outcome.clone(),
-        }));
+        let indexed: Vec<BatchEntry> = outcome
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| BatchEntry {
+                index: base + i,
+                name: e.name.clone(),
+                outcome: e.outcome.clone(),
+            })
+            .collect();
+        if let Some(link) = host.link {
+            link.publish_calls(&indexed);
+        }
+        sink.extend(indexed);
     }
 
     // Every item failing on the run's own wall clock (as opposed to one slow call's own

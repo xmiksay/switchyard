@@ -54,6 +54,11 @@ pub struct Config {
     /// degrading it gracefully.
     pub base_url: String,
     pub run_retention_days: u32,
+    /// `SY_RUN_MAX_DURATION` (seconds, default 300): the server's watchdog — no run lives
+    /// longer, whatever its `wall_clock` (design §4, roadmap 2d T8).
+    pub run_max_duration: Duration,
+    /// `SY_API_MAX_WAIT` (seconds, default 120): the ceiling of `?wait=` on `/api/v1`.
+    pub api_max_wait: Duration,
     /// Let the SSRF guard accept loopback upstreams. False everywhere except integration
     /// tests, whose fixture server is a real listener on 127.0.0.1.
     pub allow_loopback_upstream: bool,
@@ -104,6 +109,16 @@ impl Config {
                 30,
                 "SY_RUN_RETENTION_DAYS",
             )?,
+            run_max_duration: Duration::from_secs(parse_or(
+                get("SY_RUN_MAX_DURATION"),
+                300,
+                "SY_RUN_MAX_DURATION",
+            )?),
+            api_max_wait: Duration::from_secs(parse_or(
+                get("SY_API_MAX_WAIT"),
+                120,
+                "SY_API_MAX_WAIT",
+            )?),
             allow_loopback_upstream: parse_bool(get("SY_ALLOW_LOOPBACK_UPSTREAM"))?,
             session_ttl: Duration::from_secs(
                 60 * 60
@@ -157,6 +172,8 @@ impl Config {
             port: 8080,
             base_url: "http://127.0.0.1:8080".into(),
             run_retention_days: 30,
+            run_max_duration: Duration::from_secs(300),
+            api_max_wait: Duration::from_secs(120),
             allow_loopback_upstream: false,
             session_ttl: Duration::from_secs(3600),
             perms_ttl: Duration::from_secs(7 * 24 * 3600),
@@ -185,6 +202,8 @@ impl Config {
             oidc_configured = self.oidc.is_some(),
             active_secret_key = self.keyring.active_kid(),
             run_retention_days = self.run_retention_days,
+            run_max_duration_s = self.run_max_duration.as_secs(),
+            api_max_wait_s = self.api_max_wait.as_secs(),
             allow_loopback_upstream = self.allow_loopback_upstream,
             "configuration"
         );

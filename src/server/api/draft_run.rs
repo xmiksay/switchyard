@@ -94,7 +94,11 @@ pub(crate) async fn draft_plan(
         let decision = classify(caller, &changes, &containing, slug, planned);
         instances.insert(slug.clone(), decision);
     }
-    plan.draft = Some(DraftPlanInfo { layer, instances });
+    plan.draft = Some(DraftPlanInfo {
+        layer,
+        instances,
+        endpoints: BTreeMap::new(),
+    });
     Ok(Some(plan))
 }
 
@@ -181,7 +185,7 @@ async fn approved_containers(
                     .iter()
                     .filter_map(|t| match &t.target {
                         ToolTarget::Method { instance, .. } => Some(instance.clone()),
-                        ToolTarget::Script(_) => None,
+                        ToolTarget::Script(_) | ToolTarget::Nested { .. } => None,
                     })
                     .collect(),
             ));

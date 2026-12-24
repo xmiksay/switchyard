@@ -12,49 +12,20 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use chrono::Utc;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use switchyard::model::{Scope, Slug};
-use switchyard::store::{NewRun, RunCallerKind, RunStatus, RunTargetKind};
+use switchyard::model::Scope;
+use switchyard::store::{NewRun, RunFinish, RunOutcome};
 
 use api_support::{Harness, admin, as_cookie, bearer, setup};
 
-fn slug(s: &str) -> Slug {
-    s.parse().expect("valid slug")
-}
-
 async fn run(h: &Harness, scope: Scope, initiator: Uuid, endpoint: &str) -> Result<Uuid> {
-    let new = NewRun {
-        scope,
-        initiator_user_id: Some(initiator),
-        endpoint_slug: slug(endpoint),
-        tool_name: "thing".to_owned(),
-        target_kind: RunTargetKind::ApiCall,
-        target_slug: slug("thing"),
-        caller_kind: RunCallerKind::Oauth,
-        caller_id: initiator.to_string(),
-        delegation: None,
-        delegation_subject: None,
-        request_id: Uuid::new_v4().to_string(),
-        execution_start: Utc::now(),
-        definition_snapshot: json!({}),
-        definition_digest: "deadbeef".to_owned(),
-        input_redacted: json!({}),
-        output_redacted: None,
-        status: RunStatus::Ok,
-        errors: None,
-        calls_made: 0,
-        bytes_in: 0,
-        pages_fetched: 0,
-        budget_snapshot: None,
-        timings: None,
-        draft: false,
-        versions: serde_json::json!({}),
-        state_layer: None,
-    };
-    Ok(h.stores.run().create(&new, &[]).await?)
+    let new = NewRun::for_tests(scope, Some(initiator), endpoint);
+    Ok(h.stores
+        .run()
+        .create(&new, &RunFinish::for_tests(RunOutcome::Ok), &[])
+        .await?)
 }
 
 fn ids(body: &Value) -> BTreeSet<String> {

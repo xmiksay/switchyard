@@ -254,7 +254,7 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
     assert_eq!(
-        body["status"],
+        body["outcome"],
         json!("ok"),
         "the credentialed call must actually succeed"
     );

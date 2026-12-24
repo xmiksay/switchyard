@@ -1,5 +1,7 @@
 //! `switchyard serve` — connects, migrates under the advisory lock, builds [`AppState`], starts
-//! the background retention sweep (`server::retention`), binds, and serves until ctrl-c.
+//! the background retention sweep (`server::retention`) and the runs supervisor
+//! (`server::runs_supervisor`: leftover runs `interrupted`, cancels swept), binds, and serves
+//! until ctrl-c.
 //!
 //! Refuses to start with no login at all: OIDC (`SY_OIDC_*`, production) or the dev/test
 //! password form (`SY_PASSWORD_LOGIN=true`).
@@ -13,7 +15,7 @@ use crate::config::Config;
 use crate::db;
 use crate::http::{HickoryDns, SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
-use crate::server::{AppState, build_router, retention};
+use crate::server::{AppState, build_router, retention, runs_supervisor};
 
 pub async fn run() -> Result<()> {
     let cfg = Config::from_env()?;
@@ -40,7 +42,10 @@ pub async fn run() -> Result<()> {
     let plans = Arc::new(PlanCache::new());
     let state = AppState::new(conn.clone(), cfg.clone(), upstream, plans)
         .context("building the external-app token client")?;
-    let retention_task = retention::spawn(conn, cfg.clone());
+    let retention_task = retention::spawn(conn.clone(), cfg.clone());
+    let runs = crate::store::RunStore::new(conn);
+    runs_supervisor::interrupt_leftovers(&runs).await;
+    let supervisor_task = runs_supervisor::spawn(runs, state.runs.clone());
 
     let router = build_router(state);
     let listener = TcpListener::bind(cfg.bind_addr())
@@ -71,6 +76,7 @@ pub async fn run() -> Result<()> {
     // The sweep loop never returns on its own (it only exits via cancellation), so it must be
     // stopped explicitly here rather than left running past the server it belongs to.
     retention_task.abort();
+    supervisor_task.abort();
 
     Ok(())
 }

@@ -27,7 +27,7 @@ impl Approver {
 /// `approver` or `admin`, as a person. The CLI has no user and never approves (design §2: "CLI
 /// umí vše kromě schvalování"); the session-only rule is the route's (`server::api::changes`).
 pub fn can_approve(caller: &Principal) -> Result<Approver, Denied> {
-    let Some(user_id) = caller.user_id else {
+    let Some(user_id) = caller.user_id() else {
         return Err(Denied::Forbidden);
     };
     let p = &caller.perms;
@@ -42,7 +42,7 @@ pub fn can_approve(caller: &Principal) -> Result<Approver, Denied> {
 
 /// Discarding a change set (drafts are shared, T11): anyone who may write or approve the space.
 pub fn can_discard(caller: &Principal) -> Result<Uuid, Denied> {
-    let Some(user_id) = caller.user_id else {
+    let Some(user_id) = caller.user_id() else {
         return Err(Denied::Forbidden);
     };
     let p = &caller.perms;
@@ -70,7 +70,7 @@ pub fn can_write_credentials(caller: &Principal, scope: &Scope) -> Result<(), De
 /// A draft runs only for the author of its current version, with the author's own rights
 /// (approvals.md). A CLI-authored draft (`None`) runs for nobody until someone edits it.
 pub fn can_run_draft(caller: &Principal, author: Option<Uuid>) -> Result<(), Denied> {
-    match (caller.user_id, author) {
+    match (caller.user_id(), author) {
         (Some(me), Some(author)) if me == author => Ok(()),
         _ => Err(Denied::Forbidden),
     }
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn only_the_author_runs_a_draft() {
         let me = p(&["member", "editor"]);
-        assert!(can_run_draft(&me, me.user_id).is_ok());
+        assert!(can_run_draft(&me, me.user_id()).is_ok());
         assert!(can_run_draft(&me, Some(Uuid::new_v4())).is_err());
         assert!(
             can_run_draft(&me, None).is_err(),

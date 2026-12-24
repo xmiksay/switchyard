@@ -100,6 +100,7 @@ pub fn plan_with_script(fixture: &Fixture, script_slug: &Slug) -> EndpointPlan {
         input_schema: serde_json::json!({}),
         target: ToolTarget::Script(script_slug.clone()),
         budgets: Budgets::default(),
+        gate: Default::default(),
     });
     plan.script_instances
         .insert(script_slug.clone(), BTreeSet::from([slug("items")]));
@@ -132,6 +133,7 @@ pub async fn dispatch_direct(
             method: slug("item"),
         },
         budgets: Budgets::default(),
+        gate: Default::default(),
     });
     let pool = crate::fixture::harness::loopback_pool();
     let policy = SsrfPolicy {
@@ -193,6 +195,7 @@ pub async fn run_with_state(
         limits: &limits,
         meter: &meter,
         state,
+        link: None,
     };
     run_script(&host, caller_script, script, serde_json::json!({}))
         .await

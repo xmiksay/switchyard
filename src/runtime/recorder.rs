@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -16,70 +17,130 @@ use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::PlannedTool;
 use crate::store::StoreError;
-use crate::store::{NewRun, NewRunCall, RunCaller, RunStatus, RunTargetKind, Stores};
+use crate::store::{
+    NewRun, NewRunCall, RunCaller, RunChannel, RunFinish, RunOutcome, RunState, RunTargetKind,
+    Stores,
+};
 
 use super::budget::{BudgetMeter, snapshot_json};
 use super::partial::{BatchEntry, ItemOutcome};
 use super::snapshot::build_snapshot;
 
-/// Everything [`record`] needs beyond the batch's own entries — assembled by `Executor::run_tool`
-/// (or, once C9 exists, the script-batch equivalent), never derived inside this module.
-pub struct RunRecord<'a> {
+/// What a run is recorded with as it starts.
+pub struct RunStart<'a> {
     pub plan: &'a EndpointPlan,
     pub tool: &'a PlannedTool,
-    pub caller: RunCaller,
+    pub caller: &'a RunCaller,
     pub delegation: &'a crate::credential::Delegation,
-    pub request_id: String,
     pub args: Value,
-    pub output_redacted: Option<Value>,
-    pub status: RunStatus,
-    pub entries: &'a [BatchEntry],
-    pub meter: &'a BudgetMeter,
-    pub elapsed: Option<Duration>,
+    pub execution_start: DateTime<Utc>,
+    pub parent_run_id: Option<Uuid>,
+    pub channel: RunChannel,
+    pub review_lineage: Vec<Slug>,
+    pub deadline_at: DateTime<Utc>,
 }
 
-/// Persists one run and its per-request audit rows. Returns the new run's id.
-pub async fn record(stores: &Stores, run: RunRecord<'_>) -> Result<Uuid, StoreError> {
+/// The `runs` row of a starting run.
+pub fn new_run(run: RunStart<'_>) -> NewRun {
     let (target_kind, target_slug) = target_of(run.tool);
-
-    let new_run = NewRun {
+    NewRun {
         scope: run.plan.scope,
         endpoint_slug: run.plan.slug.clone(),
         tool_name: run.tool.name.clone(),
         target_kind,
         target_slug,
         initiator_user_id: run.caller.user_id,
+        initiator_token_id: run.caller.token_id,
         caller_kind: run.caller.kind,
-        caller_id: run.caller.id,
+        caller_id: run.caller.id.clone(),
         delegation: run.delegation.kind_str().map(str::to_owned),
         delegation_subject: run.delegation.subject().map(str::to_owned),
-        request_id: run.request_id,
+        request_id: Uuid::new_v4().to_string(),
         definition_snapshot: build_snapshot(run.plan, run.tool),
         definition_digest: run.plan.digest.clone(),
         input_redacted: run.args,
-        output_redacted: run.output_redacted,
-        // The single instant every call in this run's fan-out shares (`BudgetMeter::new`) — the
-        // source of truth `script::dates::execution_start()` reads. Reading it off `run.meter`
-        // rather than adding a field to `RunRecord` needs no new plumbing at any of this
-        // function's three call sites, since all three already build the meter first.
-        execution_start: run.meter.execution_start(),
-        status: run.status,
-        errors: errors_json(run.entries),
-        calls_made: run.meter.calls_made(),
-        bytes_in: run.meter.bytes_in(),
-        pages_fetched: run.meter.pages_fetched(),
-        budget_snapshot: Some(snapshot_json(run.meter)),
-        timings: run
-            .elapsed
-            .map(|d| json!({"elapsed_ms": d.as_millis() as u64})),
+        execution_start: run.execution_start,
         draft: run.plan.draft.is_some(),
         versions: json!(run.plan.versions),
         state_layer: run.plan.draft.as_ref().map(|d| d.layer),
+        parent_run_id: run.parent_run_id,
+        channel: run.channel,
+        review_lineage: run.review_lineage,
+        deadline_at: run.deadline_at,
+    }
+}
+
+/// How a run ends: the terminal fields, plus one `run_calls` row per attempted request.
+/// `extra_error` (a cancel, the watchdog) joins the per-call `errors[]`.
+pub fn run_finish(
+    status: RunState,
+    outcome: Option<RunOutcome>,
+    output_redacted: Option<Value>,
+    entries: &[BatchEntry],
+    meter: &BudgetMeter,
+    elapsed: Option<Duration>,
+    extra_error: Option<Value>,
+) -> (RunFinish, Vec<NewRunCall>) {
+    let mut errors = errors_json(entries);
+    if let Some(extra) = extra_error {
+        match &mut errors {
+            Some(Value::Array(list)) => list.push(extra),
+            _ => errors = Some(Value::Array(vec![extra])),
+        }
+    }
+    let finish = RunFinish {
+        status,
+        outcome,
+        output_redacted,
+        errors,
+        calls_made: meter.calls_made(),
+        bytes_in: meter.bytes_in(),
+        pages_fetched: meter.pages_fetched(),
+        budget_snapshot: Some(snapshot_json(meter)),
+        timings: elapsed.map(|d| json!({"elapsed_ms": d.as_millis() as u64})),
     };
+    (finish, entries.iter().filter_map(new_run_call).collect())
+}
 
-    let calls: Vec<NewRunCall> = run.entries.iter().filter_map(new_run_call).collect();
+/// Everything [`record`] needs for a run that starts and finishes at once (the CLI's own
+/// dispatch).
+pub struct RunRecord<'a> {
+    pub plan: &'a EndpointPlan,
+    pub tool: &'a PlannedTool,
+    pub caller: RunCaller,
+    pub delegation: &'a crate::credential::Delegation,
+    pub args: Value,
+    pub output_redacted: Option<Value>,
+    pub outcome: RunOutcome,
+    pub entries: &'a [BatchEntry],
+    pub meter: &'a BudgetMeter,
+    pub elapsed: Option<Duration>,
+}
 
-    stores.run().create(&new_run, &calls).await
+/// Persists one already-finished CLI run and its per-request audit rows. Returns its id.
+pub async fn record(stores: &Stores, run: RunRecord<'_>) -> Result<Uuid, StoreError> {
+    let new = new_run(RunStart {
+        plan: run.plan,
+        tool: run.tool,
+        caller: &run.caller,
+        delegation: run.delegation,
+        args: run.args,
+        execution_start: run.meter.execution_start(),
+        parent_run_id: None,
+        channel: RunChannel::Cli,
+        review_lineage: Vec::new(),
+        deadline_at: Utc::now(),
+    });
+    let (finish, calls) = run_finish(
+        RunState::of_outcome(run.outcome),
+        Some(run.outcome),
+        run.output_redacted,
+        run.entries,
+        run.meter,
+        run.elapsed,
+        None,
+    );
+    stores.run().create(&new, &finish, &calls).await
 }
 
 fn target_of(tool: &PlannedTool) -> (RunTargetKind, Slug) {
@@ -88,6 +149,9 @@ fn target_of(tool: &PlannedTool) -> (RunTargetKind, Slug) {
             (RunTargetKind::ApiCall, method.clone())
         }
         crate::resolve::plan::ToolTarget::Script(slug) => (RunTargetKind::Script, slug.clone()),
+        crate::resolve::plan::ToolTarget::Nested { endpoint, .. } => {
+            (RunTargetKind::Endpoint, endpoint.clone())
+        }
     }
 }
 

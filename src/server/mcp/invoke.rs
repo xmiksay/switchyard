@@ -7,15 +7,19 @@
 //! [`dispatch`] is the one place `tools/call` (see [`super::handlers`]) hands off to actually
 //! running something: it unwraps `invoke`'s `{tool_name, args}` wrapper (or `list_tools`'s empty
 //! one) down to a plain `(name, args)` pair and a direct tool call is exactly that pair already,
-//! so both shapes end up calling [`crate::runtime::Executor::run_tool`] through the same path.
+//! so both shapes end up as one run in the server's [`crate::runtime::RunRegistry`], awaited until
+//! it ends (the watchdog bounds the wait; the run survives a client that disconnects).
+
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::credential::Delegation;
 use crate::http::redact_message;
 use crate::resolve::EndpointPlan;
-use crate::runtime::{Executor, ExecutorError, RunResult, RunStatusView};
-use crate::store::RunCaller;
+use crate::runtime::{ExecutorError, RunResult, RunSpec};
+use crate::server::identity::Caller;
+use crate::server::state::AppState;
+use crate::store::RunChannel;
 
 use super::registry::{self, INVOKE_TOOL_NAME, LIST_TOOLS_NAME};
 
@@ -57,80 +61,83 @@ pub enum DispatchError {
 /// [`ToolCallOutcome`], handling the two synthetic dispatcher tools before falling through to a
 /// direct tool call.
 pub async fn dispatch(
-    executor: &Executor,
-    plan: &EndpointPlan,
+    state: &AppState,
+    plan: &Arc<EndpointPlan>,
     name: &str,
     arguments: Value,
-    caller: RunCaller,
-    delegation: Delegation,
+    caller: &Caller,
 ) -> Result<ToolCallOutcome, DispatchError> {
     match name {
-        LIST_TOOLS_NAME => Ok(ToolCallOutcome::ok(list_tools_text(plan))),
+        LIST_TOOLS_NAME => Ok(ToolCallOutcome::ok(list_tools_text(plan, caller))),
         INVOKE_TOOL_NAME => {
             let tool_name = arguments
                 .get("tool_name")
                 .and_then(Value::as_str)
                 .ok_or(DispatchError::MissingToolName)?
                 .to_owned();
-            let inner_args = arguments.get("args").cloned().unwrap_or_else(|| json!({}));
-            run_named_tool(executor, plan, &tool_name, inner_args, caller, delegation).await
+            let inner_args = match arguments.get("args") {
+                None | Some(Value::Null) => json!({}),
+                Some(v) => v.clone(),
+            };
+            run_named_tool(state, plan, &tool_name, inner_args, caller).await
         }
-        other => run_named_tool(executor, plan, other, arguments, caller, delegation).await,
+        other => run_named_tool(state, plan, other, arguments, caller).await,
     }
 }
 
 async fn run_named_tool(
-    executor: &Executor,
-    plan: &EndpointPlan,
+    state: &AppState,
+    plan: &Arc<EndpointPlan>,
     name: &str,
     args: Value,
-    caller: RunCaller,
-    delegation: Delegation,
+    caller: &Caller,
 ) -> Result<ToolCallOutcome, DispatchError> {
-    // `Executor::run_tool` already resolves `name` against the plan and returns
-    // `ExecutorError::ToolNotFound` when it isn't there; checked again here so the "unknown tool
-    // name" case (a caller typo, or a plan the client's cached tool list has drifted from) never
-    // needs to build an `Executor` first just to say so.
-    if plan.tool(name).is_none() {
+    // A tool this caller does not see (a nested endpoint's, gated on its owner's rights) is
+    // exactly as unknown as a typo.
+    if plan.visible_tool(name, &caller.principal).is_none() {
         return Err(DispatchError::UnknownTool(name.to_owned()));
     }
-    match executor
-        .run_tool(plan, name, args, caller, delegation)
-        .await
-    {
-        Ok(result) => Ok(run_result_outcome(result)),
-        Err(ExecutorError::ToolNotFound { name }) => Err(DispatchError::UnknownTool(name)),
-        // The plan named a script tool whose definition is not on the plan — a definition
-        // inconsistency, which is a fact about this call rather than about the protocol.
-        Err(ExecutorError::ScriptNotOnPlan { name }) => Ok(ToolCallOutcome::error(format!(
-            "tool {name:?} names a script that is not on this endpoint's plan"
-        ))),
-        // Persisting the run failed on our side, not the caller's —
-        // that is a protocol-level problem (the server couldn't do its job), not "this call
-        // didn't succeed".
+    let spec = RunSpec {
+        plan: Arc::clone(plan),
+        tool: name.to_owned(),
+        args,
+        who: caller.principal.clone(),
+        caller: caller.run_caller(),
+        delegation: caller.delegation.clone(),
+        channel: RunChannel::Mcp,
+        parent: None,
+    };
+    let mut handle = match state.runs.launch(state.executor(), spec).await {
+        Ok(handle) => handle,
+        Err(ExecutorError::ToolNotFound { name }) => return Err(DispatchError::UnknownTool(name)),
+        // Recording the run failed on our side, not the caller's — a protocol-level problem.
         Err(e @ ExecutorError::Record(_)) => {
-            Err(DispatchError::Internal(redact_message(&e.to_string())))
+            return Err(DispatchError::Internal(redact_message(&e.to_string())));
         }
+    };
+    match handle.wait(None).await {
+        Some(result) => Ok(run_result_outcome(result)),
+        None => Err(DispatchError::Internal(
+            "the run ended without a result".into(),
+        )),
     }
 }
 
-/// A single direct/`invoke`d tool call always dispatches exactly one batch item (never a
-/// script's own multi-call batch — that's C9), so [`RunResult::error`] is unambiguous: present
-/// iff the run didn't reach [`RunStatusView::Ok`].
+/// [`RunResult::error`] is present iff the run did not reach [`crate::store::RunOutcome::Ok`].
 fn run_result_outcome(result: RunResult) -> ToolCallOutcome {
     let text = match &result.value {
         Some(v) => serde_json::to_string(v).unwrap_or_default(),
         None => result.error.clone().unwrap_or_default(),
     };
-    if result.status == RunStatusView::Ok {
+    if result.succeeded() {
         ToolCallOutcome::ok(text)
     } else {
         ToolCallOutcome::error(text)
     }
 }
 
-fn list_tools_text(plan: &EndpointPlan) -> String {
-    serde_json::to_string(&registry::tool_list(plan)).unwrap_or_default()
+fn list_tools_text(plan: &EndpointPlan, caller: &Caller) -> String {
+    serde_json::to_string(&registry::tool_list(plan, &caller.principal)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -154,9 +161,12 @@ mod tests {
     fn run_result_ok_status_is_not_an_error_outcome() {
         let result = RunResult {
             run_id: uuid::Uuid::nil(),
-            status: RunStatusView::Ok,
+            status: crate::store::RunState::Succeeded,
+            outcome: Some(crate::store::RunOutcome::Ok),
             value: Some(json!({"a": 1})),
             error: None,
+            failure: None,
+            calls: Vec::new(),
         };
         let outcome = run_result_outcome(result);
         assert!(!outcome.is_error);
@@ -167,9 +177,12 @@ mod tests {
     fn run_result_non_ok_status_is_an_error_outcome() {
         let result = RunResult {
             run_id: uuid::Uuid::nil(),
-            status: RunStatusView::Error,
+            status: crate::store::RunState::Failed,
+            outcome: Some(crate::store::RunOutcome::Error),
             value: None,
             error: Some("upstream failed".to_owned()),
+            failure: None,
+            calls: Vec::new(),
         };
         let outcome = run_result_outcome(result);
         assert!(outcome.is_error);

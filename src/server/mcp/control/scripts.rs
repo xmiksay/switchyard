@@ -57,8 +57,12 @@ fn pack_script_schema() -> Value {
 struct TestArgs {
     slug: String,
     endpoint: String,
+    /// Missing or `null`: `{}` (issue #10).
     #[serde(default)]
-    args: Value,
+    args: Option<Value>,
+    /// Raw upstream bodies are opt-in here (issue #9): a paging run's can be megabytes.
+    #[serde(default)]
+    include_raw: Option<bool>,
 }
 
 pub(super) fn descriptors() -> Vec<Value> {
@@ -103,8 +107,8 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "script.test",
             "description": "Run a script for real, through a named endpoint that exposes it, \
-                and return its result plus every upstream call it made along the way (raw \
-                response bodies included) or, on failure, a structured error with line/column \
+                and return its result plus every upstream call it made along the way (status \
+                code and size; raw bodies with include_raw) or, on failure, a structured error with line/column \
                 and a source snippet when the engine has one. A failed call carries the same \
                 {kind, message, status} error object the script saw — also for a call refused \
                 before any request (bad arguments, call budget). Use this before considering \
@@ -120,7 +124,14 @@ pub(super) fn descriptors() -> Vec<Value> {
                     },
                     "args": {
                         "type": "object",
-                        "description": "Arguments for the script's own model-visible params."
+                        "description": "Arguments for the script's own model-visible params. \
+                            Omitted: {}."
+                    },
+                    "include_raw": {
+                        "type": "boolean",
+                        "description": "Also return each call's raw upstream body (default \
+                            false: a paging script's can be megabytes); status_code and \
+                            response_bytes are always returned."
                     }
                 },
                 "required": ["slug", "endpoint"]
@@ -174,7 +185,18 @@ async fn test(state: &AppState, caller: &Caller, a: TestArgs) -> ToolOutcome {
     let Ok(script_slug) = a.slug.parse() else {
         return ToolOutcome::error(format!("invalid script slug {:?}", a.slug));
     };
-    match run_script_test(state, &endpoint_slug, &script_slug, a.args, caller).await {
+    match run_script_test(
+        state,
+        &endpoint_slug,
+        &script_slug,
+        crate::server::api::test_run::TestOptions {
+            args: a.args,
+            include_raw: a.include_raw.unwrap_or(false),
+        },
+        caller,
+    )
+    .await
+    {
         Ok(result) => super::support::ok_value(result),
         Err(err) => api_error_outcome(err),
     }

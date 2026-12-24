@@ -204,6 +204,7 @@ fn tool_json(t: &PlannedTool) -> Value {
             format!("method:{}.{}", instance.as_str(), method.as_str())
         }
         ToolTarget::Script(slug) => format!("script:{}", slug.as_str()),
+        ToolTarget::Nested { endpoint, tool } => format!("endpoint:{}.{tool}", endpoint.as_str()),
     };
     json!({
         "target": target,

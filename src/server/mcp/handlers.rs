@@ -2,19 +2,25 @@
 //! opposed to `initialize`/`notifications/initialized`, which [`super`] handles directly. Split
 //! out to keep that file under the workspace's file-size cap.
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 use crate::http::redact_message;
 use crate::resolve::EndpointPlan;
-use crate::runtime::Executor;
 use crate::server::identity::Caller;
+use crate::server::state::AppState;
 
 use super::invoke::{self, DispatchError, ToolCallOutcome};
 use super::registry;
 use super::rpc::JsonRpcResponse;
 
-pub(super) fn tools_list(id: Option<Value>, plan: &EndpointPlan) -> JsonRpcResponse {
-    JsonRpcResponse::success(id, registry::tool_list(plan))
+pub(super) fn tools_list(
+    id: Option<Value>,
+    plan: &EndpointPlan,
+    caller: &Caller,
+) -> JsonRpcResponse {
+    JsonRpcResponse::success(id, registry::tool_list(plan, &caller.principal))
 }
 
 /// `tools/call`: parses the `{name, arguments}` params object, dispatches through
@@ -24,8 +30,8 @@ pub(super) fn tools_list(id: Option<Value>, plan: &EndpointPlan) -> JsonRpcRespo
 /// common MCP implementation bug, per the chunk brief this module was built from.
 pub(super) async fn tools_call(
     id: Option<Value>,
-    plan: &EndpointPlan,
-    executor: &Executor,
+    state: &AppState,
+    plan: &Arc<EndpointPlan>,
     caller: &Caller,
     params: Option<Value>,
 ) -> JsonRpcResponse {
@@ -33,25 +39,16 @@ pub(super) async fn tools_call(
         return JsonRpcResponse::error(id, -32602, "Missing params");
     };
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    let arguments = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(v) => v.clone(),
+    };
 
     // `server::auth::authenticate_bearer` resolves either an OAuth 2.1 access token or a static
     // service token, and `caller.kind` (`CallerKind::Oauth`/`CallerKind::ServiceToken`) already
     // says which — `From<CallerKind> for RunCallerKind` (`server::identity`) is the one place
     // that mapping is written down.
-    match invoke::dispatch(
-        executor,
-        plan,
-        name,
-        arguments,
-        caller.run_caller(),
-        caller.delegation.clone(),
-    )
-    .await
-    {
+    match invoke::dispatch(state, plan, name, arguments, caller).await {
         Ok(outcome) => JsonRpcResponse::success(id, tool_envelope(outcome)),
         Err(DispatchError::UnknownTool(name)) => {
             JsonRpcResponse::error(id, -32602, format!("Unknown tool: {name}"))

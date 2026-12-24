@@ -30,6 +30,9 @@ mod oauth_tokens;
 mod pending_slug;
 mod refs;
 mod run;
+mod run_codec;
+mod run_lifecycle;
+mod run_rows;
 mod run_types;
 mod script;
 mod sealed;
@@ -60,9 +63,10 @@ pub use oauth::{
 };
 pub use oauth_tokens::{IssuedOauthToken, OauthToken, TokenGrant};
 pub use run::{
-    NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunDetail, RunFilter, RunStatus,
-    RunStore, RunSummary, RunTargetKind, RunVisibility,
+    NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunChannel, RunDetail, RunFilter,
+    RunFinish, RunOutcome, RunState, RunStore, RunSummary, RunTargetKind, RunVisibility,
 };
+pub use run_codec::{channel_to_str, outcome_to_str, state_to_str};
 pub use script::{ScriptStore, TaggedScript};
 pub use sealed::{RotateReport, SEALED_COLUMNS, SealedColumn, SealedStore};
 pub use service::ServiceStore;

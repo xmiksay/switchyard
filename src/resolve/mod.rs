@@ -220,6 +220,8 @@ pub async fn build_plan<C: Conn>(
         digest,
         versions: BTreeMap::new(),
         draft: None,
+        nested: BTreeMap::new(),
+        script_endpoints: BTreeMap::new(),
     };
     plan.versions = draft::plan_versions(stores, &plan)
         .await

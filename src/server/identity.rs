@@ -107,7 +107,7 @@ impl Caller {
 
     /// The user behind the caller; the nil uuid for the CLI.
     pub fn id(&self) -> Uuid {
-        self.principal.user_id.unwrap_or_default()
+        self.principal.user_id().unwrap_or_default()
     }
 
     /// The caller's personal scope. The CLI has none and gets the space.
@@ -120,7 +120,8 @@ impl Caller {
         RunCaller {
             kind: RunCallerKind::from(self.kind),
             id: self.id().to_string(),
-            user_id: self.principal.user_id,
+            user_id: self.principal.user_id(),
+            token_id: self.principal.space_token_id(),
         }
     }
 }

@@ -20,7 +20,7 @@ pub struct Model {
     pub initiator_user_id: Option<Uuid>,
     pub endpoint_slug: String,
     pub tool_name: String,
-    /// `api_call` | `script`.
+    /// `api_call` | `script` | `endpoint` (a nested endpoint's tool, run as a child run).
     pub target_kind: String,
     pub target_slug: String,
     /// `oauth` | `service_token`.
@@ -39,8 +39,21 @@ pub struct Model {
     pub input_redacted: Json,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub output_redacted: Option<Json>,
-    /// `ok` | `partial` | `error` | `denied` | `budget_exceeded` | `timeout`.
+    /// The lifecycle: `queued` | `running` | `succeeded` | `failed` | `timed_out` | `cancelled` |
+    /// `interrupted` | `expired`.
     pub status: String,
+    /// Once finished: `ok` | `partial` | `error` | `denied` | `budget_exceeded` | `timeout`.
+    pub outcome: Option<String>,
+    pub parent_run_id: Option<Uuid>,
+    /// `mcp` | `http` | `test` | `cli` | `nested` | `script`.
+    pub channel: String,
+    pub initiator_token_id: Option<Uuid>,
+    /// The ancestors' space endpoint slugs (a JSON array of strings).
+    #[sea_orm(column_type = "JsonBinary")]
+    pub review_lineage: Json,
+    pub deadline_at: DateTimeWithTimeZone,
+    pub cancel_requested_at: Option<DateTimeWithTimeZone>,
+    pub finished_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub errors: Option<Json>,
     pub calls_made: i32,

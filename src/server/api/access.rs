@@ -232,8 +232,8 @@ pub async fn visible_scopes(
 /// `authz::can_read_run` as a store filter.
 pub fn run_visibility(caller: &Caller) -> RunVisibility {
     let p = &caller.principal;
-    match p.user_id {
-        Some(user_id) if !p.perms.has(Role::Admin) => RunVisibility::For {
+    match p.subject {
+        authz::Subject::User(user_id) if !p.perms.has(Role::Admin) => RunVisibility::For {
             user_id,
             review_slugs: p
                 .perms
@@ -242,6 +242,7 @@ pub fn run_visibility(caller: &Caller) -> RunVisibility {
                 .map(|s| s.as_str().to_owned())
                 .collect(),
         },
-        _ => RunVisibility::All,
+        authz::Subject::SpaceToken(token_id) => RunVisibility::Token(token_id),
+        authz::Subject::User(_) | authz::Subject::Cli => RunVisibility::All,
     }
 }

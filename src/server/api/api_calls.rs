@@ -267,8 +267,13 @@ async fn remove(
 
 #[derive(Debug, Deserialize)]
 struct TestBody {
-    args: Value,
+    /// Missing or `null`: `{}` (issue #10).
+    #[serde(default)]
+    args: Option<Value>,
     endpoint: String,
+    /// Return raw upstream bodies too (issue #9); the UI asks for them.
+    #[serde(default)]
+    include_raw: bool,
 }
 
 async fn test(
@@ -279,7 +284,16 @@ async fn test(
 ) -> Result<Json<ApiCallTestResult>, ApiError> {
     let api_call_slug = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     let endpoint_slug = parse_slug(&body.endpoint).map_err(ApiError::BadRequest)?;
-    let result =
-        run_api_call_test(&state, &endpoint_slug, &api_call_slug, body.args, &caller).await?;
+    let result = run_api_call_test(
+        &state,
+        &endpoint_slug,
+        &api_call_slug,
+        super::test_run::TestOptions {
+            args: body.args,
+            include_raw: body.include_raw,
+        },
+        &caller,
+    )
+    .await?;
     Ok(Json(result))
 }

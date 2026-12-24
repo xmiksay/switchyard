@@ -20,12 +20,12 @@ use switchyard::http::{SsrfPolicy, UrlTemplate};
 use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Scope, Slug};
 use switchyard::resolve::EndpointPlan;
 use switchyard::resolve::plan::{PlannedApiCall, PlannedAuth, PlannedInstance};
+use switchyard::runtime::Executor;
 use switchyard::runtime::budget::{BudgetAxis, BudgetMeter};
 use switchyard::runtime::credentials::RunCredentials;
 use switchyard::runtime::dispatch::{CallName, DispatchContext};
 use switchyard::runtime::fanout::ConcurrencyLimits;
 use switchyard::runtime::partial::{BatchStatus, run_batch};
-use switchyard::runtime::{Executor, RunStatusView};
 use switchyard::store::{RunCallerKind, Stores};
 
 use common::ScratchDb;
@@ -254,7 +254,7 @@ async fn sealed_token_authorization(db: &ScratchDb, owner_id: uuid::Uuid) -> Pla
     }
 }
 
-/// Not an axis test: proves the whole `Executor::run_tool` path — auth loading, dispatch,
+/// Not an axis test: proves the whole `Executor::run` path — auth loading, dispatch,
 /// recording — writes exactly one `runs` row and one `run_calls` row, with a complete snapshot,
 /// the plan's digest, and no credential anywhere in what got persisted.
 #[tokio::test]
@@ -293,21 +293,25 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     );
 
     let result = executor
-        .run_tool(
-            &plan,
-            "call-a",
-            args(),
-            switchyard::store::RunCaller {
+        .run(switchyard::runtime::RunSpec {
+            plan: std::sync::Arc::new(plan),
+            tool: "call-a".to_owned(),
+            args: args(),
+            who: switchyard::authz::Principal::cli(),
+            caller: switchyard::store::RunCaller {
                 kind: RunCallerKind::ServiceToken,
                 id: "test-caller".to_owned(),
                 user_id: Some(owner_id),
+                token_id: None,
             },
-            switchyard::credential::Delegation::None,
-        )
+            delegation: switchyard::credential::Delegation::None,
+            channel: switchyard::store::RunChannel::Mcp,
+            parent: None,
+        })
         .await
-        .expect("run_tool succeeds");
+        .expect("the run starts");
 
-    assert_eq!(result.status, RunStatusView::Ok);
+    assert!(result.succeeded());
     assert_eq!(result.value, Some(serde_json::json!({"value": 42})));
     // The credential really went out — otherwise the "not persisted" check below is vacuous.
     let sent = f

@@ -146,7 +146,7 @@ async fn an_api_call_with_no_auth_provider_sends_no_credential_and_records_a_nor
     )
     .await;
     let result = tool_json(&tested);
-    assert_eq!(result["status"], json!("error"), "got {result:?}");
+    assert_eq!(result["outcome"], json!("error"), "got {result:?}");
     assert!(
         result["error"].as_str().is_some_and(|e| e.contains("401")),
         "expected the upstream's own 401 to surface: {result:?}"

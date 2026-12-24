@@ -13,7 +13,7 @@ mod harness;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use switchyard::store::{RunCallerKind, RunStatus};
+use switchyard::store::{RunCallerKind, RunOutcome};
 
 use harness::{req, rpc, setup};
 
@@ -61,7 +61,7 @@ async fn tools_call_on_a_real_api_call_returns_a_projected_result_and_writes_a_r
         .await?;
     assert_eq!(runs.len(), 1, "exactly one run should have been recorded");
     assert_eq!(runs[0].tool_name, "get-item");
-    assert_eq!(runs[0].status, RunStatus::Ok);
+    assert_eq!(runs[0].outcome, Some(RunOutcome::Ok));
 
     // `h.token` is a minted service token (`mcp_support::harness::setup`), so the audit record
     // must say `service_token` — not the pre-fix hardcoded literal every `/mcp` caller used to

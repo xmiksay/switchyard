@@ -1,0 +1,50 @@
+//! The server's watch over its runs (roadmap 2d, T10): at start, whatever the previous process
+//! left running is `interrupted`; then every few seconds the runs the database says must stop —
+//! a cancel requested from another process, a disabled initiator (`switchyard user disable`
+//! runs in the CLI, identity §7), a revoked space token — are signalled in the registry. Each run
+//! also carries its own watchdog; this is the cross-process half.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::task::JoinHandle;
+
+use crate::runtime::RunRegistry;
+use crate::store::RunStore;
+
+/// How often the database is asked which runs to stop. Enough for a security cancel; cheap.
+pub const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Marks every run a previous process left `queued`/`running` as `interrupted`.
+pub async fn interrupt_leftovers(runs: &RunStore) {
+    match runs.interrupt_running().await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(
+            runs = n,
+            "runs left running by the previous process interrupted"
+        ),
+        Err(e) => tracing::error!(error = %e, "interrupting leftover runs failed"),
+    }
+}
+
+/// One pass: signals every run the database says must stop. Returns how many were signalled.
+pub async fn sweep_once(runs: &RunStore, registry: &RunRegistry) -> usize {
+    match runs.cancel_candidates().await {
+        Ok(ids) => ids.into_iter().filter(|id| registry.cancel(*id)).count(),
+        Err(e) => {
+            tracing::error!(error = %e, "runs supervisor: listing runs to cancel failed");
+            0
+        }
+    }
+}
+
+/// Spawns the sweep loop; the caller aborts it at shutdown.
+pub fn spawn(runs: RunStore, registry: Arc<RunRegistry>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(SWEEP_INTERVAL);
+        loop {
+            interval.tick().await;
+            sweep_once(&runs, &registry).await;
+        }
+    })
+}

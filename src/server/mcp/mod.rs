@@ -58,7 +58,6 @@ use crate::authz::{self, EndpointRef, Verb};
 use crate::http::redact_message;
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
-use crate::runtime::Executor;
 use crate::server::auth::{BearerChallenge, ResolvedCredential, authenticate_bearer};
 use crate::server::identity::Caller;
 use crate::server::state::AppState;
@@ -169,13 +168,9 @@ async fn dispatch_method(
                 Err(resp) => return resp,
             };
             if req.method == "tools/list" {
-                handlers::tools_list(req.id, &plan)
+                handlers::tools_list(req.id, &plan, caller)
             } else {
-                let executor =
-                    Executor::new(state.stores(), state.upstream.clone(), state.ssrf_policy())
-                        .with_state_limits(state.cfg.state)
-                        .with_minter(state.minter.clone());
-                handlers::tools_call(req.id, &plan, &executor, caller, req.params).await
+                handlers::tools_call(req.id, state, &plan, caller, req.params).await
             }
         }
         other => JsonRpcResponse::error(req.id, -32601, format!("Method not found: {other}")),

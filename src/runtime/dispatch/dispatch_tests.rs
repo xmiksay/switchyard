@@ -150,6 +150,7 @@ fn a_script_target_cannot_be_dispatched_directly() {
         input_schema: serde_json::json!({}),
         target: ToolTarget::Script("script-a".parse().unwrap()),
         budgets: Budgets::default(),
+        gate: Default::default(),
     });
     let err = resolve(&plan, None, &tool("script-a")).unwrap_err();
     assert!(matches!(err, DispatchError::NotAnApiCall { .. }));
@@ -209,6 +210,7 @@ fn a_draft_refuses_unapproved_and_out_of_reach_instances() {
         plan.draft = Some(DraftPlanInfo {
             layer: uuid::Uuid::nil(),
             instances: BTreeMap::from([(crm.clone(), d)]),
+            endpoints: BTreeMap::new(),
         });
         (
             resolve(&plan, None, &tool("call-a")).map(|_| ()),

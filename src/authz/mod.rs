@@ -54,20 +54,30 @@ impl EndpointGrants {
     }
 }
 
+/// Who stands behind a [`Principal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    /// The trusted local operator: it already holds the database and every key.
+    Cli,
+    User(Uuid),
+    /// A space system token (identity §2): no person, no permission snapshot, no delegation —
+    /// exactly the space endpoints it was issued for.
+    SpaceToken(Uuid),
+}
+
 /// An authenticated caller as authorization sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Principal {
-    /// `None` only for the CLI.
-    pub user_id: Option<Uuid>,
+    pub subject: Subject,
     pub perms: Arc<Perms>,
-    /// A service token's endpoint restriction; `All` for every other credential.
+    /// A token's endpoint restriction; `All` for every other credential.
     pub endpoint_grants: EndpointGrants,
 }
 
 impl Principal {
     pub fn cli() -> Self {
         Self {
-            user_id: None,
+            subject: Subject::Cli,
             perms: Arc::new(Perms::default()),
             endpoint_grants: EndpointGrants::All,
         }
@@ -75,14 +85,39 @@ impl Principal {
 
     pub fn user(user_id: Uuid, perms: Arc<Perms>, endpoint_grants: EndpointGrants) -> Self {
         Self {
-            user_id: Some(user_id),
+            subject: Subject::User(user_id),
             perms,
             endpoint_grants,
         }
     }
 
+    /// A space system token reaching exactly `endpoints` (all of them space endpoints).
+    pub fn space_token(token_id: Uuid, endpoints: BTreeSet<Slug>) -> Self {
+        Self {
+            subject: Subject::SpaceToken(token_id),
+            perms: Arc::new(Perms::default()),
+            endpoint_grants: EndpointGrants::Only(endpoints),
+        }
+    }
+
+    /// The person behind the caller; `None` for the CLI and a space token.
+    pub fn user_id(&self) -> Option<Uuid> {
+        match self.subject {
+            Subject::User(id) => Some(id),
+            Subject::Cli | Subject::SpaceToken(_) => None,
+        }
+    }
+
+    /// The space token behind the caller, if it is one.
+    pub fn space_token_id(&self) -> Option<Uuid> {
+        match self.subject {
+            Subject::SpaceToken(id) => Some(id),
+            Subject::Cli | Subject::User(_) => None,
+        }
+    }
+
     pub fn is_cli(&self) -> bool {
-        self.user_id.is_none()
+        self.subject == Subject::Cli
     }
 
     pub fn is_admin(&self) -> bool {
@@ -90,12 +125,12 @@ impl Principal {
     }
 
     fn owns(&self, scope: &Scope) -> bool {
-        matches!((scope, self.user_id), (Scope::User(o), Some(me)) if *o == me)
+        matches!((scope, self.user_id()), (Scope::User(o), Some(me)) if *o == me)
     }
 
-    /// The personal scope of this caller; `None` for the CLI, which has none.
+    /// The personal scope of this caller; `None` for the CLI and a space token, which have none.
     pub fn personal_scope(&self) -> Option<Scope> {
-        self.user_id.map(Scope::User)
+        self.user_id().map(Scope::User)
     }
 }
 
@@ -136,6 +171,14 @@ pub fn check(
     if !caller.endpoint_grants.allows(endpoint.slug) {
         return Err(Denied::NotFound);
     }
+    if let Subject::SpaceToken(_) = caller.subject {
+        // Its grant list is its whole authority: a space endpoint it names, called — never
+        // reviewed, never anything personal.
+        return match (endpoint.scope, verb) {
+            (Scope::Space, Verb::Call) => Ok(()),
+            _ => Err(Denied::NotFound),
+        };
+    }
     let p = &caller.perms;
     let allowed = match (endpoint.scope, verb) {
         (Scope::Space, Verb::Call) => {
@@ -149,6 +192,21 @@ pub fn check(
         Ok(())
     } else {
         Err(Denied::NotFound)
+    }
+}
+
+/// Whether the person behind `who` may call space endpoint `slug` by their own claims — what a
+/// personal endpoint or script reaching a space endpoint is checked against on every call
+/// (roadmap 2d, O1/O2), whatever endpoint restriction the credential they came with carries (it
+/// already admitted them to the personal endpoint). A space token has no person: never.
+pub fn owner_may_call(who: &Principal, slug: &Slug) -> bool {
+    match who.subject {
+        Subject::Cli => true,
+        Subject::SpaceToken(_) => false,
+        Subject::User(_) => {
+            let p = &who.perms;
+            p.has(Role::Admin) || p.has(Role::Approver) || p.endpoint_call(slug)
+        }
     }
 }
 
@@ -194,23 +252,35 @@ pub fn can_test_run(caller: &Principal, scope: &Scope) -> Result<(), Denied> {
 pub struct RunRef<'a> {
     pub scope: &'a Scope,
     pub initiator: Option<Uuid>,
+    /// The space token that started it, if one did.
+    pub initiator_token: Option<Uuid>,
     pub endpoint_slug: Option<&'a Slug>,
+    /// The space endpoints of every ancestor run (roadmap 2d, O3): a nested or `endpoint()`
+    /// child run is also its parents' log, so their reviewers read it too.
+    pub ancestor_endpoints: &'a [Slug],
 }
 
 /// The initiator, the owner of a personal run, `admin`, and — for a space run made through an
-/// endpoint — the holder of that endpoint's `review`.
+/// endpoint — the holder of that endpoint's `review` or of any ancestor run's endpoint's (O3:
+/// a child run's log flows up to its parents, never down). A space token reads only the runs it
+/// started.
 pub fn can_read_run(caller: &Principal, run: RunRef<'_>) -> bool {
     if caller.is_admin() {
         return true;
     }
-    if caller.user_id.is_some() && run.initiator == caller.user_id {
+    if caller.user_id().is_some() && run.initiator == caller.user_id() {
         return true;
+    }
+    if let Some(token) = caller.space_token_id() {
+        return run.initiator_token == Some(token);
     }
     match run.scope {
         Scope::User(_) => caller.owns(run.scope),
         Scope::Space => run
             .endpoint_slug
-            .is_some_and(|slug| caller.perms.endpoint_review(slug)),
+            .into_iter()
+            .chain(run.ancestor_endpoints)
+            .any(|slug| caller.perms.endpoint_review(slug)),
     }
 }
 

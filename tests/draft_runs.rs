@@ -39,7 +39,7 @@ async fn an_unapproved_instance_never_runs_on_an_application_authorization() -> 
     // Ed changes the service: every instance over it is unapproved in his draft.
     edit_service(&d, &ed, 4000).await;
     let (run, header) = d.whoami(&ed, "ep-app").await;
-    assert_eq!(run["status"], json!("error"), "{run:?}");
+    assert_eq!(run["outcome"], json!("error"), "{run:?}");
     assert!(
         run["error"]
             .as_str()
@@ -60,7 +60,7 @@ async fn an_unapproved_instance_never_runs_on_an_application_authorization() -> 
 
     // The same change over a delegated instance runs on Ed's own token.
     let (run, header) = d.whoami(&ed, "ep-obo").await;
-    assert_eq!(run["status"], json!("ok"), "{run:?}");
+    assert_eq!(run["outcome"], json!("ok"), "{run:?}");
     assert!(
         header
             .expect("a credential")
@@ -79,7 +79,7 @@ async fn an_unapproved_instance_never_runs_on_an_application_authorization() -> 
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "no longer Ed's draft");
     let (run, header) = d.whoami(&alice, "ep-app").await;
-    assert_eq!(run["status"], json!("ok"), "{run:?}");
+    assert_eq!(run["outcome"], json!("ok"), "{run:?}");
     assert!(
         header
             .expect("header")

@@ -38,12 +38,22 @@ pub enum DraftInstance {
     Refused(DraftRefusal),
 }
 
+/// What a draft may do with a nested endpoint or an endpoint its scripts call (roadmap 2d, B1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftEndpoint {
+    /// Approved and unchanged: callable as the author could call it.
+    Approved { callable: bool },
+    /// Part of the draft's change set: the author's draft, classified like the rest.
+    Unapproved,
+}
+
 /// The draft half of a plan.
 #[derive(Debug, Clone)]
 pub struct DraftPlanInfo {
     /// The pending version whose state layer the run reads through and writes to (T9).
     pub layer: Uuid,
     pub instances: BTreeMap<Slug, DraftInstance>,
+    pub endpoints: BTreeMap<Slug, DraftEndpoint>,
 }
 
 /// `"<kind>:<slug>"` -> the version id each space object of `plan` was materialized from — the

@@ -110,8 +110,17 @@ pub struct PlannedInstance {
 /// What an MCP tool name resolves to.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolTarget {
-    Method { instance: Slug, method: Slug },
+    Method {
+        instance: Slug,
+        method: Slug,
+    },
     Script(Slug),
+    /// Tool `tool` (its name there) of nested endpoint `endpoint` — run as a child run on that
+    /// endpoint's plan ([`EndpointPlan::nested`]).
+    Nested {
+        endpoint: Slug,
+        tool: String,
+    },
 }
 
 /// One row of `tools/list`: the name the agent sees, its generated `inputSchema`, what it
@@ -124,6 +133,10 @@ pub struct PlannedTool {
     pub input_schema: Value,
     pub target: ToolTarget,
     pub budgets: Budgets,
+    /// Space endpoints whose `call` the caller must hold for this tool to exist for them: set
+    /// only where a personal endpoint nests a space one (roadmap 2d, O2) — nesting inside the
+    /// approved space is definer rights.
+    pub gate: BTreeSet<Slug>,
 }
 
 /// The compiled, immutable plan for one endpoint. See [`super::build_plan`] for how this gets
@@ -172,11 +185,39 @@ pub struct EndpointPlan {
 
     /// `Some` for a draft run's plan: what it may do with each instance.
     pub draft: Option<super::draft::DraftPlanInfo>,
+
+    /// Every endpoint this plan reaches — nested as items and named by its scripts' `endpoints`
+    /// manifests (roadmap 2d) — planned in full, keyed by slug.
+    pub nested: BTreeMap<Slug, std::sync::Arc<EndpointPlan>>,
+
+    /// script slug -> the endpoints its `endpoint()` may name (I1, extended).
+    pub script_endpoints: BTreeMap<Slug, BTreeSet<Slug>>,
 }
 
 impl EndpointPlan {
     pub fn tool(&self, name: &str) -> Option<&PlannedTool> {
         self.tools.iter().find(|t| t.name == name)
+    }
+
+    /// The tools `who` sees: every tool, minus those gated on a space endpoint `who` may not call
+    /// (T5 — the one filter behind `tools/list`, `tools/call`, the HTTP API and OpenAPI). Who may
+    /// call the endpoint at all is `authz::check`, before a plan is even resolved.
+    pub fn visible_tools<'a>(
+        &'a self,
+        who: &'a crate::authz::Principal,
+    ) -> impl Iterator<Item = &'a PlannedTool> + 'a {
+        self.tools
+            .iter()
+            .filter(move |t| t.gate.iter().all(|e| crate::authz::owner_may_call(who, e)))
+    }
+
+    /// The tool `name`, if `who` sees it.
+    pub fn visible_tool<'a>(
+        &'a self,
+        name: &str,
+        who: &'a crate::authz::Principal,
+    ) -> Option<&'a PlannedTool> {
+        self.visible_tools(who).find(|t| t.name == name)
     }
 
     /// The planned method `method` of instance `instance`.
@@ -239,6 +280,7 @@ impl EndpointPlan {
                         method: method.clone(),
                     },
                     budgets: Budgets::default(),
+                    gate: Default::default(),
                 });
             }
         }
@@ -248,6 +290,7 @@ impl EndpointPlan {
                 input_schema: crate::schema::input_schema(&s.params),
                 target: ToolTarget::Script(s.slug.clone()),
                 budgets: Budgets::fold(Budgets::default(), s.budgets),
+                gate: Default::default(),
             });
         }
         let origins = instances
@@ -272,6 +315,8 @@ impl EndpointPlan {
             digest: "test".to_owned(),
             versions: BTreeMap::new(),
             draft: None,
+            nested: BTreeMap::new(),
+            script_endpoints: BTreeMap::new(),
         }
     }
 }

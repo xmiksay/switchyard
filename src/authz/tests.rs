@@ -240,7 +240,9 @@ fn run_visibility() {
     let space_run = |initiator| RunRef {
         scope: &Scope::Space,
         initiator: Some(initiator),
+        initiator_token: None,
         endpoint_slug: Some(&a),
+        ancestor_endpoints: &[],
     };
     let member = principal(me, &["member"]);
     assert!(
@@ -258,7 +260,9 @@ fn run_visibility() {
     let no_endpoint = RunRef {
         scope: &Scope::Space,
         initiator: Some(someone),
+        initiator_token: None,
         endpoint_slug: None,
+        ancestor_endpoints: &[],
     };
     assert!(!can_read_run(&reviewer, no_endpoint));
     let admin = principal(me, &["member", "admin"]);
@@ -267,7 +271,9 @@ fn run_visibility() {
     let personal_run = RunRef {
         scope: &other_personal,
         initiator: Some(someone),
+        initiator_token: None,
         endpoint_slug: Some(&a),
+        ancestor_endpoints: &[],
     };
     assert!(
         !can_read_run(&reviewer, personal_run),
@@ -278,7 +284,65 @@ fn run_visibility() {
     let my_run = RunRef {
         scope: &mine,
         initiator: None,
+        initiator_token: None,
         endpoint_slug: None,
+        ancestor_endpoints: &[],
     };
     assert!(can_read_run(&member, my_run));
+}
+
+/// O3: a child run's log flows up — a reviewer of any ancestor's endpoint reads it; a reviewer
+/// of the child's endpoint never reads the parent.
+#[test]
+fn run_visibility_flows_up_the_tree() {
+    let me = Uuid::new_v4();
+    let someone = Uuid::new_v4();
+    let (a, b) = (slug("a"), slug("b"));
+    let ancestors = [a.clone()];
+    let child = RunRef {
+        scope: &Scope::Space,
+        initiator: Some(someone),
+        initiator_token: None,
+        endpoint_slug: Some(&b),
+        ancestor_endpoints: &ancestors,
+    };
+    let parent = RunRef {
+        scope: &Scope::Space,
+        initiator: Some(someone),
+        initiator_token: None,
+        endpoint_slug: Some(&a),
+        ancestor_endpoints: &[],
+    };
+    let review_a = principal(me, &["member", "endpoint.a.review"]);
+    let review_b = principal(me, &["member", "endpoint.b.review"]);
+    assert!(can_read_run(&review_a, child) && can_read_run(&review_a, parent));
+    assert!(can_read_run(&review_b, child));
+    assert!(!can_read_run(&review_b, parent));
+}
+
+#[test]
+fn a_space_token_calls_only_its_space_endpoints_and_reads_only_its_runs() {
+    let token = Uuid::new_v4();
+    let p = Principal::space_token(token, [slug("a")].into());
+    assert!(call(&p, Scope::Space, "a"));
+    assert!(!call(&p, Scope::Space, "b"), "outside its grant list");
+    assert!(!review(&p, Scope::Space, "a"), "never reviews");
+    let personal = Scope::User(Uuid::new_v4());
+    assert!(!call(&p, personal, "a"), "never anything personal");
+    assert!(!p.is_cli() && !p.is_admin() && p.user_id().is_none());
+    assert!(!can_read(&p, &Scope::Space));
+    assert_eq!(can_write(&p, &Scope::Space), Err(Denied::NotFound));
+    assert_eq!(can_test_run(&p, &Scope::Space), Err(Denied::NotFound));
+    assert!(can_approve(&p).is_err() && can_discard(&p).is_err());
+    let a = slug("a");
+    let own = |t| RunRef {
+        scope: &Scope::Space,
+        initiator: None,
+        initiator_token: t,
+        endpoint_slug: Some(&a),
+        ancestor_endpoints: &[],
+    };
+    assert!(can_read_run(&p, own(Some(token))));
+    assert!(!can_read_run(&p, own(Some(Uuid::new_v4()))));
+    assert!(!can_read_run(&p, own(None)));
 }

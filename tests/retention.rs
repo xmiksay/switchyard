@@ -14,14 +14,13 @@ use sea_orm::{
     ColumnTrait, DatabaseBackend, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     Statement,
 };
-use serde_json::json;
 use uuid::Uuid;
 
 use switchyard::entity::run_calls;
 use switchyard::model::{Scope, Slug};
 use switchyard::server::retention;
 use switchyard::store::{
-    NewRun, NewRunCall, RunCallerKind, RunFilter, RunStatus, RunTargetKind, SessionStore, Stores,
+    NewRun, NewRunCall, RunFilter, RunFinish, RunOutcome, SessionStore, Stores,
 };
 
 use common::ScratchDb;
@@ -31,33 +30,13 @@ fn slug(s: &str) -> Slug {
 }
 
 fn sample_run(owner_id: Uuid) -> NewRun {
-    NewRun {
-        scope: Scope::User(owner_id),
-        initiator_user_id: Some(owner_id),
-        endpoint_slug: slug("ep"),
-        tool_name: "thing".to_owned(),
-        target_kind: RunTargetKind::ApiCall,
-        target_slug: slug("thing"),
-        caller_kind: RunCallerKind::Oauth,
-        caller_id: owner_id.to_string(),
-        delegation: None,
-        delegation_subject: None,
-        request_id: Uuid::new_v4().to_string(),
-        execution_start: Utc::now(),
-        definition_snapshot: json!({}),
-        definition_digest: "deadbeef".to_owned(),
-        input_redacted: json!({}),
-        output_redacted: None,
-        status: RunStatus::Ok,
-        errors: None,
+    NewRun::for_tests(Scope::User(owner_id), Some(owner_id), "ep")
+}
+
+fn finished() -> RunFinish {
+    RunFinish {
         calls_made: 1,
-        bytes_in: 0,
-        pages_fetched: 0,
-        budget_snapshot: None,
-        timings: None,
-        draft: false,
-        versions: serde_json::json!({}),
-        state_layer: None,
+        ..RunFinish::for_tests(RunOutcome::Ok)
     }
 }
 
@@ -123,12 +102,12 @@ async fn expired_runs_and_their_calls_are_deleted_newer_ones_survive() -> Result
 
     let old_id = stores
         .run()
-        .create(&sample_run(owner_id), &[sample_call()])
+        .create(&sample_run(owner_id), &finished(), &[sample_call()])
         .await?;
     backdate(&db.conn, old_id, Utc::now() - ChronoDuration::days(40)).await?;
     let new_id = stores
         .run()
-        .create(&sample_run(owner_id), &[sample_call()])
+        .create(&sample_run(owner_id), &finished(), &[sample_call()])
         .await?;
 
     let deleted = stores.run().purge_expired(30, 1_000).await?;
@@ -185,7 +164,10 @@ async fn batching_terminates_and_deletes_every_eligible_row() -> Result<()> {
     const SEEDED: usize = 11;
     const BATCH_SIZE: u64 = 3;
     for _ in 0..SEEDED {
-        let id = stores.run().create(&sample_run(owner_id), &[]).await?;
+        let id = stores
+            .run()
+            .create(&sample_run(owner_id), &finished(), &[])
+            .await?;
         backdate(&db.conn, id, Utc::now() - ChronoDuration::days(2)).await?;
     }
 
@@ -200,6 +182,7 @@ async fn batching_terminates_and_deletes_every_eligible_row() -> Result<()> {
                 scope: None,
                 endpoint_slug: None,
                 status: None,
+                outcome: None,
                 limit: 100,
                 offset: 0,
             },
@@ -221,7 +204,7 @@ async fn zero_retention_days_deletes_nothing_end_to_end() -> Result<()> {
 
     let run_id = stores
         .run()
-        .create(&sample_run(owner_id), &[sample_call()])
+        .create(&sample_run(owner_id), &finished(), &[sample_call()])
         .await?;
     // Absurdly old — if `run_retention_days == 0` were ever misread as "delete everything"
     // instead of "keep forever", this row would be the first one gone.

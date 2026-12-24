@@ -1,19 +1,21 @@
 //! Plain data shapes for `store::run` — split out purely to keep that file under the workspace's
 //! 400-line cap (same reasoning as `runtime::dispatch`'s own `error.rs` split), not because these
 //! types belong to a different concern: `RunStore` in `run.rs` is still their only reader/writer.
+//! The string codecs live in `run_codec.rs`.
 
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::model::{Scope, Slug};
 
-use super::StoreError;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunTargetKind {
     ApiCall,
     Script,
+    /// A nested endpoint's tool: the run hands the call to a child run on that endpoint.
+    Endpoint,
 }
 
 /// Mirrors `server::identity::CallerKind` one-for-one (`impl From<CallerKind> for
@@ -29,14 +31,17 @@ pub enum RunCallerKind {
     Oauth,
     /// A raw login-IdP access token (2b).
     IdpToken,
-    /// A minted, hashed-at-rest bearer token.
+    /// A minted, hashed-at-rest bearer token (a user's or a space system token).
     ServiceToken,
     /// The trusted local operator invoking the `switchyard` binary directly.
     Cli,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunStatus {
+/// How a finished run came out — the fine taxonomy under [`RunState`] (design §4 keeps the
+/// lifecycle coarse; filtering and `error_object` need `partial` and `denied`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
     Ok,
     Partial,
     Error,
@@ -45,12 +50,59 @@ pub enum RunStatus {
     Timeout,
 }
 
+/// A run's lifecycle (design §4). `Queued` and `Expired` exist for the queue that arrives with
+/// commands and runners; 2d runs start `Running`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    TimedOut,
+    Cancelled,
+    Interrupted,
+    Expired,
+}
+
+impl RunState {
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, RunState::Queued | RunState::Running)
+    }
+
+    /// The terminal state a finished run's outcome maps to.
+    pub fn of_outcome(outcome: RunOutcome) -> Self {
+        match outcome {
+            RunOutcome::Ok | RunOutcome::Partial => RunState::Succeeded,
+            RunOutcome::Error | RunOutcome::Denied | RunOutcome::BudgetExceeded => RunState::Failed,
+            RunOutcome::Timeout => RunState::TimedOut,
+        }
+    }
+}
+
+/// Where a run came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunChannel {
+    Mcp,
+    Http,
+    Test,
+    Cli,
+    /// A nested endpoint's tool, called through its parent endpoint.
+    Nested,
+    /// `endpoint()` from a script.
+    Script,
+}
+
+/// A run as it starts: everything known before it executes.
 #[derive(Debug, Clone)]
 pub struct NewRun {
     /// The scope of the endpoint the run went through (`resolve::EndpointPlan::scope`).
     pub scope: Scope,
-    /// The user who started the run; `None` for the CLI.
+    /// The user who started the run; `None` for the CLI or a space token.
     pub initiator_user_id: Option<Uuid>,
+    /// The space token that started it.
+    pub initiator_token_id: Option<Uuid>,
     pub endpoint_slug: Slug,
     pub tool_name: String,
     pub target_kind: RunTargetKind,
@@ -68,20 +120,32 @@ pub struct NewRun {
     pub definition_snapshot: Value,
     pub definition_digest: String,
     pub input_redacted: Value,
-    pub output_redacted: Option<Value>,
-    pub status: RunStatus,
-    pub errors: Option<Value>,
-    pub calls_made: u32,
-    pub bytes_in: u64,
-    pub pages_fetched: u32,
-    pub budget_snapshot: Option<Value>,
-    pub timings: Option<Value>,
     /// The run executed a draft (roadmap 2c).
     pub draft: bool,
     /// `"<kind>:<slug>"` -> version id of every space object the run ran on.
     pub versions: Value,
     /// The draft state layer it read through and wrote to.
     pub state_layer: Option<Uuid>,
+    pub parent_run_id: Option<Uuid>,
+    pub channel: RunChannel,
+    /// The space endpoints of every ancestor run (O3).
+    pub review_lineage: Vec<Slug>,
+    /// The watchdog: past it the run is `timed_out`.
+    pub deadline_at: DateTime<Utc>,
+}
+
+/// How a run ended: everything written when it reaches a terminal state.
+#[derive(Debug, Clone)]
+pub struct RunFinish {
+    pub status: RunState,
+    pub outcome: Option<RunOutcome>,
+    pub output_redacted: Option<Value>,
+    pub errors: Option<Value>,
+    pub calls_made: u32,
+    pub bytes_in: u64,
+    pub pages_fetched: u32,
+    pub budget_snapshot: Option<Value>,
+    pub timings: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -108,15 +172,20 @@ pub struct RunSummary {
     pub id: Uuid,
     pub scope: Scope,
     pub initiator_user_id: Option<Uuid>,
+    pub initiator_token_id: Option<Uuid>,
     pub endpoint_slug: Slug,
     pub tool_name: String,
     pub target_kind: RunTargetKind,
     pub target_slug: Slug,
-    pub status: RunStatus,
+    pub status: RunState,
+    pub outcome: Option<RunOutcome>,
+    pub parent_run_id: Option<Uuid>,
+    pub channel: RunChannel,
     pub calls_made: u32,
     pub bytes_in: u64,
     pub pages_fetched: u32,
     pub created_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
 }
 
 /// Everything [`RunSummary`] has, plus the fields only `GET /api/runs/{id}` — never the list
@@ -143,6 +212,8 @@ pub struct RunDetail {
     pub draft: bool,
     pub versions: Value,
     pub state_layer: Option<Uuid>,
+    pub deadline_at: DateTime<Utc>,
+    pub cancel_requested_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone)]
@@ -177,18 +248,21 @@ pub struct RunFilter {
     /// Only runs in this scope.
     pub scope: Option<Scope>,
     pub endpoint_slug: Option<Slug>,
-    pub status: Option<RunStatus>,
+    pub status: Option<RunState>,
+    pub outcome: Option<RunOutcome>,
     pub limit: u64,
     pub offset: u64,
 }
 
 /// Who a run is recorded against: the audit pair (`caller_kind`, `caller_id`) plus the user who
-/// initiated it (`None` for the CLI), which run visibility keys on.
+/// initiated it (`None` for the CLI and a space token), which run visibility keys on, and the
+/// space token that did.
 #[derive(Debug, Clone)]
 pub struct RunCaller {
     pub kind: RunCallerKind,
     pub id: String,
     pub user_id: Option<Uuid>,
+    pub token_id: Option<Uuid>,
 }
 
 /// Which runs a caller may see — `authz::can_read_run` as a query filter.
@@ -196,74 +270,12 @@ pub struct RunCaller {
 pub enum RunVisibility {
     /// `admin` and the CLI.
     All,
-    /// Runs this user initiated or owns, plus space runs through an endpoint in `review_slugs`.
+    /// Runs this user initiated or owns, plus space runs through an endpoint in `review_slugs` —
+    /// or under an ancestor run through one (O3).
     For {
         user_id: Uuid,
         review_slugs: Vec<String>,
     },
-}
-
-pub(super) fn target_kind_to_str(kind: RunTargetKind) -> &'static str {
-    match kind {
-        RunTargetKind::ApiCall => "api_call",
-        RunTargetKind::Script => "script",
-    }
-}
-
-pub(super) fn caller_kind_to_str(kind: RunCallerKind) -> &'static str {
-    match kind {
-        RunCallerKind::Session => "session",
-        RunCallerKind::Oauth => "oauth",
-        RunCallerKind::IdpToken => "idp_token",
-        RunCallerKind::ServiceToken => "service_token",
-        RunCallerKind::Cli => "cli",
-    }
-}
-
-pub(super) fn status_to_str(status: RunStatus) -> &'static str {
-    match status {
-        RunStatus::Ok => "ok",
-        RunStatus::Partial => "partial",
-        RunStatus::Error => "error",
-        RunStatus::Denied => "denied",
-        RunStatus::BudgetExceeded => "budget_exceeded",
-        RunStatus::Timeout => "timeout",
-    }
-}
-
-pub(super) fn str_to_target_kind(s: &str) -> Result<RunTargetKind, StoreError> {
-    match s {
-        "api_call" => Ok(RunTargetKind::ApiCall),
-        "script" => Ok(RunTargetKind::Script),
-        other => Err(StoreError::Malformed(format!(
-            "runs.target_kind: unrecognised value {other:?}"
-        ))),
-    }
-}
-
-pub(super) fn str_to_caller_kind(s: &str) -> Result<RunCallerKind, StoreError> {
-    match s {
-        "session" => Ok(RunCallerKind::Session),
-        "oauth" => Ok(RunCallerKind::Oauth),
-        "idp_token" => Ok(RunCallerKind::IdpToken),
-        "service_token" => Ok(RunCallerKind::ServiceToken),
-        "cli" => Ok(RunCallerKind::Cli),
-        other => Err(StoreError::Malformed(format!(
-            "runs.caller_kind: unrecognised value {other:?}"
-        ))),
-    }
-}
-
-pub(super) fn str_to_status(s: &str) -> Result<RunStatus, StoreError> {
-    match s {
-        "ok" => Ok(RunStatus::Ok),
-        "partial" => Ok(RunStatus::Partial),
-        "error" => Ok(RunStatus::Error),
-        "denied" => Ok(RunStatus::Denied),
-        "budget_exceeded" => Ok(RunStatus::BudgetExceeded),
-        "timeout" => Ok(RunStatus::Timeout),
-        other => Err(StoreError::Malformed(format!(
-            "runs.status: unrecognised value {other:?}"
-        ))),
-    }
+    /// A space token: only the runs it started.
+    Token(Uuid),
 }

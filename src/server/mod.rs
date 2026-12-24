@@ -15,6 +15,7 @@ pub mod oidc;
 pub mod principal;
 pub mod retention;
 pub mod router;
+pub mod runs_supervisor;
 pub mod state;
 
 pub use router::build_router;

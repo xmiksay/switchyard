@@ -34,26 +34,26 @@ fn sample_outcome(
 
 #[test]
 fn batch_status_mapping_matches_the_documented_judgment_call() {
-    assert_eq!(batch_status_to_run_status(BatchStatus::Ok), RunStatus::Ok);
+    assert_eq!(batch_status_to_run_status(BatchStatus::Ok), RunOutcome::Ok);
     assert_eq!(
         batch_status_to_run_status(BatchStatus::Partial),
-        RunStatus::Partial
+        RunOutcome::Partial
     );
     assert_eq!(
         batch_status_to_run_status(BatchStatus::AllFailedOnBudget(
             crate::runtime::budget::BudgetAxis::WallClock
         )),
-        RunStatus::Timeout
+        RunOutcome::Timeout
     );
     assert_eq!(
         batch_status_to_run_status(BatchStatus::AllFailedOnBudget(
             crate::runtime::budget::BudgetAxis::Calls
         )),
-        RunStatus::BudgetExceeded
+        RunOutcome::BudgetExceeded
     );
     assert_eq!(
         batch_status_to_run_status(BatchStatus::AllFailed),
-        RunStatus::Error
+        RunOutcome::Error
     );
 }
 

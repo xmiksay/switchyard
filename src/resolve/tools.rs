@@ -39,6 +39,7 @@ pub(super) fn build_tools(
                 input_schema: input_schema(&call.api_call.params),
                 target,
                 budgets: *endpoint_budgets,
+                gate: Default::default(),
             });
         }
     }
@@ -52,6 +53,7 @@ pub(super) fn build_tools(
             input_schema: input_schema(&script.params),
             target,
             budgets: Budgets::fold(*endpoint_budgets, script.budgets),
+            gate: Default::default(),
         });
     }
 
