@@ -250,3 +250,60 @@ async fn the_initiator_cancels_a_run_and_nobody_else_does() -> Result<()> {
     assert_eq!(child.status, switchyard::store::RunState::Cancelled);
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_child_runs_stream_shows_its_reviewer_nothing_of_the_parent() -> Result<()> {
+    let Some(w) = world(&[]).await? else {
+        return Ok(());
+    };
+    let (_, token) = w.user_token(&["member", "endpoint.a.call"]).await?;
+    let (status, body) = w
+        .json(
+            Method::POST,
+            "/api/v1/a/slow-item?wait=0",
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body:?}");
+    let parent = body["run_id"].as_str().unwrap_or_default().to_owned();
+    let mut child = None;
+    for _ in 0..50 {
+        child = w.runs_of("b").await?.first().map(|r| r.id);
+        if child.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let child = child.ok_or_else(|| anyhow::anyhow!("the child run never started"))?;
+
+    // O3: B's reviewer reads the child live, but none of A's run — not even its id.
+    let (_, review_b) = w.user_token(&["member", "endpoint.b.review"]).await?;
+    let (status, _, stream) = w
+        .request(
+            Method::GET,
+            &format!("/api/v1/runs/{child}/events"),
+            Some(&review_b),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(stream.contains("event: call"), "{stream}");
+    assert!(!stream.contains("event: child"), "{stream}");
+    assert!(!stream.contains(&parent), "the parent leaked into {stream}");
+    assert_eq!(stream.matches("event: done").count(), 1, "{stream}");
+    assert!(stream.contains(&child.to_string()), "{stream}");
+    let (status, _, _) = w
+        .request(
+            Method::GET,
+            &format!("/api/v1/runs/{parent}/events"),
+            Some(&review_b),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    w.db.teardown().await
+}
