@@ -1,7 +1,8 @@
 //! `resolve::build_plan`'s own enforcement of I5 and the scope rules — over rows written around
 //! the store (raw SQL), which is exactly what the defence in depth exists for: "the space never
 //! calls anything personal" and "a personal instance uses only its owner's authorization" hold
-//! even when the store's write-time checks were bypassed.
+//! even when the store's write-time checks were bypassed; so does "an authorization uses an
+//! external app of its own scope".
 
 mod common;
 
@@ -271,6 +272,43 @@ async fn a_forged_authorization_binding_fails_the_plan() -> Result<()> {
     );
     stores.endpoint().create(&my_ep).await?;
     let err = build_plan(&stores, Scope::User(owner), &my_ep.slug)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ResolveError::ScopeRule { .. }), "{err:?}");
+    db.teardown().await
+}
+
+/// "An authorization uses an external app of its own scope": a personal `app` authorization
+/// forged to point at a space external app never plans (and so never mints with its identity).
+#[tokio::test]
+async fn a_forged_authorization_over_a_foreign_scope_app_fails_the_plan() -> Result<()> {
+    let Some((db, stores, owner)) = setup().await? else {
+        return Ok(());
+    };
+    let mine = seeded(&stores, Scope::User(owner), "svc-app-x", true).await?;
+    sql(
+        &db,
+        "INSERT INTO external_apps (id, scope_kind, owner_id, slug, kind, issuer, client_id, client_auth) \
+         VALUES (gen_random_uuid(), 'space', NULL, 'space-app', 'oidc', 'https://idp.example.com', 'c', 'secret')",
+    )
+    .await?;
+    sql(
+        &db,
+        &format!(
+            "INSERT INTO authorizations (id, scope_kind, owner_id, slug, kind, flow, external_app_id) \
+             SELECT gen_random_uuid(), 'user', '{owner}', 'my-app-auth', 'app', 'client_credentials', id \
+             FROM external_apps WHERE slug = 'space-app'"
+        ),
+    )
+    .await?;
+    sql(&db, &format!("UPDATE instances SET authorization_id = (SELECT id FROM authorizations WHERE slug = 'my-app-auth') WHERE slug = '{mine}'")).await?;
+    let ep = endpoint(
+        Scope::User(owner),
+        "ep-forged-app",
+        vec![EndpointItem::Instance(mine)],
+    );
+    stores.endpoint().create(&ep).await?;
+    let err = build_plan(&stores, Scope::User(owner), &ep.slug)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::ScopeRule { .. }), "{err:?}");

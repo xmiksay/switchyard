@@ -104,13 +104,25 @@ pub(super) async fn plan_instance(
                     authorization: authorization.slug,
                     id,
                 },
-                AuthorizationKind::App { app } => PlannedAuth::App {
-                    authorization: authorization.slug,
-                    id,
-                    app,
-                    app_id: stored.app_id.ok_or_else(not_found)?,
-                    scopes: instance.scopes.clone(),
-                },
+                AuthorizationKind::App { app } => {
+                    let app_id = stored.app_id.ok_or_else(not_found)?;
+                    let app_scope = stores
+                        .external_app()
+                        .get_by_id(app_id)
+                        .await
+                        .map_err(store_err)?
+                        .ok_or_else(not_found)?
+                        .scope;
+                    scope_rules::check(Reference::AuthorizationApp, authorization.scope, app_scope)
+                        .map_err(|e| rule(slug, e))?;
+                    PlannedAuth::App {
+                        authorization: authorization.slug,
+                        id,
+                        app,
+                        app_id,
+                        scopes: instance.scopes.clone(),
+                    }
+                }
                 AuthorizationKind::Delegated(flow) => PlannedAuth::Delegated {
                     authorization: authorization.slug,
                     id,
