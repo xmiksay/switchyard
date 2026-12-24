@@ -38,7 +38,8 @@ pub async fn run() -> Result<()> {
         },
     ));
     let plans = Arc::new(PlanCache::new());
-    let state = AppState::new(conn.clone(), cfg.clone(), upstream, plans);
+    let state = AppState::new(conn.clone(), cfg.clone(), upstream, plans)
+        .context("building the external-app token client")?;
     let retention_task = retention::spawn(conn, cfg.clone());
 
     let router = build_router(state);

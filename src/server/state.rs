@@ -53,7 +53,7 @@ impl AppState {
         cfg: Arc<Config>,
         upstream: Arc<UpstreamPool>,
         plans: Arc<PlanCache>,
-    ) -> Self {
+    ) -> Result<Self, crate::http::ClientBuildError> {
         let secrets: Arc<dyn SecretBackend> = Arc::new(cfg.keyring.clone());
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
@@ -65,9 +65,9 @@ impl AppState {
             client_id: o.client_id.clone(),
             client_secret: o.client_secret.clone(),
         });
-        // External apps' token endpoints go through the SSRF-guarded resolver (T9); building it
-        // can only fail on a TLS backend problem, which the plain client would hit as well.
-        let app_http = upstream.token_client().unwrap_or_else(|_| http.clone());
+        // External apps' token endpoints (a user-set `issuer`) go through the SSRF-guarded
+        // resolver (T9). No fallback to the plain client: that would fail open.
+        let app_http = upstream.token_client()?;
         let subject_tokens = Arc::new(super::grant::GrantSubjectTokens::new(
             db.clone(),
             Arc::clone(&cfg),
@@ -99,7 +99,7 @@ impl AppState {
                     },
                 )) as Arc<dyn AccessTokenValidator>
             });
-        Self {
+        Ok(Self {
             db,
             cfg,
             upstream,
@@ -109,7 +109,7 @@ impl AppState {
             tokens,
             minter,
             idp_tokens,
-        }
+        })
     }
 
     /// One façade per aggregate, built fresh from the shared connection — see `store::Stores`'s

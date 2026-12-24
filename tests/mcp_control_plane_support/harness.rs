@@ -88,7 +88,7 @@ pub async fn setup() -> Result<Option<Cp>> {
         Arc::new(cfg),
         Arc::new(loopback_pool()),
         Arc::new(PlanCache::new()),
-    );
+    )?;
     let router = build_router(state);
 
     Ok(Some(Cp {

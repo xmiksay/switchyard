@@ -32,7 +32,7 @@ fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
 }
 
-/// An endpoint whose tag expression selects nothing — fine here, since every test in this
+/// An endpoint that lists no items — fine here, since every test in this
 /// file only calls `initialize`, which needs a resolvable endpoint row, not a working tool.
 fn minimal_endpoint(owner_id: uuid::Uuid, name: &str) -> EndpointDef {
     EndpointDef {
@@ -113,7 +113,7 @@ async fn setup() -> Result<Option<Grants>> {
         Arc::new(cfg),
         Arc::new(loopback_pool()),
         Arc::new(PlanCache::new()),
-    );
+    )?;
     let router = build_router(state);
 
     Ok(Some(Grants {

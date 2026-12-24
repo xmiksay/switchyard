@@ -65,7 +65,7 @@ impl ScratchDb {
     }
 
     /// Creates a throwaway user and returns its id — every owned aggregate (`services`,
-    /// `auth_providers`, `api_calls`, `scripts`, `endpoints`, `runs`) needs a real `owner_id`
+    /// `instances`, `api_calls`, `scripts`, `endpoints`, `runs`) needs a real `owner_id`
     /// FK target, and most integration tests have no session/CLI caller to derive one from.
     pub async fn create_user(&self) -> Result<Uuid> {
         self.create_user_with(&["member"]).await
@@ -115,6 +115,7 @@ impl ScratchDb {
             )),
             Arc::new(switchyard::resolve::PlanCache::new()),
         )
+        .expect("building the app state")
     }
 
     /// Closes the scratch connection and drops the database. Must be called explicitly —

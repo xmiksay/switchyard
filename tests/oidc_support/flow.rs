@@ -60,7 +60,7 @@ pub fn state_with(
             },
         )),
         Arc::new(PlanCache::new()),
-    ))
+    )?)
 }
 
 pub fn set_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
