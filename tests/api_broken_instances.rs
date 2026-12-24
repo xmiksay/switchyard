@@ -183,5 +183,13 @@ async fn a_space_instance_still_blocks_its_services_delete() -> Result<()> {
     let (status, resp) = admin(&h, Method::DELETE, "/api/services/svc-kept", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{resp:?}");
     assert!(resp.to_string().contains("kept-inst"), "{resp:?}");
+
+    // Decided for 2c: an approved space instance keeps refusing it too; nothing cascades.
+    approve_all(&h).await;
+    let (status, resp) = admin(&h, Method::DELETE, "/api/services/svc-kept", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{resp:?}");
+    assert!(resp.to_string().contains("kept-inst"), "{resp:?}");
+    let (status, _) = admin(&h, Method::GET, "/api/instances/kept-inst", None).await;
+    assert_eq!(status, StatusCode::OK);
     h.db.teardown().await
 }

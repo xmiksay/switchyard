@@ -236,11 +236,20 @@ async fn reject_discard_and_four_eyes() -> Result<()> {
         .unwrap_err();
     assert!(matches!(err, DecideError::FourEyes), "{err}");
 
-    // Another editor re-saving the same content does not take authorship of it.
+    // Another editor re-saving the same content does not take authorship of it: no new version,
+    // and the pending one keeps its id, author and `updated_at`.
     let other = db.create_user_with(&["member", "editor"]).await?;
+    let versions_before = stores.version().current().await?.len();
     propose_world(&stores, other).await?;
     let resaved = versioning::change_sets(&stores).await?.remove(0);
     assert_eq!(resaved.hash, set.hash);
+    assert_eq!(stores.version().current().await?.len(), versions_before);
+    assert_eq!(resaved.entries.len(), set.entries.len());
+    for (after, before) in resaved.entries.iter().zip(&set.entries) {
+        assert_eq!(after.pending.id, before.pending.id);
+        assert_eq!(after.pending.author, Some(editor));
+        assert_eq!(after.pending.updated_at, before.pending.updated_at);
+    }
     let err = versioning::approve(&stores, &Approver::for_tests(editor), any, &set.hash, true)
         .await
         .unwrap_err();
