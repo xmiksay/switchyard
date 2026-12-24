@@ -122,6 +122,35 @@ async fn invalid_grant_ends_the_session_and_deletes_the_grant() -> Result<()> {
     db.teardown().await
 }
 
+/// A refresh token that no longer opens (kid rotated out of `SY_SECRET_KEYS`, row tampered with)
+/// ends the session with a 401 rather than failing every request with a 500.
+#[tokio::test]
+async fn an_unreadable_refresh_token_ends_the_session() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let idp = MockIdp::start().await;
+    let router = build_router(flow::state(&idp, &db.conn)?);
+    let cookie = login_as(&router, &idp, "carol", &["member"])
+        .await
+        .expect("login");
+
+    grants::Entity::update_many()
+        .col_expr(
+            grants::Column::RefreshToken,
+            Expr::value(json!({"kid": "gone", "nonce": "AAAA", "ct": "AAAA"})),
+        )
+        .exec(&db.conn)
+        .await?;
+    expire_grants(&db.conn).await?;
+    assert_eq!(me(&router, &cookie).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(idp.refresh_calls(), 0);
+    assert!(grants::Entity::find().one(&db.conn).await?.is_none());
+    assert!(sessions::Entity::find().one(&db.conn).await?.is_none());
+    db.teardown().await
+}
+
 /// One `/token` call however many requests race — an IdP with refresh-token reuse detection
 /// would otherwise revoke the whole family.
 #[tokio::test]

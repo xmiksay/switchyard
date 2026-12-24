@@ -2,7 +2,8 @@
 //! its grant's `access_expires_at`, switchyard refreshes the IdP token and re-reads the
 //! permission claim from the new ID token.
 //!
-//! - `invalid_grant` deletes the grant, which ends the session (`ON DELETE CASCADE`).
+//! - `invalid_grant` deletes the grant, which ends the session (`ON DELETE CASCADE`); so does a
+//!   sealed refresh token that no longer opens (key rotated out, row tampered with).
 //! - Anything transient (network, 5xx, discovery) keeps the session and the snapshot, and retries
 //!   a minute later; `SY_PERMS_TTL_HOURS` bounds how long that can go on.
 //! - A response without a valid ID token rotates the refresh token but keeps the snapshot (O2).
@@ -17,6 +18,7 @@ use uuid::Uuid;
 
 use super::oidc::{self, RefreshError};
 use super::state::AppState;
+use crate::store::StoreError;
 
 /// When the IdP does not say how long the access token lives.
 const DEFAULT_EXPIRES_IN_SECS: i64 = 300;
@@ -37,8 +39,21 @@ pub async fn ensure_fresh(state: &AppState, grant_id: Uuid) -> Result<bool> {
     let Some(oidc_cfg) = &state.cfg.oidc else {
         return Ok(true);
     };
-    let Some(lock) = grants.lock(grant_id).await.context("locking grant")? else {
-        return Ok(false);
+    let lock = match grants.lock(grant_id).await {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(false),
+        // A refresh token that no longer opens (its kid left SY_SECRET_KEYS, or the row was
+        // tampered with) can never be refreshed: end the session cleanly instead of failing
+        // every request on it until the session TTL runs out.
+        Err(StoreError::Malformed(e)) => {
+            tracing::warn!(%grant_id, error = %e, "grant refresh: sealed refresh token unreadable, ending the session");
+            grants
+                .delete(grant_id)
+                .await
+                .context("deleting an unreadable grant")?;
+            return Ok(false);
+        }
+        Err(e) => return Err(anyhow::Error::new(e).context("locking grant")),
     };
     if lock.record.access_expires_at > Utc::now() {
         // A concurrent request refreshed it while we waited for the lock.
