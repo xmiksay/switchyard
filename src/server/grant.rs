@@ -89,23 +89,36 @@ pub async fn ensure_fresh(state: &AppState, grant_id: Uuid) -> Result<bool> {
     };
 
     let user_id = lock.record.user_id;
-    match &tokens.id_token {
+    let claims = match &tokens.id_token {
         Some(raw) => match oidc::decode_id_token(raw, oidc_cfg, None) {
-            Ok(claims) => update_snapshot(state, user_id, &claims).await?,
-            Err(e) => tracing::warn!(error = %e, "grant refresh: id_token rejected, snapshot kept"),
+            Ok(claims) => Some(claims),
+            Err(e) => {
+                tracing::warn!(error = %e, "grant refresh: id_token rejected, snapshot kept");
+                None
+            }
         },
-        None => tracing::info!("grant refresh: no id_token in the response, snapshot kept"),
-    }
+        None => {
+            tracing::info!("grant refresh: no id_token in the response, snapshot kept");
+            None
+        }
+    };
     let expires_in = tokens
         .expires_in
         .and_then(|s| i64::try_from(s).ok())
         .unwrap_or(DEFAULT_EXPIRES_IN_SECS);
+    // The IdP has already rotated the refresh token: persist it before anything else can fail,
+    // or a transient snapshot write error would strand the old, now-invalid token in `grants`.
     lock.rotate(
         tokens.refresh_token,
         Utc::now() + Duration::seconds(expires_in),
     )
     .await
     .context("storing the refreshed grant")?;
+    if let Some(claims) = claims
+        && let Err(e) = update_snapshot(state, user_id, &claims).await
+    {
+        tracing::warn!(%user_id, error = %e, "grant refresh: snapshot write failed, snapshot kept");
+    }
     Ok(true)
 }
 

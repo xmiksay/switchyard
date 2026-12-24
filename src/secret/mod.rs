@@ -80,9 +80,10 @@ impl Secret {
     /// only the value it points at is.
     ///
     /// Only names under [`CREDENTIAL_PREFIX`] are readable. A row's `credential_env_key` is set
-    /// by any signed-in user, so without this gate one could name `DATABASE_URL` or
-    /// `SY_OIDC_CLIENT_SECRET` and have the server send it upstream. `/api/auth_providers`
-    /// rejects such a key on write; this is the defense in depth for rows that predate that.
+    /// only on space providers (admin-only), but without this gate an admin could name
+    /// `DATABASE_URL` or `SY_OIDC_CLIENT_SECRET` and have the server send it upstream.
+    /// `/api/auth_providers` rejects such a key on write; this is the defense in depth for rows
+    /// that predate that.
     pub fn load(env_key: &str) -> Result<Secret, CredError> {
         if !env_key.starts_with(CREDENTIAL_PREFIX) {
             return Err(CredError::DisallowedEnvKey {

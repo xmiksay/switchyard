@@ -85,6 +85,18 @@ fn every_validation_failure_is_refused() {
         })
         .is_ok()
     );
+    assert!(
+        mutate(&|v| v["azp"] = json!("other-client")).is_err(),
+        "single aud with a foreign azp"
+    );
+    assert!(
+        mutate(&|v| {
+            v["aud"] = json!(["client-1", "other"]);
+            v["azp"] = json!("other");
+        })
+        .is_err()
+    );
+    assert!(mutate(&|v| v["azp"] = json!("client-1")).is_ok());
     assert!(mutate(&|v| v["exp"] = json!(chrono::Utc::now().timestamp() - 1)).is_err());
     assert!(mutate(&|v| v["nonce"] = json!("replayed")).is_err());
     assert!(

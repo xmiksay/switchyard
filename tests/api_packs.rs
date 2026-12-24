@@ -1,6 +1,6 @@
 //! Integration tests for `GET /api/endpoints/{slug}/pack` and `POST /api/packs/import` —
-//! pack export/import over the HTTP API (`src/server/api/packs.rs`). Session-only and
-//! owner-scoped like every other route in `server::api`; the format is exactly what
+//! pack export/import over the HTTP API (`src/server/api/packs.rs`). Session-only and,
+//! like every other route in `server::api`, scope-checked through `server::api::access`; the format is exactly what
 //! `switchyard export`/`switchyard import` produce and accept (see `pack`'s own module doc).
 
 mod api_support;

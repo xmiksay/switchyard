@@ -102,8 +102,7 @@ async fn me_reports_the_calling_session() -> Result<()> {
     let (status, body) = admin(&h, Method::GET, "/api/me", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["kind"], json!("session"));
-    // No `is_admin` any more (Decision 1): a session reaching this route is already, by
-    // construction, a caller who can read and write every definition.
+    // No `is_admin` flag any more: the caller's roles and permissions (2a authz) replace it.
     assert!(body.get("is_admin").is_none());
 
     h.db.teardown().await

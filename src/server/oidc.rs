@@ -265,8 +265,14 @@ pub fn decode_id_token(raw: &str, cfg: &OidcConfig, nonce: Option<&str>) -> Resu
     if !audiences.contains(&cfg.client_id.as_str()) {
         bail!("id_token aud does not contain this client");
     }
-    if audiences.len() > 1 && str_claim("azp") != Some(cfg.client_id.as_str()) {
-        bail!("id_token has several audiences but azp is not this client");
+    // OIDC Core §3.1.3.7 steps 4-5: several audiences make `azp` mandatory, and whenever `azp`
+    // is present it must name this client.
+    let azp = str_claim("azp");
+    if audiences.len() > 1 && azp.is_none() {
+        bail!("id_token has several audiences but no azp");
+    }
+    if azp.is_some_and(|a| a != cfg.client_id) {
+        bail!("id_token azp is not this client");
     }
     let exp = claims
         .get("exp")

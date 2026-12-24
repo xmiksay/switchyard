@@ -2,8 +2,9 @@
 //! HTTP API, sharing the exact same [`crate::pack::export_endpoint`]/[`crate::pack::validate`]/
 //! [`crate::pack::import`] functions `switchyard export`/`switchyard import` call on the CLI: one pack
 //! format, two entry points (see `pack`'s own module doc for why that format carries no auth
-//! providers at all). Both routes are session-only and owner-scoped like every other route in
-//! this module.
+//! providers at all). Both routes are session-only and, like every other route in this
+//! module, scope-checked through `server::api::access` (the caller's role and permissions on the
+//! target scope).
 //!
 //! `POST /api/packs/import` always runs [`crate::pack::validate`] first and reports **every**
 //! failure it finds as a single [`ApiError::Validation`], never just the first — the same

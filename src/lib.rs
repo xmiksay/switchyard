@@ -39,9 +39,11 @@
 //! with AES-256-GCM (`secret::Keyring`, `SY_SECRET_KEYS`): `auth_providers.credential_value`
 //! ([`model::CredentialSource::Stored`], a personal provider's own credential) and
 //! `grants.refresh_token` (the login IdP's refresh token). The server's own tokens, sessions and
-//! passwords are stored only as hashes, and the OIDC client secret is environment-only. What I4 guarantees is that a stored value is write-only from every surface:
-//! [`store`] hands it back only as a [`secret::Secret`] (no `Display`, `Serialize` or `Deref`; it
-//! leaves only into a sensitive outgoing header, or sealed back into its own column), the
+//! passwords are stored only as hashes, and the OIDC client secret is environment-only. What I4
+//! guarantees is that a stored value is write-only from every surface: [`store`] hands it back
+//! only as a [`secret::Secret`] (no `Display`, `Serialize` or `Deref`; it leaves only into a
+//! sensitive outgoing header, into the IdP token-request form body via
+//! `Secret::expose_for_token_request`, or sealed back into its own column), the
 //! read/write API reports only `has_stored_credential`, no control-plane MCP tool can read,
 //! create or modify an auth provider or any credential (endpoint views expose only the slugs of
 //! the providers an endpoint is scoped to), a [`pack`] carries no auth providers at all, and a
