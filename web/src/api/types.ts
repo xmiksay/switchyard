@@ -172,6 +172,8 @@ export interface PackScript {
   params: PackParam[];
   /** The manifest: instances `api(instance, method, args)` may name. */
   instances: string[];
+  /** Endpoints `endpoint(name, tool, args)` may name (2d); omitted when none. */
+  endpoints?: string[];
   budgets: PackBudgets;
   description?: string;
   tags: string[];
@@ -182,11 +184,14 @@ export interface ScriptView extends PackScript, ScopeFields {
 
 // Both externally tagged: `{ "instance": "<slug>" }` / `{ "script": "<slug>" }`, and an alias
 // target `{ "method": { "instance", "method" } }` / `{ "script": "<slug>" }`.
-export type PackEndpointItem = { instance: string } | { script: string };
-export type PackAliasTarget = { method: { instance: string; method: string } } | { script: string };
+export type PackEndpointItem = { instance: string } | { script: string } | { endpoint: string };
+export type PackAliasTarget =
+  | { method: { instance: string; method: string } }
+  | { script: string }
+  | { endpoint_tool: { endpoint: string; tool: string } };
 
 export interface PackEndpoint {
-  /** What the endpoint exposes: every method of an instance, or a script. */
+  /** What the endpoint exposes: every method of an instance, a script, or every tool of a nested endpoint. */
   items: PackEndpointItem[];
   write_ceiling: Access;
   budgets: PackBudgets;
@@ -212,10 +217,10 @@ export interface BudgetsView {
 export interface ToolView {
   name: string;
   input_schema: JsonSchema;
-  target_kind: "method" | "script";
-  /** The api_call (method) or script slug. */
+  target_kind: "method" | "script" | "endpoint";
+  /** The api_call (method) or script slug; for a nested endpoint's tool, that endpoint. */
   target_slug: string;
-  /** For a method: the instance it goes through. */
+  /** For a method: the instance it goes through; for a nested tool: its name there. */
   instance?: string;
   budgets: BudgetsView;
 }
@@ -265,8 +270,20 @@ export interface MeView {
 
 // --- Runs (the audit trail) ----------------------------------------------------------------------
 
-export type RunStatus = "ok" | "partial" | "error" | "denied" | "budget_exceeded" | "timeout";
-export type RunTargetKind = "api_call" | "script";
+/** How a finished run came out. */
+export type RunOutcome = "ok" | "partial" | "error" | "denied" | "budget_exceeded" | "timeout";
+/** A run's lifecycle (design §4). */
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "timed_out"
+  | "cancelled"
+  | "interrupted"
+  | "expired";
+export type RunChannel = "mcp" | "http" | "test" | "cli" | "nested" | "script";
+export type RunTargetKind = "api_call" | "script" | "endpoint";
 
 export interface RunSummaryView extends ScopeFields {
   id: string;
@@ -277,10 +294,16 @@ export interface RunSummaryView extends ScopeFields {
   target_kind: RunTargetKind;
   target_slug: string;
   status: RunStatus;
+  /** Null while the run is going, and for a run that never came to an outcome (cancelled). */
+  outcome: RunOutcome | null;
+  /** The run this one is a child of (a nested tool, an `endpoint()` call). */
+  parent_run_id: string | null;
+  channel: RunChannel;
   calls_made: number;
   bytes_in: number;
   pages_fetched: number;
   created_at: string;
+  finished_at: string | null;
 }
 
 export interface RunCallView {
@@ -357,12 +380,17 @@ export interface RunDetailView extends RunSummaryView {
   errors: RunErrorEntry[] | null;
   budget_snapshot: RunBudgetSnapshot | null;
   timings: RunTimings | null;
+  deadline_at: string;
+  cancel_requested_at: string | null;
   calls: RunCallView[];
+  /** Child runs this caller may read, oldest first. */
+  children: RunSummaryView[];
 }
 
 export interface RunFilterParams {
   endpoint?: string;
   status?: RunStatus;
+  outcome?: RunOutcome;
   limit?: number;
   offset?: number;
 }

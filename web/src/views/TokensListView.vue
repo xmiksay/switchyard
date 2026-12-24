@@ -16,9 +16,14 @@ import TokenGenerateForm from "@/components/tokens/TokenGenerateForm.vue";
 import TokenRevealPanel from "@/components/tokens/TokenRevealPanel.vue";
 import TokenTable from "@/components/tokens/TokenTable.vue";
 import TokenUsageHint from "@/components/tokens/TokenUsageHint.vue";
+import SpaceTokensPanel from "@/components/tokens/SpaceTokensPanel.vue";
+import { useSessionStore } from "@/stores/session";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useTokensStore();
+const session = useSessionStore();
+// The server decides; this only hides a section a non-admin could not use.
+const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
 const endpoints = useEndpointsStore();
 onMounted(() => {
   store.fetchList();
@@ -72,5 +77,13 @@ function dismissReveal(): void {
     title="no tokens yet"
     hint="Generate one above to let an MCP client authenticate as you."
   />
-  <TokenTable v-else :tokens="store.items" />
+  <TokenTable v-else :tokens="store.items.filter((t) => t.scope !== 'space')" />
+
+  <DetailSection v-if="isAdmin" title="space tokens">
+    <p class="mb-3 text-xs text-ink-dim">
+      System tokens of the shared space: exactly the space endpoints listed, always expiring, no
+      person and no delegation behind them. For CI and other machines calling /api/v1.
+    </p>
+    <SpaceTokensPanel />
+  </DetailSection>
 </template>

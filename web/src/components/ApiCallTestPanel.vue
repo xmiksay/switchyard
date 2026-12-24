@@ -7,8 +7,8 @@ import { computed, ref } from "vue";
 import { apiCallsApi, ApiError } from "@/api";
 import type { ApiCallTestResult, ApiCallView } from "@/api";
 import type { ToolExposure } from "@/composables/useToolExposure";
-import { runStatusTone } from "@/lib/tone";
-import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
+import { runTone } from "@/lib/tone";
+import { checkboxClass, fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import ArgsForm from "@/components/form/ArgsForm.vue";
 import JsonViewer from "@/components/JsonViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
@@ -19,6 +19,9 @@ const props = defineProps<{ apiCall: ApiCallView; exposures: ToolExposure[] }>()
 const endpointSlug = ref(props.exposures[0]?.endpointSlug ?? "");
 const argsForm = ref<InstanceType<typeof ArgsForm> | null>(null);
 const running = ref(false);
+// Raw upstream bodies can be large (a paging script's run to megabytes): on by default here,
+// one click away from off.
+const includeRaw = ref(true);
 const requestErrors = ref<string[] | null>(null);
 const result = ref<ApiCallTestResult | null>(null);
 
@@ -29,7 +32,7 @@ async function run(): Promise<void> {
   running.value = true;
   requestErrors.value = null;
   try {
-    result.value = await apiCallsApi.test(props.apiCall.slug, endpointSlug.value, argsForm.value.args);
+    result.value = await apiCallsApi.test(props.apiCall.slug, endpointSlug.value, argsForm.value.args, includeRaw.value);
   } catch (e) {
     requestErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
   } finally {
@@ -56,6 +59,11 @@ async function run(): Promise<void> {
 
       <ArgsForm ref="argsForm" :params="apiCall.params" />
 
+      <label class="flex items-center gap-2 text-xs text-ink-dim">
+        <input v-model="includeRaw" type="checkbox" :class="checkboxClass" />
+        include raw upstream bodies
+      </label>
+
       <ValidationErrors v-if="requestErrors" :errors="requestErrors" />
 
       <button type="button" :disabled="!canRun" :class="primaryButtonClass + ' self-start'" @click="run">
@@ -64,16 +72,23 @@ async function run(): Promise<void> {
 
       <div v-if="result" class="flex flex-col gap-3 border-t border-border pt-4">
         <div class="flex flex-wrap items-center gap-3">
-          <StatusPill :label="result.status" :tone="runStatusTone(result.status)" />
+          <StatusPill :label="result.status" :tone="runTone(result.status, result.outcome)" />
+          <span v-if="result.outcome && result.outcome !== 'ok'" class="text-xs text-ink-faint">{{ result.outcome }}</span>
           <RouterLink :to="`/runs/${result.run_id}`" class="text-xs text-read hover:underline">
             view run {{ result.run_id }}
           </RouterLink>
+          <span v-if="result.status_code !== null" class="font-mono text-xs text-ink-dim">
+            HTTP {{ result.status_code }} · {{ result.response_bytes ?? 0 }} bytes
+          </span>
           <span v-if="result.error" class="text-xs text-ink-dim">{{ result.error }}</span>
         </div>
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div>
             <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">raw upstream response</div>
-            <JsonViewer :value="result.raw" null-label="no response body recorded" />
+            <JsonViewer
+              :value="result.raw"
+              :null-label="includeRaw ? 'no response body recorded' : 'not requested (include raw)'"
+            />
           </div>
           <div>
             <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">projected result</div>

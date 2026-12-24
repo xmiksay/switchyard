@@ -1,6 +1,6 @@
 // Maps domain values to the fixed status palette declared in `style.css`'s `@theme` block, so
 // "what color means what" lives in exactly one place instead of being re-decided per component.
-import type { Access, RunStatus } from "@/api";
+import type { Access, RunOutcome, RunStatus } from "@/api";
 
 export type Tone = "read" | "write" | "ok" | "partial" | "error" | "denied" | "budget" | "timeout" | "neutral";
 
@@ -8,8 +8,33 @@ export function accessTone(access: Access): Tone {
   return access === "write" ? "write" : "read";
 }
 
-export function runStatusTone(status: RunStatus): Tone {
+/** A run's tone: its outcome once it has one, else its lifecycle state. */
+export function runTone(status: RunStatus, outcome: RunOutcome | null): Tone {
+  if (outcome) return runOutcomeTone(outcome);
   switch (status) {
+    case "succeeded":
+      return "ok";
+    case "failed":
+      return "error";
+    case "timed_out":
+      return "timeout";
+    case "cancelled":
+    case "interrupted":
+    case "expired":
+      return "denied";
+    case "queued":
+    case "running":
+      return "neutral";
+  }
+}
+
+/** Whether a run in `status` may still change. */
+export function runIsLive(status: RunStatus): boolean {
+  return status === "queued" || status === "running";
+}
+
+export function runOutcomeTone(outcome: RunOutcome): Tone {
+  switch (outcome) {
     case "ok":
       return "ok";
     case "partial":

@@ -1,18 +1,25 @@
 // Wire shapes for the test-run and access-token routes — split from `types.ts` to keep each
 // file under the 400-line cap. Re-exported through `@/api`.
-import type { RunStatus } from "./types";
+import type { RunOutcome, RunStatus } from "./types";
 
 // --- Test-run routes (POST /api/api_calls/{slug}/test, /api/scripts/{slug}/test) -----------------
-// Not surfaced by any view this chunk builds, but declared so the next agent's test panel needs
-// no client-layer work.
+// A test run is an ordinary run (channel `test`). Raw upstream bodies only with `include_raw`.
 
-export type RunStatusView = RunStatus;
+export interface TestRunRequest {
+  endpoint: string;
+  /** Omitted: `{}`. */
+  args?: Record<string, unknown>;
+  include_raw?: boolean;
+}
 
 export interface ApiCallTestResult {
   run_id: string;
-  status: RunStatusView;
+  status: RunStatus;
+  outcome: RunOutcome | null;
   projected: unknown | null;
   raw: unknown | null;
+  status_code: number | null;
+  response_bytes: number | null;
   error: string | null;
 }
 
@@ -46,7 +53,8 @@ export interface ScriptFailure {
 
 export interface ScriptTestResult {
   run_id: string;
-  status: RunStatusView;
+  status: RunStatus;
+  outcome: RunOutcome | null;
   value: unknown | null;
   calls: ScriptCallView[];
   failure: ScriptFailure | null;
@@ -58,6 +66,8 @@ export interface ScriptTestResult {
 
 export interface TokenCreateRequest {
   label: string;
+  /** `space`: a space system token (admin only) — endpoints required, expiry required. */
+  scope?: "space" | "personal";
   expires_in_days: number | null;
   endpoints: string[];
   /** Whether this token may reach the control plane at `/mcp`. Defaults to false server-side. */
@@ -77,6 +87,9 @@ export interface TokenCreateResponse {
 
 export interface TokenView {
   id: string;
+  /** `space` for a space system token. */
+  scope: "space" | "personal";
+  issued_by: string | null;
   token_prefix: string;
   label: string;
   created_at: string;

@@ -4,7 +4,8 @@ import { api } from "./client";
 import type { TokenCreateRequest, TokenCreateResponse, TokenView } from "./types_runs_tokens";
 
 export const tokensApi = {
-  list: (): Promise<TokenView[]> => api.get("/api/tokens"),
+  list: (scope: "space" | "personal" = "personal"): Promise<TokenView[]> =>
+    api.get(scope === "space" ? "/api/tokens?scope=space" : "/api/tokens"),
   create: (body: TokenCreateRequest): Promise<TokenCreateResponse> => api.post("/api/tokens", body),
   revoke: (id: string): Promise<void> => api.delete(`/api/tokens/${encodeURIComponent(id)}`),
 };

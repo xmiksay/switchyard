@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A single run's audit record — the full row `GET /api/runs/{id}` returns, not a trimmed view of
 // it. This is where the product's "auditability" claim becomes something a person can look at.
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRunsStore } from "@/stores/runs";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -13,7 +13,8 @@ import JsonViewer from "@/components/JsonViewer.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import { runStatusTone } from "@/lib/tone";
+import RunChildren from "@/components/RunChildren.vue";
+import { runIsLive, runTone } from "@/lib/tone";
 import { formatBytes, formatDateTime, formatMillis } from "@/lib/format";
 
 const props = defineProps<{ id: string }>();
@@ -23,11 +24,41 @@ function load(): void {
   store.fetchOne(props.id);
 }
 onMounted(load);
+watch(() => props.id, load);
 
 const run = computed(() => store.detail);
+const live = computed(() => (run.value ? runIsLive(run.value.status) : false));
+
+// A live run is polled until it ends; the server keeps running it whatever this page does.
+const POLL_MS = 2000;
+let timer: ReturnType<typeof setInterval> | null = null;
+watch(
+  live,
+  (isLive) => {
+    if (isLive && timer === null) {
+      timer = setInterval(() => store.refreshOne(props.id), POLL_MS);
+    } else if (!isLive && timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  },
+  { immediate: true },
+);
+onUnmounted(() => {
+  if (timer !== null) clearInterval(timer);
+});
+
+const stopping = ref(false);
+async function stop(): Promise<void> {
+  stopping.value = true;
+  await store.cancel(props.id);
+  stopping.value = false;
+}
+
 const targetPath = computed(() => {
   const r = run.value;
   if (!r) return "#";
+  if (r.target_kind === "endpoint") return `/endpoints/${r.target_slug}`;
   return r.target_kind === "api_call" ? `/api-calls/${r.target_slug}` : `/scripts/${r.target_slug}`;
 });
 
@@ -42,7 +73,16 @@ const showSnapshot = ref(false);
   <div v-else-if="run">
     <PageHeader :title="run.tool_name" subtitle="run" :back="{ to: '/runs', label: 'runs' }">
       <template #actions>
-        <StatusPill :label="run.status" :tone="runStatusTone(run.status)" />
+        <StatusPill :label="run.status" :tone="runTone(run.status, run.outcome)" />
+        <button
+          v-if="live"
+          type="button"
+          class="border border-error/60 px-2 py-1 text-[10px] tracking-wide text-error uppercase disabled:opacity-40"
+          :disabled="stopping || run.cancel_requested_at !== null"
+          @click="stop"
+        >
+          {{ run.cancel_requested_at ? "stopping…" : "stop" }}
+        </button>
       </template>
     </PageHeader>
 
@@ -50,6 +90,15 @@ const showSnapshot = ref(false);
       <dl>
         <FieldRow label="id" mono>{{ run.id }}</FieldRow>
         <FieldRow label="when">{{ formatDateTime(run.created_at) }}</FieldRow>
+        <FieldRow label="outcome">{{ run.outcome ?? "—" }}</FieldRow>
+        <FieldRow label="finished">{{ run.finished_at ? formatDateTime(run.finished_at) : "—" }}</FieldRow>
+        <FieldRow label="deadline">{{ formatDateTime(run.deadline_at) }}</FieldRow>
+        <FieldRow label="channel">{{ run.channel }}</FieldRow>
+        <FieldRow v-if="run.parent_run_id" label="parent run">
+          <RouterLink :to="`/runs/${run.parent_run_id}`" class="font-mono text-xs text-read hover:underline">
+            {{ run.parent_run_id }}
+          </RouterLink>
+        </FieldRow>
         <FieldRow label="execution start">
           {{ formatDateTime(run.execution_start) }}
           <span class="ml-2 text-[11px] text-ink-faint">
@@ -76,6 +125,10 @@ const showSnapshot = ref(false);
         <FieldRow label="pages fetched">{{ run.pages_fetched }}</FieldRow>
         <FieldRow v-if="run.timings" label="elapsed">{{ formatMillis(run.timings.elapsed_ms) }}</FieldRow>
       </dl>
+    </DetailSection>
+
+    <DetailSection v-if="run.children.length > 0" title="child runs">
+      <RunChildren :runs="run.children" />
     </DetailSection>
 
     <DetailSection title="budget usage">

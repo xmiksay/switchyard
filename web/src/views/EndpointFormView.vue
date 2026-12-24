@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// New/edit form for a `PackEndpoint` — the explicit list of instances (every method a tool) and
-// scripts an MCP client sees at `/mcp/{slug}`.
-import { computed, onMounted, ref } from "vue";
+// New/edit form for a `PackEndpoint` — the explicit list of instances (every method a tool),
+// scripts and nested endpoints (every tool of theirs) an MCP client sees at `/mcp/{slug}`.
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError } from "@/api";
+import { ApiError, endpointsApi } from "@/api";
 import type { PackEndpoint } from "@/api";
 import { useEndpointsStore } from "@/stores/endpoints";
 import { useApiCallsStore } from "@/stores/apiCalls";
@@ -18,7 +18,12 @@ import BudgetsEditor from "@/components/form/BudgetsEditor.vue";
 import AliasEditor from "@/components/form/AliasEditor.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
-import { hasItem as itemListed, toggleItem as toggleItemIn, type ItemKind } from "@/lib/endpointItems";
+import {
+  hasItem as itemListed,
+  reachableEndpoints,
+  toggleItem as toggleItemIn,
+  type ItemKind,
+} from "@/lib/endpointItems";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { ScopeKind } from "@/api";
 
@@ -41,7 +46,7 @@ const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 
 onMounted(async () => {
-  await Promise.all([apiCalls.fetchList(), scripts.fetchList(), instances.fetchList()]);
+  await Promise.all([apiCalls.fetchList(), scripts.fetchList(), instances.fetchList(), store.fetchList()]);
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
@@ -59,6 +64,27 @@ const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInpu
 // Items stay in the endpoint's own scope; personal -> space goes through nested endpoints (2d).
 const scopedInstances = computed(() => instances.items.filter((i) => i.scope === scope.value));
 const scopedScripts = computed(() => scripts.items.filter((s) => s.scope === scope.value));
+// A personal endpoint may also nest a space one (its tools then exist only while you may call it).
+const nestable = computed(() => reachableEndpoints(store.items, scope.value, props.slug));
+
+// The nested endpoints' tools, for aliases: read from their plans as they are added.
+const nestedTools = ref<{ endpoint: string; tool: string }[]>([]);
+watch(
+  () => form.value.items.filter((it): it is { endpoint: string } => "endpoint" in it).map((it) => it.endpoint),
+  async (slugs) => {
+    const out: { endpoint: string; tool: string }[] = [];
+    for (const slug of slugs) {
+      try {
+        const plan = await endpointsApi.plan(slug);
+        out.push(...plan.tools.map((t) => ({ endpoint: slug, tool: t.name })));
+      } catch {
+        // An endpoint that does not plan (or is not readable) offers nothing to alias.
+      }
+    }
+    nestedTools.value = out;
+  },
+  { immediate: true },
+);
 
 function hasItem(kind: ItemKind, slug: string): boolean {
   return itemListed(form.value.items, kind, slug);
@@ -133,9 +159,10 @@ async function submit(): Promise<void> {
 
       <DetailSection title="items">
         <p class="mb-3 text-xs text-ink-dim">
-          An instance exposes every method of its service (those above the write ceiling are filtered out); a script exposes itself.
+          An instance exposes every method of its service (those above the write ceiling are filtered out); a script exposes
+          itself; a nested endpoint every tool it has, under its own ceiling and aliases.
         </p>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-3 gap-4">
           <div class="flex flex-col gap-1.5">
             <p class="text-xs font-medium text-ink">instances</p>
             <label v-for="i in scopedInstances" :key="i.slug" class="flex items-center gap-2 text-sm text-ink-dim">
@@ -163,12 +190,32 @@ async function submit(): Promise<void> {
             </label>
             <p v-if="scopedScripts.length === 0" class="text-xs text-ink-faint italic">none in this scope</p>
           </div>
+          <div class="flex flex-col gap-1.5">
+            <p class="text-xs font-medium text-ink">endpoints</p>
+            <label v-for="ep in nestable" :key="ep.slug" class="flex items-center gap-2 text-sm text-ink-dim">
+              <input
+                type="checkbox"
+                :class="checkboxClass"
+                :checked="hasItem('endpoint', ep.slug)"
+                @change="toggleItem('endpoint', ep.slug, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="font-mono">{{ ep.slug }}</span>
+              <span class="text-xs text-ink-faint">{{ ep.scope }}</span>
+            </label>
+            <p v-if="nestable.length === 0" class="text-xs text-ink-faint italic">none to nest</p>
+          </div>
         </div>
       </DetailSection>
 
       <DetailSection title="aliases">
         <p class="mb-3 text-xs text-ink-dim">Renames a tool's exposed name away from its own slug.</p>
-        <AliasEditor v-model="form.aliases" :instances="scopedInstances" :api-calls="apiCalls.items" :scripts="scopedScripts" />
+        <AliasEditor
+          v-model="form.aliases"
+          :instances="scopedInstances"
+          :api-calls="apiCalls.items"
+          :scripts="scopedScripts"
+          :nested-tools="nestedTools"
+        />
       </DetailSection>
 
       <DetailSection title="budgets">

@@ -40,6 +40,8 @@ export const useTokensStore = defineStore("tokens", () => {
     const created = await tokensApi.create(body);
     const view: TokenView = {
       id: created.id,
+      scope: body.scope === "space" ? "space" : "personal",
+      issued_by: null,
       token_prefix: created.token_prefix,
       label: created.label,
       created_at: new Date().toISOString(),

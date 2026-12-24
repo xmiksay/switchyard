@@ -63,6 +63,25 @@ export const useRunsStore = defineStore("runs", () => {
   const detailLoading = ref(false);
   const detailError = ref<string | null>(null);
 
+  /** Re-reads the open run without the loading state — the detail view polls a live run. */
+  async function refreshOne(id: string): Promise<void> {
+    try {
+      detail.value = await runsApi.get(id);
+    } catch (e) {
+      detailError.value = messageOf(e);
+    }
+  }
+
+  /** Requests the stop of the run's tree; the run itself reports when it ended. */
+  async function cancel(id: string): Promise<void> {
+    try {
+      await runsApi.cancel(id);
+      await refreshOne(id);
+    } catch (e) {
+      detailError.value = messageOf(e);
+    }
+  }
+
   async function fetchOne(id: string): Promise<void> {
     detailLoading.value = true;
     detailError.value = null;
@@ -91,5 +110,7 @@ export const useRunsStore = defineStore("runs", () => {
     detailLoading,
     detailError,
     fetchOne,
+    refreshOne,
+    cancel,
   };
 });

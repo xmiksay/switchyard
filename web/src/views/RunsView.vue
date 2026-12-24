@@ -11,7 +11,7 @@ import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import { runStatusTone } from "@/lib/tone";
+import { runTone } from "@/lib/tone";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import type { Column } from "@/lib/table";
 import type { RunStatus, RunSummaryView } from "@/api";
@@ -25,7 +25,14 @@ onMounted(() => {
   store.resetAndFetch();
 });
 
-const STATUSES: RunStatus[] = ["ok", "partial", "error", "denied", "budget_exceeded", "timeout"];
+const STATUSES: RunStatus[] = [
+  "running",
+  "succeeded",
+  "failed",
+  "timed_out",
+  "cancelled",
+  "interrupted",
+];
 
 const columns: Column[] = [
   { key: "created_at", label: "when" },
@@ -69,7 +76,7 @@ function open(row: RunSummaryView): void {
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no runs recorded yet"
-    hint="Call a tool through /mcp/{endpoint} — or the test panel, once it exists — and it will show up here."
+    hint="Call a tool through /mcp/{endpoint}, /api/v1/{endpoint}/{tool} or a test panel and it will show up here."
   />
   <template v-else>
     <DataTable :columns="columns" :rows="store.items" :row-key="(r) => r.id" @row-click="open">
@@ -85,7 +92,11 @@ function open(row: RunSummaryView): void {
         <span class="font-mono text-xs text-ink">{{ row.tool_name }}</span>
       </template>
       <template #cell-status="{ row }">
-        <StatusPill :label="row.status" :tone="runStatusTone(row.status)" />
+        <StatusPill :label="row.status" :tone="runTone(row.status, row.outcome)" />
+        <span v-if="row.outcome && row.outcome !== 'ok'" class="ml-1.5 text-[11px] text-ink-faint">{{
+          row.outcome
+        }}</span>
+        <span v-if="row.parent_run_id" class="ml-1.5 text-[11px] text-ink-faint">child · {{ row.channel }}</span>
       </template>
       <template #cell-bytes_in="{ row }">
         <span class="text-ink-dim">{{ formatBytes(row.bytes_in) }}</span>

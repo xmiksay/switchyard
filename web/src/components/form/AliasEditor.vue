@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// Endpoint `aliases`: alias -> `{method: {instance, method}}` or `{script: slug}` — renames one
-// tool. Two listed instances offering a method of the same name collide unless one is aliased.
-// Each row picks one target from a flat list keyed `method:<instance>:<method>` / `script:<slug>`.
+// Endpoint `aliases`: alias -> `{method: {instance, method}}`, `{script: slug}` or
+// `{endpoint_tool: {endpoint, tool}}` — renames one tool. Two items offering a tool of the same
+// name collide unless one is aliased. Each row picks one target from a flat list keyed
+// `method:<instance>:<method>` / `script:<slug>` / `endpoint_tool:<endpoint>:<tool>`.
 import { computed, ref, watch } from "vue";
 import type { ApiCallView, InstanceView, PackAliasTarget, ScriptView } from "@/api";
 import { fieldClass, ghostButtonClass, monoFieldClass, smallIconButtonClass } from "@/lib/formStyle";
@@ -12,6 +13,8 @@ const props = defineProps<{
   instances: InstanceView[];
   apiCalls: ApiCallView[];
   scripts: ScriptView[];
+  /** The tools of the nested endpoints, by their names there. */
+  nestedTools?: { endpoint: string; tool: string }[];
 }>();
 const emit = defineEmits<{ "update:modelValue": [Record<string, PackAliasTarget>] }>();
 
@@ -31,6 +34,9 @@ const options = computed(() => {
     }
   }
   for (const s of props.scripts) out.push({ key: `script:${s.slug}`, label: `script · ${s.slug}` });
+  for (const n of props.nestedTools ?? []) {
+    out.push({ key: `endpoint_tool:${n.endpoint}:${n.tool}`, label: `endpoint ${n.endpoint} · ${n.tool}` });
+  }
   return out;
 });
 

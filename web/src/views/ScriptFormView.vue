@@ -7,6 +7,8 @@ import { ApiError } from "@/api";
 import type { PackScript } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import { useInstancesStore } from "@/stores/instances";
+import { useEndpointsStore } from "@/stores/endpoints";
+import { reachableEndpoints } from "@/lib/endpointItems";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -25,9 +27,15 @@ const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
 const store = useScriptsStore();
 const instances = useInstancesStore();
+const endpoints = useEndpointsStore();
 
 function blank(): PackScript {
   return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [] };
+}
+
+function toggleEndpoint(slug: string, on: boolean): void {
+  const rest = (form.value.endpoints ?? []).filter((s) => s !== slug);
+  form.value.endpoints = on ? [...rest, slug].sort() : rest;
 }
 
 function toggleInstance(slug: string, on: boolean): void {
@@ -43,7 +51,7 @@ const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 
 onMounted(async () => {
-  await instances.fetchList();
+  await Promise.all([instances.fetchList(), endpoints.fetchList()]);
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
@@ -123,6 +131,29 @@ async function submit(): Promise<void> {
             />
             <span class="font-mono">{{ i.slug }}</span>
             <span class="text-xs text-ink-faint">{{ i.service }}</span>
+          </label>
+        </div>
+      </DetailSection>
+
+      <DetailSection title="endpoints">
+        <p class="mb-3 text-xs text-ink-dim">
+          The endpoints `endpoint("endpoint", "tool", #{..})` may call — each tool under that endpoint's own ceiling and
+          aliases, as a child run. A personal script may call a space endpoint only while you may call it.
+        </p>
+        <div class="flex flex-col gap-1.5">
+          <label
+            v-for="ep in reachableEndpoints(endpoints.items, scope)"
+            :key="ep.slug"
+            class="flex items-center gap-2 text-sm text-ink-dim"
+          >
+            <input
+              type="checkbox"
+              :class="checkboxClass"
+              :checked="(form.endpoints ?? []).includes(ep.slug)"
+              @change="toggleEndpoint(ep.slug, ($event.target as HTMLInputElement).checked)"
+            />
+            <span class="font-mono">{{ ep.slug }}</span>
+            <span class="text-xs text-ink-faint">{{ ep.scope }}</span>
           </label>
         </div>
       </DetailSection>

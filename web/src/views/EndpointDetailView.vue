@@ -52,6 +52,12 @@ function targetLink(t: PackAliasTarget): { to: string; label: string } {
   if ("method" in t) {
     return { to: `/api-calls/${t.method.method}`, label: `${t.method.instance} · ${t.method.method}` };
   }
+  if ("endpoint_tool" in t) {
+    return {
+      to: `/endpoints/${t.endpoint_tool.endpoint}`,
+      label: `endpoint ${t.endpoint_tool.endpoint} · ${t.endpoint_tool.tool}`,
+    };
+  }
   return { to: `/scripts/${t.script}`, label: t.script };
 }
 </script>
@@ -89,6 +95,11 @@ function targetLink(t: PackAliasTarget): { to: string; label: string } {
                 :to="`/instances/${it.instance}/edit`"
                 class="font-mono text-xs text-read hover:underline"
               >{{ it.instance }}</RouterLink>
+              <RouterLink
+                v-else-if="'endpoint' in it"
+                :to="`/endpoints/${it.endpoint}`"
+                class="font-mono text-xs text-read hover:underline"
+              >{{ it.endpoint }} (endpoint)</RouterLink>
               <RouterLink v-else :to="`/scripts/${it.script}`" class="font-mono text-xs text-read hover:underline">
                 {{ it.script }} (script)
               </RouterLink>
@@ -103,6 +114,18 @@ function targetLink(t: PackAliasTarget): { to: string; label: string } {
         </FieldRow>
         <FieldRow label="budgets"><BudgetsSummary :budgets="endpoint.budgets" /></FieldRow>
         <FieldRow v-if="endpoint.instructions" label="instructions">{{ endpoint.instructions }}</FieldRow>
+      </dl>
+    </DetailSection>
+
+    <DetailSection title="http api">
+      <p class="mb-2 text-xs text-ink-dim">
+        Bearer only (an access token, or a space token for the space): every tool you see here is
+        <span class="font-mono">POST /api/v1/{{ endpoint.slug }}/&lt;tool&gt;?wait=30</span>, answering
+        200 when the run ends in time and 202 with its id otherwise.
+      </p>
+      <dl>
+        <FieldRow label="openapi" mono>/api/v1/{{ endpoint.slug }}/openapi.json</FieldRow>
+        <FieldRow label="runs" mono>/api/v1/runs/&lt;id&gt; · /events · /cancel</FieldRow>
       </dl>
     </DetailSection>
 

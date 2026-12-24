@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aliasKey, aliasTarget, hasItem, toggleItem } from "./endpointItems";
+import { aliasKey, aliasTarget, hasItem, reachableEndpoints, toggleItem } from "./endpointItems";
 
 describe("endpoint items", () => {
   it("toggles an instance and a script independently, keeping order", () => {
@@ -28,5 +28,30 @@ describe("alias keys", () => {
   it("refuse a malformed key", () => {
     expect(aliasTarget("method:crm")).toBeNull();
     expect(aliasTarget("nope:x")).toBeNull();
+  });
+});
+
+describe("nested endpoints", () => {
+  it("toggle like any other item", () => {
+    const items = toggleItem([{ instance: "crm" }], "endpoint", "b", true);
+    expect(items).toEqual([{ instance: "crm" }, { endpoint: "b" }]);
+    expect(hasItem(items, "endpoint", "b")).toBe(true);
+    expect(hasItem(items, "script", "b")).toBe(false);
+  });
+
+  it("alias a nested tool by its name there", () => {
+    const target = { endpoint_tool: { endpoint: "b", tool: "fetch" } };
+    expect(aliasKey(target)).toBe("endpoint_tool:b:fetch");
+    expect(aliasTarget(aliasKey(target))).toEqual(target);
+  });
+
+  it("reach the own scope, and the space from a personal one — never itself", () => {
+    const all = [
+      { slug: "a", scope: "space" as const },
+      { slug: "mine", scope: "personal" as const },
+    ];
+    expect(reachableEndpoints(all, "space").map((e) => e.slug)).toEqual(["a"]);
+    expect(reachableEndpoints(all, "personal").map((e) => e.slug)).toEqual(["a", "mine"]);
+    expect(reachableEndpoints(all, "personal", "mine").map((e) => e.slug)).toEqual(["a"]);
   });
 });
