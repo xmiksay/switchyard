@@ -255,7 +255,10 @@ if age.whole_days() > 30 { "stale" } else { "fresh" }
 | `yaml_stringify(v)` | `Result<String, String>` |
 
 All of them, and every other script boundary, go through one conversion (`script::marshal`): a
-fixed nesting depth (64), integers above `i64::MAX` as Rune's `u64` rather than a rounded float,
+fixed nesting depth (64), a size cap on every value leaving the VM (estimated output no larger
+than the 32 MiB memory limit — Rune arrays and objects are shared references, so a script can
+alias one value into a DAG that is small in the VM but exponential as JSON; a stdlib call or
+`api()`/`state_*` argument over it is refused, a return value over it terminates the run), integers above `i64::MAX` as Rune's `u64` rather than a rounded float,
 and a named refusal for anything JSON cannot express (bytes, functions, user-defined structs).
 Rune objects are hash maps: key order inside a script is not preserved, and output objects are
 key-sorted.

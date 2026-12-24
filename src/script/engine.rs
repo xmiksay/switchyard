@@ -35,7 +35,8 @@ use serde_json::Value as Json;
 
 use super::bindings::{self, Host};
 use super::errors::{ScriptFailure, ScriptFailureKind};
-use super::{dates, marshal, regex_lib, serde_stdlib, text};
+use super::marshal::{self, MarshalError};
+use super::{dates, regex_lib, serde_stdlib, text};
 
 /// Rune VM instructions one run may execute.
 pub const MAX_INSTRUCTIONS: usize = 10_000_000;
@@ -220,8 +221,11 @@ pub fn finish(value: Value) -> Result<Json, ScriptFailure> {
         Ok(Err(e)) => return Err(ScriptFailure::runtime(error_message(&e))),
         Err(_) => value,
     };
-    marshal::to_json(&value)
-        .map_err(|e| ScriptFailure::runtime(format!("script return value: {e}")))
+    marshal::to_json(&value).map_err(|e| match e {
+        // Same promise as the VM's own memory limit: an oversized value terminates the run.
+        MarshalError::TooLarge => ScriptFailure::terminated(format!("script return value: {e}")),
+        _ => ScriptFailure::runtime(format!("script return value: {e}")),
+    })
 }
 
 fn error_message(e: &Value) -> String {

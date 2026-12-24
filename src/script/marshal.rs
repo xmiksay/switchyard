@@ -17,11 +17,20 @@ use serde_json::{Map as JsonMap, Number, Value as Json};
 use thiserror::Error;
 
 use super::dates::{Span, Timestamp};
+use super::engine::MAX_MEMORY_BYTES;
 
 /// Recursion bound in both directions. An attacker-shaped upstream response (or a script return
 /// value built to match) with unbounded nesting is a stack overflow, which is not an error either
 /// direction can report — refusing past a fixed depth is.
 pub const MAX_DEPTH: usize = 64;
+
+/// Upper bound on the estimated size of one [`to_json`] result. Rune `Vec`/`Object` values are
+/// reference-counted, so a script can alias one value into a DAG (`a = [a, a]` forty times) that
+/// is tiny inside the VM but exponential once walked as a JSON tree — and that tree is built from
+/// plain std allocations, outside Rune's memory limit and outside the instruction budget. Charging
+/// every node and string byte against the script's own memory limit keeps the output no larger
+/// than what the script could have allocated itself.
+pub const MAX_OUTPUT_BYTES: usize = MAX_MEMORY_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MarshalError {
@@ -29,6 +38,8 @@ pub enum MarshalError {
     TooDeep,
     #[error("value of type {0} is not representable as JSON")]
     UnsupportedType(String),
+    #[error("value exceeds the maximum marshalled size of {MAX_OUTPUT_BYTES} bytes")]
+    TooLarge,
     #[error("float value is not finite")]
     NonFiniteFloat,
     /// The script's memory limit refused an allocation while building the value.
@@ -86,18 +97,26 @@ fn to_value_depth(value: &Json, depth: usize) -> Result<Value, MarshalError> {
 /// tuple becomes an array and a [`Timestamp`] an RFC 3339 string; anything else JSON cannot
 /// express is refused by name rather than silently stringified or dropped.
 pub fn to_json(value: &Value) -> Result<Json, MarshalError> {
-    to_json_depth(value, 0)
+    let mut budget = MAX_OUTPUT_BYTES;
+    to_json_depth(value, 0, &mut budget)
 }
 
-fn to_json_depth(value: &Value, depth: usize) -> Result<Json, MarshalError> {
+/// Deducts `cost` from the remaining output budget, refusing once it is spent.
+fn charge(budget: &mut usize, cost: usize) -> Result<(), MarshalError> {
+    *budget = budget.checked_sub(cost).ok_or(MarshalError::TooLarge)?;
+    Ok(())
+}
+
+fn to_json_depth(value: &Value, depth: usize, budget: &mut usize) -> Result<Json, MarshalError> {
     if depth > MAX_DEPTH {
         return Err(MarshalError::TooDeep);
     }
+    charge(budget, std::mem::size_of::<Json>())?;
     let unsupported = || MarshalError::UnsupportedType(value.type_info().to_string());
     match value.as_type_value().map_err(|_| unsupported())? {
         TypeValue::Unit => return Ok(Json::Null),
-        TypeValue::Object(obj) => return object_to_json(&obj, depth),
-        TypeValue::Tuple(tuple) => return items_to_json(tuple.iter(), depth),
+        TypeValue::Object(obj) => return object_to_json(&obj, depth, budget),
+        TypeValue::Tuple(tuple) => return items_to_json(tuple.iter(), depth, budget),
         TypeValue::NotTypedInline(_) | TypeValue::NotTypedAnyObj(_) => {}
         _ => return Err(unsupported()),
     }
@@ -122,24 +141,25 @@ fn to_json_depth(value: &Value, depth: usize) -> Result<Json, MarshalError> {
     }
     if hash == RString::HASH {
         let s = value.borrow_string_ref().map_err(|_| unsupported())?;
+        charge(budget, s.len())?;
         return Ok(Json::String(s.to_owned()));
     }
     if hash == VmVec::HASH {
         let vec = value.borrow_ref::<VmVec>().map_err(|_| unsupported())?;
-        return items_to_json(vec.iter(), depth);
+        return items_to_json(vec.iter(), depth, budget);
     }
     if hash == OwnedTuple::HASH {
         let tuple = value
             .borrow_ref::<OwnedTuple>()
             .map_err(|_| unsupported())?;
-        return items_to_json(tuple.iter(), depth);
+        return items_to_json(tuple.iter(), depth, budget);
     }
     if hash == <Option<Value>>::HASH {
         let option = value
             .borrow_ref::<Option<Value>>()
             .map_err(|_| unsupported())?;
         return match &*option {
-            Some(inner) => to_json_depth(inner, depth + 1),
+            Some(inner) => to_json_depth(inner, depth + 1, budget),
             None => Ok(Json::Null),
         };
     }
@@ -163,18 +183,20 @@ fn from<T: FromValue>(value: &Value) -> Result<T, MarshalError> {
 fn items_to_json<'a>(
     items: impl Iterator<Item = &'a Value>,
     depth: usize,
+    budget: &mut usize,
 ) -> Result<Json, MarshalError> {
     let mut out = Vec::new();
     for item in items {
-        out.push(to_json_depth(item, depth + 1)?);
+        out.push(to_json_depth(item, depth + 1, budget)?);
     }
     Ok(Json::Array(out))
 }
 
-fn object_to_json(obj: &Object, depth: usize) -> Result<Json, MarshalError> {
+fn object_to_json(obj: &Object, depth: usize, budget: &mut usize) -> Result<Json, MarshalError> {
     let mut out = JsonMap::new();
     for (k, v) in obj.iter() {
-        out.insert(k.to_string(), to_json_depth(v, depth + 1)?);
+        charge(budget, k.len())?;
+        out.insert(k.to_string(), to_json_depth(v, depth + 1, budget)?);
     }
     Ok(Json::Object(out))
 }
@@ -226,6 +248,32 @@ mod tests {
             v = Value::vec(vec).unwrap();
         }
         assert_eq!(to_json(&v).unwrap_err(), MarshalError::TooDeep);
+    }
+
+    #[test]
+    fn a_shared_reference_dag_is_refused_before_it_is_walked_as_a_tree() {
+        // 2^40 leaves as a tree, 40 small vectors in the VM.
+        let mut v = rune::to_value(1_i64).unwrap();
+        for _ in 0..40 {
+            let mut vec = RVec::new();
+            vec.try_push(v.clone()).unwrap();
+            vec.try_push(v).unwrap();
+            v = Value::vec(vec).unwrap();
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(to_json(&v).unwrap_err(), MarshalError::TooLarge);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn one_aliased_string_is_charged_once_per_reference() {
+        let big = rune::to_value("x".repeat(MAX_OUTPUT_BYTES / 4).as_str()).unwrap();
+        let mut vec = RVec::new();
+        for _ in 0..8 {
+            vec.try_push(big.clone()).unwrap();
+        }
+        let v = Value::vec(vec).unwrap();
+        assert_eq!(to_json(&v).unwrap_err(), MarshalError::TooLarge);
     }
 
     #[test]

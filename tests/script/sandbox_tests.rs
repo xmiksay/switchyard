@@ -45,3 +45,26 @@ async fn a_runaway_allocation_is_stopped_by_the_memory_limit() {
     assert_eq!(kind, ScriptFailureKind::Terminated);
     assert!(message.contains("memory"), "{message}");
 }
+
+/// Rune vectors are reference-counted: forty `a = [a, a]` steps hold forty small vectors in the
+/// VM but 2^40 nodes as a JSON tree. Marshalling that must be refused quickly, not walked until
+/// the process is OOM-killed.
+const SHARED_DAG: &str = "let a = [1]; for i in 0..40 { a = [a, a]; }";
+
+#[tokio::test]
+async fn a_shared_reference_dag_returned_is_terminated() {
+    let started = std::time::Instant::now();
+    let (kind, message) = failure(&format!("{SHARED_DAG} a")).await;
+    assert_eq!(kind, ScriptFailureKind::Terminated, "{message}");
+    assert!(message.contains("maximum marshalled size"), "{message}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn a_shared_reference_dag_stringified_is_an_error() {
+    let started = std::time::Instant::now();
+    let (kind, message) = failure(&format!("{SHARED_DAG} json_stringify(a)?")).await;
+    assert_eq!(kind, ScriptFailureKind::Runtime, "{message}");
+    assert!(message.contains("maximum marshalled size"), "{message}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
