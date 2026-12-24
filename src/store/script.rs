@@ -107,7 +107,7 @@ impl<C: Conn> ScriptStore<C> {
         }
         let id = Uuid::new_v4();
         let txn = self.db.begin().await.map_err(db_err("script::create"))?;
-        to_active_model(script, id)
+        to_active_model(script, id, self.w.version_id(script.scope)?)
             .insert(&txn)
             .await
             .map_err(db_err("script::create"))?;
@@ -124,7 +124,7 @@ impl<C: Conn> ScriptStore<C> {
     pub async fn update(&self, script: &ScriptDef, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
         let id = self.id_by_slug(script.scope, &script.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("script::update"))?;
-        to_active_model(script, id)
+        to_active_model(script, id, self.w.version_id(script.scope)?)
             .update(&txn)
             .await
             .map_err(db_err("script::update"))?;
@@ -226,10 +226,11 @@ impl<C: Conn> ScriptStore<C> {
     }
 }
 
-fn to_active_model(script: &ScriptDef, id: Uuid) -> scripts::ActiveModel {
+fn to_active_model(script: &ScriptDef, id: Uuid, version_id: Option<Uuid>) -> scripts::ActiveModel {
     let b = &script.budgets;
     scripts::ActiveModel {
         id: Set(id),
+        version_id: Set(version_id),
         scope_kind: Set(script.scope.kind().as_db().to_owned()),
         owner_id: Set(script.scope.owner_id()),
         slug: Set(script.slug.as_str().to_owned()),

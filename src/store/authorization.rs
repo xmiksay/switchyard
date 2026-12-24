@@ -254,6 +254,7 @@ impl<C: Conn> AuthorizationStore<C> {
         }
         Ok(authorizations::ActiveModel {
             id: Set(id),
+            version_id: Set(self.w.version_id(auth.scope)?),
             scope_kind: Set(auth.scope.kind().as_db().to_owned()),
             owner_id: Set(auth.scope.owner_id()),
             slug: Set(auth.slug.as_str().to_owned()),

@@ -99,7 +99,7 @@ impl<C: Conn> EndpointStore<C> {
         }
         let id = Uuid::new_v4();
         let txn = self.db.begin().await.map_err(db_err("endpoint::create"))?;
-        to_active_model(endpoint, id)?
+        to_active_model(endpoint, id, self.w.version_id(endpoint.scope)?)?
             .insert(&txn)
             .await
             .map_err(db_err("endpoint::create"))?;
@@ -114,7 +114,7 @@ impl<C: Conn> EndpointStore<C> {
     pub async fn update(&self, endpoint: &EndpointDef) -> Result<(), StoreError> {
         let id = self.id_by_slug(endpoint.scope, &endpoint.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("endpoint::update"))?;
-        to_active_model(endpoint, id)?
+        to_active_model(endpoint, id, self.w.version_id(endpoint.scope)?)?
             .update(&txn)
             .await
             .map_err(db_err("endpoint::update"))?;
@@ -342,9 +342,14 @@ impl<C: Conn> EndpointStore<C> {
     }
 }
 
-fn to_active_model(endpoint: &EndpointDef, id: Uuid) -> Result<endpoints::ActiveModel, StoreError> {
+fn to_active_model(
+    endpoint: &EndpointDef,
+    id: Uuid,
+    version_id: Option<Uuid>,
+) -> Result<endpoints::ActiveModel, StoreError> {
     Ok(endpoints::ActiveModel {
         id: Set(id),
+        version_id: Set(version_id),
         scope_kind: Set(endpoint.scope.kind().as_db().to_owned()),
         owner_id: Set(endpoint.scope.owner_id()),
         slug: Set(endpoint.slug.as_str().to_owned()),

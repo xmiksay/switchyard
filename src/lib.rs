@@ -81,3 +81,4 @@ pub mod secret;
 pub mod server;
 pub mod store;
 pub mod version;
+pub mod versioning;

@@ -20,6 +20,8 @@ pub struct Model {
     pub value_template: String,
     pub expires_at: Option<DateTimeWithTimeZone>,
     pub revoked_at: Option<DateTimeWithTimeZone>,
+    /// The approved version this space row was materialized from; `NULL` for a personal row.
+    pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

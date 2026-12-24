@@ -24,6 +24,8 @@ pub struct Model {
     /// Free-text MCP server instructions returned from `initialize` for this endpoint.
     pub instructions: Option<String>,
     pub enabled: bool,
+    /// The approved version this space row was materialized from; `NULL` for a personal row.
+    pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

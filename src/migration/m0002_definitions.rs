@@ -33,6 +33,9 @@
 //! **`plugins`** (plugins.md) is schema only in 2b: `source_plugin_id` (`ON DELETE RESTRICT` —
 //! uninstalling is Fáze 5 logic, never a cascade) marks objects a plugin created.
 //!
+//! **`scripts.kind`** (roadmap 2c): the package kind — only `rune` today. Declarative YAML rules
+//! later are a new value in the `CHECK`, not a new column or API shape.
+//!
 //! Tags are labels with no scope; the join rows inherit their object's scope.
 
 use sea_orm_migration::prelude::*;
@@ -197,6 +200,7 @@ const UP: &[&str] = &[
         scope_kind      text        NOT NULL CHECK (scope_kind IN ('space', 'user')),
         owner_id        uuid        NULL REFERENCES users(id) ON DELETE CASCADE,
         slug            text        NOT NULL,
+        kind            text        NOT NULL DEFAULT 'rune' CHECK (kind IN ('rune')),
         description     text        NULL,
         source          text        NOT NULL,
         max_calls       integer     NULL,

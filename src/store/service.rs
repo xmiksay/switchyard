@@ -67,7 +67,7 @@ impl<C: Conn> ServiceStore<C> {
             )));
         }
         let txn = self.db.begin().await.map_err(db_err("service::create"))?;
-        to_active_model(service, Uuid::new_v4())
+        to_active_model(service, Uuid::new_v4(), self.w.version_id(service.scope)?)
             .insert(&txn)
             .await
             .map_err(db_err("service::create"))?;
@@ -79,7 +79,7 @@ impl<C: Conn> ServiceStore<C> {
     pub async fn update(&self, service: &Service) -> Result<(), StoreError> {
         let id = self.id_by_slug(service.scope, &service.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("service::update"))?;
-        let mut active = to_active_model(service, id);
+        let mut active = to_active_model(service, id, self.w.version_id(service.scope)?);
         active.updated_at = Set(Utc::now().into());
         active
             .update(&txn)
@@ -162,9 +162,10 @@ impl<C: Conn> ServiceStore<C> {
     }
 }
 
-fn to_active_model(service: &Service, id: Uuid) -> services::ActiveModel {
+fn to_active_model(service: &Service, id: Uuid, version_id: Option<Uuid>) -> services::ActiveModel {
     services::ActiveModel {
         id: Set(id),
+        version_id: Set(version_id),
         scope_kind: Set(service.scope.kind().as_db().to_owned()),
         owner_id: Set(service.scope.owner_id()),
         slug: Set(service.slug.as_str().to_owned()),

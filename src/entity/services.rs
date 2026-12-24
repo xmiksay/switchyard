@@ -24,6 +24,8 @@ pub struct Model {
     pub max_concurrency: i32,
     pub rate_limit_per_min: i32,
     pub max_response_bytes: i64,
+    /// The approved version this space row was materialized from; `NULL` for a personal row.
+    pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

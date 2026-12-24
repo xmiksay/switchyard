@@ -74,6 +74,7 @@ pub(crate) fn api_call_from_pack(
 
 pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript {
     PackScript {
+        kind: crate::pack::SCRIPT_KIND_RUNE.to_owned(),
         source: s.source.clone(),
         params: s.params.iter().map(param_to_pack).collect(),
         instances: s.instances.iter().map(|i| i.as_str().to_owned()).collect(),

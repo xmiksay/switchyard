@@ -147,6 +147,12 @@ pub(super) fn validate_script(
     slug: &str,
     script: &PackScript,
 ) {
+    if script.kind != crate::pack::SCRIPT_KIND_RUNE {
+        errors.push(ValidationError::Script {
+            slug: slug.to_owned(),
+            message: format!("kind {:?} is not supported (only \"rune\")", script.kind),
+        });
+    }
     if script.v1.callable.is_some() {
         errors.push(ValidationError::Script {
             slug: slug.to_owned(),

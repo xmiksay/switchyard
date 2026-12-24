@@ -10,6 +10,10 @@ use std::pin::Pin;
 
 use super::StoreError;
 use super::meta::MetaStore;
+use uuid::Uuid;
+
+use crate::model::Scope;
+
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, ExecResult, IsolationLevel,
     QueryResult, Statement, TransactionError, TransactionTrait,
@@ -95,6 +99,9 @@ impl TransactionTrait for TxConn<'_> {
 /// How a definition store's writes are stamped.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Writes {
+    /// The approved version a space row is materialized from (`version_id`). A space row
+    /// without one is refused: only approving a change set writes the space (roadmap 2c).
+    pub(crate) stamp: Option<Uuid>,
     /// The caller bumps `definitions_generation` once for the whole batch (an approval).
     pub(crate) deferred_bump: bool,
 }
@@ -105,5 +112,17 @@ impl Writes {
             MetaStore::bump_generation_in(conn).await?;
         }
         Ok(())
+    }
+
+    /// The `version_id` column of a row in `scope`.
+    pub(crate) fn version_id(&self, scope: Scope) -> Result<Option<Uuid>, StoreError> {
+        match scope {
+            Scope::User(_) => Ok(None),
+            Scope::Space => self.stamp.map(Some).ok_or_else(|| {
+                StoreError::Conflict(
+                    "a space definition changes only by approving a change set".into(),
+                )
+            }),
+        }
     }
 }

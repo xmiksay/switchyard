@@ -17,6 +17,8 @@ pub struct Model {
     pub client_auth: String,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub client_secret: Option<Json>,
+    /// The approved version this space row was materialized from; `NULL` for a personal row.
+    pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

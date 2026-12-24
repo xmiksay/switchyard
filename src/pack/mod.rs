@@ -228,6 +228,10 @@ pub struct PackApiCall {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackScript {
+    /// The package kind (roadmap 2c): only `rune` today. Declarative rules later are a new value,
+    /// not a new shape.
+    #[serde(default = "default_script_kind")]
+    pub kind: String,
     pub source: String,
     #[serde(default)]
     pub params: Vec<PackParam>,
@@ -303,6 +307,13 @@ pub struct V1EndpointKeys {
 
 fn default_write_ceiling() -> String {
     "read".to_owned()
+}
+
+/// The only package kind today.
+pub const SCRIPT_KIND_RUNE: &str = "rune";
+
+fn default_script_kind() -> String {
+    SCRIPT_KIND_RUNE.to_owned()
 }
 
 fn default_true() -> bool {

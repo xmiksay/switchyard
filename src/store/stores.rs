@@ -129,6 +129,10 @@ impl<C: Conn> Stores<C> {
         TagStore::new(self.db.clone())
     }
 
+    pub fn version(&self) -> VersionStore<C> {
+        VersionStore::new(self.db.clone(), self.secrets.clone())
+    }
+
     pub fn endpoint(&self) -> EndpointStore<C> {
         EndpointStore::new(self.db.clone(), self.instance()).with_writes(self.w)
     }

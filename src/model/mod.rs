@@ -17,6 +17,7 @@ mod service;
 mod slug;
 mod state;
 mod tag;
+mod version;
 
 pub use api_call::{Access, ApiCall, Pagination};
 pub use authorization::{
@@ -39,3 +40,4 @@ pub use state::{
     StateCompareOutcome, StateEntry, StateLimits, StateMode, StateWrite, StateWriteOutcome,
 };
 pub use tag::Tag;
+pub use version::{Decision, ObjectKey, ObjectKind, VersionRecord, VersionStatus};

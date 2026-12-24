@@ -145,7 +145,7 @@ impl<C: Conn> ApiCallStore<C> {
             .await?;
         let id = Uuid::new_v4();
         let txn = self.db.begin().await.map_err(db_err("api_call::create"))?;
-        to_active_model(api_call, id, service_id)
+        to_active_model(api_call, id, service_id, self.w.version_id(api_call.scope)?)
             .insert(&txn)
             .await
             .map_err(db_err("api_call::create"))?;
@@ -166,7 +166,7 @@ impl<C: Conn> ApiCallStore<C> {
             .id_by_slug(api_call.scope, &api_call.service_slug)
             .await?;
         let txn = self.db.begin().await.map_err(db_err("api_call::update"))?;
-        to_active_model(api_call, id, service_id)
+        to_active_model(api_call, id, service_id, self.w.version_id(api_call.scope)?)
             .update(&txn)
             .await
             .map_err(db_err("api_call::update"))?;
@@ -256,9 +256,15 @@ impl<C: Conn> ApiCallStore<C> {
     }
 }
 
-fn to_active_model(api_call: &ApiCall, id: Uuid, service_id: Uuid) -> api_calls::ActiveModel {
+fn to_active_model(
+    api_call: &ApiCall,
+    id: Uuid,
+    service_id: Uuid,
+    version_id: Option<Uuid>,
+) -> api_calls::ActiveModel {
     api_calls::ActiveModel {
         id: Set(id),
+        version_id: Set(version_id),
         scope_kind: Set(api_call.scope.kind().as_db().to_owned()),
         owner_id: Set(api_call.scope.owner_id()),
         service_id: Set(service_id),

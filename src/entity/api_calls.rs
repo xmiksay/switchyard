@@ -34,6 +34,8 @@ pub struct Model {
     /// present. `NOT NULL DEFAULT ''` — see `api_call_params.description` for why the store
     /// layer, not this column, is where `''` collapses to `None`.
     pub description: String,
+    /// The approved version this space row was materialized from; `NULL` for a personal row.
+    pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

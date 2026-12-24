@@ -17,6 +17,8 @@ pub struct Model {
     pub scopes: Json,
     pub audience: Option<String>,
     pub bound_origin: String,
+    /// The approved version this space row was materialized from; `NULL` for a personal row.
+    pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

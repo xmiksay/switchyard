@@ -6,7 +6,8 @@
 //!
 //! **`state_entries`** are partitioned by scope: `UNIQUE NULLS NOT DISTINCT (owner_id, namespace,
 //! key)` makes the space (`owner_id IS NULL`) one partition like any user's. `mode` decides which
-//! of `value` (readable JSON) or `hash` (argon2id, write and compare only) is set. Versions come
+//! of `value` (readable JSON) or `hash` (argon2id, write and compare only) is set; a `tombstone`
+//! (neither) exists only in a draft layer (m0005). Versions come
 //! from the global `state_entry_version` sequence, never `old + 1`, so a recreated entry never
 //! reuses a version a stale `cas` could match (ABA). Expired rows are invisible to reads and
 //! removed by the retention sweep, which the partial index serves.
@@ -86,7 +87,7 @@ const UP: &[&str] = &[
         owner_id   uuid        NULL REFERENCES users(id) ON DELETE CASCADE,
         namespace  text        NOT NULL,
         key        text        NOT NULL,
-        mode       text        NOT NULL CHECK (mode IN ('value', 'hash')),
+        mode       text        NOT NULL CHECK (mode IN ('value', 'hash', 'tombstone')),
         value      jsonb       NULL,
         hash       text        NULL,
         version    bigint      NOT NULL CHECK (version > 0),
@@ -95,8 +96,10 @@ const UP: &[&str] = &[
         updated_at timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT ck_state_entries_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
         CONSTRAINT ux_state_entries_address UNIQUE NULLS NOT DISTINCT (owner_id, namespace, key),
-        CHECK ((mode = 'value' AND value IS NOT NULL AND hash IS NULL)
-            OR (mode = 'hash' AND hash IS NOT NULL AND value IS NULL))
+        CONSTRAINT ck_state_entries_mode CHECK (
+            (mode = 'value' AND value IS NOT NULL AND hash IS NULL)
+            OR (mode = 'hash' AND hash IS NOT NULL AND value IS NULL)
+            OR (mode = 'tombstone' AND value IS NULL AND hash IS NULL))
     )",
     "CREATE INDEX ix_state_entries_expires_at ON state_entries (expires_at)
         WHERE expires_at IS NOT NULL",

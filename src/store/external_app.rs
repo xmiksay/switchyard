@@ -95,7 +95,7 @@ impl<C: Conn> ExternalAppStore<C> {
             )));
         }
         let id = Uuid::new_v4();
-        let mut active = to_active_model(app, id);
+        let mut active = to_active_model(app, id, self.w.version_id(app.scope)?);
         active.client_secret = Set(self.seal(id, app.client_secret.as_ref()).await?);
         let txn = self
             .db
@@ -113,7 +113,7 @@ impl<C: Conn> ExternalAppStore<C> {
     pub(crate) async fn update(&self, app: &ExternalApp) -> Result<(), StoreError> {
         validate(app)?;
         let id = self.id_by_slug(app.scope, &app.slug).await?;
-        let mut active = to_active_model(app, id);
+        let mut active = to_active_model(app, id, self.w.version_id(app.scope)?);
         if app.client_secret.is_some() {
             active.client_secret = Set(self.seal(id, app.client_secret.as_ref()).await?);
         }
@@ -259,9 +259,14 @@ fn validate(app: &ExternalApp) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn to_active_model(app: &ExternalApp, id: Uuid) -> external_apps::ActiveModel {
+fn to_active_model(
+    app: &ExternalApp,
+    id: Uuid,
+    version_id: Option<Uuid>,
+) -> external_apps::ActiveModel {
     external_apps::ActiveModel {
         id: Set(id),
+        version_id: Set(version_id),
         scope_kind: Set(app.scope.kind().as_db().to_owned()),
         owner_id: Set(app.scope.owner_id()),
         slug: Set(app.slug.as_str().to_owned()),

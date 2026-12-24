@@ -43,6 +43,10 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         table: "grants",
         column: "refresh_token",
     },
+    SealedColumn {
+        table: "versions",
+        column: "sealed",
+    },
 ];
 
 /// What one `rotate` pass did.

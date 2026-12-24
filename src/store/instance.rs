@@ -273,6 +273,7 @@ impl<C: Conn> InstanceStore<C> {
         };
         Ok(instances::ActiveModel {
             id: Set(id),
+            version_id: Set(self.w.version_id(instance.scope)?),
             scope_kind: Set(instance.scope.kind().as_db().to_owned()),
             owner_id: Set(instance.scope.owner_id()),
             slug: Set(instance.slug.as_str().to_owned()),

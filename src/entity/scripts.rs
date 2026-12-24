@@ -17,6 +17,8 @@ pub struct Model {
     pub owner_id: Option<Uuid>,
     pub slug: String,
     pub description: Option<String>,
+    /// The package kind (`rune`).
+    pub kind: String,
     pub source: String,
     /// A script's own budget opinion (I6) — see `model::budget::Budgets` for why `None`
     /// means "no opinion on this axis", never "unlimited", and why that asymmetry is what
@@ -26,6 +28,8 @@ pub struct Model {
     pub wall_clock_ms: Option<i32>,
     pub max_pages: Option<i32>,
     pub max_concurrency: Option<i32>,
+    /// The approved version this space row was materialized from; `NULL` for a personal row.
+    pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

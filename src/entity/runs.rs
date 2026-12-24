@@ -50,6 +50,13 @@ pub struct Model {
     pub budget_snapshot: Option<Json>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub timings: Option<Json>,
+    /// The run executed a draft (a pending version), not the approved state.
+    pub draft: bool,
+    /// `"<kind>:<slug>"` -> the version id each space object of the plan ran on.
+    #[sea_orm(column_type = "JsonBinary")]
+    pub versions: Json,
+    /// The draft state layer (a pending version id) a draft run wrote to.
+    pub state_layer: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }
 

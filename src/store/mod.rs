@@ -41,6 +41,7 @@ mod tag;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod user;
+mod version;
 
 pub use api_call::{ApiCallStore, TaggedApiCall};
 pub use authorization::{AuthorizationStore, StoredAuthorization};
@@ -69,6 +70,7 @@ pub use state::StateStore;
 pub use stores::Stores;
 pub use tag::TagStore;
 pub use user::{NewUser, OidcLogin, UserRecord, UserStore};
+pub use version::VersionStore;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;

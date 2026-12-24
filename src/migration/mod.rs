@@ -2,7 +2,7 @@
 //! Postgres advisory lock ([`crate::db::run_migrations_locked`]).
 //!
 //! **A squashed baseline.** switchyard does not migrate api2mcp data (roadmap: "Databáze se
-//! nemigruje"); Fáze 2 recreates the database with scopes. The four migrations below replace
+//! nemigruje"); Fáze 2 recreates the database with scopes. The migrations below replace
 //! everything before them. Because the Fáze 2 sub-phases ship together, 2b–2d may still edit this
 //! baseline in place; the usual append-only rule applies from switchyard's first release on.
 //!
@@ -16,6 +16,7 @@ mod m0001_identity;
 mod m0002_definitions;
 mod m0003_endpoints;
 mod m0004_runs_state;
+mod m0005_versions;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -29,6 +30,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0002_definitions::Migration),
             Box::new(m0003_endpoints::Migration),
             Box::new(m0004_runs_state::Migration),
+            Box::new(m0005_versions::Migration),
         ]
     }
 }
