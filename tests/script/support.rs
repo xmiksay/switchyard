@@ -15,7 +15,7 @@ use switchyard::runtime::dispatch::{
     self, AuthProviders, CallBudget, DispatchContext, DispatchError,
 };
 use switchyard::runtime::fanout::ConcurrencyLimits;
-use switchyard::script::{RunScriptError, run_script};
+use switchyard::script::{RunScriptError, ScriptHost, StateAccess, run_script};
 
 use crate::fixture::Fixture;
 use crate::fixture::harness::{service_for, slug};
@@ -166,6 +166,17 @@ pub async fn run(
     caller_script: &Slug,
     script: &ScriptDef,
 ) -> Result<serde_json::Value, RunScriptError> {
+    run_with_state(plan, budgets, caller_script, script, None).await
+}
+
+/// [`run`] with a state store behind the script (`tests/script/state_tests.rs`).
+pub async fn run_with_state(
+    plan: &EndpointPlan,
+    budgets: Budgets,
+    caller_script: &Slug,
+    script: &ScriptDef,
+    state: Option<StateAccess>,
+) -> Result<serde_json::Value, RunScriptError> {
     let pool = crate::fixture::harness::loopback_pool();
     let policy = SsrfPolicy {
         allow_loopback: true,
@@ -180,15 +191,14 @@ pub async fn run(
     let limits = ConcurrencyLimits::build(plan, budgets.max_concurrency);
     let meter = BudgetMeter::new(budgets);
 
-    run_script(
+    let host = ScriptHost {
         plan,
-        &ctx,
-        &limits,
-        &meter,
-        caller_script,
-        script,
-        serde_json::json!({}),
-    )
-    .await
-    .outcome
+        ctx: &ctx,
+        limits: &limits,
+        meter: &meter,
+        state,
+    };
+    run_script(&host, caller_script, script, serde_json::json!({}))
+        .await
+        .outcome
 }

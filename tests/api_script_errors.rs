@@ -129,9 +129,8 @@ async fn a_caught_api_error_is_the_typed_object_with_kind_and_status() -> Result
     fixture.set("/items/1", Behavior::Status(401));
     fixture.set("/items/2", Behavior::Status(429));
     let source = r#"
-        let unauthorized = ();
-        try { api("get", #{ "id": "1" }); } catch (e) { unauthorized = e; }
-        let limited = api_try("get", #{ "id": "2" });
+        let unauthorized = match api("get", #{ "id": "1" }).await { Ok(_) => (), Err(e) => e };
+        let limited = api_try("get", #{ "id": "2" }).await?;
         #{
             "unauthorized": unauthorized,
             "limited": limited.error,
@@ -177,16 +176,15 @@ async fn calls_refused_before_any_request_are_listed_with_their_error() -> Resul
     let fixture = Fixture::start().await;
     fixture.set("/items/1", Behavior::Json(json!({"id": "1"})));
     let source = r#"
-        let bad_args = ();
-        try { api("get", #{}); } catch (e) { bad_args = e; }
-        api("get", #{ "id": "1" });
-        let over_budget = ();
-        try { api("get", #{ "id": "1" }); } catch (e) { over_budget = e; }
+        let bad_args = match api("get", #{}).await { Ok(_) => (), Err(e) => e };
+        api("get", #{ "id": "1" }).await?;
+        let over_budget = match api("get", #{ "id": "1" }).await { Ok(_) => (), Err(e) => e };
         #{
             "bad_args": bad_args,
             "over_budget": over_budget,
-            // `status` is always present, so comparing it never throws on a non-HTTP failure.
-            "is_404": over_budget.status == 404,
+            // `status` is always present (reading it never errors on a non-HTTP failure); it is
+            // `()` here, which Rune cannot compare to an integer with `==`, so it is matched.
+            "is_404": match over_budget.status { 404 => true, _ => false },
         }
     "#;
     let budgets = Budgets {
@@ -239,7 +237,7 @@ async fn an_uncaught_api_error_keeps_its_call_and_names_the_kind() -> Result<()>
     seed(
         &h,
         &fixture,
-        r#"api("get", #{ "id": "1" })"#,
+        r#"api("get", #{ "id": "1" }).await?"#,
         Budgets::default(),
     )
     .await?;
@@ -272,7 +270,7 @@ async fn a_failed_script_over_mcp_still_records_its_calls() -> Result<()> {
     seed(
         &h,
         &fixture,
-        r#"api("get", #{ "id": "1" })"#,
+        r#"api("get", #{ "id": "1" }).await?"#,
         Budgets::default(),
     )
     .await?;

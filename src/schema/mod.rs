@@ -15,7 +15,7 @@ use crate::model::{Param, ParamType};
 
 /// Builds the MCP `inputSchema` for a param list: an `object` schema whose `properties` are the
 /// model-visible params (`fixed` excluded — see [`Param::is_model_visible`]) and whose `required`
-/// array lists the required ones, both walked in `position` order (I7) rather than declaration
+/// array lists the required ones, both walked in `position` order (stable order) rather than declaration
 /// order or (what `serde_json::Map`'s `BTreeMap` backing would otherwise impose) alphabetical
 /// key order. `properties`' own serialized key order is unavoidably alphabetical — `serde_json`
 /// is never built with `preserve_order` in this crate — so `position` order is only observable

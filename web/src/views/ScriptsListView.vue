@@ -31,7 +31,7 @@ function open(row: ScriptView): void {
 <template>
   <PageHeader
     title="Scripts"
-    subtitle="Rhai compositions of declared api_calls — never raw HTTP (I1)."
+    subtitle="Rune compositions of declared api_calls — never raw HTTP (I1)."
   >
     <template #actions>
       <RouterLink to="/scripts/new" :class="writeButtonClass">new script</RouterLink>

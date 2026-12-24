@@ -27,7 +27,13 @@
 //! | I4 | A credential has no path to a `String` that reaches a model-visible surface. | [`secret::Secret`] (no `Display`/`Serialize`), [`http::redact`] |
 //! | I5 | The auth-provider-to-origin binding is set by a human. An agent can neither propose nor change it. | [`resolve::auth_bind`], `pub(crate)` writes in [`store`] |
 //! | I6 | Budgets (calls, bytes, wall clock, pages) are enforced by the runtime, never by the script. | [`runtime::budget`] |
-//! | I7 | Ordering and budget attribution are always deterministic: stable iteration order, fan-out results in input order, budgets committed in index order. A script's *output* is reproducible given the same upstream responses and the same recorded `execution_start` — unless it calls `now()`. | [`runtime::fanout`], [`runtime::budget`], [`script::dates`] |
+//!
+//! I7 (deterministic execution) is **retired** (roadmap Fáze 1): Rune objects have no stable
+//! iteration order, and a script may read the clock (`now()`) and the state store. What survives
+//! is mechanical and unconditional — fan-out results land in input order (`run_calls.seq`),
+//! budgets are committed in index order ([`runtime::fanout`], [`runtime::budget`]) — and the
+//! crate-wide `BTreeMap`/`BTreeSet` convention, so generated schemas, packs and digests stay
+//! byte-stable. Older comments that cite "I7" for an ordering property mean exactly this.
 //!
 //! I4 is about *leaking*, not about *persistence*. Exactly one column holds a usable credential:
 //! `auth_providers.credential_value` ([`model::CredentialSource::Stored`], the per-owner case an
@@ -43,13 +49,13 @@
 //! run's definition snapshot holds no auth provider either (no service, api_call or script has a
 //! credential field).
 //!
-//! I7 was once absolute — no clock at all, and `BasicTimePackage` is still excluded for that
-//! reason. Scripts now need real date logic to be useful for transformation, so time enters
-//! through two deliberately separate doors: [`script::dates`]'s `execution_start()`, frozen for
-//! the run, and `now()`, the live wall clock. A script built only on the former is reproducible
-//! and replayable from its run record; one that reaches for the latter is not, and that choice
-//! is visible in the script's own source rather than hidden in the engine. The mechanical half
-//! of I7 — ordering and budget attribution — is unconditional and unaffected.
+//! Time enters a script through two deliberately separate doors: [`script::dates`]'s
+//! `execution_start()`, frozen for the run, and `now()`, the live wall clock. A script built only
+//! on the former (and no state) is replayable from its run record; the choice is visible in the
+//! script's own source.
+//!
+//! I1 extends to the script state store: a script reaches its owner's `state_entries` only
+//! through the `state_*` host functions ([`script::state`]), never the database itself.
 //!
 //! `plan.md`'s I8 (versioned, immutable definitions) is deliberately **not** implemented.
 //! Definitions are mutable and last-write-wins; the history lives in the run log, where each

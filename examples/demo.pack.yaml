@@ -83,13 +83,13 @@ scripts:
       script composing two api_calls (I1: only through their declared aliases below, never
       raw HTTP).
     source: |
-      let listing = api("list", #{});
+      let listing = api("list", #{}).await?;
       let items = listing["items"];
       if items.len() == 0 {
           #{ "count": 0, "first": () }
       } else {
           let first_id = items[0]["id"];
-          let detail = api("get", #{ "id": first_id });
+          let detail = api("get", #{ "id": first_id }).await?;
           #{ "count": items.len(), "first": detail }
       }
     callable:

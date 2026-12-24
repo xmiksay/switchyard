@@ -73,7 +73,7 @@ async function submit(): Promise<void> {
   <div v-else>
     <PageHeader
       :title="mode === 'create' ? 'New Script' : `Edit ${props.slug}`"
-      subtitle="script — Rhai compositions of declared api_calls, never raw HTTP (I1)"
+      subtitle="script — Rune compositions of declared api_calls, never raw HTTP (I1)"
       :back="{ to: mode === 'create' ? '/scripts' : `/scripts/${props.slug}`, label: mode === 'create' ? 'scripts' : props.slug! }"
     />
 
@@ -109,7 +109,7 @@ async function submit(): Promise<void> {
           rows="16"
           spellcheck="false"
           :class="textareaClass + ' font-mono'"
-          placeholder="let listing = api(&quot;list&quot;, #{});&#10;#{ &quot;count&quot;: listing.len() }"
+          placeholder="let listing = api(&quot;list&quot;, #{}).await?;&#10;#{ &quot;count&quot;: listing.len() }"
         />
       </DetailSection>
 

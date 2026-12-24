@@ -1,8 +1,8 @@
-//! The async side of the sync/async bridge. The engine runs under `spawn_blocking`; each
-//! `api`/`api_many`/`api_try` call crosses over an `mpsc::UnboundedSender<BindingCall>` and
-//! blocks (`oneshot::Receiver::blocking_recv`) for this module's reply — safe precisely because
-//! the blocking thread has no entered-runtime guard (it was never `#[tokio::main]`'d; it's a
-//! plain OS thread `spawn_blocking` handed the closure to).
+//! The run's side of the script host bridge. The Rune VM runs on its own blocking thread (see
+//! `script::mod`); every host call — `api`/`api_many`/`api_try` and the `state_*` family —
+//! crosses over an `mpsc::UnboundedSender<HostCall>` and awaits a `oneshot` reply serviced here,
+//! on the task that owns the run's plan, dispatch context, limits and budget meter. Nothing the
+//! VM thread holds can reach HTTP or the database directly.
 //!
 //! **I1 is enforced here, not in `script::bindings`'s registration.** [`dispatch::resolve`] is
 //! the only place a script-supplied name is checked against the endpoint's declared allowlist,
@@ -22,11 +22,19 @@ use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::{BatchEntry, BatchStatus, ItemOutcome, run_batch};
 use std::sync::Mutex;
 
+use super::state::{StateCall, StateHost};
+
 /// A script-authoring cap on a single `api_many()` call — independent of the run's own dynamic
 /// call budget ([`BudgetMeter`]). A batch this large is a property of the script, not of the
 /// upstream, so it's refused outright (a throw) rather than folded into the per-item budget-trip
 /// machinery `run_batch` already provides.
 pub const MAX_BATCH: usize = 500;
+
+/// Everything the VM can ask of its host.
+pub enum HostCall {
+    Api(BindingCall),
+    State(StateCall),
+}
 
 /// One `api`/`api_many`/`api_try` invocation crossing the bridge. `batch` has length 1 for
 /// `api`/`api_try`; `api_many` sends the whole list at once so it becomes a single
@@ -41,37 +49,54 @@ pub enum BridgeReply {
     /// One JSON object per batch item, in input order: `{"ok","index","value"|"error"}` — `value`
     /// present iff `ok`, `error` iff not. Never empty when `Entries` is returned.
     Entries(Vec<Value>),
-    /// A script-authoring bug: a name outside I1's allowlist, an unknown api_call, or a batch
-    /// over [`MAX_BATCH`]. Thrown (catchably) by all three bindings, even `api_try`/`api_many` —
-    /// these are bugs in the script text, not per-item properties of the upstream. Carries the
-    /// same tagged error object a per-item failure does ([`crate::runtime::error_object`]).
+    /// A `state_*` operation's successful result.
+    Value(Value),
+    /// A script-authoring bug (a name outside I1's allowlist, an unknown api_call, a batch over
+    /// [`MAX_BATCH`]) or a refused `state_*` operation. Every binding returns it as `Err(..)` —
+    /// even `api_try`/`api_many`, since these are bugs in the script text, not per-item
+    /// properties of the upstream. Carries the same tagged error object a per-item failure does
+    /// ([`crate::runtime::error_object`]).
     Refused(Value),
-    /// The run's own wall-clock budget was already exhausted by the time this batch was
-    /// serviced. `script::bindings` turns this into `EvalAltResult::ErrorTerminated` rather than
-    /// a catchable error — see that module's docs for why a budget-driven refusal must not be
-    /// something a `try`/`catch` loop can spin on.
+    /// The run's own wall-clock budget was already exhausted by the time this call was serviced.
+    /// `script::bindings` turns this into a VM error the script cannot intercept, recording the
+    /// reason so the run reports [`super::ScriptFailureKind::Terminated`].
     Terminated(String),
 }
 
-/// Services `rx` until every [`BindingCall`] sender has dropped — which happens only once the
-/// blocking closure's engine (and every registered binding closure holding a sender clone) has
-/// itself been dropped, i.e. once the script has finished running. Never aborted from outside:
-/// the wall-clock cap is enforced by `engine::build_engine`'s `on_progress` hook plus this
-/// module's own `AllFailedOnBudget(WallClock)` check below, not by dropping this task.
+/// Services `rx` until every [`HostCall`] sender has dropped — which happens only once the VM
+/// thread's context (and every registered host function holding a sender clone) has itself been
+/// dropped, i.e. once the script has finished running. Never aborted from outside: the
+/// wall-clock cap is enforced by the VM thread's watchdog plus this module's own
+/// `AllFailedOnBudget(WallClock)` and `remaining_time()` checks, not by dropping this task.
 pub async fn service(
-    mut rx: mpsc::UnboundedReceiver<BindingCall>,
-    plan: &EndpointPlan,
-    ctx: &DispatchContext<'_>,
-    limits: &ConcurrencyLimits,
-    meter: &BudgetMeter,
+    mut rx: mpsc::UnboundedReceiver<HostCall>,
+    host: &super::ScriptHost<'_, '_>,
     caller_script: &Slug,
     audit: &Mutex<Vec<BatchEntry>>,
 ) {
+    let state = StateHost::new(host.state.as_ref(), host.meter);
     while let Some(call) = rx.recv().await {
-        let reply = service_one(plan, ctx, limits, meter, caller_script, &call, audit).await;
-        // The blocking thread may have already given up waiting (bridge dropped, engine
-        // unwinding) — a closed reply channel is not this loop's problem to report.
-        let _ = call.reply.send(reply);
+        // The VM thread may have already given up waiting (engine unwinding) — a closed reply
+        // channel is not this loop's problem to report.
+        match call {
+            HostCall::Api(call) => {
+                let reply = service_one(
+                    host.plan,
+                    host.ctx,
+                    host.limits,
+                    host.meter,
+                    caller_script,
+                    &call,
+                    audit,
+                )
+                .await;
+                let _ = call.reply.send(reply);
+            }
+            HostCall::State(call) => {
+                let reply = state.service(call.op).await;
+                let _ = call.reply.send(reply);
+            }
+        }
     }
 }
 

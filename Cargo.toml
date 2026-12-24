@@ -34,14 +34,11 @@ ipnet = "2"
 sea-orm = { version = "1.1", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono", "with-uuid", "with-json"] }
 sea-orm-migration = "1.1"
 
-# Scripting. `sync` is mandatory — it makes Dynamic/AST Send+Sync so they can
-# cross into spawn_blocking. NOT default-features: we assemble the package set
-# by hand to exclude BasicTimePackage (a clock in a script breaks I7).
-rhai = { version = "1", default-features = false, features = ["std", "sync", "serde"] }
+# Scripting. Exact pin (roadmap risk 7: small community, API churns between minors). No default
+# features: `emit` only pulls codespan-reporting for terminal diagnostics we never print.
+rune = { version = "=0.14.2", default-features = false, features = ["std"] }
 
-# Serialization. serde_json MUST NOT enable `preserve_order`: rhai::Map is a
-# BTreeMap, and default serde_json::Map is too, so both sort identically and
-# every Rhai boundary round-trips in stable order (I7).
+# Serialization.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_json_path = "0.7"

@@ -409,7 +409,7 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
     assert_eq!(projected["title"], serde_json::json!("One"));
 
     // The script tool is present and its declared calls resolve through this endpoint's
-    // selection (I1) — executing it needs the Rhai engine, a later chunk.
+    // selection (I1) — executing it needs the script engine.
     assert!(plan.tool("item-summary").is_some());
     let callable = plan
         .callable_by

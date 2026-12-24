@@ -1,7 +1,7 @@
 //! Integration tests for `script::regex_lib` exercised through `run_script`. The
 //! compiled-once-per-pattern claim is proven at the Rust unit-test level instead
 //! (`script::regex_lib::tests::get_or_compile_returns_the_same_compiled_pattern_on_repeat_calls`),
-//! not here — timing an rhai loop would be flaky.
+//! not here — timing a script loop would be flaky.
 
 use switchyard::model::Budgets;
 use switchyard::script::{RunScriptError, ScriptFailureKind};
@@ -16,7 +16,7 @@ async fn captures_include_numbered_and_named_groups() {
     let plan = plan_with_script(&f, &script_slug);
     let script = script_def(
         r#"
-        let caps = regex_captures("(?P<year>\\d{4})-(?P<month>\\d{2})-(\\d{2})", "2024-03-05");
+        let caps = regex_captures("(?P<year>\\d{4})-(?P<month>\\d{2})-(\\d{2})", "2024-03-05")?;
         #{full: caps["0"], year: caps.year, month: caps.month, day: caps["3"]}
         "#,
     );
@@ -31,11 +31,11 @@ async fn captures_include_numbered_and_named_groups() {
 }
 
 #[tokio::test]
-async fn an_invalid_pattern_is_a_clean_catchable_error() {
+async fn an_invalid_pattern_is_a_clean_err() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"regex_is_match("(unclosed", "text")"#);
+    let script = script_def(r#"regex_is_match("(unclosed", "text")?"#);
 
     let err = run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -54,10 +54,10 @@ async fn no_match_yields_unit_not_an_exception() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"type_of(regex_find("zzz", "abc"))"#);
+    let script = script_def(r#"regex_find("zzz", "abc")?"#);
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
         .await
         .expect("no match is not an error");
-    assert_eq!(value, serde_json::json!("()"));
+    assert_eq!(value, serde_json::Value::Null);
 }

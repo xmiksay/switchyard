@@ -231,7 +231,7 @@ async fn bad_arguments_fail_before_sending_and_write_no_run_calls_row() -> Resul
 }
 
 const THREE_CALLS_SCRIPT: &str = r#"
-api_many("thing", [#{ "id": "1" }, #{ "id": "2" }, #{ "id": "3" }])
+api_many("thing", [#{ "id": "1" }, #{ "id": "2" }, #{ "id": "3" }]).await?
 "#;
 
 #[tokio::test]
@@ -291,7 +291,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
-    assert!(body["failure"].is_null(), "api_many never throws: {body:?}");
+    assert!(body["failure"].is_null(), "api_many never fails: {body:?}");
 
     let calls = body["calls"].as_array().expect("calls array");
     assert_eq!(
@@ -299,7 +299,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
         3,
         "all three attempts are recorded, not just the two that succeeded"
     );
-    // `run_calls.seq` is the *input* index (I7) — never completion order.
+    // `run_calls.seq` is the *input* index (stable order) — never completion order.
     assert_eq!(calls[0]["seq"], json!(0));
     assert_eq!(calls[0]["status_code"], json!(200));
     assert_eq!(calls[1]["seq"], json!(1));

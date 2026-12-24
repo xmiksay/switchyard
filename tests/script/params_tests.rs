@@ -29,7 +29,7 @@ async fn an_omitted_optional_param_is_bound_as_unit() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let mut script = script_def(r#"if type_of(s) == "()" { "omitted" } else { s }"#);
+    let mut script = script_def(r#"match s { () => "omitted", v => v }"#);
     script.params = vec![optional_param("s")];
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
@@ -43,7 +43,7 @@ async fn strict_variables_still_reject_a_typo_of_a_declared_param() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let mut script = script_def("type_of(ss)");
+    let mut script = script_def("ss");
     script.params = vec![optional_param("s")];
 
     let err = run(&plan, Budgets::default(), &script_slug, &script)
@@ -63,9 +63,9 @@ async fn unit_for_an_optional_api_call_param_is_omitted_from_the_request() {
     let plan = plan_with_script(&f, &script_slug);
     let script = script_def(
         r#"
-        let one = api("item", #{id: "1", q: ()});
-        let many = api_many("item", [#{id: "1", q: ()}]);
-        let tried = api_try("item", #{id: "1", q: ()});
+        let one = api("item", #{id: "1", q: ()}).await?;
+        let many = api_many("item", [#{id: "1", q: ()}]).await?;
+        let tried = api_try("item", #{id: "1", q: ()}).await?;
         [one, many[0].ok, tried.ok]
         "#,
     );
@@ -88,7 +88,7 @@ async fn unit_for_an_optional_api_call_param_with_a_default_sends_the_default() 
     f.set("/items/1", Behavior::Json(serde_json::json!({"n": 1})));
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"api("item", #{id: "1", limit: ()})"#);
+    let script = script_def(r#"api("item", #{id: "1", limit: ()}).await?"#);
 
     run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -122,11 +122,11 @@ async fn unit_for_a_required_api_call_param_is_still_a_validation_error() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"api_try("item", #{id: ()})"#);
+    let script = script_def(r#"api_try("item", #{id: ()}).await?"#);
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
         .await
-        .expect("api_try never throws");
+        .expect("api_try never fails");
     assert_eq!(value["ok"], serde_json::json!(false));
     assert_eq!(value["error"]["kind"], serde_json::json!("args"));
     assert!(f.seen().is_empty(), "a refused call must never dispatch");

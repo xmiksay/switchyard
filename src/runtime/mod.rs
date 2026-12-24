@@ -7,15 +7,15 @@
 //!   folded [`crate::model::Budgets`] before any engine or client exists.
 //! - [`dispatch`] — I1's runtime enforcement: the only path in the crate that can reach
 //!   `http::send`.
-//! - [`fanout`] — I7's concurrent half: runs a batch without ever letting completion order leak
-//!   into the result.
+//! - [`fanout`] — runs a batch concurrently without ever letting completion order leak into the
+//!   result (fan-out results stay in input order, `run_calls.seq`).
 //! - [`partial`] — the partial-failure envelope built on top of the above three.
 //! - [`snapshot`]/[`recorder`] — what gets persisted, and how it's redacted first.
 //!
-//! Rhai scripting ([`crate::script`]) builds on the same two integration points:
+//! Rune scripting ([`crate::script`]) builds on the same two integration points:
 //! `dispatch::dispatch` (with `caller_script: Some(script)`) and `partial::run_batch`, which a
 //! script's `api()`/`api_many()` bindings reach through [`crate::script::bridge`] — both are
-//! `pub` and take no Rhai type. A script's whole run shares one [`budget::BudgetMeter`]/
+//! `pub` and take no Rune type. A script's whole run shares one [`budget::BudgetMeter`]/
 //! [`fanout::ConcurrencyLimits`] pair across every `api()`/`api_many()` call it makes
 //! ([`crate::script::run_script`] builds them once and threads them through), and
 //! [`crate::script::bridge`] re-indexes each batch's locally-0-based [`partial::BatchEntry::index`]
@@ -39,8 +39,10 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::http::{SsrfPolicy, UpstreamPool};
+use crate::model::StateLimits;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::ToolTarget;
+use crate::script::{ScriptHost, StateAccess, run_script};
 use crate::store::{RunCallerKind, RunStatus, StoreError, Stores};
 
 use budget::{BudgetAxis, BudgetMeter};
@@ -125,6 +127,7 @@ pub struct Executor {
     pool: Arc<UpstreamPool>,
     policy: SsrfPolicy,
     max_redirects: u8,
+    state_limits: StateLimits,
 }
 
 impl Executor {
@@ -134,7 +137,14 @@ impl Executor {
             pool,
             policy,
             max_redirects: 5,
+            state_limits: StateLimits::default(),
         }
+    }
+
+    /// The operator's `SY_STATE_*` ceilings for scripts' state operations; defaults otherwise.
+    pub fn with_state_limits(mut self, limits: StateLimits) -> Self {
+        self.state_limits = limits;
+        self
     }
 
     /// Runs `tool_name` against `plan` with `args`, recording exactly one `runs` row (plus one
@@ -180,16 +190,18 @@ impl Executor {
                         name: tool_name.to_owned(),
                     }
                 })?;
-                let run = crate::script::run_script(
+                let host = ScriptHost {
                     plan,
-                    &ctx,
-                    &limits,
-                    &meter,
-                    script_slug,
-                    script,
-                    args.clone(),
-                )
-                .await;
+                    ctx: &ctx,
+                    limits: &limits,
+                    meter: &meter,
+                    state: Some(StateAccess {
+                        store: self.stores.state(),
+                        owner_id: plan.owner_id,
+                        limits: self.state_limits,
+                    }),
+                };
+                let run = run_script(&host, script_slug, script, args.clone()).await;
                 match run.outcome {
                     Ok(value) => (RunStatus::Ok, Some(value), None, run.calls),
                     Err(e) => (RunStatus::Error, None, Some(e.to_string()), run.calls),

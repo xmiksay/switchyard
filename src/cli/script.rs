@@ -24,6 +24,7 @@ use crate::script::{RunScriptError, ScriptFailure};
 use crate::store::{RunCallerKind, RunStatus, Stores};
 
 use super::call::{self, CALLER_ID, MAX_REDIRECTS};
+use crate::model::StateLimits;
 
 /// One script run, ready for a CLI to print: the recorded run's id and status, the returned
 /// value (on success), the per-call breakdown the script's own `api()`/`api_many()` calls made
@@ -48,6 +49,7 @@ pub async fn execute(
     plan: &EndpointPlan,
     name: &str,
     args: Value,
+    state_limits: StateLimits,
 ) -> Result<ScriptOutcome> {
     let tool = plan
         .tool(name)
@@ -88,16 +90,18 @@ pub async fn execute(
     let limits = ConcurrencyLimits::build(plan, tool.budgets.max_concurrency);
     let meter = BudgetMeter::new(tool.budgets);
 
-    let script_result = crate::script::run_script(
+    let host = crate::script::ScriptHost {
         plan,
-        &ctx,
-        &limits,
-        &meter,
-        script_slug,
-        script,
-        args.clone(),
-    )
-    .await;
+        ctx: &ctx,
+        limits: &limits,
+        meter: &meter,
+        state: Some(crate::script::StateAccess {
+            store: stores.state(),
+            owner_id: plan.owner_id,
+            limits: state_limits,
+        }),
+    };
+    let script_result = crate::script::run_script(&host, script_slug, script, args.clone()).await;
 
     let calls = script_result.calls;
     let (status, value, error) = match script_result.outcome {
@@ -144,7 +148,8 @@ pub async fn run(
 ) -> Result<()> {
     let args = Value::Object(crate::cli::parse_args(arg_pairs)?);
     let (stores, pool, policy, plan) = call::setup(endpoint, user).await?;
-    let outcome = execute(&stores, &pool, policy, &plan, name, args).await?;
+    let state_limits = crate::config::Config::from_env()?.state;
+    let outcome = execute(&stores, &pool, policy, &plan, name, args, state_limits).await?;
 
     println!("run_id: {}", outcome.run_id);
     println!("status: {}", call::status_label(outcome.status));

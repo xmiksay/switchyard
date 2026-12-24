@@ -1,209 +1,308 @@
-//! `api`, `api_many`, `api_try` — the only three script-callable functions that can ever reach
-//! HTTP, and even they don't directly: each marshals its arguments, sends a [`BindingCall`]
-//! across the bridge, and blocks for a JSON reply. I1's actual enforcement lives on the async
-//! side ([`super::bridge`], via `runtime::dispatch::resolve`) — see that module's docs for why
-//! that's the one place to audit rather than here.
+//! The script host API (design §5): `api` / `api_many` / `api_try` and `state_get` /
+//! `state_set` / `state_delete` / `state_compare` / `state_cas`. These are the only script-callable
+//! functions that reach anything outside the VM, and even they do not do so directly: each
+//! marshals its arguments to JSON, sends a [`HostCall`] across the bridge and awaits the reply.
+//! I1 is enforced on the other side ([`super::bridge`], via `runtime::dispatch::resolve`).
 //!
-//! **Never register a binding named `call`.** It is the hard-reserved `KEYWORD_FN_PTR_CALL`
-//! (`rhai::engine::KEYWORD_FN_PTR_CALL == "call"`); the interpreter special-cases it in
-//! `make_function_call` to always mean "invoke this `FnPtr`", so `register_fn("call", ...)` is
-//! *silently shadowed* rather than failing loudly — its first argument gets coerced as a function
-//! pointer instead of ever reaching our closure. `entanglement` hit exactly this and renamed its
-//! own binding to `exec`. The same interpreter special-casing rules out `fn` (a keyword, not a
-//! constant, but never a legal binding name either), `this` (`KEYWORD_THIS`), `type_of`
-//! (`KEYWORD_TYPE_OF`), `is_def_fn` (`KEYWORD_IS_DEF_FN`), `is_def_var` (`KEYWORD_IS_DEF_VAR`),
-//! `Fn` (`KEYWORD_FN_PTR`), and `curry` (`KEYWORD_FN_PTR_CURRY`).
+//! All eight are `async` — a script writes `api("alias", #{..}).await?`. Every one returns a Rune
+//! `Result`: `Ok(..)` with the documented value, or `Err(error)` where `error` is the tagged
+//! `#{kind, message, ..}` object a script can branch on. `api` additionally returns `Err` for a
+//! failed upstream call; `api_try`/`api_many` report per-item failures inside their `Ok` value.
+//! A wall-clock termination is not an `Err`: it stops the VM, and is recorded in
+//! [`Host::terminated`] so the run reports `Terminated`.
+//!
+//! This surface is a contract (`docs/architecture.md`, replaceable layers) — the golden probe in
+//! `engine`'s tests pins it.
 
-use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, NativeCallContext};
-use serde_json::Value;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+
+use rune::runtime::{Object, TypeHash, VmResult};
+use rune::{ContextError, Module, Value};
+use serde_json::Value as Json;
 use tokio::sync::{mpsc, oneshot};
 
-use super::bridge::{BindingCall, BridgeReply};
+use super::bridge::{BindingCall, BridgeReply, HostCall};
+use super::dates::Span;
 use super::marshal;
+use super::state::{StateCall, StateOp, WriteOpts};
+use crate::model::StateMode;
+use crate::runtime::error_object::refusal;
 
-/// Names rhai's interpreter special-cases and would silently misinterpret a same-named
-/// `register_fn` for (see the module docs). Not something there is a runtime check to perform —
-/// this is the documentation [`BINDING_NAMES`] must keep disjoint from, pinned by a unit test.
-pub const RESERVED_BY_RHAI: &[&str] = &[
-    "call",
-    "fn",
-    "this",
-    "type_of",
-    "is_def_fn",
-    "is_def_var",
-    "Fn",
-    "curry",
+/// The script-facing names this module registers.
+pub const BINDING_NAMES: &[&str] = &[
+    "api",
+    "api_many",
+    "api_try",
+    "state_cas",
+    "state_compare",
+    "state_delete",
+    "state_get",
+    "state_set",
 ];
 
-/// The three script-facing binding names this module registers.
-pub const BINDING_NAMES: &[&str] = &["api", "api_many", "api_try"];
-
-/// Registers `api`/`api_many`/`api_try` on `engine`, each holding its own clone of `tx` so the
-/// bridge channel only closes once every one of them (and the engine that owns them) is dropped.
-pub fn register(engine: &mut Engine, tx: mpsc::UnboundedSender<BindingCall>) {
-    let t = tx.clone();
-    engine.register_fn(
-        "api",
-        move |ctx: NativeCallContext, name: &str, args: Map| api_call(&t, ctx, name, args),
-    );
-
-    let t = tx.clone();
-    engine.register_fn(
-        "api_try",
-        move |ctx: NativeCallContext, name: &str, args: Map| api_try_call(&t, ctx, name, args),
-    );
-
-    engine.register_fn(
-        "api_many",
-        move |ctx: NativeCallContext, name: &str, args_list: Array| {
-            api_many_call(&tx, ctx, name, args_list)
-        },
-    );
+/// The VM thread's handle on the bridge.
+#[derive(Clone)]
+pub struct Host {
+    pub tx: mpsc::UnboundedSender<HostCall>,
+    /// Set when the bridge answered `Terminated` — the reason the VM was stopped.
+    pub terminated: Arc<Mutex<Option<String>>>,
 }
 
-/// Sends one batch across the bridge and blocks for the reply. `blocking_recv` is safe here
-/// because this closure only ever runs on the `spawn_blocking` thread the engine itself runs on
-/// — a thread with no entered Tokio runtime guard, per this module's own docs.
-fn send_batch(
-    tx: &mpsc::UnboundedSender<BindingCall>,
-    ctx: &NativeCallContext,
-    name: &str,
-    batch: Vec<Value>,
-) -> Result<Vec<Value>, Box<EvalAltResult>> {
-    let (reply, wait) = oneshot::channel();
-    tx.send(BindingCall {
-        name: name.to_owned(),
-        batch,
-        reply,
-    })
-    .map_err(|_| runtime_err(ctx, "script host bridge closed"))?;
+type Reply = VmResult<Result<Value, Value>>;
 
-    match wait.blocking_recv() {
-        Ok(BridgeReply::Entries(entries)) => Ok(entries),
-        Ok(BridgeReply::Refused(error)) => Err(throw_error_object(ctx, &error)),
-        // The one class of error a script's own `try`/`catch` cannot swallow — see
-        // `super::bridge`'s docs for the two paths that produce this.
-        Ok(BridgeReply::Terminated(msg)) => Err(Box::new(EvalAltResult::ErrorTerminated(
-            Dynamic::from(msg),
-            ctx.call_position(),
-        ))),
-        Err(_) => Err(runtime_err(ctx, "script host bridge dropped")),
-    }
-}
-
-fn api_call(
-    tx: &mpsc::UnboundedSender<BindingCall>,
-    ctx: NativeCallContext,
-    name: &str,
-    args: Map,
-) -> Result<Dynamic, Box<EvalAltResult>> {
-    let json_args = marshal::to_json(&Dynamic::from(args))
-        .map_err(|e| runtime_err(&ctx, &format!("api: {e}")))?;
-    let entries = send_batch(tx, &ctx, name, vec![json_args])?;
-    let entry = first_entry(&ctx, entries, "api")?;
-    entry_to_value(&ctx, entry)
-}
-
-fn api_try_call(
-    tx: &mpsc::UnboundedSender<BindingCall>,
-    ctx: NativeCallContext,
-    name: &str,
-    args: Map,
-) -> Result<Dynamic, Box<EvalAltResult>> {
-    let json_args = marshal::to_json(&Dynamic::from(args))
-        .map_err(|e| runtime_err(&ctx, &format!("api_try: {e}")))?;
-    let entries = send_batch(tx, &ctx, name, vec![json_args])?;
-    let entry = first_entry(&ctx, entries, "api_try")?;
-    // Never throws for a per-item outcome — the whole point of `api_try`: the result shape
-    // matches an `api_many` element (`ok`/`index`/`value`|`error`) so a script can use one error
-    // idiom throughout, regardless of which of the three functions it called.
-    marshal::to_dynamic(&entry).map_err(|e| runtime_err(&ctx, &e.to_string()))
-}
-
-fn api_many_call(
-    tx: &mpsc::UnboundedSender<BindingCall>,
-    ctx: NativeCallContext,
-    name: &str,
-    args_list: Array,
-) -> Result<Dynamic, Box<EvalAltResult>> {
-    let mut batch = Vec::with_capacity(args_list.len());
-    for item in &args_list {
-        let json =
-            marshal::to_json(item).map_err(|e| runtime_err(&ctx, &format!("api_many: {e}")))?;
-        batch.push(json);
-    }
-    let entries = send_batch(tx, &ctx, name, batch)?;
-    // Never throws for a per-item outcome either — an array of exactly `batch.len()` maps, ok or
-    // not, is the whole contract (`runtime::partial`'s "partial failure never hard-fails a run",
-    // extended here to a script's own view of the same batch).
-    marshal::to_dynamic(&Value::Array(entries)).map_err(|e| runtime_err(&ctx, &e.to_string()))
-}
-
-fn first_entry(
-    ctx: &NativeCallContext,
-    mut entries: Vec<Value>,
-    caller: &str,
-) -> Result<Value, Box<EvalAltResult>> {
-    if entries.is_empty() {
-        return Err(runtime_err(
-            ctx,
-            &format!("{caller}: empty reply from the host bridge"),
-        ));
-    }
-    Ok(entries.remove(0))
-}
-
-/// `api`'s own error idiom: throw a catchable exception whose value is the per-item error
-/// **object** (`#{kind, message, status, ...}`), so `catch (e)` can branch on `e.kind` /
-/// `e.status` exactly like an `api_try` caller branches on `r.error`. This is the one function
-/// of the three that *does* throw on a per-item failure — `api_try`/`api_many` never do, by
-/// design (see their own doc comments).
-fn entry_to_value(ctx: &NativeCallContext, entry: Value) -> Result<Dynamic, Box<EvalAltResult>> {
-    let ok = entry.get("ok").and_then(Value::as_bool).unwrap_or(false);
-    if ok {
-        let value = entry.get("value").cloned().unwrap_or(Value::Null);
-        marshal::to_dynamic(&value).map_err(|e| runtime_err(ctx, &e.to_string()))
-    } else {
-        let error = entry.get("error").cloned().unwrap_or_else(|| {
-            crate::runtime::error_object::refusal("internal", "api call failed")
-        });
-        Err(throw_error_object(ctx, &error))
-    }
-}
-
-/// A catchable exception carrying `error` as a Rhai map. Falls back to the object's `message`
-/// (a plain string throw) only if the object somehow cannot be marshalled.
-fn throw_error_object(ctx: &NativeCallContext, error: &Value) -> Box<EvalAltResult> {
-    match marshal::to_dynamic(error) {
-        Ok(value) => Box::new(EvalAltResult::ErrorRuntime(value, ctx.call_position())),
-        Err(_) => runtime_err(
-            ctx,
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("api call failed"),
-        ),
-    }
-}
-
-fn runtime_err(ctx: &NativeCallContext, msg: &str) -> Box<EvalAltResult> {
-    Box::new(EvalAltResult::ErrorRuntime(
-        Dynamic::from(msg.to_owned()),
-        ctx.call_position(),
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn binding_names_never_collide_with_a_rhai_reserved_name() {
-        for name in BINDING_NAMES {
-            assert!(
-                !RESERVED_BY_RHAI.contains(name),
-                "{name:?} is reserved by rhai's interpreter and would be silently shadowed"
-            );
+impl Host {
+    async fn round_trip(
+        &self,
+        make: impl FnOnce(oneshot::Sender<BridgeReply>) -> HostCall,
+    ) -> VmResult<BridgeReply> {
+        let (reply, wait) = oneshot::channel();
+        if self.tx.send(make(reply)).is_err() {
+            return VmResult::panic("script host bridge closed");
+        }
+        match wait.await {
+            Ok(BridgeReply::Terminated(reason)) => {
+                if let Ok(mut cell) = self.terminated.lock() {
+                    *cell = Some(reason.clone());
+                }
+                VmResult::panic(reason)
+            }
+            Ok(reply) => VmResult::Ok(reply),
+            Err(_) => VmResult::panic("script host bridge dropped"),
         }
     }
+
+    async fn api(&self, name: String, batch: Vec<Json>) -> VmResult<Result<Vec<Json>, Json>> {
+        let reply = rune::vm_try!(
+            self.round_trip(|reply| HostCall::Api(BindingCall { name, batch, reply }))
+                .await
+        );
+        match reply {
+            BridgeReply::Entries(entries) if !entries.is_empty() => VmResult::Ok(Ok(entries)),
+            BridgeReply::Refused(error) => VmResult::Ok(Err(error)),
+            _ => VmResult::panic("unexpected reply from the script host bridge"),
+        }
+    }
+
+    async fn state(&self, op: StateOp) -> Reply {
+        let reply = rune::vm_try!(
+            self.round_trip(|reply| HostCall::State(StateCall { op, reply }))
+                .await
+        );
+        match reply {
+            BridgeReply::Value(v) => ok(&v),
+            BridgeReply::Refused(e) => err(&e),
+            _ => VmResult::panic("unexpected reply from the script host bridge"),
+        }
+    }
+}
+
+fn to_rune(json: &Json) -> VmResult<Value> {
+    match marshal::to_value(json) {
+        Ok(v) => VmResult::Ok(v),
+        Err(e) => VmResult::panic(e.to_string()),
+    }
+}
+
+fn ok(json: &Json) -> Reply {
+    VmResult::Ok(Ok(rune::vm_try!(to_rune(json))))
+}
+
+fn err(json: &Json) -> Reply {
+    VmResult::Ok(Err(rune::vm_try!(to_rune(json))))
+}
+
+fn to_json(what: &str, value: &Value) -> Result<Json, Json> {
+    marshal::to_json(value).map_err(|e| refusal("invalid_argument", &format!("{what}: {e}")))
+}
+
+/// `#{ttl?, mode?}` — `()` means all defaults. `ttl` is whole seconds or a `Span`.
+fn write_opts(opts: &Value) -> Result<WriteOpts, Json> {
+    let mut out = WriteOpts {
+        ttl_ms: None,
+        mode: StateMode::Value,
+    };
+    if marshal::to_json(opts).is_ok_and(|j| j.is_null()) {
+        return Ok(out);
+    }
+    let bad = |m: &str| refusal("invalid_argument", m);
+    let obj = opts
+        .borrow_ref::<Object>()
+        .map_err(|_| bad("options must be an object like #{ttl: 60, mode: \"hash\"}"))?;
+    for (k, v) in obj.iter() {
+        match k.as_str() {
+            "ttl" if v.type_hash() == Span::HASH => {
+                let span = v
+                    .borrow_ref::<Span>()
+                    .map_err(|_| bad("ttl: unreadable span"))?;
+                out.ttl_ms = Some(span.inner().num_milliseconds());
+            }
+            "ttl" => {
+                let secs = rune::from_value::<i64>(v.clone())
+                    .map_err(|_| bad("ttl must be whole seconds or a Span"))?;
+                out.ttl_ms = Some(secs.saturating_mul(1000));
+            }
+            "mode" => {
+                let mode = marshal::to_json(v)
+                    .ok()
+                    .and_then(|m| m.as_str().and_then(StateMode::parse))
+                    .ok_or_else(|| bad("mode must be \"value\" or \"hash\""))?;
+                out.mode = mode;
+            }
+            other => return Err(bad(&format!("unknown option {other:?}"))),
+        }
+    }
+    Ok(out)
+}
+
+/// Runs `f` unless preparing its arguments already failed, in which case the failure is the
+/// script's `Err(..)` without crossing the bridge.
+async fn or_refused<F: Future<Output = Reply>>(prepared: Result<F, Json>) -> Reply {
+    match prepared {
+        Ok(f) => f.await,
+        Err(e) => err(&e),
+    }
+}
+
+pub fn register(module: &mut Module, host: Host) -> Result<(), ContextError> {
+    let h = host.clone();
+    module
+        .function("api", move |name: String, args: Value| {
+            let h = h.clone();
+            let args = to_json("api", &args);
+            async move {
+                let args = match args {
+                    Ok(a) => a,
+                    Err(e) => return err(&e),
+                };
+                match rune::vm_try!(h.api(name, vec![args]).await) {
+                    Ok(mut entries) => {
+                        let entry = entries.remove(0);
+                        if entry.get("ok").and_then(Json::as_bool) == Some(true) {
+                            ok(entry.get("value").unwrap_or(&Json::Null))
+                        } else {
+                            let fallback = refusal("internal", "api call failed");
+                            err(entry.get("error").unwrap_or(&fallback))
+                        }
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function("api_try", move |name: String, args: Value| {
+            let h = h.clone();
+            let args = to_json("api_try", &args);
+            async move {
+                let args = match args {
+                    Ok(a) => a,
+                    Err(e) => return err(&e),
+                };
+                match rune::vm_try!(h.api(name, vec![args]).await) {
+                    Ok(mut entries) => ok(&entries.remove(0)),
+                    Err(e) => err(&e),
+                }
+            }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function("api_many", move |name: String, list: Value| {
+            let h = h.clone();
+            let batch = to_json("api_many", &list).and_then(|j| match j {
+                Json::Array(items) => Ok(items),
+                _ => Err(refusal(
+                    "invalid_argument",
+                    "api_many expects an array of argument objects",
+                )),
+            });
+            async move {
+                let batch = match batch {
+                    Ok(b) => b,
+                    Err(e) => return err(&e),
+                };
+                match rune::vm_try!(h.api(name, batch).await) {
+                    Ok(entries) => ok(&Json::Array(entries)),
+                    Err(e) => err(&e),
+                }
+            }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function("state_get", move |ns: String, key: String| {
+            let h = h.clone();
+            async move { h.state(StateOp::Get { ns, key }).await }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function("state_delete", move |ns: String, key: String| {
+            let h = h.clone();
+            async move { h.state(StateOp::Delete { ns, key }).await }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function(
+            "state_compare",
+            move |ns: String, key: String, candidate: String| {
+                let h = h.clone();
+                async move { h.state(StateOp::Compare { ns, key, candidate }).await }
+            },
+        )
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function(
+            "state_set",
+            move |ns: String, key: String, value: Value, opts: Value| {
+                let h = h.clone();
+                let prepared = to_json("state_set", &value).and_then(|value| {
+                    let opts = write_opts(&opts)?;
+                    let h = h.clone();
+                    Ok(async move {
+                        h.state(StateOp::Set {
+                            ns,
+                            key,
+                            value,
+                            opts,
+                        })
+                        .await
+                    })
+                });
+                or_refused(prepared)
+            },
+        )
+        .build()?;
+
+    module
+        .function(
+            "state_cas",
+            move |ns: String, key: String, expected: i64, value: Value, opts: Value| {
+                let prepared = to_json("state_cas", &value).and_then(|value| {
+                    let opts = write_opts(&opts)?;
+                    let h = host.clone();
+                    let op = StateOp::Cas {
+                        ns,
+                        key,
+                        expected,
+                        value,
+                        opts,
+                    };
+                    Ok(async move { h.state(op).await })
+                });
+                or_refused(prepared)
+            },
+        )
+        .build()?;
+    Ok(())
 }

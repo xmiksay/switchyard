@@ -8,7 +8,7 @@ use super::param::ParamType;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Projection {
-    /// Applied in this order; also the order fields appear in the projected output (I7).
+    /// Applied in this order; also the order fields appear in the projected output (stable order).
     pub fields: Vec<ProjectionField>,
 }
 

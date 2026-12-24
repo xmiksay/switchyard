@@ -13,7 +13,7 @@ async fn a_timestamp_returned_from_a_script_lands_as_an_rfc3339_string() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"parse_timestamp("2024-03-05T12:30:00Z")"#);
+    let script = script_def(r#"parse_timestamp("2024-03-05T12:30:00Z")?"#);
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -59,8 +59,8 @@ async fn rfc3339_and_format_based_parsing_support_arithmetic_and_comparison() {
     let plan = plan_with_script(&f, &script_slug);
     let script = script_def(
         r#"
-        let a = parse_timestamp("2024-01-01T00:00:00Z");
-        let b = parse_date("02/01/2024 00:00", "%d/%m/%Y %H:%M");
+        let a = parse_timestamp("2024-01-01T00:00:00Z")?;
+        let b = parse_date("02/01/2024 00:00", "%d/%m/%Y %H:%M")?;
         let sum = a + days(1);
         [sum == b, (b - a).whole_hours() == 24, a < b, b.is_between(a, a + days(2))]
         "#,
@@ -82,7 +82,7 @@ async fn rfc3339_and_format_based_parsing_support_arithmetic_and_comparison() {
 }
 
 #[tokio::test]
-async fn validation_returns_false_on_unparseable_input_instead_of_throwing() {
+async fn validation_returns_false_on_unparseable_input_instead_of_failing() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
@@ -92,7 +92,7 @@ async fn validation_returns_false_on_unparseable_input_instead_of_throwing() {
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
         .await
-        .expect("validation never throws");
+        .expect("validation never fails");
     assert_eq!(
         value,
         serde_json::json!([false, false, true]),

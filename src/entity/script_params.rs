@@ -1,7 +1,7 @@
 //! `script_params` — a script's typed inputs. Same `data_type`/`required`/`default_value`/
 //! `enum_values`/`position`/`description` shape as `api_call_params`, minus
 //! `location`/`fixed_value`/`body_path`: those describe where a value lands in an HTTP
-//! request, which doesn't apply to a script input bound as a plain Rhai variable.
+//! request, which doesn't apply to a script input bound as a plain script variable.
 
 use sea_orm::entity::prelude::*;
 
@@ -19,7 +19,7 @@ pub struct Model {
     pub default_value: Option<Json>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub enum_values: Option<Json>,
-    /// Stable schema-generation order (I7), same role as `api_call_params.position`.
+    /// Stable schema-generation order (stable order), same role as `api_call_params.position`.
     pub position: i32,
     /// Same role and NOT-NULL-DEFAULT-'' convention as `api_call_params.description`.
     pub description: String,

@@ -37,7 +37,7 @@ pub(crate) async fn replace_params<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Loads every param for `api_call_id`, ordered by `position` (I7) — the order
+/// Loads every param for `api_call_id`, ordered by `position` (stable order) — the order
 /// `schema::input_schema` and fan-out both require.
 pub(crate) async fn load_params<C: ConnectionTrait>(
     conn: &C,

@@ -23,7 +23,7 @@ pub enum ParamLocation {
     Header,
     /// The value is spliced into the request body at this JSON pointer.
     Body(jsonptr::PointerBuf),
-    /// The value is bound into the script's Rhai scope as a plain variable and never reaches an
+    /// The value is bound into the script as a plain local variable and never reaches an
     /// HTTP request — `script_params` deliberately has no `location` column, since a script
     /// input isn't placed anywhere in a request. Anything that binds an HTTP request (
     /// `http::bind`) must reject this variant; only `script::bindings` may accept it.
@@ -71,7 +71,7 @@ pub struct Param {
     /// Allowed values, checked after coercion. Trusted as-is like `default`/`fixed`.
     pub enum_values: Option<Vec<Value>>,
     pub description: Option<String>,
-    /// Stable position in the generated schema and in fan-out slot assignment (I7). Not
+    /// Stable position in the generated schema and in fan-out slot assignment (stable order). Not
     /// necessarily contiguous or declaration-order.
     pub position: i32,
 }

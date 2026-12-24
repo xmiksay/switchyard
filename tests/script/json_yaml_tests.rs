@@ -13,8 +13,8 @@ async fn json_round_trips_through_a_script() {
     let script = script_def(
         r#"
         let built = #{name: "widget", tags: ["a", "b"], count: 3};
-        let text = json_stringify(built);
-        json_parse(text)
+        let text = json_stringify(built)?;
+        json_parse(text)?
         "#,
     );
 
@@ -35,7 +35,7 @@ async fn yaml_round_trips_through_a_script() {
     let script = script_def(
         r#"
         let built = #{name: "widget", nested: #{ok: true}};
-        yaml_parse(yaml_stringify(built))
+        yaml_parse(yaml_stringify(built)?)?
         "#,
     );
 
@@ -49,19 +49,17 @@ async fn yaml_round_trips_through_a_script() {
 }
 
 #[tokio::test]
-async fn invalid_json_is_a_catchable_error_naming_a_position() {
+async fn invalid_json_is_an_err_naming_a_position() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    // Uncaught here (unlike the round-trip tests above) purely so the failure message can be
-    // inspected directly on the Rust side, mirroring `tests/script.rs`'s own
-    // `an_undeclared_name_is_refused_i1` pattern — `try`/`catch` around `json_parse` is already
-    // covered implicitly by every other test in this file relying on it *not* throwing.
-    let script = script_def(r#"json_parse("{not valid")"#);
+    // Propagated with `?` rather than matched, so the failure message can be inspected on the
+    // Rust side, mirroring `tests/script.rs`'s `an_undeclared_name_is_refused_i1`.
+    let script = script_def(r#"json_parse("{not valid")?"#);
 
     let err = run(&plan, Budgets::default(), &script_slug, &script)
         .await
-        .expect_err("malformed JSON must be a catchable script failure");
+        .expect_err("malformed JSON must fail the script once propagated");
     match err {
         switchyard::script::RunScriptError::Script(f) => {
             assert_eq!(f.kind, switchyard::script::ScriptFailureKind::Runtime);

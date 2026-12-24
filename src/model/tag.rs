@@ -22,7 +22,7 @@ pub enum TagExpr {
 }
 
 /// Whether `tags` satisfies `expr`. A `BTreeSet` (never `HashSet`) so the same `(expr, tags)`
-/// pair is evaluated identically regardless of insertion order (I7) — though evaluation order
+/// pair is evaluated identically regardless of insertion order (stable order) — though evaluation order
 /// doesn't actually change the boolean result here, using `HashSet` anywhere in this module
 /// would be an easy invariant regression to introduce later by copy-paste.
 pub fn eval(expr: &TagExpr, tags: &BTreeSet<Tag>) -> bool {

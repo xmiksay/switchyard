@@ -52,7 +52,7 @@ pub(super) fn build_tools(
         });
     }
 
-    // Stable, alphabetical tool order (I7) — independent of the arbitrary iteration order
+    // Stable, alphabetical tool order (stable order) — independent of the arbitrary iteration order
     // `calls`/`scripts` happened to be visited in above.
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(tools)

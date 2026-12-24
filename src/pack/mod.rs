@@ -15,7 +15,7 @@
 //!   [`crate::resolve::EndpointPlan`] digest — that round trip is `tests/pack_roundtrip.rs`'s
 //!   highest-value assertion.
 //! - **A pack contains no executable code beyond pure transformations.** A projection is a
-//!   declarative JSONPath string. A script's Rhai source is the one deliberate exception, and is
+//!   declarative JSONPath string. A script's Rune source is the one deliberate exception, and is
 //!   exactly why plan.md's import review treats tool descriptions (and, by extension, a script's
 //!   source) as untrusted content before it reaches a human's screen.
 //!

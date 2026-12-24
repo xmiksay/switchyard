@@ -115,13 +115,13 @@ fn list_items_call(owner_id: Uuid, service_slug: &Slug) -> ApiCall {
 }
 
 const SUMMARY_SCRIPT_SOURCE: &str = r#"
-let listing = api("list", #{});
+let listing = api("list", #{}).await?;
 let items = listing["items"];
 if items.len() == 0 {
     #{ "count": 0, "first": () }
 } else {
     let first_id = items[0]["id"];
-    let detail = api("get", #{ "id": first_id });
+    let detail = api("get", #{ "id": first_id }).await?;
     #{ "count": items.len(), "first": detail }
 }
 "#;

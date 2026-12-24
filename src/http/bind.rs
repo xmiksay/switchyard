@@ -105,7 +105,7 @@ fn bind_one(
         ParamLocation::Body(pointer) => {
             assign_body(body, pointer, value.clone(), &param.name)?;
         }
-        // A `Local` param binds into a script's Rhai scope (`script::bindings`) and never
+        // A `Local` param binds into a script as a local variable (`script::engine`) and never
         // reaches an HTTP request — `ApiCall::params` shouldn't declare one, but this is the
         // enforcement point that makes "shouldn't" a hard error rather than a silently dropped
         // value.
@@ -132,7 +132,7 @@ fn scalar_string(name: &str, value: &Value) -> Result<String, BindError> {
 }
 
 /// A query slot holds one or more strings — a `StringArray` param yields one query pair per
-/// element, in array order (I7); any other type yields exactly one.
+/// element, in array order (stable order); any other type yields exactly one.
 fn query_strings(name: &str, value: &Value) -> Result<Vec<String>, BindError> {
     match value {
         Value::Array(items) => items.iter().map(|item| scalar_string(name, item)).collect(),
@@ -163,7 +163,7 @@ fn assign_body(
     Ok(())
 }
 
-/// `form_urlencoded` over a `BTreeMap` iterates keys in sorted order (I7); array elements stay
+/// `form_urlencoded` over a `BTreeMap` iterates keys in sorted order (stable order); array elements stay
 /// in their original order within each key.
 fn encode_query(query_values: &BTreeMap<String, Vec<String>>) -> String {
     let mut serializer = url::form_urlencoded::Serializer::new(String::new());

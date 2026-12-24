@@ -1,134 +1,101 @@
 //! `json_parse`/`json_stringify`/`json_stringify_pretty`/`yaml_parse`/`yaml_stringify` — all five
-//! route through [`marshal::to_dynamic`]/[`marshal::to_json`] in both directions rather than each
-//! format inventing its own `Dynamic` conversion. That's the whole point: one set of conversion
-//! rules (the `i64`-range refusal above all) governs every serde format this crate exposes to a
-//! script, instead of three independently-drifting ones.
+//! route through [`marshal`] in both directions, so one set of conversion rules governs every
+//! serde format a script can reach. Each returns a Rune `Result` (`json_parse(s)?`): a parse
+//! failure carries the line/column in its message and never panics.
 //!
-//! **No `yaml_stringify_pretty`.** Unlike JSON (compact vs. indented-with-newlines are genuinely
-//! different outputs), `serde_norway`'s only stringification mode is already block-style,
-//! newline-per-field YAML — there is no denser alternative it can additionally collapse into, so
-//! a second name would be a synonym for `yaml_stringify`, not a new capability.
-//!
-//! Parse failures never panic: both `serde_json::Error` and `serde_norway::Error` carry a
-//! line/column, folded into the catchable error's message text.
+//! **No `yaml_stringify_pretty`.** `serde_norway` only emits block-style YAML, so a second name
+//! would be a synonym, not a capability.
 
-use rhai::{Dynamic, Engine, EvalAltResult, NativeCallContext};
-use serde_json::Value;
+use rune::{ContextError, Module, Value};
+use serde_json::Value as Json;
 
 use super::marshal;
 
-fn runtime_err(ctx: &NativeCallContext, msg: &str) -> Box<EvalAltResult> {
-    Box::new(EvalAltResult::ErrorRuntime(
-        msg.to_owned().into(),
-        ctx.call_position(),
-    ))
-}
-
-fn json_parse(ctx: NativeCallContext, s: &str) -> Result<Dynamic, Box<EvalAltResult>> {
-    let value: Value = serde_json::from_str(s).map_err(|e| {
-        runtime_err(
-            &ctx,
-            &format!(
-                "json_parse: invalid JSON at line {} column {}: {e}",
-                e.line(),
-                e.column()
-            ),
+#[rune::function]
+fn json_parse(s: &str) -> Result<Value, String> {
+    let value: Json = serde_json::from_str(s).map_err(|e| {
+        format!(
+            "json_parse: invalid JSON at line {} column {}: {e}",
+            e.line(),
+            e.column()
         )
     })?;
-    marshal::to_dynamic(&value).map_err(|e| runtime_err(&ctx, &format!("json_parse: {e}")))
+    marshal::to_value(&value).map_err(|e| format!("json_parse: {e}"))
 }
 
-fn json_stringify(ctx: NativeCallContext, v: Dynamic) -> Result<String, Box<EvalAltResult>> {
-    let value =
-        marshal::to_json(&v).map_err(|e| runtime_err(&ctx, &format!("json_stringify: {e}")))?;
-    serde_json::to_string(&value).map_err(|e| runtime_err(&ctx, &format!("json_stringify: {e}")))
+#[rune::function]
+fn json_stringify(v: Value) -> Result<String, String> {
+    let value = marshal::to_json(&v).map_err(|e| format!("json_stringify: {e}"))?;
+    serde_json::to_string(&value).map_err(|e| format!("json_stringify: {e}"))
 }
 
-fn json_stringify_pretty(ctx: NativeCallContext, v: Dynamic) -> Result<String, Box<EvalAltResult>> {
-    let value = marshal::to_json(&v)
-        .map_err(|e| runtime_err(&ctx, &format!("json_stringify_pretty: {e}")))?;
-    serde_json::to_string_pretty(&value)
-        .map_err(|e| runtime_err(&ctx, &format!("json_stringify_pretty: {e}")))
+#[rune::function]
+fn json_stringify_pretty(v: Value) -> Result<String, String> {
+    let value = marshal::to_json(&v).map_err(|e| format!("json_stringify_pretty: {e}"))?;
+    serde_json::to_string_pretty(&value).map_err(|e| format!("json_stringify_pretty: {e}"))
 }
 
-fn yaml_parse(ctx: NativeCallContext, s: &str) -> Result<Dynamic, Box<EvalAltResult>> {
-    // `serde_json::Value`'s `Deserialize` impl is deserializer-agnostic, so `serde_norway` can
-    // deserialize straight into it without an intermediate `serde_norway::Value` — one JSON
-    // shape for both formats, matching this module's whole reason for existing.
-    let value: Value = serde_norway::from_str(s).map_err(|e| {
+#[rune::function]
+fn yaml_parse(s: &str) -> Result<Value, String> {
+    // `serde_json::Value`'s `Deserialize` is deserializer-agnostic: one JSON shape for both.
+    let value: Json = serde_norway::from_str(s).map_err(|e| {
         let pos = e
             .location()
             .map(|l| format!(" at line {} column {}", l.line(), l.column()))
             .unwrap_or_default();
-        runtime_err(&ctx, &format!("yaml_parse: invalid YAML{pos}: {e}"))
+        format!("yaml_parse: invalid YAML{pos}: {e}")
     })?;
-    marshal::to_dynamic(&value).map_err(|e| runtime_err(&ctx, &format!("yaml_parse: {e}")))
+    marshal::to_value(&value).map_err(|e| format!("yaml_parse: {e}"))
 }
 
-fn yaml_stringify(ctx: NativeCallContext, v: Dynamic) -> Result<String, Box<EvalAltResult>> {
-    let value =
-        marshal::to_json(&v).map_err(|e| runtime_err(&ctx, &format!("yaml_stringify: {e}")))?;
-    serde_norway::to_string(&value).map_err(|e| runtime_err(&ctx, &format!("yaml_stringify: {e}")))
+#[rune::function]
+fn yaml_stringify(v: Value) -> Result<String, String> {
+    let value = marshal::to_json(&v).map_err(|e| format!("yaml_stringify: {e}"))?;
+    serde_norway::to_string(&value).map_err(|e| format!("yaml_stringify: {e}"))
 }
 
-pub fn register(engine: &mut Engine) {
-    engine.register_fn("json_parse", json_parse);
-    engine.register_fn("json_stringify", json_stringify);
-    engine.register_fn("json_stringify_pretty", json_stringify_pretty);
-    engine.register_fn("yaml_parse", yaml_parse);
-    engine.register_fn("yaml_stringify", yaml_stringify);
+pub fn register(module: &mut Module) -> Result<(), ContextError> {
+    module.function_meta(json_parse)?;
+    module.function_meta(json_stringify)?;
+    module.function_meta(json_stringify_pretty)?;
+    module.function_meta(yaml_parse)?;
+    module.function_meta(yaml_stringify)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn engine() -> Engine {
-        let mut e = Engine::new_raw();
-        register(&mut e);
-        e
-    }
+    use crate::script::engine::eval_for_test as eval;
+    use serde_json::json;
 
     #[test]
-    fn json_round_trips_through_a_map() {
-        let e = engine();
-        let v: String = e
-            .eval(r#"json_stringify(json_parse("{\"a\":1,\"b\":[2,3]}"))"#)
-            .unwrap();
-        assert_eq!(v, r#"{"a":1,"b":[2,3]}"#);
+    fn json_round_trips_through_an_object() {
+        let v = eval(r#"json_stringify(json_parse("{\"a\":1,\"b\":[2,3]}")?)?"#).unwrap();
+        assert_eq!(v, json!(r#"{"a":1,"b":[2,3]}"#));
     }
 
     #[test]
     fn json_stringify_pretty_indents() {
-        let e = engine();
-        let v: String = e.eval(r#"json_stringify_pretty(#{a: 1})"#).unwrap();
-        assert!(v.contains('\n'), "pretty output should span multiple lines");
+        let v = eval(r#"json_stringify_pretty(#{a: 1})?"#).unwrap();
+        assert!(v.as_str().unwrap().contains('\n'));
     }
 
     #[test]
-    fn invalid_json_names_the_position_not_a_panic() {
-        let e = engine();
-        let err = e.eval::<Dynamic>(r#"json_parse("{not json")"#).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("line"), "{msg}");
-        assert!(msg.contains("column"), "{msg}");
+    fn invalid_json_is_an_err_naming_the_position() {
+        let v = eval(r#"match json_parse("{not json") { Ok(_) => "ok", Err(e) => e }"#).unwrap();
+        let msg = v.as_str().unwrap();
+        assert!(msg.contains("line") && msg.contains("column"), "{msg}");
     }
 
     #[test]
-    fn yaml_round_trips_through_a_map() {
-        let e = engine();
-        let m: rhai::Map = e
-            .eval(r#"yaml_parse(yaml_stringify(#{a: 1, b: "x"}))"#)
-            .unwrap();
-        assert_eq!(m.get("a").unwrap().as_int().unwrap(), 1);
-        assert_eq!(m.get("b").unwrap().clone().into_string().unwrap(), "x");
+    fn yaml_round_trips_through_an_object() {
+        let v = eval(r#"yaml_parse(yaml_stringify(#{a: 1, b: "x"})?)?"#).unwrap();
+        assert_eq!(v, json!({"a": 1, "b": "x"}));
     }
 
     #[test]
-    fn invalid_yaml_is_catchable_and_mentions_a_position() {
-        let e = engine();
-        // Unbalanced flow-mapping brace — a parse error `serde_norway` attaches a location to.
-        let err = e.eval::<Dynamic>(r#"yaml_parse("a: [1, 2")"#).unwrap_err();
-        assert!(matches!(*err, rhai::EvalAltResult::ErrorRuntime(..)));
+    fn invalid_yaml_is_an_err() {
+        let v = eval(r#"yaml_parse("a: [1, 2").is_err()"#).unwrap();
+        assert_eq!(v, json!(true));
     }
 }

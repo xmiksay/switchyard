@@ -23,7 +23,7 @@ pub struct CompiledProjectionField {
 }
 
 /// A compiled [`crate::model::Projection`]: one [`JsonPath`] per field, in declaration order
-/// (I7) — the same order the projected output's fields are emitted in.
+/// (stable order) — the same order the projected output's fields are emitted in.
 #[derive(Debug, Clone, Default)]
 pub struct CompiledProjection {
     pub fields: Vec<CompiledProjectionField>,

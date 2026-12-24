@@ -4,7 +4,7 @@
 //! implements `Serialize`) — the digest answers "did the *definition* change", and a
 //! recompile of an unchanged definition must produce the same digest.
 //!
-//! Every collection walked here is a `BTreeMap`/iterated in a stable order (I7), and
+//! Every collection walked here is a `BTreeMap`/iterated in a stable order (stable order), and
 //! `serde_json`'s `Map` is never built with `preserve_order` crate-wide, so
 //! `serde_json::to_vec` on the snapshot below is byte-stable across runs.
 

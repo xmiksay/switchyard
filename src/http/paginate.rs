@@ -98,7 +98,7 @@ fn next_request(
 }
 
 /// Replaces (or adds) `key` in `url`'s query string, leaving every other pair untouched and in
-/// its original relative order (I7) — `url::Url::query_pairs_mut` only appends, so pairs are
+/// its original relative order (stable order) — `url::Url::query_pairs_mut` only appends, so pairs are
 /// collected, filtered, and rewritten from scratch.
 fn set_query_param(url: &url::Url, key: &str, value: &str) -> url::Url {
     let mut out = url.clone();

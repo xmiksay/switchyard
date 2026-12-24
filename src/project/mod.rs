@@ -20,11 +20,11 @@
 //! - Coercion is opt-in per field ([`ProjectionField::coerce`]); `None` passes the matched value's
 //!   type straight through rather than lying about the data. For `Many`, coercion (when set)
 //!   applies element-wise.
-//! - Fields are evaluated in [`Projection::fields`]'s declared order (I7), never the upstream
+//! - Fields are evaluated in [`Projection::fields`]'s declared order (stable order), never the upstream
 //!   body's — though, exactly like `schema::input_schema`, that ordering isn't independently
 //!   visible once the result lands in a `serde_json::Map`: this crate never enables
 //!   `preserve_order`, so a `Value::Object`'s own key iteration is always alphabetical regardless
-//!   of insertion order. What *is* guaranteed, and what determinism (I7) actually needs, is that
+//!   of insertion order. What *is* guaranteed, and what determinism (stable order) actually needs, is that
 //!   evaluating the same projection against the same body always inserts fields in the same
 //!   order and therefore produces byte-identical serialized JSON — insertion order, not iteration
 //!   order, is the property that stays stable.
@@ -100,7 +100,7 @@ impl CompiledProjection {
     }
 }
 
-/// Reshapes `body` according to `projection`, in declared field order (I7). See the module docs
+/// Reshapes `body` according to `projection`, in declared field order (stable order). See the module docs
 /// for cardinality and coercion semantics.
 pub fn apply(projection: &CompiledProjection, body: &Value) -> Result<Value, ProjectionError> {
     let mut out = serde_json::Map::new();

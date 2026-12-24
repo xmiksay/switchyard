@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// Plain-text source display (Rhai script bodies) — JsonViewer's layout without the JSON-specific
+// Plain-text source display (Rune script bodies) — JsonViewer's layout without the JSON-specific
 // bits. A script's source is untrusted content in the sense `pack::mod`'s doc means (review it
 // before trusting it), not something to syntax-highlight here.
 import { computed, ref } from "vue";
 import { useClipboard } from "@/composables/useClipboard";
 
 const props = withDefaults(defineProps<{ code: string; lang?: string; collapseAfterLines?: number }>(), {
-  lang: "rhai",
+  lang: "rune",
   collapseAfterLines: 24,
 });
 

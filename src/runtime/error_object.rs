@@ -4,7 +4,7 @@
 //! surfaces can disagree about the same failure.
 //!
 //! `status` is always present: the upstream's HTTP status when a response came back, `null`
-//! (Rhai `()`) when the call was refused or failed before one did. Scripts run with
+//! (`()` in a script) when the call was refused or failed before one did. Scripts run with
 //! `set_fail_on_invalid_map_property`, so an optional key would make `e.status == 404` itself
 //! throw for every non-HTTP failure.
 

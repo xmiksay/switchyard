@@ -82,7 +82,7 @@ you define here becomes visible anywhere until an `endpoint`'s `tag_expr` select
 concurrency. Every api_call belongs to exactly one service.
 - **api_call** — one HTTP request template against a service: method, path template, params, \
 optional response projection. This is what actually becomes an MCP tool.
-- **script** — a small Rhai program that composes one or more api_calls (declared in its \
+- **script** — a small Rune program that composes one or more api_calls (declared in its \
 `callable` map) into a single tool, for logic a single HTTP call can't express.
 - **endpoint** — a `tag_expr` (e.g. `has(read) and not has(deprecated)`) selecting which \
 api_calls/scripts are exposed as tools at `/mcp/{that endpoint's slug}`, plus a write ceiling and \

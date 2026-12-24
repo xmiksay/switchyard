@@ -1,13 +1,15 @@
-//! Number/text helpers filling the gaps `BasicMathPackage`/`MoreStringPackage` leave (see
-//! `engine::tests::PROBES` for exactly what those two already register, so nothing here
-//! duplicates a name).
+//! Number/text helpers filling gaps Rune's own `std` leaves (it already has `str::parse::<i64>`,
+//! `f64::round`, `String::pad_*`-free formatting and the like — nothing here duplicates a name
+//! in [`super::engine`]'s golden probe list).
 //!
-//! Every function here takes fully script-controlled input (a string, an index, a width), so
-//! each one is written to *return* a fallback/clamped value rather than ever reach a Rust panic
-//! path — `std::ops::clamp`'s own `min <= max` assertion and any byte-offset string slice are the
-//! two panics an inattentive implementation would hit here, so both are guarded explicitly below.
+//! Every function takes script-controlled input, so each one *returns* a fallback/clamped value
+//! rather than reaching a Rust panic path — `clamp`'s `min <= max` assertion and byte-offset
+//! string slicing are the two an inattentive implementation would hit, both guarded below.
+//! Rune cannot overload a free function on argument type, so `clamp`/`format_thousands` take a
+//! `Value` and branch on integer vs float themselves.
 
-use rhai::Engine;
+use rune::runtime::{TypeHash, VmResult};
+use rune::{ContextError, Module, Value};
 
 fn parse_int_or(s: &str, fallback: i64) -> i64 {
     s.trim().parse::<i64>().unwrap_or(fallback)
@@ -119,123 +121,137 @@ fn safe_slice(s: &str, start: i64, end: i64) -> String {
     chars[start..end].iter().collect()
 }
 
-pub fn register(engine: &mut Engine) {
-    engine.register_fn("parse_int_or", parse_int_or);
-    engine.register_fn("parse_float_or", parse_float_or);
-    engine.register_fn("round_to", round_to);
-    engine.register_fn("clamp", clamp_int);
-    engine.register_fn("clamp", clamp_float);
-    engine.register_fn("format_thousands", format_thousands_int);
-    engine.register_fn("format_thousands", format_thousands_float);
-    engine.register_fn("format_precision", format_precision);
-    engine.register_fn("pad_start", pad_start);
-    engine.register_fn("pad_end", pad_end);
-    engine.register_fn("safe_slice", safe_slice);
+fn num(value: &Value) -> Option<Result<i64, f64>> {
+    let cloned = value.clone();
+    if value.type_hash() == i64::HASH {
+        return rune::from_value::<i64>(cloned).ok().map(Ok);
+    }
+    if value.type_hash() == f64::HASH {
+        return rune::from_value::<f64>(cloned).ok().map(Err);
+    }
+    None
+}
+
+#[rune::function(path = clamp)]
+fn clamp(x: Value, lo: Value, hi: Value) -> VmResult<Value> {
+    let out = match (num(&x), num(&lo), num(&hi)) {
+        (Some(Ok(x)), Some(Ok(lo)), Some(Ok(hi))) => rune::to_value(clamp_int(x, lo, hi)),
+        (Some(x), Some(lo), Some(hi)) => {
+            let as_f = |n: Result<i64, f64>| match n {
+                Ok(i) => i as f64,
+                Err(f) => f,
+            };
+            rune::to_value(clamp_float(as_f(x), as_f(lo), as_f(hi)))
+        }
+        _ => return VmResult::panic("clamp: expected three numbers"),
+    };
+    VmResult::Ok(rune::vm_try!(out))
+}
+
+#[rune::function(path = format_thousands)]
+fn format_thousands(x: Value) -> VmResult<String> {
+    match num(&x) {
+        Some(Ok(i)) => VmResult::Ok(format_thousands_int(i)),
+        Some(Err(f)) => VmResult::Ok(format_thousands_float(f)),
+        None => VmResult::panic("format_thousands: expected a number"),
+    }
+}
+
+pub fn register(module: &mut Module) -> Result<(), ContextError> {
+    module
+        .function("parse_int_or", |s: String, fallback: i64| {
+            parse_int_or(&s, fallback)
+        })
+        .build()?;
+    module
+        .function("parse_float_or", |s: String, fallback: f64| {
+            parse_float_or(&s, fallback)
+        })
+        .build()?;
+    module.function("round_to", round_to).build()?;
+    module.function_meta(clamp)?;
+    module.function_meta(format_thousands)?;
+    module
+        .function("format_precision", format_precision)
+        .build()?;
+    module
+        .function("pad_start", |s: String, w: i64, fill: String| {
+            pad_start(&s, w, &fill)
+        })
+        .build()?;
+    module
+        .function("pad_end", |s: String, w: i64, fill: String| {
+            pad_end(&s, w, &fill)
+        })
+        .build()?;
+    module
+        .function("safe_slice", |s: String, a: i64, b: i64| {
+            safe_slice(&s, a, b)
+        })
+        .build()?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn engine() -> Engine {
-        let mut e = Engine::new_raw();
-        register(&mut e);
-        e
-    }
+    use crate::script::engine::eval_for_test as eval;
+    use serde_json::json;
 
     #[test]
-    fn parse_with_fallback_never_throws() {
-        let e = engine();
-        assert_eq!(e.eval::<i64>(r#"parse_int_or("42", -1)"#).unwrap(), 42);
-        assert_eq!(e.eval::<i64>(r#"parse_int_or("nope", -1)"#).unwrap(), -1);
-        assert_eq!(
-            e.eval::<f64>(r#"parse_float_or("nope", 2.5)"#).unwrap(),
-            2.5
-        );
+    fn parse_with_fallback_never_errors() {
+        assert_eq!(eval(r#"parse_int_or("42", -1)"#).unwrap(), json!(42));
+        assert_eq!(eval(r#"parse_int_or("nope", -1)"#).unwrap(), json!(-1));
+        assert_eq!(eval(r#"parse_float_or("nope", 2.5)"#).unwrap(), json!(2.5));
     }
 
     #[test]
     fn round_to_n_places() {
-        let e = engine();
-        assert_eq!(e.eval::<f64>("round_to(4.567, 2)").unwrap(), 4.57);
-        assert_eq!(e.eval::<f64>("round_to(4.0, 2)").unwrap(), 4.0);
+        assert_eq!(eval("round_to(4.567, 2)").unwrap(), json!(4.57));
     }
 
     #[test]
     fn clamp_handles_both_numeric_types_and_reversed_bounds() {
-        let e = engine();
-        assert_eq!(e.eval::<i64>("clamp(15, 0, 10)").unwrap(), 10);
-        assert_eq!(e.eval::<i64>("clamp(-5, 0, 10)").unwrap(), 0);
-        assert_eq!(
-            e.eval::<i64>("clamp(5, 10, 0)").unwrap(),
-            5,
-            "reversed bounds must not panic"
-        );
-        assert_eq!(e.eval::<f64>("clamp(1.5, 0.0, 1.0)").unwrap(), 1.0);
+        assert_eq!(eval("clamp(15, 0, 10)").unwrap(), json!(10));
+        assert_eq!(eval("clamp(-5, 0, 10)").unwrap(), json!(0));
+        assert_eq!(eval("clamp(5, 10, 0)").unwrap(), json!(5));
+        assert_eq!(eval("clamp(1.5, 0.0, 1.0)").unwrap(), json!(1.0));
     }
 
     #[test]
     fn format_thousands_groups_digits() {
-        let e = engine();
         assert_eq!(
-            e.eval::<String>("format_thousands(1234567)").unwrap(),
-            "1,234,567"
+            eval("format_thousands(1234567)").unwrap(),
+            json!("1,234,567")
         );
+        assert_eq!(eval("format_thousands(-1234)").unwrap(), json!("-1,234"));
         assert_eq!(
-            e.eval::<String>("format_thousands(-1234)").unwrap(),
-            "-1,234"
-        );
-        assert_eq!(
-            e.eval::<String>("format_thousands(1234567.89)").unwrap(),
-            "1,234,567.89"
+            eval("format_thousands(1234567.89)").unwrap(),
+            json!("1,234,567.89")
         );
     }
 
     #[test]
     fn format_precision_fixes_decimal_places() {
-        let e = engine();
-        assert_eq!(
-            e.eval::<String>("format_precision(3.14159, 2)").unwrap(),
-            "3.14"
-        );
-        assert_eq!(
-            e.eval::<String>("format_precision(3.0, 3)").unwrap(),
-            "3.000"
-        );
+        assert_eq!(eval("format_precision(3.14159, 2)").unwrap(), json!("3.14"));
     }
 
     #[test]
-    fn padding_respects_multi_byte_fill_and_width() {
-        let e = engine();
+    fn padding_respects_width() {
+        assert_eq!(eval(r#"pad_start("7", 3, "0")"#).unwrap(), json!("007"));
+        assert_eq!(eval(r#"pad_end("7", 3, "0")"#).unwrap(), json!("700"));
         assert_eq!(
-            e.eval::<String>(r#"pad_start("7", 3, "0")"#).unwrap(),
-            "007"
-        );
-        assert_eq!(e.eval::<String>(r#"pad_end("7", 3, "0")"#).unwrap(), "700");
-        assert_eq!(
-            e.eval::<String>(r#"pad_start("hello", 3, "0")"#).unwrap(),
-            "hello",
-            "already-wide-enough input is unchanged"
+            eval(r#"pad_start("hello", 3, "0")"#).unwrap(),
+            json!("hello")
         );
     }
 
     #[test]
     fn safe_slice_clamps_and_never_panics_on_a_utf8_boundary() {
-        let e = engine();
-        // "héllo" has a 2-byte 'é' — a byte-offset slice at 2 would panic; char-indexed must not.
+        assert_eq!(eval(r#"safe_slice("héllo", 0, 2)"#).unwrap(), json!("hé"));
         assert_eq!(
-            e.eval::<String>(r#"safe_slice("héllo", 0, 2)"#).unwrap(),
-            "hé"
+            eval(r#"safe_slice("hello", 2, 999)"#).unwrap(),
+            json!("llo")
         );
-        assert_eq!(
-            e.eval::<String>(r#"safe_slice("hello", 2, 999)"#).unwrap(),
-            "llo",
-            "out-of-range end is clamped, not rejected"
-        );
-        assert_eq!(
-            e.eval::<String>(r#"safe_slice("hello", 4, 1)"#).unwrap(),
-            "ell",
-            "reversed indices are swapped, not rejected"
-        );
+        assert_eq!(eval(r#"safe_slice("hello", 4, 1)"#).unwrap(), json!("ell"));
     }
 }

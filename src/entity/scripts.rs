@@ -1,4 +1,4 @@
-//! `scripts` — a Rhai program exposed as a tool. `source` is the Rhai text;
+//! `scripts` — a Rune program exposed as a tool. `source` is the Rune text;
 //! `script_api_calls` (I1's declarative half) is the only way its `api()`/`api_many()`
 //! calls can reach HTTP. No `projection` column: a script returns its own
 //! already-composed value, so there is nothing for a declarative JSONPath projection to

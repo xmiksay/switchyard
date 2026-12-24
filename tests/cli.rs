@@ -20,7 +20,7 @@ use serde_json::json;
 
 use switchyard::cli::{call, script};
 use switchyard::http::SsrfPolicy;
-use switchyard::model::{ScriptDef, Slug, Tag};
+use switchyard::model::{ScriptDef, Slug, StateLimits, Tag};
 use switchyard::pack::{self, Pack};
 use switchyard::resolve::{EndpointPlan, build_plan};
 use switchyard::script::RunScriptError;
@@ -169,8 +169,16 @@ async fn script_run_composes_two_api_calls_in_input_order_with_a_breakdown() -> 
     };
     let pool = loopback_pool();
 
-    let outcome =
-        script::execute(&stores, &pool, policy(), &plan, "item-summary", json!({})).await?;
+    let outcome = script::execute(
+        &stores,
+        &pool,
+        policy(),
+        &plan,
+        "item-summary",
+        json!({}),
+        StateLimits::default(),
+    )
+    .await?;
 
     assert_eq!(outcome.status, RunStatus::Ok);
     assert!(outcome.error.is_none());
@@ -178,7 +186,7 @@ async fn script_run_composes_two_api_calls_in_input_order_with_a_breakdown() -> 
         outcome.value,
         Some(json!({"count": 1, "first": {"id": "1", "title": "One"}}))
     );
-    // `item-summary`'s source calls `list` then `get` — input order, not completion order (I7).
+    // `item-summary`'s source calls `list` then `get` — input order, not completion order (stable order).
     assert_eq!(outcome.calls.len(), 2);
     assert_eq!(outcome.calls[0].index, 0);
     assert_eq!(outcome.calls[0].name, "list");
@@ -213,7 +221,7 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
     let broken = ScriptDef {
         owner_id: owner,
         slug: slug("broken-script"),
-        source: "let x = 1;\napi(\"not-declared\", #{});\n".to_owned(),
+        source: "let x = 1;\napi(\"not-declared\", #{}).await.unwrap();\n".to_owned(),
         params: vec![],
         callable: Default::default(),
         budgets: Default::default(),
@@ -225,8 +233,16 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
         .await?;
     let plan = build_plan(&stores, owner, &slug("demo")).await?;
 
-    let outcome =
-        script::execute(&stores, &pool, policy(), &plan, "broken-script", json!({})).await?;
+    let outcome = script::execute(
+        &stores,
+        &pool,
+        policy(),
+        &plan,
+        "broken-script",
+        json!({}),
+        StateLimits::default(),
+    )
+    .await?;
 
     assert_eq!(outcome.status, RunStatus::Error);
     assert_ne!(

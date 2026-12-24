@@ -1,5 +1,6 @@
-//! I7's concurrent half: [`fan_out`] runs a batch of futures concurrently while keeping the
-//! *result* deterministic — completion order must never be observable, only input order is.
+//! The concurrent half of the surviving ordering guarantee (see `lib.rs`, I7): [`fan_out`] runs
+//! a batch of futures concurrently while keeping the *result* deterministic — completion order
+//! must never be observable, only input order is.
 //!
 //! Every future is tagged with its own input index and written into a pre-sized `Vec<Option<T>>`
 //! slot as it completes; the final `Vec<T>` is built by walking that vector 0..len, never by the

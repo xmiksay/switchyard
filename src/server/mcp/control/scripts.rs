@@ -1,4 +1,4 @@
-//! `script.list`/`get`/`create`/`update`/`delete`/`test` — a small Rhai program composing one or
+//! `script.list`/`get`/`create`/`update`/`delete`/`test` — a small Rune program composing one or
 //! more api_calls (declared in `callable`) into a single tool, for logic a single HTTP call can't
 //! express.
 
@@ -22,12 +22,14 @@ fn pack_script_schema() -> Value {
         "properties": {
             "source": {
                 "type": "string",
-                "description": "Rhai source. Call another api_call from inside it with \
-                    `api(\"alias\", args)` (single call) or `api_many(\"alias\", [args, ...])` \
-                    (a fan-out batch) — \"alias\" must be a key of `callable`, below. Every \
-                    declared param is in scope; an optional one the caller omitted (with no \
-                    default) is `()`, so test it with `type_of(x) == \"()\"`. Passing `()` for \
-                    an api_call param that is optional or has a default omits it."
+                "description": "Rune source, compiled as a function body. Call another api_call \
+                    from inside it with `api(\"alias\", args).await?` (single call) or \
+                    `api_many(\"alias\", [args, ...]).await?` (a fan-out batch) — \"alias\" must \
+                    be a key of `callable`, below. Every declared param is a local variable; an \
+                    optional one the caller omitted (with no default) is `()`, so test it with \
+                    `match x { () => .., v => .. }`. Passing `()` for an api_call param that is \
+                    optional or has a default omits it. `state_get`/`state_set`/`state_delete`/\
+                    `state_compare`/`state_cas` keep values between runs."
             },
             "params": params_array_schema(),
             "callable": {
@@ -77,7 +79,7 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "script.create",
-            "description": "Define a new Rhai script composing one or more existing api_calls \
+            "description": "Define a new Rune script composing one or more existing api_calls \
                 into a single tool. Every api_call it names in `callable` must already exist. \
                 Tag it, then reference it from an endpoint's tag_expr to make it callable; test \
                 it with script.test first.",

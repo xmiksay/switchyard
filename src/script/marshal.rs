@@ -1,20 +1,22 @@
-//! Hand-written `Dynamic`/`Map` <-> `serde_json::Value` marshalling — deliberately **not**
-//! `rhai::serde`. `entanglement-runtime/src/script/data.rs` documents the caveat we diverge from:
-//! `rhai::serde`'s bridge silently widens an integer outside `i64` range to an approximate
-//! `FLOAT`, the same thing `JSON.parse` does. That is a correctness bug in an API gateway — a
-//! Snowflake ID above `i64::MAX` must be refused, not rounded — so this module never delegates to
-//! it.
+//! Hand-written Rune `Value` <-> `serde_json::Value` marshalling — deliberately **not** Rune's own
+//! serde impls. Every script boundary (arguments in, `api()` replies, return values out, the
+//! JSON/YAML stdlib and the state store) goes through these two functions, so one set of rules
+//! governs them all: a fixed nesting depth, a `Timestamp` leaving as an RFC 3339 string, and a
+//! named refusal for anything JSON cannot express (bytes, functions, futures, user structs).
 //!
-//! `serde_json::Map` and `rhai::Map` are both `BTreeMap`-backed (this crate never enables
-//! `preserve_order`), so a round trip through this boundary sorts identically both ways; that's
-//! the ordering guarantee I7 leans on. A JSON object's own *insertion* order is still destroyed by
-//! the round trip — accepted crate-wide, not a bug here.
+//! Rune's `Object` is a hash map, so a JSON object's key order is not preserved inside a script;
+//! `serde_json::Map` (never `preserve_order`) sorts keys on the way out. That is why I7 was
+//! retired with this engine (roadmap Fáze 1).
 
-use rhai::{Array, Dynamic, Map};
-use serde_json::{Map as JsonMap, Number, Value};
+use rune::alloc::String as RString;
+use rune::alloc::Vec as RVec;
+use rune::alloc::prelude::TryClone;
+use rune::runtime::{Object, OwnedTuple, TypeHash, TypeValue, Vec as VmVec};
+use rune::{FromValue, Value};
+use serde_json::{Map as JsonMap, Number, Value as Json};
 use thiserror::Error;
 
-use super::dates::Timestamp;
+use super::dates::{Span, Timestamp};
 
 /// Recursion bound in both directions. An attacker-shaped upstream response (or a script return
 /// value built to match) with unbounded nesting is a stack overflow, which is not an error either
@@ -25,120 +27,156 @@ pub const MAX_DEPTH: usize = 64;
 pub enum MarshalError {
     #[error("nesting exceeds the maximum depth of {MAX_DEPTH}")]
     TooDeep,
-    /// `rhai::INT` is `i64` — a `u64` above `i64::MAX` (JSON has no separate integer/float
-    /// syntax, so this can only arise from an actual whole-number literal too large for `i64`)
-    /// has no lossless Rhai representation.
-    #[error("integer {0} has no lossless Rhai representation (rhai::INT is i64)")]
-    IntegerOutOfRange(u64),
     #[error("value of type {0} is not representable as JSON")]
-    UnsupportedType(&'static str),
+    UnsupportedType(String),
     #[error("float value is not finite")]
     NonFiniteFloat,
+    /// The script's memory limit refused an allocation while building the value.
+    #[error("allocation failed: {0}")]
+    Alloc(String),
 }
 
-/// `serde_json::Value` -> `rhai::Dynamic`. `null` becomes `()`; a JSON object becomes a
-/// [`Map`], sorted identically to the source (both `BTreeMap`-backed).
-pub fn to_dynamic(value: &Value) -> Result<Dynamic, MarshalError> {
-    to_dynamic_depth(value, 0)
+fn alloc_err(e: impl std::fmt::Display) -> MarshalError {
+    MarshalError::Alloc(e.to_string())
 }
 
-fn to_dynamic_depth(value: &Value, depth: usize) -> Result<Dynamic, MarshalError> {
+/// `serde_json::Value` -> Rune `Value`. `null` becomes `()`; an integer above `i64::MAX` becomes
+/// Rune's own `u64` rather than an approximate float.
+pub fn to_value(value: &Json) -> Result<Value, MarshalError> {
+    to_value_depth(value, 0)
+}
+
+fn to_value_depth(value: &Json, depth: usize) -> Result<Value, MarshalError> {
     if depth > MAX_DEPTH {
         return Err(MarshalError::TooDeep);
     }
-    Ok(match value {
-        Value::Null => Dynamic::UNIT,
-        Value::Bool(b) => Dynamic::from(*b),
-        Value::Number(n) => number_to_dynamic(n)?,
-        Value::String(s) => Dynamic::from(s.clone()),
-        Value::Array(items) => {
-            let mut arr = Array::with_capacity(items.len());
+    match value {
+        Json::Null => rune::to_value(()).map_err(alloc_err),
+        Json::Bool(b) => rune::to_value(*b).map_err(alloc_err),
+        Json::Number(n) => if let Some(i) = n.as_i64() {
+            rune::to_value(i)
+        } else if let Some(u) = n.as_u64() {
+            rune::to_value(u)
+        } else {
+            rune::to_value(n.as_f64().ok_or(MarshalError::NonFiniteFloat)?)
+        }
+        .map_err(alloc_err),
+        Json::String(s) => rune::to_value(s.as_str()).map_err(alloc_err),
+        Json::Array(items) => {
+            let mut vec = RVec::try_with_capacity(items.len()).map_err(alloc_err)?;
             for item in items {
-                arr.push(to_dynamic_depth(item, depth + 1)?);
+                vec.try_push(to_value_depth(item, depth + 1)?)
+                    .map_err(alloc_err)?;
             }
-            Dynamic::from(arr)
+            Value::vec(vec).map_err(alloc_err)
         }
-        Value::Object(obj) => {
-            let mut map = Map::new();
-            for (k, v) in obj {
-                map.insert(k.as_str().into(), to_dynamic_depth(v, depth + 1)?);
+        Json::Object(map) => {
+            let mut obj = Object::with_capacity(map.len()).map_err(alloc_err)?;
+            for (k, v) in map {
+                let key = RString::try_from(k.as_str()).map_err(alloc_err)?;
+                obj.insert(key, to_value_depth(v, depth + 1)?)
+                    .map_err(alloc_err)?;
             }
-            Dynamic::from(map)
+            rune::to_value(obj).map_err(alloc_err)
         }
-    })
+    }
 }
 
-fn number_to_dynamic(n: &Number) -> Result<Dynamic, MarshalError> {
-    if let Some(i) = n.as_i64() {
-        return Ok(Dynamic::from(i));
-    }
-    if let Some(u) = n.as_u64() {
-        // `as_i64` already failed, so this is necessarily above `i64::MAX` — the one case this
-        // module refuses instead of approximating.
-        return Err(MarshalError::IntegerOutOfRange(u));
-    }
-    let f = n.as_f64().ok_or(MarshalError::NonFiniteFloat)?;
-    Ok(Dynamic::from(f))
-}
-
-/// `rhai::Dynamic` -> `serde_json::Value`. `()` becomes `null`; `Blob`/`FnPtr`/shared/custom
-/// types are refused, naming the type rather than silently stringifying or dropping them.
-pub fn to_json(value: &Dynamic) -> Result<Value, MarshalError> {
+/// Rune `Value` -> `serde_json::Value`. `()` and `None` become `null`, `Some(v)` becomes `v`, a
+/// tuple becomes an array and a [`Timestamp`] an RFC 3339 string; anything else JSON cannot
+/// express is refused by name rather than silently stringified or dropped.
+pub fn to_json(value: &Value) -> Result<Json, MarshalError> {
     to_json_depth(value, 0)
 }
 
-fn to_json_depth(value: &Dynamic, depth: usize) -> Result<Value, MarshalError> {
+fn to_json_depth(value: &Value, depth: usize) -> Result<Json, MarshalError> {
     if depth > MAX_DEPTH {
         return Err(MarshalError::TooDeep);
     }
-    if value.is_unit() {
-        return Ok(Value::Null);
+    let unsupported = || MarshalError::UnsupportedType(value.type_info().to_string());
+    match value.as_type_value().map_err(|_| unsupported())? {
+        TypeValue::Unit => return Ok(Json::Null),
+        TypeValue::Object(obj) => return object_to_json(&obj, depth),
+        TypeValue::Tuple(tuple) => return items_to_json(tuple.iter(), depth),
+        TypeValue::NotTypedInline(_) | TypeValue::NotTypedAnyObj(_) => {}
+        _ => return Err(unsupported()),
     }
-    if let Ok(b) = value.as_bool() {
-        return Ok(Value::Bool(b));
+
+    let hash = value.type_hash();
+    if hash == bool::HASH {
+        return Ok(Json::Bool(from(value)?));
     }
-    if let Ok(i) = value.as_int() {
-        return Ok(Value::Number(i.into()));
+    if hash == i64::HASH {
+        return Ok(Json::Number(from::<i64>(value)?.into()));
     }
-    if let Ok(f) = value.as_float() {
-        return Number::from_f64(f)
-            .map(Value::Number)
+    if hash == u64::HASH {
+        return Ok(Json::Number(from::<u64>(value)?.into()));
+    }
+    if hash == f64::HASH {
+        return Number::from_f64(from(value)?)
+            .map(Json::Number)
             .ok_or(MarshalError::NonFiniteFloat);
     }
-    if value.is_string() {
-        // `into_immutable_string` consumes; clone first so this stays a `&Dynamic` API.
-        let s = value
-            .clone()
-            .into_immutable_string()
-            .map_err(MarshalError::UnsupportedType)?;
-        return Ok(Value::String(s.to_string()));
+    if hash == char::HASH {
+        return Ok(Json::String(from::<char>(value)?.to_string()));
     }
-    if value.is_array() {
-        let arr = value.clone().cast::<Array>();
-        let mut out = Vec::with_capacity(arr.len());
-        for item in &arr {
-            out.push(to_json_depth(item, depth + 1)?);
-        }
-        return Ok(Value::Array(out));
+    if hash == RString::HASH {
+        let s = value.borrow_string_ref().map_err(|_| unsupported())?;
+        return Ok(Json::String(s.to_owned()));
     }
-    if value.is_map() {
-        let map = value.clone().cast::<Map>();
-        let mut out = JsonMap::new();
-        for (k, v) in &map {
-            out.insert(k.to_string(), to_json_depth(v, depth + 1)?);
-        }
-        return Ok(Value::Object(out));
+    if hash == VmVec::HASH {
+        let vec = value.borrow_ref::<VmVec>().map_err(|_| unsupported())?;
+        return items_to_json(vec.iter(), depth);
     }
-    // One-directional: a `Timestamp` returned from a script becomes an RFC 3339 JSON string, but
-    // `to_dynamic` never does the reverse (a JSON string that merely *looks* date-shaped is never
-    // auto-promoted to a `Timestamp`) — implicit type inference on an arbitrary incoming string
-    // would be surprising, and could misfire on a string field that only coincidentally looks
-    // like a date. Checked last, after every native rhai type above, since those checks are exact
-    // and this one is a custom-type downcast.
-    if let Some(ts) = value.clone().try_cast::<Timestamp>() {
-        return Ok(Value::String(ts.to_rfc3339()));
+    if hash == OwnedTuple::HASH {
+        let tuple = value
+            .borrow_ref::<OwnedTuple>()
+            .map_err(|_| unsupported())?;
+        return items_to_json(tuple.iter(), depth);
     }
-    Err(MarshalError::UnsupportedType(value.type_name()))
+    if hash == <Option<Value>>::HASH {
+        let option = value
+            .borrow_ref::<Option<Value>>()
+            .map_err(|_| unsupported())?;
+        return match &*option {
+            Some(inner) => to_json_depth(inner, depth + 1),
+            None => Ok(Json::Null),
+        };
+    }
+    if hash == Timestamp::HASH {
+        let ts = value.borrow_ref::<Timestamp>().map_err(|_| unsupported())?;
+        return Ok(Json::String(ts.to_rfc3339()));
+    }
+    if hash == Span::HASH {
+        let span = value.borrow_ref::<Span>().map_err(|_| unsupported())?;
+        return Ok(Json::Number(span.inner().num_milliseconds().into()));
+    }
+    Err(unsupported())
+}
+
+fn from<T: FromValue>(value: &Value) -> Result<T, MarshalError> {
+    let cloned = value.try_clone().map_err(alloc_err)?;
+    rune::from_value::<T>(cloned)
+        .map_err(|_| MarshalError::UnsupportedType(value.type_info().to_string()))
+}
+
+fn items_to_json<'a>(
+    items: impl Iterator<Item = &'a Value>,
+    depth: usize,
+) -> Result<Json, MarshalError> {
+    let mut out = Vec::new();
+    for item in items {
+        out.push(to_json_depth(item, depth + 1)?);
+    }
+    Ok(Json::Array(out))
+}
+
+fn object_to_json(obj: &Object, depth: usize) -> Result<Json, MarshalError> {
+    let mut out = JsonMap::new();
+    for (k, v) in obj.iter() {
+        out.insert(k.to_string(), to_json_depth(v, depth + 1)?);
+    }
+    Ok(Json::Object(out))
 }
 
 #[cfg(test)]
@@ -146,39 +184,28 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn round_trip(original: Json) -> Json {
+        let v = to_value(&original).expect("marshals in");
+        to_json(&v).expect("marshals back")
+    }
+
     #[test]
     fn null_round_trips_to_unit_and_back() {
-        let d = to_dynamic(&Value::Null).expect("null marshals");
-        assert!(d.is_unit());
-        assert_eq!(to_json(&d).expect("unit marshals back"), Value::Null);
+        assert_eq!(round_trip(Json::Null), Json::Null);
     }
 
     #[test]
-    fn object_round_trips_through_both_btreemaps() {
-        let original = json!({"b": 1, "a": [1, 2, "x"], "c": {"nested": true}});
-        let d = to_dynamic(&original).expect("object marshals");
-        let back = to_json(&d).expect("dynamic marshals back");
-        assert_eq!(original, back);
+    fn object_round_trips() {
+        let original = json!({"b": 1, "a": [1, 2, "x"], "c": {"nested": true, "f": 1.5}});
+        assert_eq!(round_trip(original.clone()), original);
     }
 
     #[test]
-    fn i64_max_round_trips_exactly() {
-        let original = json!(i64::MAX);
-        let d = to_dynamic(&original).expect("i64::MAX marshals");
-        assert_eq!(to_json(&d).unwrap(), original);
-    }
-
-    #[test]
-    fn u64_above_i64_max_is_refused_not_approximated() {
-        let over = (i64::MAX as u64) + 1;
-        let err = to_dynamic(&json!(over)).unwrap_err();
-        assert_eq!(err, MarshalError::IntegerOutOfRange(over));
-    }
-
-    #[test]
-    fn u64_max_is_refused() {
-        let err = to_dynamic(&json!(u64::MAX)).unwrap_err();
-        assert_eq!(err, MarshalError::IntegerOutOfRange(u64::MAX));
+    fn integers_at_both_extremes_round_trip_exactly() {
+        assert_eq!(round_trip(json!(i64::MAX)), json!(i64::MAX));
+        assert_eq!(round_trip(json!(i64::MIN)), json!(i64::MIN));
+        // Above i64::MAX: Rune's own u64, never an approximate float.
+        assert_eq!(round_trip(json!(u64::MAX)), json!(u64::MAX));
     }
 
     #[test]
@@ -187,26 +214,35 @@ mod tests {
         for _ in 0..(MAX_DEPTH + 10) {
             value = json!([value]);
         }
-        assert_eq!(to_dynamic(&value).unwrap_err(), MarshalError::TooDeep);
+        assert_eq!(to_value(&value).unwrap_err(), MarshalError::TooDeep);
     }
 
     #[test]
     fn depth_cap_is_enforced_on_the_way_out() {
-        let arr: Array = vec![Dynamic::from(1_i64)];
-        let mut d = Dynamic::from(arr);
+        let mut v = rune::to_value(1_i64).unwrap();
         for _ in 0..(MAX_DEPTH + 10) {
-            let outer: Array = vec![d];
-            d = Dynamic::from(outer);
+            let mut vec = RVec::new();
+            vec.try_push(v).unwrap();
+            v = Value::vec(vec).unwrap();
         }
-        assert_eq!(to_json(&d).unwrap_err(), MarshalError::TooDeep);
+        assert_eq!(to_json(&v).unwrap_err(), MarshalError::TooDeep);
     }
 
     #[test]
-    fn blob_is_refused_naming_the_type() {
-        let blob: rhai::Blob = vec![1u8, 2, 3];
-        let d = Dynamic::from(blob);
-        let err = to_json(&d).unwrap_err();
-        assert!(matches!(err, MarshalError::UnsupportedType(_)));
+    fn options_unwrap_and_none_is_null() {
+        let some = rune::to_value(Some(3_i64)).unwrap();
+        assert_eq!(to_json(&some).unwrap(), json!(3));
+        let none = rune::to_value(None::<i64>).unwrap();
+        assert_eq!(to_json(&none).unwrap(), Json::Null);
+    }
+
+    #[test]
+    fn bytes_are_refused_naming_the_type() {
+        let bytes = rune::to_value(rune::runtime::Bytes::from_vec(RVec::new())).unwrap();
+        assert!(matches!(
+            to_json(&bytes).unwrap_err(),
+            MarshalError::UnsupportedType(_)
+        ));
     }
 
     #[test]
@@ -216,22 +252,16 @@ mod tests {
                 .unwrap()
                 .with_timezone(&chrono::Utc),
         );
-        let json = to_json(&Dynamic::from(ts)).expect("Timestamp marshals to a JSON string");
-        assert_eq!(json, Value::String("2024-03-05T12:30:00+00:00".to_owned()));
-
-        // The reverse direction never promotes a date-shaped string back into a `Timestamp` — see
-        // the comment at the `to_json_depth` call site.
-        let back = to_dynamic(&json).expect("string marshals back in");
-        assert!(
-            back.is_string(),
-            "must stay a plain string, not a Timestamp"
-        );
+        let json = to_json(&rune::to_value(ts).unwrap()).unwrap();
+        assert_eq!(json, Json::String("2024-03-05T12:30:00+00:00".to_owned()));
+        let back = to_value(&json).unwrap();
+        assert_eq!(back.type_hash(), RString::HASH, "stays a plain string");
     }
 
     #[test]
     fn preserve_order_is_never_enabled() {
-        // Shared invariant this module leans on: both `Map` types sort identically only because
-        // neither is `IndexMap`-backed.
+        // Output objects are key-sorted everywhere (packs, digests, schemas); a dependency turning
+        // on serde_json's `preserve_order` would silently break that.
         assert_eq!(
             serde_json::to_string(&json!({"b": 1, "a": 2})).unwrap(),
             r#"{"a":2,"b":1}"#

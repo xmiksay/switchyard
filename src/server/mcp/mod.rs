@@ -185,7 +185,8 @@ async fn dispatch_method(
                 handlers::tools_list(req.id, &plan)
             } else {
                 let executor =
-                    Executor::new(state.stores(), state.upstream.clone(), state.ssrf_policy());
+                    Executor::new(state.stores(), state.upstream.clone(), state.ssrf_policy())
+                        .with_state_limits(state.cfg.state);
                 handlers::tools_call(req.id, &plan, &executor, caller, req.params).await
             }
         }
