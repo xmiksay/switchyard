@@ -257,6 +257,9 @@ async fn a_child_runs_stream_shows_its_reviewer_nothing_of_the_parent() -> Resul
         return Ok(());
     };
     let (_, token) = w.user_token(&["member", "endpoint.a.call"]).await?;
+    // Minted before the run starts: a user's password hash is slow enough on a loaded machine
+    // for the child to end before the reviewer subscribes, and the stream to lose its `call`.
+    let (_, review_b) = w.user_token(&["member", "endpoint.b.review"]).await?;
     let (status, body) = w
         .json(
             Method::POST,
@@ -279,7 +282,6 @@ async fn a_child_runs_stream_shows_its_reviewer_nothing_of_the_parent() -> Resul
     let child = child.ok_or_else(|| anyhow::anyhow!("the child run never started"))?;
 
     // O3: B's reviewer reads the child live, but none of A's run — not even its id.
-    let (_, review_b) = w.user_token(&["member", "endpoint.b.review"]).await?;
     let (status, _, stream) = w
         .request(
             Method::GET,
