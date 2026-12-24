@@ -5,7 +5,10 @@
 //! database dump therefore yields no usable session.
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
+    QueryFilter, Set, Statement, TransactionTrait,
+};
 use uuid::Uuid;
 
 use crate::entity::{sessions, users};
@@ -108,15 +111,58 @@ impl SessionStore {
         Ok(res.rows_affected)
     }
 
-    /// Drops every session whose expiry has passed. Called by `server::retention`'s background
-    /// sweep; sessions are otherwise only removed on logout, so without this the table grows
-    /// without bound.
+    /// Drops every session whose expiry has passed, together with the grant it refreshed from.
+    /// Called by `server::retention`'s background sweep; sessions are otherwise only removed on
+    /// logout, so without this the table grows without bound — and the `ON DELETE CASCADE` runs
+    /// only grant → session, so an expired session's sealed offline refresh token would
+    /// otherwise outlive it forever (identity §8: keep those to a minimum).
     pub async fn purge_expired(&self) -> Result<u64, StoreError> {
-        let res = sessions::Entity::delete_many()
-            .filter(sessions::Column::ExpiresAt.lt(Utc::now()))
-            .exec(&self.db)
+        let txn = self
+            .db
+            .begin()
             .await
             .map_err(db_err("session::purge_expired"))?;
-        Ok(res.rows_affected)
+        // Deleting the grants first cascades their sessions away.
+        let via_grants = txn
+            .execute(Statement::from_string(
+                DbBackend::Postgres,
+                "DELETE FROM grants WHERE id IN \
+                 (SELECT grant_id FROM sessions WHERE grant_id IS NOT NULL AND expires_at < now())",
+            ))
+            .await
+            .map_err(db_err("session::purge_expired_grants"))?;
+        let direct = sessions::Entity::delete_many()
+            .filter(sessions::Column::ExpiresAt.lt(Utc::now()))
+            .exec(&txn)
+            .await
+            .map_err(db_err("session::purge_expired"))?;
+        txn.commit()
+            .await
+            .map_err(db_err("session::purge_expired"))?;
+        // A grant backs exactly one session, so each deleted grant is one deleted session.
+        Ok(via_grants.rows_affected() + direct.rows_affected)
+    }
+
+    /// Deletes `session` grants no session references any more (e.g. the session insert after
+    /// an OIDC login failed). Only grants older than [`ORPHAN_GRACE`] go: a login creates the
+    /// grant a moment before its session, and the sweep must not delete it in between.
+    pub async fn purge_orphaned_grants(&self) -> Result<u64, StoreError> {
+        let res = self
+            .db
+            .execute(Statement::from_string(
+                DbBackend::Postgres,
+                format!(
+                    "DELETE FROM grants g WHERE g.kind = 'session' \
+                     AND g.created_at < now() - interval '{} seconds' \
+                     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.grant_id = g.id)",
+                    ORPHAN_GRACE.as_secs()
+                ),
+            ))
+            .await
+            .map_err(db_err("session::purge_orphaned_grants"))?;
+        Ok(res.rows_affected())
     }
 }
+
+/// How old an unreferenced `session` grant must be before the sweep treats it as orphaned.
+const ORPHAN_GRACE: std::time::Duration = std::time::Duration::from_secs(60 * 60);

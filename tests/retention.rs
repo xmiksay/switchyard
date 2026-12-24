@@ -276,3 +276,83 @@ async fn expired_sessions_are_purged_live_ones_are_not() -> Result<()> {
 
     db.teardown().await
 }
+
+/// A `session` grant row created at `created_at`. Raw SQL because minting a `Secret` is
+/// crate-private; the sweep never opens the sealed column, so a placeholder is enough.
+async fn session_grant(
+    conn: &DatabaseConnection,
+    user_id: Uuid,
+    created_at: DateTime<Utc>,
+) -> Result<Uuid> {
+    let id = Uuid::new_v4();
+    conn_execute(
+        conn,
+        "INSERT INTO grants (id, user_id, kind, refresh_token, access_expires_at, created_at) \
+         VALUES ($1, $2, 'session', '{}'::jsonb, now(), $3)",
+        [id.into(), user_id.into(), created_at.into()],
+    )
+    .await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn sweep_deletes_grants_of_expired_sessions_and_old_orphans() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let owner_id = db.create_user().await?;
+    let stores = Stores::for_tests(db.conn.clone());
+    let sessions = stores.session();
+
+    let expired = session_grant(&db.conn, owner_id, Utc::now()).await?;
+    sessions
+        .create(
+            "expired-oidc",
+            owner_id,
+            Some(expired),
+            Utc::now() - ChronoDuration::hours(1),
+        )
+        .await?;
+    let live = session_grant(&db.conn, owner_id, Utc::now()).await?;
+    sessions
+        .create(
+            "live-oidc",
+            owner_id,
+            Some(live),
+            Utc::now() + ChronoDuration::hours(1),
+        )
+        .await?;
+    // An orphan past the grace window goes; one a login created a moment ago (its session not
+    // yet inserted) must survive.
+    let old_orphan =
+        session_grant(&db.conn, owner_id, Utc::now() - ChronoDuration::hours(2)).await?;
+    let fresh_orphan = session_grant(&db.conn, owner_id, Utc::now()).await?;
+
+    retention::sweep_once(&db.conn, 0).await;
+
+    let grants = stores.grant();
+    assert!(
+        grants.get(expired).await?.is_none(),
+        "an expired session's grant goes with it"
+    );
+    assert!(
+        sessions.resolve("expired-oidc").await?.is_none(),
+        "the expired session is gone"
+    );
+    assert!(
+        grants.get(live).await?.is_some(),
+        "a live session keeps its grant"
+    );
+    assert!(sessions.resolve("live-oidc").await?.is_some());
+    assert!(
+        grants.get(old_orphan).await?.is_none(),
+        "an old orphaned grant is purged"
+    );
+    assert!(
+        grants.get(fresh_orphan).await?.is_some(),
+        "a grant still inside the login grace window survives"
+    );
+
+    db.teardown().await
+}

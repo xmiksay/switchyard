@@ -153,7 +153,8 @@ a shared vocabulary hanging off already-scoped rows. Writes to the space are `ad
 
 Identity: `users` (an OIDC identity *or* a dev password — `ck_users_one_login` —, the permission
 snapshot, `disabled_at`), `grants` (sealed IdP refresh tokens: `session` now, `mcp`/`trigger` in
-2b/Fáze 3), `sessions` (hashed cookies, bound to their grant), `service_tokens` +
+2b/Fáze 3), `sessions` (hashed cookies, bound to their grant; the hourly retention sweep deletes an expired
+session together with its grant, and `session` grants left with no session after an hour), `service_tokens` +
 `service_token_endpoints`, and the OAuth AS's `oauth_*` tables. The schema is a squashed baseline
 (`m0001_identity`, `m0002_definitions`, `m0003_runs_state`); Fáze 2 recreates the database, and the
 sub-phases may edit the baseline until the first switchyard release.
