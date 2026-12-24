@@ -236,6 +236,16 @@ async fn reject_discard_and_four_eyes() -> Result<()> {
         .unwrap_err();
     assert!(matches!(err, DecideError::FourEyes), "{err}");
 
+    // Another editor re-saving the same content does not take authorship of it.
+    let other = db.create_user_with(&["member", "editor"]).await?;
+    propose_world(&stores, other).await?;
+    let resaved = versioning::change_sets(&stores).await?.remove(0);
+    assert_eq!(resaved.hash, set.hash);
+    let err = versioning::approve(&stores, &Approver::for_tests(editor), any, &set.hash, true)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DecideError::FourEyes), "{err}");
+
     versioning::reject(&stores, &Approver::for_tests(approver), any, &set.hash)
         .await
         .map_err(|e| anyhow!("{e}"))?;

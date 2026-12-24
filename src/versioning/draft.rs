@@ -163,6 +163,11 @@ async fn upsert<C: Conn>(
         withdrawn: None,
     });
     if let Some(p) = head.pending.as_mut() {
+        // A version records only its last editor, and four-eyes bars exactly that author: an
+        // unchanged re-save must not take authorship, or it would let the real author approve.
+        if !p.deleted && p.content == value {
+            return Ok(());
+        }
         p.content = value;
         p.deleted = false;
         p.author = author;

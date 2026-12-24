@@ -88,6 +88,14 @@ async fn an_unapproved_instance_never_runs_on_an_application_authorization() -> 
     d.db.teardown().await
 }
 
+/// `probe(method)` marked by `who`: an edit of its own, so saving it takes the draft over.
+fn edited(who: &str, method: &str) -> serde_json::Value {
+    let mut body = probe(method);
+    let source = body["source"].as_str().unwrap_or_default().to_owned();
+    body["source"] = json!(format!("// {who}\n{source}"));
+    body
+}
+
 #[tokio::test]
 async fn a_draft_calls_approved_space_things_as_its_author() -> Result<()> {
     let Some(d) = setup().await? else {
@@ -117,7 +125,6 @@ async fn a_draft_calls_approved_space_things_as_its_author() -> Result<()> {
     assert_eq!(run["value"]["kind"], json!("draft_call_denied"), "{run:?}");
     assert_eq!(d.idp.grant_calls("client_credentials"), 0);
 
-    // With `call` on an approved endpoint offering it, the same draft (now hers) runs.
     let carol = login_as(
         &d.router,
         &d.idp,
@@ -126,12 +133,26 @@ async fn a_draft_calls_approved_space_things_as_its_author() -> Result<()> {
     )
     .await
     .expect("login");
+    // An unchanged re-save does not take the draft over (four-eyes relies on that).
     let (status, resp) = call(
         &d.router,
         &carol,
         Method::PUT,
         "/api/scripts/probe",
         Some(probe("whoami")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp:?}");
+    let (status, _) = run_probe(&d, &carol).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "still Ed's draft");
+
+    // With `call` on an approved endpoint offering it, her own edit of the draft runs.
+    let (status, resp) = call(
+        &d.router,
+        &carol,
+        Method::PUT,
+        "/api/scripts/probe",
+        Some(edited("carol", "whoami")),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{resp:?}");
@@ -164,7 +185,7 @@ async fn a_draft_calls_approved_space_things_as_its_author() -> Result<()> {
         &alice,
         Method::PUT,
         "/api/scripts/probe",
-        Some(probe("poke")),
+        Some(edited("alice", "poke")),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{resp:?}");
