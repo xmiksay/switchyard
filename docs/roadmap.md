@@ -45,7 +45,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Agent runtime | Trait `AgentRuntime`. Ve v1 jen Claude Code, další CLI (entanglement, Codex…) později. |
 | Agent definice | system prompt, runtime, model, effort, budget, skills, subagenti, setup kroky (checkouty jako v GH Actions), allowlist nástrojů. |
 | Agent režimy | `oneshot` s JSON schema a interaktivní `session` s plochým chatem. |
-| Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §11. |
+| Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §12. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
 | Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů vlastní funkcí (`endpoint("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |

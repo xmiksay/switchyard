@@ -37,7 +37,7 @@ setup:
 
 - Klonování, cache a tokeny repozitářů popisuje sekce [Repozitáře](#repozitáře).
 - Setup `run` kroky dostávají credentialy z `env_from`. Agent je dostat nemá, ale soubory po
-  setupu (`.npmrc`, git config) čte. Výjimky z I4 viz [`design.md`](design.md) §11.
+  setupu (`.npmrc`, git config) čte. Výjimky z I4 viz [`design.md`](design.md) §12.
 - Selhání setupu → run `failed` s kindem `setup_failed`. Agent se nespustí a žádné tokeny se
   nespotřebují.
 
