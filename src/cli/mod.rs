@@ -115,13 +115,12 @@ pub enum TokenAction {
     Mint {
         #[arg(long)]
         label: String,
-        /// Email of the token's owner. Defaults to the sole user account when omitted —
-        /// only needed once more than one user exists.
+        /// The token's owner (email or id); it acts with their current permissions. Defaults
+        /// to the sole user account when omitted.
         #[arg(long)]
         owner: Option<String>,
-        /// Restrict the token to this endpoint slug; repeatable. Omit entirely to mint an
-        /// unrestricted token that can reach every endpoint (the default, equivalent to a
-        /// GitHub classic PAT).
+        /// Restrict the token to this endpoint slug; repeatable. Omit to reach every endpoint
+        /// the owner's permissions allow.
         #[arg(long = "endpoint")]
         endpoints: Vec<String>,
         /// Expire the token after this many days. Omit for a token that never expires.

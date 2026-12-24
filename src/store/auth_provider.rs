@@ -125,10 +125,8 @@ impl AuthProviderStore {
             .collect()
     }
 
-    /// Every auth provider across every service `scope` owns — a read, so (unlike
-    /// `create`/`update`/`delete`) not gated by I5; `server::api`'s `GET /api/auth_providers` is
-    /// this method's caller. Not paginated, matching `ApiCallStore::list_all`'s own reasoning:
-    /// the definition set is operator-curated, not user-generated data.
+    /// Every auth provider in `scope` (`GET /api/auth_providers`). Not paginated: the definition
+    /// set is operator-curated.
     pub async fn list_all(&self, scope: Scope) -> Result<Vec<AuthProvider>, StoreError> {
         let mut out = Vec::new();
         for svc in self.services().list(scope).await? {
@@ -137,12 +135,9 @@ impl AuthProviderStore {
         Ok(out)
     }
 
-    /// I5: a human (a signed-in session request handled by `server::api::auth_providers`) is the
-    /// only caller that may bind a credential to an origin — see this module's own doc for why
-    /// that's true structurally, not just by convention. `provider.scope` must already equal
-    /// the owner of `provider.service_slug`'s service — resolving the service scoped to that same
-    /// owner is what enforces "cannot attach a credential to someone else's service" rather than
-    /// merely documenting it.
+    /// I5: only a signed-in session (`server::api::auth_providers`) binds a credential to an
+    /// origin. The service is resolved in `provider.scope`, which is what stops a provider from
+    /// attaching to a service in another scope.
     pub(crate) async fn create(&self, provider: &AuthProvider) -> Result<(), StoreError> {
         check_env_key_scope(provider)?;
         let service_id = self
