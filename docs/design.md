@@ -157,8 +157,10 @@ agentů pro polling, hesla k ověření…).
   `#{value, version}` nebo `()`), `state_delete`, `state_compare(ns, key, candidate)`,
   `state_cas`.
 - **Limity:** max. velikost hodnoty a počet klíčů na prostor, překročení = chyba skriptu.
-- **UI:** space stav vidí a maže `admin` (hodnoty `hash` nikdy, jen že existují), osobní stav
-  jeho vlastník. Ruční zápis hodnot není.
+- **UI:** space stav vidí `editor`, `approver` a `admin`. `approver` a `admin` ho mohou ručně
+  upravovat a mazat (např. oprava stavu po chybě). Hodnoty `hash` nikdo nevidí, jen že
+  existují, a ručně je jde jen přepsat novou hodnotou. Osobní stav vidí a spravuje jeho
+  vlastník.
 - Stav není verzovaný ani schvalovaný, je to data, ne definice.
 - Host API je za vlastní tenkou vrstvou, aby šel Rune vyměnit.
 
