@@ -46,7 +46,8 @@ jsonptr = "0.8"
 # Maintained fork of the unmaintained serde_yaml, same API.
 serde_norway = "0.9"
 
-# Crypto
+# Crypto. aes-gcm seals every secret column (secret::keyring).
+aes-gcm = "0.10"
 argon2 = "0.6"
 sha2 = "0.11"
 rand = "0.9"

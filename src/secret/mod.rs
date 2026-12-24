@@ -16,6 +16,14 @@
 //! `tests/ui/` holds the `trybuild` compile-fail cases that pin this down:
 //! `format!("{}", secret)` and `serde_json::to_string(&secret)` must not compile.
 
+mod keyring;
+
+pub use keyring::{Aad, CryptoError, Keyring, KeyringError, Sealed};
+
+/// `SY_SECRET_KEYS` for tests: the same publicly known key as [`Keyring::for_tests`].
+#[doc(hidden)]
+pub const TEST_SECRET_KEYS: &str = "test:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
 use std::env;
 use std::fmt;
 

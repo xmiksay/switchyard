@@ -36,6 +36,7 @@ const CLIENT_SECRET: &str = "s3cr3t-value-that-must-never-leak";
 async fn build_state(idp: &MockIdp, db_url_conn: &sea_orm::DatabaseConnection) -> Result<AppState> {
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
+        "SY_SECRET_KEYS" => Some(switchyard::secret::TEST_SECRET_KEYS.to_owned()),
         "SY_BASE_URL" => Some("http://test.local:8080".to_owned()),
         "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         "SY_OIDC_ISSUER" => Some(idp.base_url.clone()),

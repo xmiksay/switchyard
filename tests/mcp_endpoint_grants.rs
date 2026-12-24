@@ -102,6 +102,7 @@ async fn setup() -> Result<Option<Grants>> {
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
+        "SY_SECRET_KEYS" => Some(switchyard::secret::TEST_SECRET_KEYS.to_owned()),
         "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         _ => None,
     })?;

@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use std::time::Duration;
 
 use crate::model::StateLimits;
-use crate::secret::Secret;
+use crate::secret::{Keyring, Secret};
 
 /// Prefix for upstream credential env vars. An `auth_provider` row either names one of these
 /// (`credential_env_key`) or stores its own value instead (`credential_value`, the per-owner
@@ -63,6 +63,8 @@ pub struct Config {
     pub oidc: Option<OidcConfig>,
     /// `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES`.
     pub state: StateLimits,
+    /// `SY_SECRET_KEYS`, required: every secret column is sealed with it (identity §8).
+    pub keyring: Keyring,
 }
 
 impl Config {
@@ -103,6 +105,11 @@ impl Config {
             )?,
             oidc,
             state: state_limits(&get)?,
+            keyring: Keyring::parse(&get("SY_SECRET_KEYS").context(
+                "SY_SECRET_KEYS must be set (kid:base64 of 32 random bytes, e.g. \
+                 `k1:$(openssl rand -base64 32)`)",
+            )?)
+            .context("parsing SY_SECRET_KEYS")?,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -140,6 +147,7 @@ impl Config {
             max_request_bytes: 1024 * 1024,
             oidc: None,
             state: StateLimits::default(),
+            keyring: Keyring::for_tests(),
         }
     }
 
@@ -156,6 +164,7 @@ impl Config {
             base_url = %self.base_url,
             first_user_seed = self.seed_email.is_some(),
             oidc_configured = self.oidc.is_some(),
+            active_secret_key = self.keyring.active_kid(),
             run_retention_days = self.run_retention_days,
             allow_loopback_upstream = self.allow_loopback_upstream,
             "configuration"

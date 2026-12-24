@@ -1,12 +1,32 @@
 use super::*;
 use std::collections::HashMap;
 
+/// `SY_SECRET_KEYS` is required everywhere, so every lookup carries the test key unless the
+/// test names the variable itself.
 fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
-    let map: HashMap<String, String> = pairs
+    let mut map: HashMap<String, String> = pairs
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
+    map.entry("SY_SECRET_KEYS".into())
+        .or_insert_with(|| crate::secret::TEST_SECRET_KEYS.into());
     move |k| map.get(k).cloned()
+}
+
+#[test]
+fn secret_keys_are_required_and_validated() {
+    let missing = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_SECRET_KEYS", ""),
+    ]));
+    assert!(missing.unwrap_err().to_string().contains("SY_SECRET_KEYS"));
+    let bad = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_SECRET_KEYS", "k1:short"),
+    ]));
+    assert!(format!("{:#}", bad.unwrap_err()).contains("32 bytes"));
+    let ok = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
+    assert_eq!(ok.keyring.active_kid(), "test");
 }
 
 #[test]

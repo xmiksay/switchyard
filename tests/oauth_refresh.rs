@@ -73,6 +73,7 @@ async fn setup_with_initial_pair() -> Result<Option<(Harness, String, String)>> 
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
+        "SY_SECRET_KEYS" => Some(switchyard::secret::TEST_SECRET_KEYS.to_owned()),
         "SY_BASE_URL" => Some("http://test.local".to_owned()),
         _ => None,
     })?;
