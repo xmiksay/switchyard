@@ -9,16 +9,15 @@
 mod common;
 mod fixture;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use switchyard::http::{SsrfPolicy, UrlTemplate};
-use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Scope};
+use switchyard::model::{Access, ApiCall, Origin, Pagination, Scope};
 use switchyard::resolve::EndpointPlan;
-use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
-use switchyard::runtime::dispatch::{
-    self, AuthProviders, CallBudget, DispatchContext, DispatchError,
-};
+use switchyard::resolve::plan::{PlannedApiCall, PlannedInstance};
+use switchyard::runtime::credentials::RunCredentials;
+use switchyard::runtime::dispatch::{self, CallBudget, CallName, DispatchContext, DispatchError};
 
 use fixture::harness::{loopback_pool, service_for, slug};
 use fixture::{Behavior, Fixture};
@@ -49,24 +48,12 @@ fn plan_for(fixture: &Fixture, name: &str) -> EndpointPlan {
         service: service.clone(),
         projection: None,
     };
-    EndpointPlan {
-        scope: Scope::Space,
-        slug: slug("ep-status"),
-        write_ceiling: Access::Read,
-        instructions: None,
-        tools: vec![PlannedTool {
-            name: name.to_owned(),
-            input_schema: serde_json::json!({}),
-            target: ToolTarget::ApiCall(call.slug.clone()),
-            budgets: Budgets::default(),
-        }],
-        calls: BTreeMap::from([(call.slug.clone(), planned)]),
-        scripts: BTreeMap::new(),
-        callable_by: BTreeMap::new(),
-        origins: BTreeSet::from([Origin::of(&service.base_url).expect("valid origin")]),
-        budgets: Budgets::default(),
-        digest: "test-digest".to_owned(),
-    }
+    let _ = &service;
+    EndpointPlan::for_tests(
+        "ep-status",
+        vec![PlannedInstance::for_tests("status-inst", vec![planned])],
+        vec![],
+    )
 }
 
 async fn dispatch_one(plan: &EndpointPlan, name: &str) -> Result<serde_json::Value, DispatchError> {
@@ -74,11 +61,11 @@ async fn dispatch_one(plan: &EndpointPlan, name: &str) -> Result<serde_json::Val
     let policy = SsrfPolicy {
         allow_loopback: true,
     };
-    let auth = AuthProviders::default();
+    let credentials = RunCredentials::unauthenticated();
     let ctx = DispatchContext {
         pool: &pool,
         policy: &policy,
-        auth: &auth,
+        credentials: &credentials,
         max_redirects: 5,
     };
     let budget = CallBudget {
@@ -86,7 +73,8 @@ async fn dispatch_one(plan: &EndpointPlan, name: &str) -> Result<serde_json::Val
         max_pages: 1,
         deadline: Duration::from_secs(10),
     };
-    dispatch::dispatch(plan, &ctx, None, name, &serde_json::json!({}), budget)
+    let name = CallName::Tool(name.to_owned());
+    dispatch::dispatch(plan, &ctx, None, &name, &serde_json::json!({}), budget)
         .await
         .map(|o| o.value)
 }

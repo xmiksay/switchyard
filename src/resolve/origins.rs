@@ -10,9 +10,9 @@
 //! expects publish-time validation to prevent, and this is the defence-in-depth backstop if
 //! that validation is ever skipped or buggy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use crate::model::{Origin, Slug};
+use crate::model::Origin;
 
 use super::ResolveError;
 use super::plan::PlannedApiCall;
@@ -21,17 +21,13 @@ use super::plan::PlannedApiCall;
 /// (a half-valid endpoint must never serve) if any of them resolves to an origin outside its
 /// own service's allowlist.
 ///
-/// Takes the already-loaded `calls` map rather than a half-built [`super::EndpointPlan`]
-/// (the plan doesn't exist yet at the point `build_plan` needs this) — every api_call
-/// reachable through a selected script is already a member of this map, because
-/// `EndpointPlan::callable_by` is defined as an intersection with it (I1), so walking just
-/// this map already covers "endpoint's selected api_calls and scripts' declared api_calls"
-/// in one pass.
-pub fn reachable_origins(
-    calls: &BTreeMap<Slug, PlannedApiCall>,
+/// Takes every planned method of every planned instance — those the endpoint exposes and those
+/// only its scripts' manifests reach — so one pass covers everything the plan can send to.
+pub fn reachable_origins<'a>(
+    calls: impl IntoIterator<Item = &'a PlannedApiCall>,
 ) -> Result<BTreeSet<Origin>, ResolveError> {
     let mut origins = BTreeSet::new();
-    for planned in calls.values() {
+    for planned in calls {
         if !planned.service.origin_allowlist.contains(&planned.origin) {
             return Err(ResolveError::OriginNotAllowed {
                 api_call: planned.api_call.slug.as_str().to_owned(),
@@ -102,10 +98,10 @@ mod tests {
     #[test]
     fn allowed_origin_is_collected() {
         let svc = service("acme", true);
-        let mut calls = BTreeMap::new();
+        let mut calls: BTreeMap<crate::model::Slug, _> = BTreeMap::new();
         calls.insert("call-a".parse().unwrap(), planned(svc.clone(), "call-a"));
 
-        let origins = reachable_origins(&calls).expect("within allowlist");
+        let origins = reachable_origins(calls.values()).expect("within allowlist");
         assert_eq!(
             origins,
             BTreeSet::from([Origin::of(&svc.base_url).unwrap()])
@@ -115,10 +111,10 @@ mod tests {
     #[test]
     fn origin_outside_allowlist_fails_the_whole_plan() {
         let svc = service("acme", false);
-        let mut calls = BTreeMap::new();
+        let mut calls: BTreeMap<crate::model::Slug, _> = BTreeMap::new();
         calls.insert("call-a".parse().unwrap(), planned(svc, "call-a"));
 
-        let err = reachable_origins(&calls).unwrap_err();
+        let err = reachable_origins(calls.values()).unwrap_err();
         assert!(matches!(err, ResolveError::OriginNotAllowed { .. }));
     }
 
@@ -126,11 +122,11 @@ mod tests {
     fn multiple_services_union_into_one_set() {
         let a = service("svc-a", true);
         let b = service("svc-b", true);
-        let mut calls = BTreeMap::new();
+        let mut calls: BTreeMap<crate::model::Slug, _> = BTreeMap::new();
         calls.insert("call-a".parse().unwrap(), planned(a.clone(), "call-a"));
         calls.insert("call-b".parse().unwrap(), planned(b.clone(), "call-b"));
 
-        let origins = reachable_origins(&calls).unwrap();
+        let origins = reachable_origins(calls.values()).unwrap();
         assert_eq!(
             origins,
             BTreeSet::from([

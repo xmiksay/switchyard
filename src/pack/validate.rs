@@ -1,14 +1,12 @@
 //! The pre-import gate, run **before any transaction opens** — this module never touches a
 //! database. Every check here is over the [`Pack`] value alone: slugs unique and well-formed,
-//! URL templates compile, projections compile, tag expressions parse, and every api_call a
-//! script declares exists in the pack. [`validate`] reports **every** failure it finds, not just
+//! URL templates compile, projections compile, and every instance, script and method an
+//! endpoint or a script manifest names exists in the pack. [`validate`] reports **every** failure it finds, not just
 //! the first — someone fixing a hand-written pack should not have to fix one error, re-run, and
 //! repeat.
 //!
-//! A pack carries no auth providers (see `pack`'s own module doc), so there is no
-//! `bound_origin`-inside-`origin_allowlist` check here any more — that liveness check now lives
-//! entirely in `resolve::auth_bind` (at plan-build time) and, for the read-write admin API's own
-//! pre-write UX, `server::api::auth_providers`' direct check against the live service.
+//! A pack carries no authorization (see `pack`'s own module doc); an instance's `bound_origin`
+//! is checked against its service at plan-build time (`resolve::instance_bind`, I5).
 //!
 //! Split into this file (version, slugs, services, the tag vocabulary) and [`items`] (api_calls,
 //! scripts, endpoints — the shapes that reference the former) to keep both under the workspace's
@@ -32,6 +30,8 @@ pub enum ValidationError {
     Service { slug: String, message: String },
     #[error("api_calls.{slug}: {message}")]
     ApiCall { slug: String, message: String },
+    #[error("instances.{slug}: {message}")]
+    Instance { slug: String, message: String },
     #[error("scripts.{slug}: {message}")]
     Script { slug: String, message: String },
     #[error("endpoints.{slug}: {message}")]
@@ -61,6 +61,10 @@ pub fn validate(pack: &Pack) -> Result<(), Vec<ValidationError>> {
     for (slug, call) in &pack.api_calls {
         check_slug(&mut errors, "api_calls", slug);
         items::validate_api_call(&mut errors, pack, slug, call);
+    }
+    for (slug, instance) in &pack.instances {
+        check_slug(&mut errors, "instances", slug);
+        items::validate_instance(&mut errors, pack, slug, instance);
     }
     for (slug, script) in &pack.scripts {
         check_slug(&mut errors, "scripts", slug);
@@ -193,6 +197,7 @@ mod tests {
             version: super::super::PACK_VERSION,
             services: BTreeMap::new(),
             api_calls: BTreeMap::new(),
+            instances: BTreeMap::new(),
             scripts: BTreeMap::new(),
             endpoints: BTreeMap::new(),
             tags: BTreeSet::new(),
@@ -206,13 +211,13 @@ mod tests {
             pack.endpoints.insert(
                 reserved.to_owned(),
                 crate::pack::PackEndpoint {
-                    tag_expr: "has(x)".into(),
+                    items: Vec::new(),
                     write_ceiling: "read".into(),
                     budgets: Default::default(),
                     instructions: None,
                     enabled: true,
                     aliases: Default::default(),
-                    auth_providers: Default::default(),
+                    v1: Default::default(),
                 },
             );
             let errors = validate(&pack).unwrap_err();

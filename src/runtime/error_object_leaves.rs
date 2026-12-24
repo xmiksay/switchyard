@@ -5,9 +5,8 @@
 //! tagged newtype over a bare `String` cannot serialize (it used to surface as
 //! `kind: "internal"`), which is what `error_object_tests` checks every leaf for.
 
-use crate::http::{
-    AuthError, BindError, BodyError, CallError, CredError, GuardError, PaginateError, TemplateError,
-};
+use crate::credential::DelegationError;
+use crate::http::{BindError, BodyError, CallError, GuardError, PaginateError, TemplateError};
 use crate::project::ProjectionError;
 use crate::runtime::dispatch::DispatchError;
 use crate::schema::ValidationError;
@@ -94,23 +93,22 @@ fn next_guard(e: &GuardError) -> Option<GuardError> {
     }
 }
 
-fn next_cred(e: &CredError) -> Option<CredError> {
-    use CredError::*;
+fn next_delegation(e: &DelegationError) -> Option<DelegationError> {
+    use DelegationError::*;
+    let authorization = s("a");
     match e {
-        MissingEnvVar { .. } => Some(InvalidHeaderValue),
-        InvalidHeaderValue => Some(MissingStoredCredential),
-        MissingStoredCredential => Some(DisallowedEnvKey {
-            env_key: s("K"),
-            prefix: "P_",
+        NoUserAssertion => Some(DelegationExpired),
+        DelegationExpired => Some(InteractionRequired { claims: None }),
+        InteractionRequired { .. } => Some(ConsentRequired {
+            app: s("login"),
+            scope: s("s"),
         }),
-        DisallowedEnvKey { .. } => None,
-    }
-}
-
-fn next_auth(e: &AuthError) -> Option<AuthError> {
-    match e {
-        AuthError::Credential(_) => Some(AuthError::InvalidHeaderName { name: s("h") }),
-        AuthError::InvalidHeaderName { .. } => None,
+        ConsentRequired { .. } => Some(AuthorizationExpired { authorization }),
+        AuthorizationExpired { .. } => Some(AuthorizationRevoked { authorization }),
+        AuthorizationRevoked { .. } => Some(AuthorizationMissingCredential { authorization }),
+        AuthorizationMissingCredential { .. } => Some(LoginNotConfigured),
+        LoginNotConfigured => Some(Transient { message: s("m") }),
+        Transient { .. } => None,
     }
 }
 
@@ -126,8 +124,7 @@ fn next_body(e: &BodyError) -> Option<BodyError> {
 fn next_call(e: &CallError) -> Option<CallError> {
     use CallError::*;
     match e {
-        Guard(_) => Some(Auth(AuthError::InvalidHeaderName { name: s("h") })),
-        Auth(_) => Some(Body(BodyError::StreamExceedsCap { cap: 1 })),
+        Guard(_) => Some(Body(BodyError::StreamExceedsCap { cap: 1 })),
         Body(_) => Some(TooManyRedirects { max: 5 }),
         TooManyRedirects { .. } => Some(MissingLocation),
         MissingLocation => Some(InvalidLocation { reason: s("r") }),
@@ -174,7 +171,10 @@ fn next_dispatch(e: &DispatchError) -> Option<DispatchError> {
     use DispatchError::*;
     match e {
         NotDeclared { .. } => Some(NotAnApiCall { name: s("a") }),
-        NotAnApiCall { .. } => Some(Args(ValidationError::NotAnObject)),
+        NotAnApiCall { .. } => Some(Delegation {
+            error: DelegationError::NoUserAssertion,
+        }),
+        Delegation { .. } => Some(Args(ValidationError::NotAnObject)),
         Args(_) => Some(Bind(BindError::NoHost)),
         Bind(_) => Some(Send(PaginateError::PageCapExceeded { max: 3 })),
         Send(_) => Some(Client { message: s("m") }),
@@ -205,6 +205,8 @@ pub fn expected_kind(e: &DispatchError) -> &'static str {
     match e {
         NotDeclared { .. } => "not_declared",
         NotAnApiCall { .. } => "not_an_api_call",
+        // Its own kind replaces `delegation` in the error object (`error_object`).
+        Delegation { error } => delegation_kind(error),
         Args(_) => "args",
         Bind(_) => "bind",
         Send(_) => "send",
@@ -224,13 +226,6 @@ pub fn every_leaf() -> Vec<DispatchError> {
     let mut bind = walk(BindError::Template(TemplateError::EmptySegment), next_bind);
     bind.extend(template.into_iter().map(BindError::Template));
 
-    let cred = walk(CredError::MissingEnvVar { env_key: s("K") }, next_cred);
-    let mut auth = walk(
-        AuthError::Credential(CredError::InvalidHeaderValue),
-        next_auth,
-    );
-    auth.extend(cred.into_iter().map(AuthError::Credential));
-
     let guard = walk(
         GuardError::UnsupportedScheme { scheme: s("ftp") },
         next_guard,
@@ -241,7 +236,6 @@ pub fn every_leaf() -> Vec<DispatchError> {
     );
     let mut call = walk(CallError::Guard(GuardError::NoHost), next_call);
     call.extend(guard.into_iter().map(CallError::Guard));
-    call.extend(auth.into_iter().map(CallError::Auth));
     call.extend(body.into_iter().map(CallError::Body));
 
     let mut paginate = walk(PaginateError::Call(CallError::Timeout), next_paginate);
@@ -262,6 +256,11 @@ pub fn every_leaf() -> Vec<DispatchError> {
             .into_iter()
             .map(DispatchError::Args),
     );
+    all.extend(
+        walk(DelegationError::NoUserAssertion, next_delegation)
+            .into_iter()
+            .map(|error| DispatchError::Delegation { error }),
+    );
     all.extend(bind.into_iter().map(DispatchError::Bind));
     all.extend(paginate.into_iter().map(DispatchError::Send));
     all.extend(
@@ -273,4 +272,19 @@ pub fn every_leaf() -> Vec<DispatchError> {
             }),
     );
     all
+}
+
+fn delegation_kind(e: &DelegationError) -> &'static str {
+    use DelegationError::*;
+    match e {
+        NoUserAssertion => "no_user_assertion",
+        DelegationExpired => "delegation_expired",
+        InteractionRequired { .. } => "interaction_required",
+        ConsentRequired { .. } => "consent_required",
+        AuthorizationExpired { .. } => "authorization_expired",
+        AuthorizationRevoked { .. } => "authorization_revoked",
+        AuthorizationMissingCredential { .. } => "authorization_missing_credential",
+        LoginNotConfigured => "login_not_configured",
+        Transient { .. } => "transient",
+    }
 }

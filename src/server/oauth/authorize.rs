@@ -109,6 +109,7 @@ pub async fn authorize(
             &scope,
             q.resource.clone(),
             q.state.as_deref(),
+            None,
         )
         .await;
     }
@@ -146,6 +147,7 @@ pub(super) async fn issue_code_and_redirect(
     scope: &str,
     resource: Option<String>,
     oauth_state: Option<&str>,
+    grant_id: Option<Uuid>,
 ) -> Result<Response, OAuthError> {
     let code = state
         .stores()
@@ -158,6 +160,7 @@ pub(super) async fn issue_code_and_redirect(
             code_challenge_method: code_challenge_method.to_owned(),
             resource,
             scope: Some(scope.to_owned()),
+            grant_id,
             expires_at: chrono::Utc::now() + chrono::Duration::seconds(CODE_TTL_SECS),
         })
         .await?;

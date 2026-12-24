@@ -35,6 +35,8 @@ async fn run(h: &Harness, scope: Scope, initiator: Uuid, endpoint: &str) -> Resu
         target_slug: slug("thing"),
         caller_kind: RunCallerKind::Oauth,
         caller_id: initiator.to_string(),
+        delegation: None,
+        delegation_subject: None,
         request_id: Uuid::new_v4().to_string(),
         execution_start: Utc::now(),
         definition_snapshot: json!({}),

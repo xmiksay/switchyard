@@ -2,7 +2,7 @@
 //! `entity::Model` must never escape this module, or the layers above it stop being
 //! testable without Postgres.
 //!
-//! One façade per aggregate ([`ServiceStore`], [`AuthProviderStore`], ...), bundled by
+//! One façade per aggregate ([`ServiceStore`], [`InstanceStore`], ...), bundled by
 //! [`Stores`] and constructed on demand from a [`DatabaseConnection`] — the same
 //! on-demand-façade shape as `chess-base`'s `AppState::engines()`, with the one amendment
 //! this crate's layering depends on: every public function here returns a [`crate::model`]
@@ -16,28 +16,36 @@
 mod api_call;
 mod api_call_params;
 mod api_call_projection;
-mod auth_provider;
+mod authorization;
 mod endpoint;
+mod endpoint_budgets;
+mod external_app;
 mod grant;
+mod instance;
 mod meta;
 mod oauth;
 mod oauth_tokens;
+mod refs;
 mod run;
 mod run_types;
 mod script;
+mod sealed;
 mod service;
 mod service_token;
 mod session;
 mod state;
+mod stores;
 mod tag;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod user;
 
 pub use api_call::{ApiCallStore, TaggedApiCall};
-pub use auth_provider::AuthProviderStore;
+pub use authorization::{AuthorizationStore, StoredAuthorization};
 pub use endpoint::EndpointStore;
+pub use external_app::ExternalAppStore;
 pub use grant::{GrantRecord, GrantStore, NewGrant};
+pub use instance::{InstanceRow, InstanceStore};
 pub use meta::MetaStore;
 pub use oauth::{
     ConsentRequest, NewConsentRequest, NewOauthClient, NewOauthCode, OauthClient, OauthCode,
@@ -49,25 +57,27 @@ pub use run::{
     RunStore, RunSummary, RunTargetKind, RunVisibility,
 };
 pub use script::{ScriptStore, TaggedScript};
+pub use sealed::{RotateReport, SEALED_COLUMNS, SealedColumn, SealedStore};
 pub use service::ServiceStore;
 pub use service_token::{MintedServiceToken, ServiceTokenRecord, ServiceTokenStore};
 pub use session::{SessionStore, SessionUser};
 pub use state::StateStore;
+pub use stores::Stores;
 pub use tag::TagStore;
 pub use user::{NewUser, OidcLogin, UserRecord, UserStore};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
-use std::sync::Arc;
 
-use sea_orm::{DatabaseConnection, DbErr};
+use sea_orm::DbErr;
 use serde_json::Value;
 
 use sea_orm::ColumnTrait;
 use sea_orm::sea_query::SimpleExpr;
 
 use crate::model::{Access, Origin, Scope, Slug};
-use crate::secret::{Keyring, SecretBackend};
+
+pub(crate) use refs::{check_reference, in_use_err};
 
 /// Every error a store can return. `DbErr` never reaches a caller directly (a SQL string
 /// naming tables and constraints must not be one `?` away from a tool response) — every
@@ -256,88 +266,6 @@ pub(crate) fn string_map_to_json(map: &BTreeMap<String, String>) -> Value {
             .map(|(k, v)| (k.clone(), Value::String(v.clone())))
             .collect(),
     )
-}
-
-/// Bundles every aggregate's façade behind one on-demand handle, built from a live
-/// connection the same way `AppState::stores()` will in `server/state.rs` (owned by
-/// another chunk).
-#[derive(Clone)]
-pub struct Stores {
-    db: DatabaseConnection,
-    secrets: Arc<dyn SecretBackend>,
-}
-
-impl Stores {
-    /// `secrets` seals and opens every secret column (`sealed::SEALED_COLUMNS`).
-    pub fn new(db: DatabaseConnection, secrets: Arc<dyn SecretBackend>) -> Self {
-        Self { db, secrets }
-    }
-
-    /// Stores with the public test keyring — for tests only.
-    #[doc(hidden)]
-    pub fn for_tests(db: DatabaseConnection) -> Self {
-        Self::new(db, Arc::new(Keyring::for_tests()))
-    }
-
-    pub fn secrets(&self) -> &Arc<dyn SecretBackend> {
-        &self.secrets
-    }
-
-    pub fn service(&self) -> ServiceStore {
-        ServiceStore::new(self.db.clone())
-    }
-
-    pub fn auth_provider(&self) -> AuthProviderStore {
-        AuthProviderStore::new(self.db.clone(), self.secrets.clone())
-    }
-
-    pub fn api_call(&self) -> ApiCallStore {
-        ApiCallStore::new(self.db.clone())
-    }
-
-    pub fn script(&self) -> ScriptStore {
-        ScriptStore::new(self.db.clone())
-    }
-
-    pub fn state(&self) -> StateStore {
-        StateStore::new(self.db.clone())
-    }
-
-    pub fn tag(&self) -> TagStore {
-        TagStore::new(self.db.clone())
-    }
-
-    pub fn endpoint(&self) -> EndpointStore {
-        EndpointStore::new(self.db.clone())
-    }
-
-    pub fn run(&self) -> RunStore {
-        RunStore::new(self.db.clone())
-    }
-
-    pub fn user(&self) -> UserStore {
-        UserStore::new(self.db.clone())
-    }
-
-    pub fn service_token(&self) -> ServiceTokenStore {
-        ServiceTokenStore::new(self.db.clone())
-    }
-
-    pub fn oauth(&self) -> OauthStore {
-        OauthStore::new(self.db.clone())
-    }
-
-    pub fn grant(&self) -> GrantStore {
-        GrantStore::new(self.db.clone(), self.secrets.clone())
-    }
-
-    pub fn session(&self) -> SessionStore {
-        SessionStore::new(self.db.clone())
-    }
-
-    pub fn meta(&self) -> MetaStore {
-        MetaStore::new(self.db.clone())
-    }
 }
 
 #[cfg(test)]

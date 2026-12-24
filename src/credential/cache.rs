@@ -1,0 +1,245 @@
+//! The in-memory token cache (identity §8): a minted token is reused until 60 s before it
+//! expires, per (source, subject, app, scope) — never across users, since the subject and the
+//! grant are part of the key. One mint per key at a time (single-flight): ten concurrent calls on
+//! a cold key make one token request.
+//!
+//! Nothing here is persisted: a restart simply mints again. `purge_grant` runs on logout, MCP
+//! grant revoke and `invalid_grant`; `purge_authorization` when an authorization changes.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use uuid::Uuid;
+
+use super::IssuedToken;
+use crate::secret::Secret;
+
+/// What a cached token was minted from.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SourceKey {
+    /// A session or MCP grant.
+    Grant(Uuid),
+    /// sha256 of a raw IdP token presented on `/mcp`.
+    Raw([u8; 32]),
+    /// An `app` authorization (the app's own identity — no user).
+    Authorization(Uuid),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TokenKey {
+    pub source: SourceKey,
+    pub subject: String,
+    pub app: String,
+    /// The requested scope, plus flow/audience where they matter.
+    pub scope: String,
+}
+
+/// Seconds before expiry a cached token stops being handed out.
+const SKEW: Duration = Duration::from_secs(60);
+/// When the token endpoint does not say how long the token lives.
+const DEFAULT_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Default)]
+pub struct TokenCache {
+    tokens: Mutex<BTreeMap<TokenKey, (Secret, Instant)>>,
+    flights: Mutex<BTreeMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl std::fmt::Debug for TokenCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TokenCache")
+    }
+}
+
+impl TokenCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lookup(&self, key: &TokenKey) -> Option<Secret> {
+        let tokens = self.tokens.lock().ok()?;
+        let (token, valid_until) = tokens.get(key)?;
+        (Instant::now() < *valid_until).then(|| token.clone())
+    }
+
+    /// The cached token for `key`, or the one `mint` produces (stored for next time).
+    pub async fn get_or_mint<E, F, Fut>(&self, key: TokenKey, mint: F) -> Result<Secret, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<IssuedToken, E>>,
+    {
+        if let Some(token) = self.lookup(&key) {
+            return Ok(token);
+        }
+        let flight = match self.flights.lock() {
+            Ok(mut flights) => Arc::clone(flights.entry(key.clone()).or_default()),
+            // A poisoned map only loses single-flight, never correctness.
+            Err(_) => Arc::new(tokio::sync::Mutex::new(())),
+        };
+        let _guard = flight.lock().await;
+        if let Some(token) = self.lookup(&key) {
+            return Ok(token);
+        }
+        let issued = mint().await?;
+        let ttl = issued
+            .expires_in
+            .map(Duration::from_secs)
+            .unwrap_or(DEFAULT_TTL);
+        let valid_until = Instant::now() + ttl.saturating_sub(SKEW);
+        if let Ok(mut tokens) = self.tokens.lock() {
+            tokens.insert(key, (issued.access_token.clone(), valid_until));
+        }
+        Ok(issued.access_token)
+    }
+
+    fn retain(&self, keep: impl Fn(&TokenKey) -> bool) {
+        if let Ok(mut tokens) = self.tokens.lock() {
+            tokens.retain(|k, _| keep(k));
+        }
+        if let Ok(mut flights) = self.flights.lock() {
+            flights.retain(|k, _| keep(k));
+        }
+    }
+
+    /// Forgets everything minted from grant `grant_id` (logout, revoke, `invalid_grant`).
+    pub fn purge_grant(&self, grant_id: Uuid) {
+        self.retain(|k| k.source != SourceKey::Grant(grant_id));
+    }
+
+    /// Forgets every token minted for authorization `id` (it changed or was revoked).
+    pub fn purge_authorization(&self, id: Uuid) {
+        self.retain(|k| k.source != SourceKey::Authorization(id));
+    }
+
+    /// Forgets everything (an external app's secret changed, …).
+    pub fn clear(&self) {
+        self.retain(|_| false);
+    }
+
+    /// Number of cached tokens (tests and diagnostics).
+    pub fn len(&self) -> usize {
+        self.tokens.lock().map(|t| t.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn key(source: SourceKey, subject: &str) -> TokenKey {
+        TokenKey {
+            source,
+            subject: subject.into(),
+            app: "login".into(),
+            scope: "api://crm/.default".into(),
+        }
+    }
+
+    fn issued(v: &str, expires_in: u64) -> IssuedToken {
+        IssuedToken {
+            access_token: Secret::from_raw(v.into()),
+            expires_in: Some(expires_in),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_call_in_ttl_does_not_mint() {
+        let cache = TokenCache::new();
+        let mints = AtomicUsize::new(0);
+        let k = key(SourceKey::Grant(Uuid::from_u128(1)), "a");
+        for _ in 0..2 {
+            let t = cache
+                .get_or_mint::<(), _, _>(k.clone(), || async {
+                    mints.fetch_add(1, Ordering::SeqCst);
+                    Ok(issued("t", 3600))
+                })
+                .await
+                .unwrap();
+            assert_eq!(t.expose_for_token_request(), "t");
+        }
+        assert_eq!(mints.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_token_inside_the_skew_is_not_reused() {
+        let cache = TokenCache::new();
+        let mints = AtomicUsize::new(0);
+        let k = key(SourceKey::Authorization(Uuid::from_u128(2)), "");
+        for _ in 0..2 {
+            cache
+                .get_or_mint::<(), _, _>(k.clone(), || async {
+                    mints.fetch_add(1, Ordering::SeqCst);
+                    Ok(issued("t", 30))
+                })
+                .await
+                .unwrap();
+        }
+        assert_eq!(mints.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_cold_calls_mint_once() {
+        let cache = Arc::new(TokenCache::new());
+        let mints = Arc::new(AtomicUsize::new(0));
+        let k = key(SourceKey::Grant(Uuid::from_u128(3)), "a");
+        let mut tasks = Vec::new();
+        for _ in 0..10 {
+            let (cache, mints, k) = (cache.clone(), mints.clone(), k.clone());
+            tasks.push(tokio::spawn(async move {
+                cache
+                    .get_or_mint::<(), _, _>(k, || async {
+                        mints.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        Ok(issued("t", 3600))
+                    })
+                    .await
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap().unwrap();
+        }
+        assert_eq!(mints.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn subjects_never_share_and_purge_forgets_a_grant() {
+        let cache = TokenCache::new();
+        let grant = Uuid::from_u128(4);
+        let a = cache
+            .get_or_mint::<(), _, _>(key(SourceKey::Grant(grant), "a"), || async {
+                Ok(issued("ta", 3600))
+            })
+            .await
+            .unwrap();
+        let b = cache
+            .get_or_mint::<(), _, _>(key(SourceKey::Grant(Uuid::from_u128(5)), "b"), || async {
+                Ok(issued("tb", 3600))
+            })
+            .await
+            .unwrap();
+        assert_ne!(a.expose_for_token_request(), b.expose_for_token_request());
+        assert_eq!(cache.len(), 2);
+        cache.purge_grant(grant);
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_mint_caches_nothing() {
+        let cache = TokenCache::new();
+        let k = key(SourceKey::Grant(Uuid::from_u128(6)), "a");
+        let err = cache
+            .get_or_mint(k, || async { Err::<IssuedToken, _>("nope") })
+            .await
+            .unwrap_err();
+        assert_eq!(err, "nope");
+        assert!(cache.is_empty());
+    }
+}

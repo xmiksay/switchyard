@@ -39,9 +39,16 @@ async fn seed_service_and_call(h: &api_support::Harness, suffix: &str) {
     let (status, resp) = admin(h, Method::POST, "/api/api_calls", Some(call_body)).await;
     assert_eq!(status, StatusCode::CREATED, "seeding api_call: {resp:?}");
 
+    let instance_body = json!({
+        "slug": format!("inst-pack-{suffix}"),
+        "service": format!("svc-pack-{suffix}"),
+    });
+    let (status, resp) = admin(h, Method::POST, "/api/instances", Some(instance_body)).await;
+    assert_eq!(status, StatusCode::CREATED, "seeding instance: {resp:?}");
+
     let endpoint_body = json!({
         "slug": format!("ep-pack-{suffix}"),
-        "tag_expr": format!("has({})", format!("tag-pack-{suffix}"))
+        "items": [{"instance": format!("inst-pack-{suffix}")}]
     });
     let (status, resp) = admin(h, Method::POST, "/api/endpoints", Some(endpoint_body)).await;
     assert_eq!(status, StatusCode::CREATED, "seeding endpoint: {resp:?}");
@@ -163,7 +170,7 @@ async fn import_dry_run_classifies_without_writing_anything() -> Result<()> {
     assert_eq!(report["dry_run"], json!(true));
     // Everything already exists (it was seeded through the admin API, not this import), so a
     // dry run must classify every row `unchanged`, not `created`.
-    for section in ["services", "api_calls", "endpoints"] {
+    for section in ["services", "api_calls", "instances", "endpoints"] {
         for row in report[section].as_array().expect("rows array") {
             assert_eq!(
                 row["change"],

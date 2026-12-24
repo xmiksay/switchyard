@@ -49,6 +49,8 @@ pub struct NewOauthCode {
     pub code_challenge_method: String,
     pub resource: Option<String>,
     pub scope: Option<String>,
+    /// The MCP grant the tokens redeemed from this code delegate through (2b), if any.
+    pub grant_id: Option<Uuid>,
     pub expires_at: DateTime<Utc>,
 }
 
@@ -61,6 +63,7 @@ pub struct OauthCode {
     pub code_challenge_method: String,
     pub resource: Option<String>,
     pub scope: Option<String>,
+    pub grant_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +167,7 @@ impl OauthStore {
             code_challenge_method: Set(new.code_challenge_method),
             resource: Set(new.resource),
             scope: Set(new.scope),
+            grant_id: Set(new.grant_id),
             used: Set(false),
             expires_at: Set(new.expires_at.into()),
             ..Default::default()
@@ -203,6 +207,7 @@ impl OauthStore {
             code_challenge_method: row.code_challenge_method,
             resource: row.resource,
             scope: row.scope,
+            grant_id: row.grant_id,
         }))
     }
 
@@ -222,26 +227,48 @@ impl OauthStore {
         Ok(existing.is_some())
     }
 
+    /// Remembers the consent, linking the MCP grant it was given with (`None` for a password
+    /// user or a server without OIDC). A repeated consent re-links the grant.
     pub async fn grant_consent(
         &self,
         user_id: Uuid,
         client_id: Uuid,
         scope: &str,
+        grant_id: Option<Uuid>,
     ) -> Result<(), StoreError> {
-        if self.has_consent(user_id, client_id, scope).await? {
-            return Ok(());
-        }
+        oauth_consents::Entity::delete_many()
+            .filter(oauth_consents::Column::UserId.eq(user_id))
+            .filter(oauth_consents::Column::ClientId.eq(client_id))
+            .exec(&self.db)
+            .await
+            .map_err(db_err("oauth::grant_consent"))?;
         oauth_consents::ActiveModel {
             id: Set(Uuid::new_v4()),
             user_id: Set(user_id),
             client_id: Set(client_id),
             scope: Set(scope.to_owned()),
+            grant_id: Set(grant_id),
             ..Default::default()
         }
         .insert(&self.db)
         .await
         .map_err(db_err("oauth::grant_consent"))?;
         Ok(())
+    }
+
+    /// The live MCP grant a remembered consent points at, if any (T7).
+    pub async fn consent_grant(
+        &self,
+        user_id: Uuid,
+        client_id: Uuid,
+    ) -> Result<Option<Uuid>, StoreError> {
+        Ok(oauth_consents::Entity::find()
+            .filter(oauth_consents::Column::UserId.eq(user_id))
+            .filter(oauth_consents::Column::ClientId.eq(client_id))
+            .one(&self.db)
+            .await
+            .map_err(db_err("oauth::consent_grant"))?
+            .and_then(|r| r.grant_id))
     }
 
     pub async fn create_consent_request(&self, new: NewConsentRequest) -> Result<Uuid, StoreError> {

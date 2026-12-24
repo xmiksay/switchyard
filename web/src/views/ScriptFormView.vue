@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// New/edit form for a `PackScript`: source, declared callable api_calls (I1 — the full set of
-// HTTP calls this script can ever make), params and budgets.
+// New/edit form for a `PackScript`: source, its instances manifest (I1 — the only instances
+// `api(instance, method, args)` can ever reach), params and budgets.
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError } from "@/api";
 import type { PackScript } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
-import { useApiCallsStore } from "@/stores/apiCalls";
+import { useInstancesStore } from "@/stores/instances";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -14,10 +14,9 @@ import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import StringListEditor from "@/components/form/StringListEditor.vue";
 import ParamEditor from "@/components/form/ParamEditor.vue";
-import CallableEditor from "@/components/form/CallableEditor.vue";
 import BudgetsEditor from "@/components/form/BudgetsEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
-import { fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
+import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { ScopeKind } from "@/api";
@@ -25,10 +24,15 @@ import type { ScopeKind } from "@/api";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
 const store = useScriptsStore();
-const apiCalls = useApiCallsStore();
+const instances = useInstancesStore();
 
 function blank(): PackScript {
-  return { source: "", params: [], callable: {}, budgets: {}, description: undefined, tags: [] };
+  return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [] };
+}
+
+function toggleInstance(slug: string, on: boolean): void {
+  const rest = form.value.instances.filter((s) => s !== slug);
+  form.value.instances = on ? [...rest, slug].sort() : rest;
 }
 
 const slugInput = ref(props.slug ?? "");
@@ -39,10 +43,13 @@ const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 
 onMounted(async () => {
-  await apiCalls.fetchList();
+  await instances.fetchList();
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
-    if (existing) form.value = { ...existing };
+    if (existing) {
+      form.value = { ...existing };
+      scope.value = existing.scope;
+    }
     loading.value = false;
   } else {
     form.value = blank();
@@ -101,12 +108,23 @@ async function submit(): Promise<void> {
         </div>
       </DetailSection>
 
-      <DetailSection title="callable api_calls (I1)">
+      <DetailSection title="instances (I1)">
         <p class="mb-3 text-xs text-ink-dim">
-          The full set of HTTP calls this script can ever make — `api()`/`api_many()` in the
-          source below can only address these aliases, never an arbitrary URL.
+          The only instances this script can call — `api("instance", "method", #{..})` in the
+          source below reaches their methods, never an arbitrary URL.
         </p>
-        <CallableEditor v-model="form.callable" :api-calls="apiCalls.items" />
+        <div class="flex flex-col gap-1.5">
+          <label v-for="i in instances.items.filter((i) => i.scope === scope)" :key="i.slug" class="flex items-center gap-2 text-sm text-ink-dim">
+            <input
+              type="checkbox"
+              :class="checkboxClass"
+              :checked="form.instances.includes(i.slug)"
+              @change="toggleInstance(i.slug, ($event.target as HTMLInputElement).checked)"
+            />
+            <span class="font-mono">{{ i.slug }}</span>
+            <span class="text-xs text-ink-faint">{{ i.service }}</span>
+          </label>
+        </div>
       </DetailSection>
 
       <DetailSection title="source">

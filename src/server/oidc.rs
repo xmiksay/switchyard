@@ -109,6 +109,8 @@ pub fn authorize_url(
 #[derive(Deserialize)]
 struct TokenResponse {
     #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
     id_token: Option<String>,
     #[serde(default)]
     refresh_token: Option<String>,
@@ -116,9 +118,11 @@ struct TokenResponse {
     expires_in: Option<u64>,
 }
 
-/// What a token-endpoint response yields. The access token itself is not kept: 2a has no use
-/// for it, and 2b mints its own from the grant.
+/// What a token-endpoint response yields. The access token is the caller's T0 (`aud` =
+/// switchyard when `SY_OIDC_EXTRA_SCOPES` asks for switchyard's scope): the assertion a delegated
+/// authorization exchanges (OBO / token exchange). It stays a [`Secret`].
 pub struct Tokens {
+    pub access_token: Option<Secret>,
     pub id_token: Option<String>,
     pub refresh_token: Option<Secret>,
     pub expires_in: Option<u64>,
@@ -127,6 +131,7 @@ pub struct Tokens {
 impl From<TokenResponse> for Tokens {
     fn from(r: TokenResponse) -> Self {
         Tokens {
+            access_token: r.access_token.map(Secret::from_raw),
             id_token: r.id_token,
             refresh_token: r.refresh_token.map(Secret::from_raw),
             expires_in: r.expires_in,

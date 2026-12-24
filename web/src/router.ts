@@ -27,29 +27,49 @@ const routes: RouteRecordRaw[] = [
     props: (route) => ({ mode: 'edit', slug: route.params.slug }),
   },
 
+  { path: '/instances', name: 'instances', component: () => import('@/views/InstancesListView.vue') },
   {
-    path: '/auth-providers',
-    name: 'auth-providers',
-    component: () => import('@/views/AuthProvidersListView.vue'),
-  },
-  {
-    path: '/auth-providers/new',
-    name: 'auth-provider-new',
-    component: () => import('@/views/AuthProviderFormView.vue'),
+    path: '/instances/new',
+    name: 'instance-new',
+    component: () => import('@/views/InstanceFormView.vue'),
     props: { mode: 'create' },
   },
   {
-    path: '/auth-providers/:slug',
-    name: 'auth-provider-detail',
-    component: () => import('@/views/AuthProviderDetailView.vue'),
-    props: true,
-  },
-  {
-    path: '/auth-providers/:slug/edit',
-    name: 'auth-provider-edit',
-    component: () => import('@/views/AuthProviderFormView.vue'),
+    path: '/instances/:slug/edit',
+    name: 'instance-edit',
+    component: () => import('@/views/InstanceFormView.vue'),
     props: (route) => ({ mode: 'edit', slug: route.params.slug }),
   },
+
+  { path: '/authorizations', name: 'authorizations', component: () => import('@/views/AuthorizationsListView.vue') },
+  {
+    path: '/authorizations/new',
+    name: 'authorization-new',
+    component: () => import('@/views/AuthorizationFormView.vue'),
+    props: { mode: 'create' },
+  },
+  {
+    path: '/authorizations/:slug/edit',
+    name: 'authorization-edit',
+    component: () => import('@/views/AuthorizationFormView.vue'),
+    props: (route) => ({ mode: 'edit', slug: route.params.slug }),
+  },
+
+  { path: '/external-apps', name: 'external-apps', component: () => import('@/views/ExternalAppsListView.vue') },
+  {
+    path: '/external-apps/new',
+    name: 'external-app-new',
+    component: () => import('@/views/ExternalAppFormView.vue'),
+    props: { mode: 'create' },
+  },
+  {
+    path: '/external-apps/:slug/edit',
+    name: 'external-app-edit',
+    component: () => import('@/views/ExternalAppFormView.vue'),
+    props: (route) => ({ mode: 'edit', slug: route.params.slug }),
+  },
+
+  { path: '/mcp-clients', name: 'mcp-clients', component: () => import('@/views/McpClientsView.vue') },
 
   { path: '/api-calls', name: 'api-calls', component: () => import('@/views/ApiCallsListView.vue') },
   {

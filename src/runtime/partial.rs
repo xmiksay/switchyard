@@ -18,7 +18,9 @@ use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 
 use super::budget::{BudgetAxis, BudgetMeter};
-use super::dispatch::{CallBudget, DispatchContext, DispatchError, DispatchOutcome, dispatch};
+use super::dispatch::{
+    CallBudget, CallName, DispatchContext, DispatchError, DispatchOutcome, dispatch,
+};
 use super::fanout::{BoxedCall, ConcurrencyLimits, fan_out};
 
 /// One item's fate within a batch.
@@ -113,7 +115,7 @@ pub async fn run_batch(
     limits: &ConcurrencyLimits,
     meter: &BudgetMeter,
     caller_script: Option<&Slug>,
-    items: Vec<(String, Value)>,
+    items: Vec<(CallName, Value)>,
 ) -> BatchOutcome {
     let n = items.len();
     if n == 0 {
@@ -141,12 +143,12 @@ pub async fn run_batch(
         deadline,
     };
 
-    let names: Vec<String> = items.iter().map(|(name, _)| name.clone()).collect();
+    let names: Vec<String> = items.iter().map(|(name, _)| name.to_string()).collect();
     let mut fan_items: Vec<(Slug, BoxedCall<'_, Result<DispatchOutcome, DispatchError>>)> =
         Vec::with_capacity(n);
     for (name, args) in items {
         let service_slug = super::dispatch::resolve(plan, caller_script, &name)
-            .map(|planned| planned.service.slug.clone())
+            .map(|(_, planned)| planned.service.slug.clone())
             .unwrap_or_else(|_| plan.slug.clone());
         let name_owned = name;
         let fut: BoxedCall<'_, Result<DispatchOutcome, DispatchError>> = Box::pin(async move {
@@ -214,13 +216,13 @@ pub async fn run_batch(
     }
 }
 
-fn not_attempted(items: Vec<(String, Value)>, axis: BudgetAxis) -> BatchOutcome {
+fn not_attempted(items: Vec<(CallName, Value)>, axis: BudgetAxis) -> BatchOutcome {
     let entries = items
         .into_iter()
         .enumerate()
         .map(|(index, (name, _))| BatchEntry {
             index,
-            name,
+            name: name.to_string(),
             outcome: ItemOutcome::NotAttempted(axis),
         })
         .collect();
@@ -314,6 +316,8 @@ mod tests {
             index,
             name: format!("item-{index}"),
             outcome: ItemOutcome::Ok(DispatchOutcome {
+                instance_slug: "crm".parse().unwrap(),
+                auth: "none".to_owned(),
                 api_call_slug: "call-a".parse().unwrap(),
                 service_slug: "svc".parse().unwrap(),
                 method: ::http::Method::GET,

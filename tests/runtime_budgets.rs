@@ -10,7 +10,7 @@
 mod common;
 mod fixture;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -18,9 +18,10 @@ use switchyard::entity::{run_calls, runs};
 use switchyard::http::{SsrfPolicy, UrlTemplate};
 use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Scope, Slug};
 use switchyard::resolve::EndpointPlan;
-use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
+use switchyard::resolve::plan::{PlannedApiCall, PlannedInstance};
 use switchyard::runtime::budget::{BudgetAxis, BudgetMeter};
-use switchyard::runtime::dispatch::{AuthProviders, DispatchContext};
+use switchyard::runtime::credentials::RunCredentials;
+use switchyard::runtime::dispatch::{CallName, DispatchContext};
 use switchyard::runtime::fanout::ConcurrencyLimits;
 use switchyard::runtime::partial::{BatchStatus, run_batch};
 use switchyard::runtime::{Executor, RunStatusView};
@@ -42,8 +43,7 @@ fn plan_with_calls_paginated(
     pagination: Pagination,
 ) -> EndpointPlan {
     let service = service_for(fixture);
-    let mut calls = BTreeMap::new();
-    let mut tools = Vec::new();
+    let mut calls = Vec::new();
     for name in names {
         let call = ApiCall {
             scope: Scope::Space,
@@ -69,28 +69,13 @@ fn plan_with_calls_paginated(
             service: service.clone(),
             projection: None,
         };
-        tools.push(PlannedTool {
-            name: (*name).to_owned(),
-            input_schema: serde_json::json!({}),
-            target: ToolTarget::ApiCall(call.slug.clone()),
-            budgets: Budgets::default(),
-        });
-        calls.insert(call.slug.clone(), planned);
+        calls.push(planned);
     }
-
-    EndpointPlan {
-        scope: Scope::Space,
-        slug: slug("ep-budgets"),
-        write_ceiling: Access::Read,
-        instructions: None,
-        tools,
-        calls,
-        scripts: BTreeMap::new(),
-        callable_by: BTreeMap::new(),
-        origins: BTreeSet::from([Origin::of(&service.base_url).expect("valid origin")]),
-        budgets: Budgets::default(),
-        digest: "test-digest".to_owned(),
-    }
+    EndpointPlan::for_tests(
+        "ep-budgets",
+        vec![PlannedInstance::for_tests("budget-inst", calls)],
+        vec![],
+    )
 }
 
 async fn run(
@@ -98,18 +83,22 @@ async fn run(
     fixture: &Fixture,
     budgets: Budgets,
     caller_script: Option<&Slug>,
-    items: Vec<(String, serde_json::Value)>,
+    items: Vec<(&str, serde_json::Value)>,
 ) -> (BatchStatus, BudgetMeter) {
+    let items = items
+        .into_iter()
+        .map(|(name, args)| (CallName::Tool(name.to_owned()), args))
+        .collect();
     let _ = fixture; // kept for symmetry/readability at call sites
     let pool = loopback_pool();
     let policy = SsrfPolicy {
         allow_loopback: true,
     };
-    let auth = AuthProviders::default();
+    let credentials = RunCredentials::unauthenticated();
     let ctx = DispatchContext {
         pool: &pool,
         policy: &policy,
-        auth: &auth,
+        credentials: &credentials,
         max_redirects: 5,
     };
     let limits = ConcurrencyLimits::build(plan, budgets.max_concurrency);
@@ -133,7 +122,7 @@ async fn calls_axis_refuses_the_whole_batch_and_attempts_nothing() {
         max_calls: Some(1),
         ..Budgets::default()
     };
-    let items = vec![("call-a".to_owned(), args()), ("call-a".to_owned(), args())];
+    let items = vec![("call-a", args()), ("call-a", args())];
     let (status, meter) = run(&plan, &f, budgets, None, items).await;
 
     assert_eq!(status, BatchStatus::AllFailedOnBudget(BudgetAxis::Calls));
@@ -169,7 +158,7 @@ async fn bytes_axis_trips_at_the_correct_input_index_under_reversed_completion_o
         max_bytes: Some(one_item_len + one_item_len / 2),
         ..Budgets::default()
     };
-    let items = vec![("call-0".to_owned(), args()), ("call-1".to_owned(), args())];
+    let items = vec![("call-0", args()), ("call-1", args())];
     let (status, meter) = run(&plan, &f, budgets, None, items).await;
 
     assert_eq!(status, BatchStatus::Partial);
@@ -190,7 +179,7 @@ async fn wall_clock_axis_is_a_terminal_trip_not_a_per_item_error() {
         wall_clock: Some(Duration::from_millis(80)),
         ..Budgets::default()
     };
-    let items = vec![("call-a".to_owned(), args())];
+    let items = vec![("call-a", args())];
     let (status, _meter) = run(&plan, &f, budgets, None, items).await;
 
     assert_eq!(
@@ -217,7 +206,7 @@ async fn pages_axis_trips_once_the_run_wide_page_cap_is_reached() {
         max_pages: Some(2),
         ..Budgets::default()
     };
-    let items = vec![("call-a".to_owned(), args())];
+    let items = vec![("call-a", args())];
     let (status, meter) = run(&plan, &f, budgets, None, items).await;
 
     assert_eq!(status, BatchStatus::AllFailedOnBudget(BudgetAxis::Pages));
@@ -279,6 +268,7 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
                 id: "test-caller".to_owned(),
                 user_id: Some(owner_id),
             },
+            switchyard::credential::Delegation::None,
         )
         .await
         .expect("run_tool succeeds");

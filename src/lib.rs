@@ -65,6 +65,7 @@
 pub mod authz;
 pub mod cli;
 pub mod config;
+pub mod credential;
 pub mod db;
 pub mod entity;
 pub mod http;

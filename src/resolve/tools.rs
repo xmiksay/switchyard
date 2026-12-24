@@ -1,61 +1,86 @@
-//! Turns the selected api_calls/scripts into `tools/list` rows: one [`PlannedTool`] per
-//! selected item, its `endpoint_aliases` rename applied, its `inputSchema` generated, and its
-//! effective budget folded — plus the "one name, one owner" check the whole plan depends on.
+//! Turns the endpoint's items into `tools/list` rows: one [`PlannedTool`] per method of every
+//! listed instance and per listed script, its alias applied, its `inputSchema` generated, its
+//! budget folded — plus the "one name, one owner" check: two instances offering a method of the
+//! same name collide unless one is aliased (design §9).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Budgets, EndpointTarget, ScriptDef, Slug};
+use crate::model::{AliasTarget, Budgets, ScriptDef, Slug};
 use crate::schema::input_schema;
 
 use super::ResolveError;
-use super::plan::{PlannedApiCall, PlannedTool, ToolTarget};
+use super::plan::{PlannedInstance, PlannedTool, ToolTarget};
 
-/// Builds one [`PlannedTool`] per selected api_call/script, applying `endpoint_aliases`
-/// (rename, not add-a-second-name — "one `PlannedTool` per selected api_call and script")
-/// and rejecting any resulting name collision, whether alias-vs-alias, alias-vs-slug, or
-/// slug-vs-slug.
 pub(super) fn build_tools(
-    aliases: &BTreeMap<String, EndpointTarget>,
+    aliases: &BTreeMap<String, AliasTarget>,
     endpoint_budgets: &Budgets,
-    calls: &BTreeMap<Slug, PlannedApiCall>,
+    instances: &BTreeMap<Slug, PlannedInstance>,
+    exposed: &BTreeSet<Slug>,
     scripts: &BTreeMap<Slug, ScriptDef>,
 ) -> Result<Vec<PlannedTool>, ResolveError> {
     let alias_by_target = reverse_aliases(aliases)?;
     let mut seen_names: BTreeSet<String> = BTreeSet::new();
-    let mut tools = Vec::with_capacity(calls.len() + scripts.len());
+    let mut tools = Vec::new();
+    let mut used_aliases = BTreeSet::new();
 
-    for (slug, planned) in calls {
-        let name = alias_by_target
-            .get(&target_key_api_call(slug))
-            .cloned()
-            .unwrap_or_else(|| slug.as_str().to_owned());
-        claim_name(&mut seen_names, &name)?;
-        tools.push(PlannedTool {
-            name,
-            input_schema: input_schema(&planned.api_call.params),
-            target: ToolTarget::ApiCall(slug.clone()),
-            budgets: *endpoint_budgets,
-        });
+    for instance in exposed {
+        let Some(planned) = instances.get(instance) else {
+            continue;
+        };
+        for (method, call) in &planned.methods {
+            let target = ToolTarget::Method {
+                instance: instance.clone(),
+                method: method.clone(),
+            };
+            let name = name_for(&alias_by_target, &target, method, &mut used_aliases);
+            claim_name(&mut seen_names, &name)?;
+            tools.push(PlannedTool {
+                name,
+                input_schema: input_schema(&call.api_call.params),
+                target,
+                budgets: *endpoint_budgets,
+            });
+        }
     }
 
     for (slug, script) in scripts {
-        let name = alias_by_target
-            .get(&target_key_script(slug))
-            .cloned()
-            .unwrap_or_else(|| slug.as_str().to_owned());
+        let target = ToolTarget::Script(slug.clone());
+        let name = name_for(&alias_by_target, &target, slug, &mut used_aliases);
         claim_name(&mut seen_names, &name)?;
         tools.push(PlannedTool {
             name,
             input_schema: input_schema(&script.params),
-            target: ToolTarget::Script(slug.clone()),
+            target,
             budgets: Budgets::fold(*endpoint_budgets, script.budgets),
         });
     }
 
-    // Stable, alphabetical tool order (stable order) — independent of the arbitrary iteration order
-    // `calls`/`scripts` happened to be visited in above.
+    // An alias over a method the write ceiling filtered out, or over something not listed, is a
+    // definition error rather than a silently dead name.
+    if let Some(alias) = aliases.keys().find(|a| !used_aliases.contains(*a)) {
+        return Err(ResolveError::UnknownAliasTarget {
+            alias: alias.clone(),
+        });
+    }
+
+    // Stable, alphabetical tool order, independent of the order items were visited in.
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(tools)
+}
+
+fn name_for(
+    alias_by_target: &BTreeMap<ToolTarget, String>,
+    target: &ToolTarget,
+    slug: &Slug,
+    used: &mut BTreeSet<String>,
+) -> String {
+    match alias_by_target.get(target) {
+        Some(alias) => {
+            used.insert(alias.clone());
+            alias.clone()
+        }
+        None => slug.as_str().to_owned(),
+    }
 }
 
 fn claim_name(seen: &mut BTreeSet<String>, name: &str) -> Result<(), ResolveError> {
@@ -67,29 +92,22 @@ fn claim_name(seen: &mut BTreeSet<String>, name: &str) -> Result<(), ResolveErro
     Ok(())
 }
 
-fn target_key_api_call(slug: &Slug) -> String {
-    format!("api_call:{}", slug.as_str())
-}
-
-fn target_key_script(slug: &Slug) -> String {
-    format!("script:{}", slug.as_str())
-}
-
-/// `endpoint_aliases` has no constraint against two different alias rows naming the same
-/// target; if that ever happens there is no principled way to pick one, so it's a plan
-/// failure rather than a last-writer-wins.
+/// Two alias rows naming the same target have no principled winner: a plan failure.
 fn reverse_aliases(
-    aliases: &BTreeMap<String, EndpointTarget>,
-) -> Result<BTreeMap<String, String>, ResolveError> {
-    let mut by_target: BTreeMap<String, String> = BTreeMap::new();
+    aliases: &BTreeMap<String, AliasTarget>,
+) -> Result<BTreeMap<ToolTarget, String>, ResolveError> {
+    let mut by_target: BTreeMap<ToolTarget, String> = BTreeMap::new();
     for (alias, target) in aliases {
         let key = match target {
-            EndpointTarget::ApiCall(slug) => target_key_api_call(slug),
-            EndpointTarget::Script(slug) => target_key_script(slug),
+            AliasTarget::Method { instance, method } => ToolTarget::Method {
+                instance: instance.clone(),
+                method: method.clone(),
+            },
+            AliasTarget::Script(slug) => ToolTarget::Script(slug.clone()),
         };
         if let Some(existing) = by_target.insert(key.clone(), alias.clone()) {
             return Err(ResolveError::AmbiguousAlias {
-                target: key,
+                target: format!("{key:?}"),
                 aliases: vec![existing, alias.clone()],
             });
         }
@@ -101,12 +119,18 @@ fn reverse_aliases(
 mod tests {
     use super::*;
 
+    fn method(instance: &str, method: &str) -> AliasTarget {
+        AliasTarget::Method {
+            instance: instance.parse().unwrap(),
+            method: method.parse().unwrap(),
+        }
+    }
+
     #[test]
     fn reverse_aliases_detects_two_names_for_one_target() {
-        let target = EndpointTarget::ApiCall("call-a".parse().unwrap());
         let aliases = BTreeMap::from([
-            ("first-name".to_owned(), target.clone()),
-            ("second-name".to_owned(), target),
+            ("first-name".to_owned(), method("crm", "list")),
+            ("second-name".to_owned(), method("crm", "list")),
         ]);
         let err = reverse_aliases(&aliases).unwrap_err();
         assert!(matches!(err, ResolveError::AmbiguousAlias { .. }));
@@ -115,16 +139,11 @@ mod tests {
     #[test]
     fn reverse_aliases_allows_distinct_targets() {
         let aliases = BTreeMap::from([
-            (
-                "a".to_owned(),
-                EndpointTarget::ApiCall("call-a".parse().unwrap()),
-            ),
-            (
-                "b".to_owned(),
-                EndpointTarget::Script("script-b".parse().unwrap()),
-            ),
+            ("a".to_owned(), method("crm", "list")),
+            ("b".to_owned(), method("crm-two", "list")),
+            ("c".to_owned(), AliasTarget::Script("s".parse().unwrap())),
         ]);
-        assert_eq!(reverse_aliases(&aliases).unwrap().len(), 2);
+        assert_eq!(reverse_aliases(&aliases).unwrap().len(), 3);
     }
 
     #[test]

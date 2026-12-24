@@ -48,9 +48,8 @@ pub fn get_login(cfg: &Config, next: Option<&str>, oidc_failed: bool) -> Respons
     Html(render_login_page(cfg, next, error)).into_response()
 }
 
-/// Shared by [`get_login`] and [`post_login`]'s failure paths: every rendering of the login
-/// page offers the same OIDC link (or none), so there is exactly one place that decides
-/// whether to show it.
+/// Shared by [`get_login`] and [`post_login`]'s failure paths: the one place that decides
+/// whether the login page offers the OIDC link.
 fn render_login_page(cfg: &Config, next: &str, error: Option<&str>) -> String {
     let oidc_link = cfg
         .oidc
@@ -153,7 +152,7 @@ pub async fn get_logout(state: &AppState, cookie_header: Option<&str>) -> Respon
     let cfg = &state.cfg;
     if let Some(token) =
         cookie_header.and_then(|h| auth::cookie_value(h, auth::SESSION_COOKIE_NAME))
-        && let Err(e) = auth::delete_session(&state.stores(), token).await
+        && let Err(e) = auth::delete_session(state, token).await
     {
         tracing::warn!(error = %e, "logout: failed to delete session row");
     }
@@ -293,6 +292,9 @@ mod tests {
                 redirect_uri: "http://test.local:8080/login/oidc/callback".into(),
                 perms_claim: "perms".into(),
                 extra_scopes: Vec::new(),
+                allowed_clients: Vec::new(),
+                audiences: vec!["client-1".into()],
+                tenant_id: None,
             }),
             ..cfg()
         }

@@ -4,7 +4,7 @@
 //! marshals its arguments to JSON, sends a [`HostCall`] across the bridge and awaits the reply.
 //! I1 is enforced on the other side ([`super::bridge`], via `runtime::dispatch::resolve`).
 //!
-//! All eight are `async` — a script writes `api("alias", #{..}).await?`. Every one returns a Rune
+//! All eight are `async` — a script writes `api("instance", "method", #{..}).await?`. Every one returns a Rune
 //! `Result`: `Ok(..)` with the documented value, or `Err(error)` where `error` is the tagged
 //! `#{kind, message, ..}` object a script can branch on. `api` additionally returns `Err` for a
 //! failed upstream call; `api_try`/`api_many` report per-item failures inside their `Ok` value.
@@ -72,10 +72,20 @@ impl Host {
         }
     }
 
-    async fn api(&self, name: String, batch: Vec<Json>) -> VmResult<Result<Vec<Json>, Json>> {
+    async fn api(
+        &self,
+        instance: String,
+        method: String,
+        batch: Vec<Json>,
+    ) -> VmResult<Result<Vec<Json>, Json>> {
         let reply = rune::vm_try!(
-            self.round_trip(|reply| HostCall::Api(BindingCall { name, batch, reply }))
-                .await
+            self.round_trip(|reply| HostCall::Api(BindingCall {
+                instance,
+                method,
+                batch,
+                reply
+            }))
+            .await
         );
         match reply {
             BridgeReply::Entries(entries) if !entries.is_empty() => VmResult::Ok(Ok(entries)),
@@ -167,70 +177,79 @@ async fn or_refused<F: Future<Output = Reply>>(prepared: Result<F, Json>) -> Rep
 pub fn register(module: &mut Module, host: Host) -> Result<(), ContextError> {
     let h = host.clone();
     module
-        .function("api", move |name: String, args: Value| {
-            let h = h.clone();
-            let args = to_json("api", &args);
-            async move {
-                let args = match args {
-                    Ok(a) => a,
-                    Err(e) => return err(&e),
-                };
-                match rune::vm_try!(h.api(name, vec![args]).await) {
-                    Ok(mut entries) => {
-                        let entry = entries.remove(0);
-                        if entry.get("ok").and_then(Json::as_bool) == Some(true) {
-                            ok(entry.get("value").unwrap_or(&Json::Null))
-                        } else {
-                            let fallback = refusal("internal", "api call failed");
-                            err(entry.get("error").unwrap_or(&fallback))
+        .function(
+            "api",
+            move |instance: String, method: String, args: Value| {
+                let h = h.clone();
+                let args = to_json("api", &args);
+                async move {
+                    let args = match args {
+                        Ok(a) => a,
+                        Err(e) => return err(&e),
+                    };
+                    match rune::vm_try!(h.api(instance, method, vec![args]).await) {
+                        Ok(mut entries) => {
+                            let entry = entries.remove(0);
+                            if entry.get("ok").and_then(Json::as_bool) == Some(true) {
+                                ok(entry.get("value").unwrap_or(&Json::Null))
+                            } else {
+                                let fallback = refusal("internal", "api call failed");
+                                err(entry.get("error").unwrap_or(&fallback))
+                            }
                         }
+                        Err(e) => err(&e),
                     }
-                    Err(e) => err(&e),
                 }
-            }
-        })
+            },
+        )
         .build()?;
 
     let h = host.clone();
     module
-        .function("api_try", move |name: String, args: Value| {
-            let h = h.clone();
-            let args = to_json("api_try", &args);
-            async move {
-                let args = match args {
-                    Ok(a) => a,
-                    Err(e) => return err(&e),
-                };
-                match rune::vm_try!(h.api(name, vec![args]).await) {
-                    Ok(mut entries) => ok(&entries.remove(0)),
-                    Err(e) => err(&e),
+        .function(
+            "api_try",
+            move |instance: String, method: String, args: Value| {
+                let h = h.clone();
+                let args = to_json("api_try", &args);
+                async move {
+                    let args = match args {
+                        Ok(a) => a,
+                        Err(e) => return err(&e),
+                    };
+                    match rune::vm_try!(h.api(instance, method, vec![args]).await) {
+                        Ok(mut entries) => ok(&entries.remove(0)),
+                        Err(e) => err(&e),
+                    }
                 }
-            }
-        })
+            },
+        )
         .build()?;
 
     let h = host.clone();
     module
-        .function("api_many", move |name: String, list: Value| {
-            let h = h.clone();
-            let batch = to_json("api_many", &list).and_then(|j| match j {
-                Json::Array(items) => Ok(items),
-                _ => Err(refusal(
-                    "invalid_argument",
-                    "api_many expects an array of argument objects",
-                )),
-            });
-            async move {
-                let batch = match batch {
-                    Ok(b) => b,
-                    Err(e) => return err(&e),
-                };
-                match rune::vm_try!(h.api(name, batch).await) {
-                    Ok(entries) => ok(&Json::Array(entries)),
-                    Err(e) => err(&e),
+        .function(
+            "api_many",
+            move |instance: String, method: String, list: Value| {
+                let h = h.clone();
+                let batch = to_json("api_many", &list).and_then(|j| match j {
+                    Json::Array(items) => Ok(items),
+                    _ => Err(refusal(
+                        "invalid_argument",
+                        "api_many expects an array of argument objects",
+                    )),
+                });
+                async move {
+                    let batch = match batch {
+                        Ok(b) => b,
+                        Err(e) => return err(&e),
+                    };
+                    match rune::vm_try!(h.api(instance, method, batch).await) {
+                        Ok(entries) => ok(&Json::Array(entries)),
+                        Err(e) => err(&e),
+                    }
                 }
-            }
-        })
+            },
+        )
         .build()?;
 
     let h = host.clone();

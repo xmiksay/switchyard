@@ -52,6 +52,8 @@ argon2 = "0.6"
 sha2 = "0.11"
 rand = "0.9"
 base64 = "0.22"
+# Validates raw login-IdP access tokens on /mcp (credential::jwks). RS256/ES256/PS256 only.
+jsonwebtoken = "9"
 zeroize = { version = "1", features = ["derive"] }
 
 # Script-facing text matching. The regex crate is linear-time by construction (no backtracking),

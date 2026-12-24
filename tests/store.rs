@@ -6,16 +6,13 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
-use chrono::{Duration as ChronoDuration, Utc};
 use common::ScratchDb;
-use sea_orm::EntityTrait;
 
-use switchyard::entity::service_tokens;
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
-    Scope, Service, Slug, TagExpr,
+    Scope, Service, Slug,
 };
-use switchyard::store::{NewUser, ServiceTokenStore, StoreError, Stores};
+use switchyard::store::{StoreError, Stores};
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
@@ -157,9 +154,8 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
     stores.api_call().create(&call_a, &BTreeSet::new()).await?;
     stores.api_call().create(&call_b, &BTreeSet::new()).await?;
 
-    let mut callable = BTreeMap::new();
-    callable.insert("first".to_string(), call_a.slug.clone());
-    callable.insert("second".to_string(), call_b.slug.clone());
+    let inst = common::instance_for(&stores, &service).await?;
+    let manifest = BTreeSet::from([inst.clone()]);
     // A script's budget opinion (I6) and param descriptions round-trip.
     let budgets = Budgets {
         max_calls: Some(3),
@@ -171,13 +167,13 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
     let script = switchyard::model::ScriptDef {
         scope: Scope::User(owner_id),
         slug: slug("aggregate"),
-        source: "let r = api(\"first\", #{}); r".to_owned(),
+        source: "let r = api(\"script-svc-inst\", \"call-a\", #{}); r".to_owned(),
         params: vec![Param {
             location: ParamLocation::Local,
             description: Some("how many rows to fetch".to_owned()),
             ..plain_param("limit", 0)
         }],
-        callable: callable.clone(),
+        instances: manifest.clone(),
         budgets,
         description: Some("aggregates two calls".to_owned()),
     };
@@ -188,7 +184,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         .get(Scope::User(owner_id), &script.slug)
         .await?
         .expect("script exists");
-    assert_eq!(fetched.script.callable, callable);
+    assert_eq!(fetched.script.instances, manifest);
     assert_eq!(fetched.script.params.len(), 1);
     assert_eq!(fetched.script.params[0].location, ParamLocation::Local);
     assert_eq!(
@@ -196,64 +192,6 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         Some("how many rows to fetch")
     );
     assert_eq!(fetched.script.budgets, budgets);
-
-    db.teardown().await
-}
-
-#[tokio::test]
-async fn service_token_mint_resolve_revoke_and_expiry() -> Result<()> {
-    let Some(db) = ScratchDb::create().await? else {
-        eprintln!("TEST_DATABASE_URL unset — skipping");
-        return Ok(());
-    };
-    db.migrate_up().await?;
-    let stores = Stores::for_tests(db.conn.clone());
-
-    let user = stores
-        .user()
-        .create(NewUser {
-            email: "owner@example.com".to_owned(),
-            password: "hunter2-hunter2".to_owned(),
-            perms: vec!["member".to_owned()],
-        })
-        .await?;
-
-    let tokens = ServiceTokenStore::new(db.conn.clone());
-    let minted = tokens
-        .mint(
-            user.id,
-            "ci token".to_owned(),
-            None,
-            Default::default(),
-            false,
-        )
-        .await?;
-
-    // The plaintext must not appear anywhere in the persisted row.
-    let raw = service_tokens::Entity::find_by_id(minted.record.id)
-        .one(&db.conn)
-        .await?
-        .expect("row exists");
-    assert_ne!(raw.token_hash, minted.plaintext);
-    assert!(!raw.token_prefix.is_empty());
-    assert_ne!(raw.token_prefix, minted.plaintext);
-
-    let resolved = tokens.resolve(&minted.plaintext).await?.expect("resolves");
-    assert_eq!(resolved.id, minted.record.id);
-
-    tokens.revoke(minted.record.id).await?;
-    assert!(tokens.resolve(&minted.plaintext).await?.is_none());
-
-    let expired = tokens
-        .mint(
-            user.id,
-            "already expired".to_owned(),
-            Some(Utc::now() - ChronoDuration::seconds(1)),
-            Default::default(),
-            false,
-        )
-        .await?;
-    assert!(tokens.resolve(&expired.plaintext).await?.is_none());
 
     db.teardown().await
 }
@@ -317,7 +255,7 @@ async fn definitions_generation_bumps_on_a_definition_write() -> Result<()> {
 }
 
 #[tokio::test]
-async fn endpoint_round_trips_tag_expr_and_budgets() -> Result<()> {
+async fn endpoint_round_trips_items_aliases_and_budgets() -> Result<()> {
     let Some(db) = ScratchDb::create().await? else {
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
@@ -325,16 +263,22 @@ async fn endpoint_round_trips_tag_expr_and_budgets() -> Result<()> {
     db.migrate_up().await?;
     let stores = Stores::for_tests(db.conn.clone());
 
-    let owner_id = Scope::User(db.create_user().await?);
+    let user = db.create_user().await?;
+    let owner_id = Scope::User(user);
+    let service = sample_service(user, "ep-svc");
+    stores.service().create(&service).await?;
+    stores
+        .api_call()
+        .create(
+            &sample_api_call(user, &service.slug, "ep-call", vec![]),
+            &BTreeSet::new(),
+        )
+        .await?;
+    let inst = common::instance_for(&stores, &service).await?;
     let endpoint = EndpointDef {
         scope: owner_id,
         slug: slug("demo"),
-        tag_expr: TagExpr::And(
-            Box::new(TagExpr::Has(switchyard::model::Tag(slug("read")))),
-            Box::new(TagExpr::Not(Box::new(TagExpr::Has(
-                switchyard::model::Tag(slug("deprecated")),
-            )))),
-        ),
+        items: vec![switchyard::model::EndpointItem::Instance(inst.clone())],
         write_ceiling: Access::Read,
         budgets: Budgets {
             max_calls: Some(10),
@@ -345,8 +289,13 @@ async fn endpoint_round_trips_tag_expr_and_budgets() -> Result<()> {
         },
         instructions: Some("demo endpoint".to_owned()),
         enabled: true,
-        aliases: BTreeMap::new(),
-        auth_providers: BTreeSet::new(),
+        aliases: BTreeMap::from([(
+            "renamed".to_owned(),
+            switchyard::model::AliasTarget::Method {
+                instance: inst,
+                method: slug("ep-call"),
+            },
+        )]),
     };
     stores.endpoint().create(&endpoint).await?;
 

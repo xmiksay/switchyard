@@ -19,7 +19,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use switchyard::config::Config;
-use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug, Tag, TagExpr};
+use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug};
 use switchyard::resolve::PlanCache;
 use switchyard::server::{AppState, build_router};
 use switchyard::store::{NewUser, Stores};
@@ -38,13 +38,12 @@ fn minimal_endpoint(owner_id: uuid::Uuid, name: &str) -> EndpointDef {
     EndpointDef {
         scope: Scope::User(owner_id),
         slug: slug(name),
-        tag_expr: TagExpr::Has(Tag(slug("unused-tag"))),
+        items: Vec::new(),
         write_ceiling: Access::Read,
         budgets: Budgets::default(),
         instructions: None,
         enabled: true,
         aliases: Default::default(),
-        auth_providers: BTreeSet::new(),
     }
 }
 

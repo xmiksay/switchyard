@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::authz::{EndpointGrants, Perms, Principal, Role};
 use crate::config::Config;
+use crate::credential::{Delegation, GrantKind};
 use crate::store::{SessionStore, Stores, UserRecord};
 
 use super::identity::{Caller, CallerKind};
@@ -97,15 +98,52 @@ pub async fn resolve_session(state: &AppState, plaintext: &str) -> Result<Option
     {
         return Ok(None);
     }
-    let principal =
-        load_principal(&stores, &state.cfg, session.user_id, EndpointGrants::All).await?;
-    Ok(principal.map(|p| Caller::new(CallerKind::Session, p)))
+    let Some(principal) =
+        load_principal(&stores, &state.cfg, session.user_id, EndpointGrants::All).await?
+    else {
+        return Ok(None);
+    };
+    let caller = Caller::new(CallerKind::Session, principal);
+    // A session from an OIDC login delegates through its grant (a test run from the UI).
+    let delegation = match session.grant_id {
+        Some(grant_id) => session_delegation(&stores, grant_id, session.user_id).await?,
+        None => Delegation::None,
+    };
+    Ok(Some(caller.with_delegation(delegation)))
 }
 
-/// Logout: the session and its grant both go. Idempotent.
-pub async fn delete_session(stores: &Stores, plaintext: &str) -> Result<()> {
+/// A grant as a [`Delegation`]: only a reference and the subject, never its token.
+pub(crate) async fn grant_delegation(
+    stores: &Stores,
+    grant_id: Uuid,
+    user_id: Uuid,
+    kind: GrantKind,
+) -> Result<Delegation> {
+    let subject = stores
+        .user()
+        .get_by_id(user_id)
+        .await
+        .context("loading the grant's user")?
+        .and_then(|u| u.oidc_subject)
+        .unwrap_or_default();
+    Ok(Delegation::Grant {
+        grant_id,
+        kind,
+        user_id,
+        subject,
+    })
+}
+
+async fn session_delegation(stores: &Stores, grant_id: Uuid, user_id: Uuid) -> Result<Delegation> {
+    grant_delegation(stores, grant_id, user_id, GrantKind::Session).await
+}
+
+/// Logout: the session and its grant both go, and every token minted from the grant. Idempotent.
+pub async fn delete_session(state: &AppState, plaintext: &str) -> Result<()> {
+    let stores = state.stores();
     let sessions = stores.session();
     if let Some(grant_id) = sessions.grant_of(plaintext).await.context("logout")? {
+        state.tokens.purge_grant(grant_id);
         stores.grant().delete(grant_id).await.context("logout")?;
     }
     sessions

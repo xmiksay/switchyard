@@ -27,6 +27,8 @@ use super::super::budget::BudgetAxis;
 /// compiling unchanged, and `runtime::recorder` is the only place that ever reads this field.
 #[derive(Debug, Clone)]
 pub struct DispatchAttempt {
+    pub instance_slug: Slug,
+    pub auth: String,
     pub api_call_slug: Slug,
     pub service_slug: Slug,
     pub method: ::http::Method,
@@ -47,6 +49,14 @@ pub enum DispatchError {
     NotDeclared { name: String },
     #[error("{name:?} is a script, not an api_call — it cannot be dispatched directly")]
     NotAnApiCall { name: String },
+    /// The instance's authorization could not produce a credential. Its own `kind`
+    /// (`no_user_assertion`, `delegation_expired`, …) replaces `delegation` in the error object
+    /// (`runtime::error_object`).
+    #[error("{error}")]
+    Delegation {
+        #[serde(skip)]
+        error: crate::credential::DelegationError,
+    },
     #[error("arguments: {0}")]
     Args(#[from] ValidationError),
     #[error("binding request: {0}")]

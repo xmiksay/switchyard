@@ -19,38 +19,40 @@ use crate::model::{
     ScriptDef, Service,
 };
 use crate::resolve::EndpointPlan;
-use crate::resolve::plan::{PlannedTool, ToolTarget};
+use crate::resolve::plan::{PlannedInstance, PlannedTool, ToolTarget};
 
 /// The full definition slice a tool ran from, redaction-safe by construction: nothing here ever
 /// touches a credential value — `Service`/`ApiCall` structurally can't hold one (I4), and an
-/// api_call names no auth provider at all (a service has at most one, applied by
-/// `runtime::dispatch` from the service slug, never recorded on the call itself).
+/// instance is recorded only by its authorization's slug and kind.
 pub fn build_snapshot(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
     match &tool.target {
-        ToolTarget::ApiCall(slug) => {
-            let planned = plan.calls.get(slug);
+        ToolTarget::Method { instance, method } => {
+            let planned = plan.method(instance, method);
             json!({
                 "kind": "api_call",
-                "target_slug": slug.as_str(),
+                "target_slug": method.as_str(),
+                "instance": planned.map(|(i, _)| instance_json(i)),
                 "budgets": budgets_json(&tool.budgets),
-                "api_call": planned.map(|p| api_call_json(&p.api_call)),
-                "service": planned.map(|p| service_json(&p.service)),
+                "api_call": planned.map(|(_, p)| api_call_json(&p.api_call)),
+                "service": planned.map(|(_, p)| service_json(&p.service)),
             })
         }
         ToolTarget::Script(slug) => {
             let script = plan.scripts.get(slug);
-            let reachable = plan.callable_by.get(slug).cloned().unwrap_or_default();
-            let callable: BTreeMap<String, Value> = reachable
+            let manifest = plan.script_instances.get(slug).cloned().unwrap_or_default();
+            let instances: BTreeMap<String, Value> = manifest
                 .iter()
-                .filter_map(|(alias, call_slug)| {
-                    plan.calls.get(call_slug).map(|p| {
-                        (
-                            alias.clone(),
-                            json!({
-                                "api_call": api_call_json(&p.api_call),
-                                "service": service_json(&p.service),
-                            }),
-                        )
+                .filter_map(|slug| {
+                    plan.instances.get(slug).map(|i| {
+                        let mut v = instance_json(i);
+                        v["methods"] = i
+                            .methods
+                            .iter()
+                            .map(|(m, p)| (m.as_str().to_owned(), api_call_json(&p.api_call)))
+                            .collect::<serde_json::Map<_, _>>()
+                            .into();
+                        v["service"] = service_json(&i.service);
+                        (slug.as_str().to_owned(), v)
                     })
                 })
                 .collect();
@@ -59,10 +61,21 @@ pub fn build_snapshot(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
                 "target_slug": slug.as_str(),
                 "budgets": budgets_json(&tool.budgets),
                 "script": script.map(script_json),
-                "callable": callable,
+                "instances": instances,
             })
         }
     }
+}
+
+/// An instance's identity and its authorization's *shape* — never a credential.
+fn instance_json(i: &PlannedInstance) -> Value {
+    json!({
+        "slug": i.slug.as_str(),
+        "service": i.service.slug.as_str(),
+        "origin": i.origin.to_string(),
+        "auth": i.auth.label(),
+        "authorization": i.auth.authorization().map(|a| a.as_str()),
+    })
 }
 
 fn access_str(a: Access) -> &'static str {
@@ -171,10 +184,7 @@ fn script_json(s: &ScriptDef) -> Value {
         "slug": s.slug.as_str(),
         "source": s.source,
         "params": s.params.iter().map(param_json).collect::<Vec<_>>(),
-        "callable": s.callable
-            .iter()
-            .map(|(alias, target)| (alias.clone(), target.as_str().to_owned()))
-            .collect::<BTreeMap<_, _>>(),
+        "instances": s.instances.iter().map(|i| i.as_str()).collect::<Vec<_>>(),
         "budgets": budgets_json(&s.budgets),
         "description": s.description,
     })
@@ -244,27 +254,12 @@ mod tests {
             service: svc,
             projection: None,
         };
-        let mut calls = BTreeMap::new();
-        calls.insert(call.slug.clone(), planned);
-        let tool = PlannedTool {
-            name: "call-a".to_owned(),
-            input_schema: json!({}),
-            target: ToolTarget::ApiCall(call.slug.clone()),
-            budgets: Budgets::default(),
-        };
-        let plan = EndpointPlan {
-            scope: crate::model::Scope::Space,
-            slug: "ep".parse().unwrap(),
-            write_ceiling: Access::Read,
-            instructions: None,
-            tools: vec![tool.clone()],
-            calls,
-            scripts: BTreeMap::new(),
-            callable_by: BTreeMap::new(),
-            origins: BTreeSet::new(),
-            budgets: Budgets::default(),
-            digest: "digest".to_owned(),
-        };
+        let plan = EndpointPlan::for_tests(
+            "ep",
+            vec![PlannedInstance::for_tests("crm", vec![planned])],
+            vec![],
+        );
+        let tool = plan.tools[0].clone();
         (plan, tool)
     }
 
@@ -307,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn script_snapshot_includes_reachable_api_calls_keyed_by_alias() {
+    fn script_snapshot_includes_its_manifest_instances_and_their_methods() {
         let svc = service();
         let call = api_call();
         let planned = PlannedApiCall {
@@ -317,53 +312,30 @@ mod tests {
             service: svc,
             projection: None,
         };
-        let mut calls = BTreeMap::new();
-        calls.insert(call.slug.clone(), planned);
-
         let script_slug: Slug = "script-a".parse().unwrap();
         let script = ScriptDef {
             scope: crate::model::Scope::Space,
             slug: script_slug.clone(),
             source: "()".to_owned(),
             params: vec![],
-            callable: BTreeMap::from([("helper".to_owned(), call.slug.clone())]),
+            instances: BTreeSet::from(["crm".parse().unwrap()]),
             budgets: Budgets::default(),
             description: None,
         };
-        let mut scripts = BTreeMap::new();
-        scripts.insert(script_slug.clone(), script);
-        let mut callable_by = BTreeMap::new();
-        callable_by.insert(
-            script_slug.clone(),
-            BTreeMap::from([("helper".to_owned(), call.slug.clone())]),
+        let plan = EndpointPlan::for_tests(
+            "ep",
+            vec![PlannedInstance::for_tests("crm", vec![planned])],
+            vec![script],
         );
-
-        let tool = PlannedTool {
-            name: "script-a".to_owned(),
-            input_schema: json!({}),
-            target: ToolTarget::Script(script_slug.clone()),
-            budgets: Budgets::default(),
-        };
-        let plan = EndpointPlan {
-            scope: crate::model::Scope::Space,
-            slug: "ep".parse().unwrap(),
-            write_ceiling: Access::Read,
-            instructions: None,
-            tools: vec![tool.clone()],
-            calls,
-            scripts,
-            callable_by,
-            origins: BTreeSet::new(),
-            budgets: Budgets::default(),
-            digest: "digest".to_owned(),
-        };
+        let tool = plan.tool("script-a").unwrap().clone();
 
         let snapshot = build_snapshot(&plan, &tool);
         assert_eq!(snapshot["kind"], json!("script"));
         assert_eq!(snapshot["script"]["slug"], json!("script-a"));
         assert_eq!(
-            snapshot["callable"]["helper"]["api_call"]["slug"],
+            snapshot["instances"]["crm"]["methods"]["call-a"]["slug"],
             json!("call-a")
         );
+        assert_eq!(snapshot["instances"]["crm"]["auth"], json!("none"));
     }
 }

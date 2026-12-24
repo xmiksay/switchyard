@@ -1,0 +1,21 @@
+//! `endpoint_items` — what an endpoint exposes: whole instances and scripts, in order.
+
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "endpoint_items")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    pub endpoint_id: Uuid,
+    pub position: i32,
+    /// `instance` | `script` (`endpoint`, `command` reserved).
+    pub kind: String,
+    pub instance_id: Option<Uuid>,
+    pub script_id: Option<Uuid>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}

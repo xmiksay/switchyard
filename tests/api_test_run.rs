@@ -14,8 +14,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, Cardinality, EndpointDef, Origin, Pagination, Param, ParamLocation,
-    ParamType, Projection, ProjectionField, Scope, ScriptDef, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, Cardinality, EndpointDef, EndpointItem, Origin, Pagination, Param,
+    ParamLocation, ParamType, Projection, ProjectionField, Scope, ScriptDef, Service, Slug, Tag,
 };
 use switchyard::store::Stores;
 use uuid::Uuid;
@@ -46,6 +46,7 @@ async fn seed_service(
         max_response_bytes: 1_000_000,
     };
     stores.service().create(&service).await?;
+    common::instance_for(stores, &service).await?;
     Ok(service.slug)
 }
 
@@ -115,13 +116,13 @@ fn list_items_call(owner_id: Uuid, service_slug: &Slug) -> ApiCall {
 }
 
 const SUMMARY_SCRIPT_SOURCE: &str = r#"
-let listing = api("list", #{}).await?;
+let listing = api("svc-script-run-inst", "list-items", #{}).await?;
 let items = listing["items"];
 if items.len() == 0 {
     #{ "count": 0, "first": () }
 } else {
     let first_id = items[0]["id"];
-    let detail = api("get", #{ "id": first_id }).await?;
+    let detail = api("svc-script-run-inst", "get-item", #{ "id": first_id }).await?;
     #{ "count": items.len(), "first": detail }
 }
 "#;
@@ -152,13 +153,12 @@ async fn api_call_test_run_returns_raw_and_projected_side_by_side_and_writes_a_r
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-test-run"),
-            tag_expr: TagExpr::Has(Tag(slug("tr"))),
+            items: vec![EndpointItem::Instance(common::inst(&service_slug))],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 
@@ -239,10 +239,7 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
                 slug: slug("item-summary"),
                 source: SUMMARY_SCRIPT_SOURCE.to_owned(),
                 params: Vec::new(),
-                callable: BTreeMap::from([
-                    ("get".to_owned(), slug("get-item")),
-                    ("list".to_owned(), slug("list-items")),
-                ]),
+                instances: BTreeSet::from([common::inst(&service_slug)]),
                 budgets: Budgets::default(),
                 description: None,
             },
@@ -254,13 +251,15 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-script-run"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![
+                EndpointItem::Instance(common::inst(&service_slug)),
+                EndpointItem::Script(slug("item-summary")),
+            ],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 
@@ -304,7 +303,7 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
                 // network, fails to compile — so `snippet_with_caret` has a real line to quote.
                 source: "let x = 1;\nlet y = ;".to_owned(),
                 params: Vec::new(),
-                callable: BTreeMap::new(),
+                instances: BTreeSet::new(),
                 budgets: Budgets::default(),
                 description: None,
             },
@@ -316,13 +315,12 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-script-fail"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![EndpointItem::Script(slug("broken-script"))],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
     let _ = service_slug;

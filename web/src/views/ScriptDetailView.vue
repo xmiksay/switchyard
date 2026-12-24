@@ -86,16 +86,15 @@ async function remove(): Promise<void> {
         <FieldRow label="tags"><TagChips :tags="script.tags" /></FieldRow>
         <FieldRow v-if="script.description" label="description">{{ script.description }}</FieldRow>
         <FieldRow label="own budget"><BudgetsSummary :budgets="script.budgets" /></FieldRow>
-        <FieldRow label="callable api_calls (I1)">
+        <FieldRow label="instances (I1)">
           <ul class="flex flex-col gap-0.5">
-            <li v-for="(target, alias) in script.callable" :key="alias" class="font-mono text-xs">
-              {{ alias }} &rarr;
-              <RouterLink :to="`/api-calls/${target}`" class="text-read hover:underline">{{ target }}</RouterLink>
+            <li v-for="inst in script.instances" :key="inst" class="font-mono text-xs">
+              <RouterLink :to="`/instances/${inst}/edit`" class="text-read hover:underline">{{ inst }}</RouterLink>
             </li>
           </ul>
           <p class="mt-1 text-xs text-ink-faint">
-            This is the full set of HTTP calls this script can ever make — `api()`/`api_many()` in
-            the source below can only address these aliases, never an arbitrary URL.
+            The only instances this script can ever call — `api("instance", "method", args)` in the
+            source below reaches their methods, never an arbitrary URL.
           </p>
         </FieldRow>
       </dl>

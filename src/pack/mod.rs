@@ -25,24 +25,21 @@
 //! checks a `Pack` value in isolation, before any transaction opens; [`import::import`] upserts
 //! a validated `Pack` into the database.
 //!
-//! **A pack carries no auth providers at all** — not the definitions (there is no
-//! `auth_providers` map on [`Pack`]) and not even a reference to one from an api_call (an
-//! api_call names no provider of its own in the first place — see `model::ApiCall`'s doc: a
-//! service has at most one, and every api_call on it uses it). `#[serde(deny_unknown_fields)]`
-//! on [`Pack`] turns an older pack's top-level `auth_providers:` key into a parse error rather
-//! than a silently-ignored, half-imported one. `PackEndpoint::auth_providers` (the endpoint's
-//! own provider *scope*, a set of bare slugs) is the one survivor — it doubles as the
-//! read-write admin API's live DTO field (`server::api::dto`), so it stays even though
-//! [`export::export_endpoint`] always emits it empty; a hand-written pack that sets it is
-//! importable only if the target instance already has matching provider slugs.
+//! **A pack carries no authorization at all** (identity §7, roadmap 2b): `instances` name only
+//! their service (and optionally the human-set `bound_origin`); import creates them with the
+//! `none` authorization, and wiring a credential up is a signed-in human's job in the UI (I5).
+//! There is no `authorizations` or `external_apps` map, and `#[serde(deny_unknown_fields)]` turns
+//! a v1 pack's `auth_providers:`, `callable:` or `tag_expr:` into a parse error rather than a
+//! silently half-imported pack.
+//!
+//! **Version 2** (2b): endpoints are an explicit list of `items` (`{instance: x}` / `{script: y}`),
+//! scripts carry their `instances` manifest, and an alias names `{method: {instance, method}}` or
+//! `{script: y}`.
 
-mod convert;
+pub(crate) mod convert;
 pub mod export;
 pub mod import;
 pub mod validate;
-// `pub(crate)`, not private: `server::api::auth_providers` reuses `looks_like_credential`
-// directly for its own live pre-write check, now that a pack carries no auth providers for
-// `pack::validate` to run that heuristic over on its behalf (see this module's own doc).
 pub(crate) mod validate_credentials;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +55,7 @@ pub use validate::{ValidationError, validate};
 /// The only format version this crate writes or accepts. Bumped only on a breaking shape
 /// change; a mismatch is a [`ValidationError`], not a raw serde failure, so the error names the
 /// pack's own declared version instead of an opaque "missing field" message.
-pub const PACK_VERSION: u32 = 1;
+pub const PACK_VERSION: u32 = 2;
 
 /// The document. Every collection is a `BTreeMap`/`BTreeSet` — never `Hash*` — so re-exporting
 /// the same definitions always produces byte-identical YAML (I7's "no `Hash*`" rule, extended to
@@ -72,6 +69,9 @@ pub struct Pack {
     pub services: BTreeMap<String, PackService>,
     #[serde(default)]
     pub api_calls: BTreeMap<String, PackApiCall>,
+    /// Instances without an authorization (`none` on import).
+    #[serde(default)]
+    pub instances: BTreeMap<String, PackInstance>,
     #[serde(default)]
     pub scripts: BTreeMap<String, PackScript>,
     #[serde(default)]
@@ -98,31 +98,15 @@ pub struct PackService {
     pub max_response_bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PackAuthKind {
-    StaticHeader,
-    OAuth2ClientCredentials,
-}
-
+/// An instance in a pack: a service and, optionally, its human-set origin. Never an
+/// authorization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PackAuthProvider {
-    /// The service slug this provider authenticates against.
+#[serde(deny_unknown_fields)]
+pub struct PackInstance {
     pub service: String,
-    pub kind: PackAuthKind,
-    /// An environment variable *name* — never a value. Absent means the provider's credential
-    /// is stored on its own row instead. A pack carries no auth providers at all, so this type
-    /// is only the `/api/auth_providers` DTO's body; a stored value travels solely on that
-    /// route's write-only `credential_value` and is never part of this struct.
+    /// Defaults to the service's own origin on import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub credential_env_key: Option<String>,
-    pub header_name: String,
-    pub value_template: String,
-    #[serde(default)]
-    pub scopes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_url: Option<String>,
-    pub bound_origin: String,
+    pub bound_origin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -210,9 +194,7 @@ pub struct PackBudgets {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackApiCall {
-    /// Which service this call targets — and, transitively, which auth provider (if any) it
-    /// uses: a service has at most one, and every api_call on it uses it. An api_call names no
-    /// provider of its own (see `model::ApiCall`'s doc).
+    /// Which service this call is a method of.
     pub service: String,
     /// An HTTP method token (e.g. `"GET"`), parsed by [`convert`].
     pub method: String,
@@ -249,9 +231,12 @@ pub struct PackScript {
     pub source: String,
     #[serde(default)]
     pub params: Vec<PackParam>,
-    /// alias (as used inside the script's `api()`/`api_many()` calls) -> api_call slug.
+    /// The manifest: instances the script's `api(instance, method, ..)` may name.
     #[serde(default)]
-    pub callable: BTreeMap<String, String>,
+    pub instances: BTreeSet<String>,
+    /// Pack-format-1 keys, accepted only to be refused by [`validate`].
+    #[serde(default, flatten, skip_serializing)]
+    pub v1: V1ScriptKeys,
     #[serde(default)]
     pub budgets: PackBudgets,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,16 +245,28 @@ pub struct PackScript {
     pub tags: BTreeSet<String>,
 }
 
+/// One endpoint item: `{instance: x}` or `{script: y}`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackEndpointItem {
+    Instance(String),
+    Script(String),
+}
+
+/// What an alias renames: `{method: {instance, method}}` or `{script: y}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PackEndpointTarget {
-    ApiCall(String),
+pub enum PackAliasTarget {
+    Method { instance: String, method: String },
     Script(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackEndpoint {
-    pub tag_expr: String,
+    // YAML would otherwise spell an enum as a `!tag`; the singleton-map form (`- instance: x`)
+    // is what a human writes, and it is exactly JSON's externally tagged form.
+    #[serde(default, with = "serde_norway::with::singleton_map_recursive")]
+    pub items: Vec<PackEndpointItem>,
     #[serde(default = "default_write_ceiling")]
     pub write_ceiling: String,
     #[serde(default)]
@@ -279,18 +276,29 @@ pub struct PackEndpoint {
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// alias -> target: renames a tool's exposed name away from its own slug.
+    #[serde(default, with = "serde_norway::with::singleton_map_recursive")]
+    pub aliases: BTreeMap<String, PackAliasTarget>,
+    /// Pack-format-1 keys, accepted only to be refused by [`validate`].
+    #[serde(default, flatten, skip_serializing)]
+    pub v1: V1EndpointKeys,
+}
+
+/// A script's format-1 keys. `deny_unknown_fields` cannot be combined with the API DTOs'
+/// `#[serde(flatten)]`, so the old keys are caught by name and refused by [`validate`] rather
+/// than silently ignored (a script whose `callable` vanished would quietly reach nothing).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct V1ScriptKeys {
     #[serde(default)]
-    pub aliases: BTreeMap<String, PackEndpointTarget>,
-    /// Which auth providers this endpoint may bind to — a service has at most one, and an
-    /// api_call declares none of its own, so this restricts by service, not by api_call. Empty
-    /// means "every provider belonging to a selected service" — see
-    /// [`crate::resolve::auth_bind`]. Not carried by [`export::export_endpoint`] (a pack
-    /// carries no auth providers at all — see this module's own doc); it survives here only
-    /// because [`PackEndpoint`] doubles as the read-write admin API's live DTO
-    /// (`server::api::dto::EndpointView`/`EndpointCreate`), where this scope is a real,
-    /// still-live feature.
+    pub callable: Option<serde::de::IgnoredAny>,
+}
+
+/// An endpoint's format-1 keys (see [`V1ScriptKeys`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct V1EndpointKeys {
     #[serde(default)]
-    pub auth_providers: BTreeSet<String>,
+    pub tag_expr: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    pub auth_providers: Option<serde::de::IgnoredAny>,
 }
 
 fn default_write_ceiling() -> String {
@@ -321,6 +329,7 @@ mod tests {
                 },
             )]),
             api_calls: BTreeMap::new(),
+            instances: BTreeMap::new(),
             scripts: BTreeMap::new(),
             endpoints: BTreeMap::new(),
             tags: BTreeSet::new(),
@@ -337,9 +346,9 @@ mod tests {
 
     #[test]
     fn missing_optional_fields_default_sensibly() {
-        let yaml = "version: 1\nservices: {}\n";
+        let yaml = "version: 2\nservices: {}\n";
         let pack: Pack = serde_norway::from_str(yaml).expect("deserializes");
-        assert_eq!(pack.version, 1);
+        assert_eq!(pack.version, 2);
         assert!(pack.api_calls.is_empty());
         assert!(pack.tags.is_empty());
     }
@@ -351,5 +360,38 @@ mod tests {
         let yaml = "version: 1\nservices: {}\nauth_providers: {}\n";
         let err = serde_norway::from_str::<Pack>(yaml).unwrap_err();
         assert!(err.to_string().contains("auth_providers"));
+    }
+
+    /// A v1 pack's script `callable` and endpoint `tag_expr` are refused, not ignored.
+    #[test]
+    fn v1_callable_and_tag_expr_are_rejected() {
+        let yaml = "version: 2\nscripts:\n  s:\n    source: \"1\"\n    callable: {a: b}\nendpoints:\n  e:\n    tag_expr: has(x)\n";
+        let pack: Pack = serde_norway::from_str(yaml).expect("parses");
+        let errors = validate(&pack).unwrap_err();
+        let text = format!("{errors:?}");
+        assert!(
+            text.contains("callable") && text.contains("tag_expr"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn items_and_aliases_have_the_documented_yaml_shape() {
+        let yaml = "items:\n- instance: crm\n- script: s\naliases:\n  list: {method: {instance: crm, method: list-things}}\n";
+        let e: PackEndpoint = serde_norway::from_str(yaml).expect("parses");
+        assert_eq!(
+            e.items,
+            vec![
+                PackEndpointItem::Instance("crm".into()),
+                PackEndpointItem::Script("s".into())
+            ]
+        );
+        assert_eq!(
+            e.aliases["list"],
+            PackAliasTarget::Method {
+                instance: "crm".into(),
+                method: "list-things".into()
+            }
+        );
     }
 }

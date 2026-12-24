@@ -18,7 +18,7 @@ use fixture::{Behavior, Fixture};
 use switchyard::http::{
     self, BindError, BodyError, CallError, GuardError, SsrfPolicy, StaticDns, UpstreamPool,
 };
-use switchyard::model::{AuthKind, AuthProvider, CredentialSource, Origin, Scope, Service};
+use switchyard::model::{Origin, Scope, Service};
 
 // ---------------------------------------------------------------------------------------------
 // Byte cap / gzip bomb
@@ -195,19 +195,13 @@ async fn a_redirect_to_a_different_allowlisted_origin_does_not_carry_the_first_o
     let mut service = service_for(&origin_a);
     service.origin_allowlist = BTreeSet::from([origin_a_id.clone(), origin_b_id]);
 
-    let provider = AuthProvider {
-        scope: Scope::Space,
-        slug: slug("demo-auth"),
-        service_slug: service.slug.clone(),
-        kind: AuthKind::StaticHeader,
-        credential: CredentialSource::Env("SY_CRED_TEST_HTTP_UPSTREAM_REDIRECT_AUTH".to_owned()),
-        header_name: "Authorization".to_owned(),
-        value_template: "Bearer ".to_owned(),
-        scopes: Vec::new(),
-        token_url: None,
+    let mut value = ::http::HeaderValue::from_static("Bearer top-secret");
+    value.set_sensitive(true);
+    let applied = switchyard::http::AppliedAuth {
         bound_origin: origin_a_id,
+        name: ::http::header::AUTHORIZATION,
+        value,
     };
-    unsafe { std::env::set_var("SY_CRED_TEST_HTTP_UPSTREAM_REDIRECT_AUTH", "top-secret") };
 
     let policy = SsrfPolicy {
         allow_loopback: true,
@@ -215,13 +209,12 @@ async fn a_redirect_to_a_different_allowlisted_origin_does_not_carry_the_first_o
     let pool = loopback_pool();
     let client = pool.client_for(&service).await.expect("client");
     let mut params = send_params(&service, &policy);
-    params.auth = Some(&provider);
+    params.auth = Some(&applied);
 
     let url = service.base_url.join("/start").expect("valid url");
     let response = http::send(&client, bound_get(url), params)
         .await
         .expect("ok");
-    unsafe { std::env::remove_var("SY_CRED_TEST_HTTP_UPSTREAM_REDIRECT_AUTH") };
 
     assert_eq!(response.status, ::http::StatusCode::OK);
 

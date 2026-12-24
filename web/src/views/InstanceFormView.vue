@@ -1,0 +1,145 @@
+<script setup lang="ts">
+// New/edit form for an instance. A personal instance may run over a space service but only uses
+// one of its owner's own authorizations; the server enforces that (`authz::scope_rules`).
+import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ApiError } from "@/api";
+import type { InstanceDef, ScopeKind } from "@/api";
+import { useInstancesStore } from "@/stores/instances";
+import { useServicesStore } from "@/stores/services";
+import { useAuthorizationsStore } from "@/stores/authorizations";
+import PageHeader from "@/components/PageHeader.vue";
+import DetailSection from "@/components/DetailSection.vue";
+import LoadingState from "@/components/LoadingState.vue";
+import FormField from "@/components/form/FormField.vue";
+import ValidationErrors from "@/components/form/ValidationErrors.vue";
+import StringListEditor from "@/components/form/StringListEditor.vue";
+import ScopeSelect from "@/components/ScopeSelect.vue";
+import { dangerButtonClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
+import { slugError } from "@/lib/slug";
+
+const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
+const router = useRouter();
+const store = useInstancesStore();
+const services = useServicesStore();
+const authorizations = useAuthorizationsStore();
+
+const slugInput = ref(props.slug ?? "");
+const scope = ref<ScopeKind>("personal");
+const form = ref<InstanceDef>({ service: "", authorization: null, scopes: [], audience: null });
+const submitting = ref(false);
+const errors = ref<string[]>([]);
+const loading = ref(props.mode === "edit");
+
+onMounted(async () => {
+  await Promise.all([services.fetchList(), authorizations.fetchList()]);
+  if (props.mode === "create") form.value.service = services.items[0]?.slug ?? "";
+  if (props.mode === "edit" && props.slug) {
+    const existing = await store.fetchOne(props.slug);
+    if (existing) {
+      form.value = { ...existing };
+      scope.value = existing.scope;
+    }
+    loading.value = false;
+  }
+});
+
+const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
+// Only authorizations of the instance's own scope are usable; the server is the authority.
+const usableAuthorizations = computed(() => authorizations.items.filter((a) => a.scope === scope.value));
+const service = computed(() => services.items.find((s) => s.slug === form.value.service) ?? null);
+const serviceOrigin = computed(() => {
+  try {
+    return service.value ? new URL(service.value.base_url).origin : "https://api.example.com";
+  } catch {
+    return "https://api.example.com";
+  }
+});
+const delegated = computed(
+  () => authorizations.items.find((a) => a.slug === form.value.authorization)?.kind === "delegated",
+);
+
+async function submit(): Promise<void> {
+  if (slugProblem.value) return;
+  submitting.value = true;
+  errors.value = [];
+  const payload: InstanceDef = { ...form.value, bound_origin: form.value.bound_origin || undefined };
+  try {
+    if (props.mode === "create") {
+      await store.create(slugInput.value, { ...payload, scope: scope.value });
+    } else if (props.slug) {
+      await store.update(props.slug, payload);
+    }
+    router.push("/instances");
+  } catch (e) {
+    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function remove(): Promise<void> {
+  if (!props.slug) return;
+  errors.value = [];
+  try {
+    await store.remove(props.slug);
+    router.push("/instances");
+  } catch (e) {
+    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  }
+}
+</script>
+
+<template>
+  <LoadingState v-if="loading" label="loading instance" />
+  <div v-else>
+    <PageHeader
+      :title="mode === 'create' ? 'New Instance' : `Edit ${props.slug}`"
+      subtitle="instance — service + authorization, human-only writes (I5)"
+      :back="{ to: '/instances', label: 'instances' }"
+    />
+    <ValidationErrors :errors="errors" />
+    <form class="flex flex-col gap-6" @submit.prevent="submit">
+      <DetailSection title="identity">
+        <div class="flex flex-col gap-4">
+          <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
+            <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="crm-obo" />
+          </FormField>
+          <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
+          <FormField v-if="mode === 'create'" label="scope" required>
+            <ScopeSelect v-model="scope" />
+          </FormField>
+          <FormField label="service" required>
+            <select v-model="form.service" :class="fieldClass + ' max-w-64'">
+              <option v-for="s in services.items" :key="s.slug" :value="s.slug">{{ s.slug }} ({{ s.scope }})</option>
+            </select>
+          </FormField>
+          <FormField label="authorization" help="none: the instance sends no credential. A personal instance uses only your own authorizations.">
+            <select v-model="form.authorization" :class="fieldClass + ' max-w-64'">
+              <option :value="null">none</option>
+              <option v-for="a in usableAuthorizations" :key="a.slug" :value="a.slug">{{ a.slug }} ({{ a.kind }})</option>
+            </select>
+          </FormField>
+          <FormField label="bound origin" help="Must be the service's own origin (I5); blank uses it.">
+            <input v-model="form.bound_origin" :class="fieldClass + ' font-mono'" :placeholder="serviceOrigin" />
+          </FormField>
+        </div>
+      </DetailSection>
+      <DetailSection title="token request">
+        <div class="flex flex-col gap-4">
+          <FormField label="scopes" help="Requested for a minted token (OBO, token exchange, client credentials), e.g. api://crm/.default.">
+            <StringListEditor v-model="form.scopes" placeholder="api://crm/.default" />
+          </FormField>
+          <FormField v-if="delegated" label="audience" help="RFC 8693 audience (token exchange only).">
+            <input v-model="form.audience" :class="fieldClass + ' font-mono'" />
+          </FormField>
+        </div>
+      </DetailSection>
+      <div class="flex items-center gap-3">
+        <button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save" }}</button>
+        <RouterLink to="/instances" :class="ghostButtonClass">cancel</RouterLink>
+        <button v-if="mode === 'edit'" type="button" :class="dangerButtonClass" @click="remove">delete</button>
+      </div>
+    </form>
+  </div>
+</template>

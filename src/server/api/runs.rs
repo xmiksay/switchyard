@@ -71,6 +71,7 @@ pub(crate) fn caller_kind_str(k: RunCallerKind) -> &'static str {
     match k {
         RunCallerKind::Session => "session",
         RunCallerKind::Oauth => "oauth",
+        RunCallerKind::IdpToken => "idp_token",
         RunCallerKind::ServiceToken => "service_token",
         RunCallerKind::Cli => "cli",
     }

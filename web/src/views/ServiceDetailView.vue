@@ -6,7 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useServicesStore } from "@/stores/services";
 import { useApiCallsStore } from "@/stores/apiCalls";
-import { useAuthProvidersStore } from "@/stores/authProviders";
+import { useInstancesStore } from "@/stores/instances";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
@@ -24,19 +24,19 @@ const props = defineProps<{ slug: string }>();
 
 const store = useServicesStore();
 const apiCalls = useApiCallsStore();
-const authProviders = useAuthProvidersStore();
+const instances = useInstancesStore();
 const router = useRouter();
 
 function load(): void {
   store.fetchOne(props.slug);
   apiCalls.fetchList();
-  authProviders.fetchList();
+  instances.fetchList();
 }
 onMounted(load);
 
 const service = store.bySlug(props.slug);
 const relatedApiCalls = computed(() => apiCalls.items.filter((c) => c.service === props.slug));
-const relatedAuthProviders = computed(() => authProviders.items.filter((p) => p.service === props.slug));
+const relatedInstances = computed(() => instances.items.filter((i) => i.service === props.slug));
 
 const deleting = ref(false);
 const deleteErrors = ref<string[]>([]);
@@ -99,13 +99,14 @@ async function remove(): Promise<void> {
       </dl>
     </DetailSection>
 
-    <DetailSection title="auth providers on this service">
-      <p v-if="relatedAuthProviders.length === 0" class="text-xs text-ink-faint italic">none</p>
+    <DetailSection title="instances of this service">
+      <p v-if="relatedInstances.length === 0" class="text-xs text-ink-faint italic">none</p>
       <ul v-else class="flex flex-col gap-1">
-        <li v-for="p in relatedAuthProviders" :key="p.slug">
-          <RouterLink :to="`/auth-providers/${p.slug}`" class="text-sm text-read hover:underline">
-            {{ p.slug }}
+        <li v-for="i in relatedInstances" :key="i.slug">
+          <RouterLink :to="`/instances/${i.slug}/edit`" class="text-sm text-read hover:underline">
+            {{ i.slug }}
           </RouterLink>
+          <span class="ml-2 text-xs text-ink-faint">{{ i.authorization ?? "none" }}</span>
         </li>
       </ul>
     </DetailSection>

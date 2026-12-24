@@ -63,6 +63,7 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
     }
 
     let tagged_calls = stores.api_call().list_all(scope).await?;
+    let instances = stores.instance().list(scope).await?;
     let tagged_scripts = stores.script().list_all(scope).await?;
     let endpoints = stores.endpoint().list_all(scope).await?;
 
@@ -85,6 +86,36 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
         tags.extend(tags_to_pack(&t.tags));
     }
 
+    // A personal instance may run over a space service (identity §1); its service and methods
+    // join the snapshot so references to it validate, without being written anywhere.
+    let mut instances_map = BTreeMap::new();
+    for i in &instances {
+        instances_map.insert(
+            i.slug.as_str().to_owned(),
+            crate::pack::convert::instance_to_pack(i),
+        );
+        let service_key = i.service_slug.as_str().to_owned();
+        if services_map.contains_key(&service_key) {
+            continue;
+        }
+        if let Some(svc) = stores
+            .service()
+            .get_by_slug(Scope::Space, &i.service_slug)
+            .await?
+        {
+            services_map.insert(service_key, super::convert::service_to_pack(&svc));
+            for t in stores.api_call().list_all(Scope::Space).await? {
+                if t.api_call.service_slug == i.service_slug {
+                    api_calls.insert(
+                        t.api_call.slug.as_str().to_owned(),
+                        api_call_to_pack(&t.api_call, &t.tags),
+                    );
+                    tags.extend(tags_to_pack(&t.tags));
+                }
+            }
+        }
+    }
+
     let mut endpoints_map = BTreeMap::new();
     for e in &endpoints {
         endpoints_map.insert(e.slug.as_str().to_owned(), endpoint_to_pack(e));
@@ -94,6 +125,7 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
         version: crate::pack::PACK_VERSION,
         services: services_map,
         api_calls,
+        instances: instances_map,
         scripts,
         endpoints: endpoints_map,
         tags,

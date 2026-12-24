@@ -11,6 +11,8 @@ pub struct Model {
     pub user_id: Uuid,
     pub client_id: Uuid,
     pub scope: String,
+    /// The MCP grant (2b) this row delegates through, if any.
+    pub grant_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }
 

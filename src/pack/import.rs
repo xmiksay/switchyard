@@ -1,14 +1,11 @@
 //! Imports a validated [`Pack`] into the database: upsert by slug, last write wins (this crate
 //! doesn't version definitions — see `lib.rs`'s invariant table). Writes happen in FK dependency
-//! order — services, api_calls, scripts, endpoints — because each step's upsert resolves the
-//! previous steps' rows by slug (a script's `callable` needs its api_calls already committed,
-//! ...). A pack carries no auth providers at all (see `pack`'s own module doc), so an endpoint's
-//! `auth_providers` scope — if the caller set one on the live row already, since that field is
-//! still part of the wire shape the read-write admin API reuses — resolves against whatever
-//! providers already exist for `scope`, not against anything this import writes; a scope
-//! entry naming a provider that doesn't exist yet fails the whole import with a store error
-//! rather than silently dropping it. Child rows (params, tag membership, `script_api_calls`,
-//! `endpoint_aliases`, `endpoint_auth_providers`) are never patched incrementally: every
+//! order — services, api_calls, instances, scripts, endpoints — because each step's upsert
+//! resolves the previous steps' rows by slug (a script's manifest needs its instances already
+//! committed, ...). A pack carries no authorization (see `pack`'s own module doc): a new instance
+//! is created as `none`, and re-importing over an existing one keeps the authorization a human
+//! wired up — import never touches a credential binding (I5). Child rows (params, tag membership,
+//! `script_instances`, `endpoint_items`, `endpoint_aliases`) are never patched incrementally: every
 //! aggregate's own `update()` always replaces its full child-row set from the value just written
 //! (`store::api_call::update`, `store::script::update`, `store::endpoint::update` all do this
 //! already), so an import can never leave a stale param or tag membership behind.
@@ -73,6 +70,7 @@ pub enum ImportChange {
 pub struct ImportReport {
     pub services: Vec<(String, ImportChange)>,
     pub api_calls: Vec<(String, ImportChange)>,
+    pub instances: Vec<(String, ImportChange)>,
     pub scripts: Vec<(String, ImportChange)>,
     pub endpoints: Vec<(String, ImportChange)>,
 }
@@ -84,6 +82,7 @@ impl ImportReport {
         [
             &self.services,
             &self.api_calls,
+            &self.instances,
             &self.scripts,
             &self.endpoints,
         ]
@@ -146,6 +145,48 @@ pub async fn import(
         report.api_calls.push((slug_str.clone(), change));
     }
 
+    for (slug_str, instance) in &pack.instances {
+        let slug = convert::parse_slug(slug_str)?;
+        let service_slug = convert::parse_slug(&instance.service)?;
+        let default_origin = match pack.services.get(&instance.service) {
+            Some(svc) => convert::parse_url(&svc.base_url)
+                .ok()
+                .and_then(|u| crate::model::Origin::of(&u).ok()),
+            None => stores
+                .service()
+                .get_by_slug(scope, &service_slug)
+                .await?
+                .and_then(|svc| crate::model::Origin::of(&svc.base_url).ok()),
+        }
+        .ok_or_else(|| {
+            ImportError::Store(format!(
+                "instance {slug_str:?}: service {:?} is not in the pack or in this scope",
+                instance.service
+            ))
+        })?;
+        let mut model =
+            convert::instance_from_pack(scope, slug.clone(), instance, &default_origin)?;
+        let existing = stores.instance().get(scope, &slug).await?;
+        if let Some(row) = &existing {
+            // Never touch a credential binding a human made (I5).
+            model.authorization = row.authorization.clone();
+            model.scopes = row.scopes.clone();
+            model.audience = row.audience.clone();
+        }
+        let change = match &existing {
+            None => ImportChange::Created,
+            Some(row) if row == &model => ImportChange::Unchanged,
+            Some(_) => ImportChange::Updated,
+        };
+        if !dry_run {
+            match existing {
+                None => stores.instance().create(&model).await?,
+                Some(_) => stores.instance().update(&model).await?,
+            }
+        }
+        report.instances.push((slug_str.clone(), change));
+    }
+
     for (slug_str, script) in &pack.scripts {
         let slug = convert::parse_slug(slug_str)?;
         let model = convert::script_from_pack(scope, slug.clone(), script)?;
@@ -202,6 +243,12 @@ async fn ensure_slugs_free(stores: &Stores, pack: &Pack, scope: Scope) -> Result
             return Err(slug_taken("api_call", &slug).into());
         }
     }
+    for slug_str in pack.instances.keys() {
+        let slug = convert::parse_slug(slug_str)?;
+        if elsewhere(stores.instance().scope_of(&slug).await?) {
+            return Err(slug_taken("instance", &slug).into());
+        }
+    }
     for slug_str in pack.scripts.keys() {
         let slug = convert::parse_slug(slug_str)?;
         if elsewhere(stores.script().scope_of(&slug).await?) {
@@ -218,155 +265,5 @@ async fn ensure_slugs_free(stores: &Stores, pack: &Pack, scope: Scope) -> Result
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
-
-    use super::*;
-    use crate::pack::{PackApiCall, PackEndpoint, PackPagination, PackService};
-    use crate::store::test_support::ScratchDb;
-
-    fn service(name: &str) -> PackService {
-        PackService {
-            base_url: format!("https://{name}.example.com/"),
-            origin_allowlist: BTreeSet::from([format!("https://{name}.example.com")]),
-            default_headers: BTreeMap::new(),
-            timeout_ms: 5_000,
-            max_concurrency: 4,
-            rate_limit_per_min: None,
-            max_response_bytes: 1_000_000,
-        }
-    }
-
-    fn basic_pack() -> Pack {
-        let mut pack = Pack {
-            version: super::super::PACK_VERSION,
-            services: BTreeMap::from([("svc-import".to_owned(), service("svc-import"))]),
-            api_calls: BTreeMap::from([(
-                "call-import".to_owned(),
-                PackApiCall {
-                    service: "svc-import".to_owned(),
-                    method: "GET".to_owned(),
-                    path_template: "/things".to_owned(),
-                    query_fixed: BTreeMap::new(),
-                    body_template: None,
-                    access: "read".to_owned(),
-                    idempotent: true,
-                    projection: None,
-                    pagination: PackPagination::None,
-                    timeout_ms: None,
-                    max_response_bytes: None,
-                    params: Vec::new(),
-                    tags: BTreeSet::from(["expose".to_owned()]),
-                    description: Some("Fetch every thing.".to_owned()),
-                },
-            )]),
-            scripts: BTreeMap::new(),
-            endpoints: BTreeMap::from([(
-                "ep-import".to_owned(),
-                PackEndpoint {
-                    tag_expr: "has(expose)".to_owned(),
-                    write_ceiling: "read".to_owned(),
-                    budgets: Default::default(),
-                    instructions: None,
-                    enabled: true,
-                    aliases: BTreeMap::new(),
-                    auth_providers: BTreeSet::new(),
-                },
-            )]),
-            tags: BTreeSet::from(["expose".to_owned()]),
-        };
-        // Keep `validate`'s tag-vocabulary check happy without pulling it into every test here.
-        pack.tags = BTreeSet::from(["expose".to_owned()]);
-        pack
-    }
-
-    #[tokio::test]
-    async fn dry_run_classifies_but_writes_nothing() {
-        let Some(db) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let stores = db.stores();
-        let scope = crate::model::Scope::User(db.create_user().await.unwrap());
-        let pack = basic_pack();
-
-        let report = import(&stores, &pack, true, scope).await.unwrap();
-        assert_eq!(
-            report.services,
-            vec![("svc-import".to_owned(), ImportChange::Created)]
-        );
-        assert_eq!(
-            report.api_calls,
-            vec![("call-import".to_owned(), ImportChange::Created)]
-        );
-
-        assert!(
-            stores
-                .service()
-                .get_by_slug(scope, &"svc-import".parse().unwrap())
-                .await
-                .unwrap()
-                .is_none()
-        );
-
-        db.teardown().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_slug_held_by_another_user_is_a_conflict_even_in_a_dry_run() {
-        let Some(db) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let stores = db.stores();
-        let alice = crate::model::Scope::User(db.create_user().await.unwrap());
-        let bob = crate::model::Scope::User(db.create_user().await.unwrap());
-        let pack = basic_pack();
-        import(&stores, &pack, false, alice).await.unwrap();
-
-        for dry_run in [true, false] {
-            let err = import(&stores, &pack, dry_run, bob).await.unwrap_err();
-            assert!(
-                err.to_string().contains("already taken"),
-                "dry_run={dry_run}: {err}"
-            );
-        }
-        let err = import(&stores, &pack, true, crate::model::Scope::Space)
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("already taken"), "{err}");
-        assert!(
-            stores
-                .service()
-                .get_by_slug(bob, &"svc-import".parse().unwrap())
-                .await
-                .unwrap()
-                .is_none(),
-            "nothing was written for bob"
-        );
-
-        db.teardown().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_real_import_is_idempotent() {
-        let Some(db) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let stores = db.stores();
-        let scope = crate::model::Scope::User(db.create_user().await.unwrap());
-        let pack = basic_pack();
-
-        let first = import(&stores, &pack, false, scope).await.unwrap();
-        assert!(!first.is_idempotent_no_op());
-
-        let second = import(&stores, &pack, false, scope).await.unwrap();
-        assert!(
-            second.is_idempotent_no_op(),
-            "re-import must classify everything Unchanged"
-        );
-
-        db.teardown().await.unwrap();
-    }
-}
+#[path = "import_tests.rs"]
+mod tests;

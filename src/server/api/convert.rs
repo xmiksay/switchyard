@@ -10,19 +10,19 @@
 //! separately by `validate_write` once conversion has already produced a well-typed value.
 //!
 //! Split into this file (scalars: `Param`/`Projection`/`Pagination`/`Budgets`/`Service`/
-//! `AuthProvider`/tags) and [`super::convert_items`] (`ApiCall`/`ScriptDef`/`EndpointDef`, which
+//! tags) and [`super::convert_items`] (`ApiCall`/`ScriptDef`/`EndpointDef`, which
 //! compose the former) to keep both under the workspace's 400-line cap.
 
 use crate::model::Scope;
 use std::collections::BTreeSet;
 
 use crate::model::{
-    Access, AuthKind, AuthProvider, Budgets, Cardinality, CredentialSource, Origin, Pagination,
-    Param, ParamLocation, ParamType, Projection, ProjectionField, Service, Slug, Tag,
+    Access, Cardinality, Origin, Pagination, Param, ParamLocation, ParamType, Projection,
+    ProjectionField, Service, Slug, Tag,
 };
 use crate::pack::{
-    PackAuthKind, PackAuthProvider, PackBudgets, PackCardinality, PackPagination, PackParam,
-    PackParamLocation, PackProjection, PackProjectionField, PackService,
+    PackCardinality, PackPagination, PackParam, PackParamLocation, PackProjection,
+    PackProjectionField, PackService,
 };
 
 pub fn parse_slug(s: &str) -> Result<Slug, String> {
@@ -194,26 +194,6 @@ pub fn pagination_from_pack(p: &PackPagination) -> Result<Pagination, String> {
     })
 }
 
-pub fn budgets_to_pack(b: &Budgets) -> PackBudgets {
-    PackBudgets {
-        max_calls: b.max_calls,
-        max_bytes: b.max_bytes,
-        wall_clock_ms: b.wall_clock.map(|d| d.as_millis() as u64),
-        max_pages: b.max_pages,
-        max_concurrency: b.max_concurrency,
-    }
-}
-
-pub fn budgets_from_pack(b: &PackBudgets) -> Budgets {
-    Budgets {
-        max_calls: b.max_calls,
-        max_bytes: b.max_bytes,
-        wall_clock: b.wall_clock_ms.map(std::time::Duration::from_millis),
-        max_pages: b.max_pages,
-        max_concurrency: b.max_concurrency,
-    }
-}
-
 pub fn service_to_pack(s: &Service) -> PackService {
     PackService {
         base_url: s.base_url.to_string(),
@@ -243,61 +223,6 @@ pub fn service_from_pack(scope: Scope, slug: Slug, s: &PackService) -> Result<Se
         max_concurrency: s.max_concurrency,
         rate_limit_per_min: s.rate_limit_per_min,
         max_response_bytes: s.max_response_bytes,
-    })
-}
-
-fn auth_kind_to_pack(k: &AuthKind) -> PackAuthKind {
-    match k {
-        AuthKind::StaticHeader => PackAuthKind::StaticHeader,
-        AuthKind::OAuth2ClientCredentials => PackAuthKind::OAuth2ClientCredentials,
-    }
-}
-
-fn auth_kind_from_pack(k: PackAuthKind) -> AuthKind {
-    match k {
-        PackAuthKind::StaticHeader => AuthKind::StaticHeader,
-        PackAuthKind::OAuth2ClientCredentials => AuthKind::OAuth2ClientCredentials,
-    }
-}
-
-pub fn auth_provider_to_pack(p: &AuthProvider) -> PackAuthProvider {
-    PackAuthProvider {
-        service: p.service_slug.as_str().to_owned(),
-        kind: auth_kind_to_pack(&p.kind),
-        credential_env_key: match &p.credential {
-            CredentialSource::Env(key) => Some(key.clone()),
-            CredentialSource::Stored(_) => None,
-        },
-        header_name: p.header_name.clone(),
-        value_template: p.value_template.clone(),
-        scopes: p.scopes.clone(),
-        token_url: p.token_url.as_ref().map(|u| u.to_string()),
-        bound_origin: p.bound_origin.to_string(),
-    }
-}
-
-pub fn auth_provider_from_pack(
-    scope: Scope,
-    slug: Slug,
-    service_slug: Slug,
-    p: &PackAuthProvider,
-) -> Result<AuthProvider, String> {
-    Ok(AuthProvider {
-        scope,
-        slug,
-        service_slug,
-        kind: auth_kind_from_pack(p.kind),
-        // A pack can only ever name an env var; a stored-source provider imports with no value
-        // set, and its owner supplies one afterwards.
-        credential: match &p.credential_env_key {
-            Some(key) => CredentialSource::Env(key.clone()),
-            None => CredentialSource::Stored(None),
-        },
-        header_name: p.header_name.clone(),
-        value_template: p.value_template.clone(),
-        scopes: p.scopes.clone(),
-        token_url: p.token_url.as_deref().map(parse_url).transpose()?,
-        bound_origin: parse_origin(&p.bound_origin)?,
     })
 }
 

@@ -35,7 +35,11 @@ pub fn of_outcome(outcome: &ItemOutcome) -> Option<Value> {
 /// persisted in `runs.errors` and returned to scripts (I4); serialization falling back to
 /// `internal` still leaves `kind`, `message` and `status` present.
 pub fn of_dispatch_error(e: &DispatchError) -> Value {
-    let mut obj = serde_json::to_value(e).unwrap_or_else(|_| json!({"kind": "internal"}));
+    let mut obj = match e {
+        DispatchError::Delegation { error } => serde_json::to_value(error),
+        e => serde_json::to_value(e),
+    }
+    .unwrap_or_else(|_| json!({"kind": "internal"}));
     if let Some(map) = obj.as_object_mut() {
         map.insert(
             "message".into(),

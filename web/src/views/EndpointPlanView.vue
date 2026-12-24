@@ -68,7 +68,7 @@ onMounted(load);
 
     <DetailSection :title="`tools (${plan.tools.length})`">
       <p v-if="plan.tools.length === 0" class="text-xs text-ink-faint italic">
-        this endpoint's tag expression currently selects nothing
+        this endpoint currently lists nothing that resolves to a tool
       </p>
       <div v-else class="flex flex-col gap-4">
         <div v-for="tool in plan.tools" :key="tool.name" class="border border-border p-3">
@@ -76,10 +76,10 @@ onMounted(load);
             <span class="font-mono text-sm text-ink">{{ tool.name }}</span>
             <StatusPill :label="tool.target_kind" tone="neutral" />
             <RouterLink
-              :to="tool.target_kind === 'api_call' ? `/api-calls/${tool.target_slug}` : `/scripts/${tool.target_slug}`"
+              :to="tool.target_kind === 'method' ? `/api-calls/${tool.target_slug}` : `/scripts/${tool.target_slug}`"
               class="text-xs text-read hover:underline"
             >
-              {{ tool.target_slug }}
+              {{ tool.instance ? `${tool.instance} · ${tool.target_slug}` : tool.target_slug }}
             </RouterLink>
           </div>
           <BudgetsSummary :budgets="tool.budgets" />

@@ -1,70 +1,54 @@
 //! [`dispatch`] is **the only path in the crate that can reach
 //! `http::send`** (via `http::paginate`, which calls it). Every other way of getting from a name
-//! to an HTTP request — a script's `api()`/`api_many()`, a directly-invoked tool, the CLI —
-//! must funnel through this function.
+//! to an HTTP request — a script's `api()`/`api_many()`/`api_try()`, a directly-invoked tool, the
+//! CLI — must funnel through this function.
 //!
-//! Name resolution has two shapes:
-//! - `caller_script = Some(script)`: `name` is the alias a script used inside `api()`/`api_many()`,
-//!   resolved through `plan.callable_by[script]` — a name absent from that map can never reach
-//!   HTTP, whether because the script never declared it or because this endpoint doesn't expose
-//!   it (I1's data structure is `EndpointPlan::callable_by` itself; this module only reads it).
-//! - `caller_script = None`: the caller is a directly-invoked tool, so `name` is resolved against
-//!   the plan's own tool set (`EndpointPlan::tool`), which additionally applies endpoint aliasing.
-//!   A `Script`-target tool can't be dispatched directly — running a script is
-//!   [`crate::script::run_script`]'s job, not this function's.
+//! Name resolution has two shapes ([`CallName`]):
+//! - a script's `api(instance, method, ..)` ([`CallName::Method`], `caller_script = Some`): the
+//!   instance must be in the script's manifest (`plan.script_instances`) and the method one the
+//!   plan planned for that instance under this endpoint's write ceiling — I1's data structure;
+//!   a name outside it never reaches HTTP.
+//! - a directly-invoked tool ([`CallName::Tool`], `caller_script = None`), resolved against the
+//!   plan's own tools (aliases applied). A script tool cannot be dispatched directly — running a
+//!   script is [`crate::script::run_script`]'s job.
+//!
+//! Before sending, the instance's authorization becomes a ready header
+//! (`runtime::credentials`), minted once per call — never per redirect hop.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::http::{CallResponse, SendParams, SsrfPolicy, UpstreamPool};
-use crate::model::{AuthProvider, Slug};
+use crate::model::Slug;
 use crate::project::CompiledProjection;
 use crate::resolve::EndpointPlan;
-use crate::resolve::plan::{PlannedApiCall, ToolTarget};
+use crate::resolve::plan::{PlannedApiCall, PlannedInstance, ToolTarget};
 use crate::schema::{bind_args, omit_null_optionals};
-use crate::store::{AuthProviderStore, StoreError};
+
+use super::credentials::RunCredentials;
 
 mod error;
 pub use error::{DispatchAttempt, DispatchError};
 
-/// Every non-secret [`AuthProvider`] a plan's selected api_calls might need, keyed by *service*
-/// slug (a service has at most one provider — `ux_auth_providers_service` — and every api_call
-/// on it uses it, so there is no per-api_call or per-provider identity to key by any more),
-/// resolved once per run (see [`AuthProviders::load`]) rather than hit the database on every
-/// dispatched call. `dispatch` itself does no store I/O — this is the seam that keeps it that
-/// way.
-#[derive(Debug, Default, Clone)]
-pub struct AuthProviders(BTreeMap<Slug, AuthProvider>);
+/// What a call names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallName {
+    /// A tool of the endpoint (a direct MCP/CLI/test call).
+    Tool(String),
+    /// `api(instance, method, ..)` from a script.
+    Method { instance: String, method: String },
+}
 
-impl AuthProviders {
-    /// Loads exactly the providers `plan.calls`' services might need, deduplicated by service
-    /// slug (several api_calls sharing a service are fetched once).
-    pub async fn load(
-        auth_providers: &AuthProviderStore,
-        plan: &EndpointPlan,
-    ) -> Result<Self, StoreError> {
-        let mut map = BTreeMap::new();
-        for planned in plan.calls.values() {
-            let service_slug = &planned.service.slug;
-            if map.contains_key(service_slug) {
-                continue;
-            }
-            if let Some(provider) = auth_providers
-                .get_for_service(plan.scope, service_slug)
-                .await?
-            {
-                map.insert(service_slug.clone(), provider);
-            }
+impl fmt::Display for CallName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CallName::Tool(name) => f.write_str(name),
+            CallName::Method { instance, method } => write!(f, "{instance}.{method}"),
         }
-        Ok(Self(map))
-    }
-
-    /// The provider (if any) bound to `service_slug`.
-    pub fn get(&self, service_slug: &Slug) -> Option<&AuthProvider> {
-        self.0.get(service_slug)
     }
 }
 
@@ -73,7 +57,7 @@ impl AuthProviders {
 pub struct DispatchContext<'a> {
     pub pool: &'a UpstreamPool,
     pub policy: &'a SsrfPolicy,
-    pub auth: &'a AuthProviders,
+    pub credentials: &'a RunCredentials,
     pub max_redirects: u8,
 }
 
@@ -93,12 +77,15 @@ pub struct CallBudget {
 /// the value the caller sees after projection.
 #[derive(Debug, Clone)]
 pub struct DispatchOutcome {
+    pub instance_slug: Slug,
+    /// The authorization kind the call went out with (`runs_calls.auth`).
+    pub auth: String,
     pub api_call_slug: Slug,
     pub service_slug: Slug,
     pub method: ::http::Method,
     /// The first (only, for a non-paginated call) request's headers/body as bound by
-    /// `http::bind` — credential-free by construction: `bind` never sees an `AuthProvider`, only
-    /// `http::send` applies one, later and separately. Safe for `runtime::recorder` to redact and
+    /// `http::bind` — credential-free by construction: `bind` never sees a credential, only
+    /// `http::send` attaches the minted header, later and separately. Safe for `runtime::recorder` to redact and
     /// persist verbatim as the audit trail of what was actually sent.
     pub request_headers: BTreeMap<String, String>,
     pub request_body: Option<Value>,
@@ -118,31 +105,37 @@ impl DispatchOutcome {
     }
 }
 
-/// Resolves `name` to the [`PlannedApiCall`] it names, per the module docs. Pure (no I/O) — the
-/// half of [`dispatch`] that's cheap to unit test without a network.
+/// Resolves `name` to the instance and method it names, per the module docs. Pure (no I/O).
 pub fn resolve<'a>(
     plan: &'a EndpointPlan,
     caller_script: Option<&Slug>,
-    name: &str,
-) -> Result<&'a PlannedApiCall, DispatchError> {
+    name: &CallName,
+) -> Result<(&'a PlannedInstance, &'a PlannedApiCall), DispatchError> {
     let not_declared = || DispatchError::NotDeclared {
-        name: name.to_owned(),
+        name: name.to_string(),
     };
-    match caller_script {
-        Some(script_slug) => {
-            let reachable = plan.callable_by.get(script_slug).ok_or_else(not_declared)?;
-            let api_call_slug = reachable.get(name).ok_or_else(not_declared)?;
-            plan.calls.get(api_call_slug).ok_or_else(not_declared)
+    match (caller_script, name) {
+        (Some(script), CallName::Method { instance, method }) => {
+            let instance: Slug = instance.parse().map_err(|_| not_declared())?;
+            let method: Slug = method.parse().map_err(|_| not_declared())?;
+            let manifest = plan.script_instances.get(script).ok_or_else(not_declared)?;
+            if !manifest.contains(&instance) {
+                return Err(not_declared());
+            }
+            plan.method(&instance, &method).ok_or_else(not_declared)
         }
-        None => {
-            let tool = plan.tool(name).ok_or_else(not_declared)?;
+        (None, CallName::Tool(tool)) => {
+            let tool = plan.tool(tool).ok_or_else(not_declared)?;
             match &tool.target {
-                ToolTarget::ApiCall(slug) => plan.calls.get(slug).ok_or_else(not_declared),
+                ToolTarget::Method { instance, method } => {
+                    plan.method(instance, method).ok_or_else(not_declared)
+                }
                 ToolTarget::Script(_) => Err(DispatchError::NotAnApiCall {
-                    name: name.to_owned(),
+                    name: name.to_string(),
                 }),
             }
         }
+        _ => Err(not_declared()),
     }
 }
 
@@ -153,11 +146,12 @@ pub async fn dispatch(
     plan: &EndpointPlan,
     ctx: &DispatchContext<'_>,
     caller_script: Option<&Slug>,
-    name: &str,
+    name: &CallName,
     args: &Value,
     budget: CallBudget,
 ) -> Result<DispatchOutcome, DispatchError> {
-    let planned = resolve(plan, caller_script, name)?;
+    let (instance, planned) = resolve(plan, caller_script, name)?;
+    let auth_label = instance.auth.label();
 
     // Only a script's args: an omitted optional script param is `()` in scope, so forwarding it
     // (or a field copied from an upstream response) must read as "omitted", not as a type error.
@@ -179,7 +173,11 @@ pub async fn dispatch(
                 message: e.to_string(),
             })?;
 
-    let auth = ctx.auth.get(&planned.service.slug);
+    let auth = ctx
+        .credentials
+        .header_for(instance)
+        .await
+        .map_err(|error| DispatchError::Delegation { error })?;
 
     let static_cap = planned
         .api_call
@@ -188,7 +186,7 @@ pub async fn dispatch(
     let send_params = SendParams {
         allowlist: &planned.service.origin_allowlist,
         policy: ctx.policy,
-        auth,
+        auth: auth.as_ref(),
         max_response_bytes: static_cap.min(budget.max_response_bytes),
         deadline: budget.deadline,
         max_redirects: ctx.max_redirects,
@@ -216,6 +214,8 @@ pub async fn dispatch(
         let error = http_status_error(bad);
         // `bad` borrows `pages`; its borrow ends with the statement above, so `pages` can move.
         let attempt = DispatchAttempt {
+            instance_slug: instance.slug.clone(),
+            auth: auth_label.clone(),
             api_call_slug: planned.api_call.slug.clone(),
             service_slug: planned.service.slug.clone(),
             method: planned.api_call.method.clone(),
@@ -229,6 +229,8 @@ pub async fn dispatch(
         Ok(value) => value,
         Err(e) => {
             let attempt = DispatchAttempt {
+                instance_slug: instance.slug.clone(),
+                auth: auth_label.clone(),
                 api_call_slug: planned.api_call.slug.clone(),
                 service_slug: planned.service.slug.clone(),
                 method: planned.api_call.method.clone(),
@@ -241,6 +243,8 @@ pub async fn dispatch(
     };
 
     Ok(DispatchOutcome {
+        instance_slug: instance.slug.clone(),
+        auth: auth_label,
         api_call_slug: planned.api_call.slug.clone(),
         service_slug: planned.service.slug.clone(),
         method: planned.api_call.method.clone(),

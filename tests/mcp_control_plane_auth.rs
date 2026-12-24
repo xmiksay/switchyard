@@ -19,7 +19,10 @@ use serde_json::{Value, json};
 
 use switchyard::store::NewUser;
 
-use cp::{api_call_body, call_tool, endpoint_body, is_error, service_body, setup, tool_json};
+use cp::{
+    api_call_body, call_tool, endpoint_body, human_creates_instance, is_error, service_body, setup,
+    tool_json,
+};
 use fixture::Behavior;
 use harness::{req, rpc};
 
@@ -122,11 +125,12 @@ async fn an_api_call_with_no_auth_provider_sends_no_credential_and_records_a_nor
         ),
     )
     .await;
+    let inst = human_creates_instance(&h, "svc-c").await?;
     rpc(
         &h.router,
         &h.control_token,
         "/mcp",
-        call_tool(3, "endpoint.create", endpoint_body("ep-c", "not has(x)")),
+        call_tool(3, "endpoint.create", endpoint_body("ep-c", &inst)),
     )
     .await;
 

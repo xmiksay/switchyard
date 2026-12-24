@@ -3,26 +3,24 @@
 //! on-demand-façade pattern), so adding a new store aggregate never means adding a new field
 //! here.
 //!
-//! Two fields the skeleton plan sketched for this struct don't appear, both for the same reason:
-//! nothing in the crate as built actually needs them held centrally.
+//! One field the skeleton plan sketched for this struct doesn't appear, because nothing in the
+//! crate as built needs it held centrally:
 //! - `limits` (a `runtime::fanout::ConcurrencyLimits`): built fresh per tool call from *that
 //!   call's* `EndpointPlan` (`ConcurrencyLimits::build`, inside `Executor::run_tool`) — there is
 //!   no cross-request concurrency state to hold, only a per-run one already owned elsewhere.
-//! - `secrets` (a `CredentialResolver`): never implemented in `secret/`. Every credential read
-//!   goes straight through `secret::Secret::load(env_key)` at its one call site
-//!   (`http::auth::apply`), so there is nothing for a resolver type to cache.
 //!
-//! Both are noted here rather than silently dropped so a later chunk that actually needs
-//! request-scoped concurrency limiting or credential caching knows this is where the plan
-//! expected it and why it isn't.
+//! Noted here rather than silently dropped so a later chunk that actually needs request-scoped
+//! concurrency limiting knows this is where the plan expected it and why it isn't.
 
 use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
 
 use crate::config::Config;
+use crate::credential::TokenCache;
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
+use crate::runtime::credentials::{LoginApp, Minter};
 use crate::secret::SecretBackend;
 use crate::store::Stores;
 
@@ -39,6 +37,10 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretBackend>,
     /// The one client for talking to the login IdP (discovery, token, refresh).
     pub http: reqwest::Client,
+    /// Minted downstream tokens and caller tokens (T0), in memory only (identity §8).
+    pub tokens: Arc<TokenCache>,
+    /// Turns an instance's authorization into a header (`runtime::credentials`).
+    pub minter: Arc<Minter>,
 }
 
 impl AppState {
@@ -53,6 +55,30 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(10))
             .build()
             .unwrap_or_default();
+        let tokens = Arc::new(TokenCache::new());
+        let login = cfg.oidc.as_ref().map(|o| LoginApp {
+            issuer: o.issuer.clone(),
+            client_id: o.client_id.clone(),
+            client_secret: o.client_secret.clone(),
+        });
+        // External apps' token endpoints go through the SSRF-guarded resolver (T9); building it
+        // can only fail on a TLS backend problem, which the plain client would hit as well.
+        let app_http = upstream.token_client().unwrap_or_else(|_| http.clone());
+        let subject_tokens = Arc::new(super::grant::GrantSubjectTokens::new(
+            db.clone(),
+            Arc::clone(&cfg),
+            Arc::clone(&secrets),
+            http.clone(),
+            Arc::clone(&tokens),
+        ));
+        let minter = Arc::new(Minter::new(
+            Arc::clone(&tokens),
+            login,
+            http.clone(),
+            app_http,
+            subject_tokens,
+            cfg.federated_token_file.clone(),
+        ));
         Self {
             db,
             cfg,
@@ -60,6 +86,8 @@ impl AppState {
             plans,
             secrets,
             http,
+            tokens,
+            minter,
         }
     }
 

@@ -21,7 +21,7 @@ onMounted(() => store.fetchList());
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
-  { key: "tag_expr", label: "tag expression" },
+  { key: "items", label: "items" },
   { key: "write_ceiling", label: "write ceiling" },
   { key: "enabled", label: "enabled" },
 ];
@@ -57,8 +57,8 @@ function open(row: EndpointView): void {
     <template #cell-scope="{ row }">
       <ScopeBadge :item="row" />
     </template>
-    <template #cell-tag_expr="{ row }">
-      <span class="font-mono text-xs text-ink-dim">{{ row.tag_expr }}</span>
+    <template #cell-items="{ row }">
+      <span class="font-mono text-xs text-ink-dim">{{ row.items.map((i) => ("instance" in i ? i.instance : `${i.script} (script)`)).join(", ") || "—" }}</span>
     </template>
     <template #cell-write_ceiling="{ row }">
       <StatusPill :label="row.write_ceiling" :tone="accessTone(row.write_ceiling)" />

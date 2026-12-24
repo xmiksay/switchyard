@@ -79,7 +79,7 @@ pub async fn post_consent(
 
     let scope = req.scope.clone().unwrap_or_else(|| SCOPE_MCP.to_owned());
     store
-        .grant_consent(caller.id(), req.client_id, &scope)
+        .grant_consent(caller.id(), req.client_id, &scope, None)
         .await?;
 
     issue_code_and_redirect(
@@ -92,6 +92,7 @@ pub async fn post_consent(
         &scope,
         req.resource.clone(),
         req.state.as_deref(),
+        None,
     )
     .await
 }

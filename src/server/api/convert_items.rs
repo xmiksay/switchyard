@@ -3,17 +3,15 @@
 //! that module's doc for why this mirrors `pack::convert::items` rather than calling it.
 
 use crate::model::Scope;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use crate::model::{ApiCall, EndpointDef, EndpointTarget, ScriptDef, Slug, Tag};
-use crate::pack::{PackApiCall, PackEndpoint, PackEndpointTarget, PackScript};
-use crate::resolve::tag_expr;
+use crate::model::{ApiCall, EndpointDef, ScriptDef, Slug, Tag};
+use crate::pack::{PackApiCall, PackEndpoint, PackScript};
 
 use super::convert::{
-    access_from_str, access_to_str, budgets_from_pack, budgets_to_pack, pagination_from_pack,
-    pagination_to_pack, param_from_pack, param_to_pack, parse_slug, projection_from_pack,
-    projection_to_pack,
+    access_from_str, access_to_str, pagination_from_pack, pagination_to_pack, param_from_pack,
+    param_to_pack, projection_from_pack, projection_to_pack,
 };
 
 pub fn api_call_to_pack(c: &ApiCall, tags: &BTreeSet<Tag>) -> PackApiCall {
@@ -70,74 +68,19 @@ pub fn api_call_from_pack(
     })
 }
 
+// Scripts, endpoints and instances share `pack::convert`'s conversions outright; only the error
+// type differs (a plain message here).
+
 pub fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript {
-    PackScript {
-        source: s.source.clone(),
-        params: s.params.iter().map(param_to_pack).collect(),
-        callable: s
-            .callable
-            .iter()
-            .map(|(alias, target)| (alias.clone(), target.as_str().to_owned()))
-            .collect(),
-        budgets: budgets_to_pack(&s.budgets),
-        description: s.description.clone(),
-        tags: super::convert::tags_to_pack(tags),
-    }
+    crate::pack::convert::script_to_pack(s, tags)
 }
 
 pub fn script_from_pack(scope: Scope, slug: Slug, s: &PackScript) -> Result<ScriptDef, String> {
-    let callable = s
-        .callable
-        .iter()
-        .map(|(alias, target)| Ok((alias.clone(), parse_slug(target)?)))
-        .collect::<Result<BTreeMap<_, _>, String>>()?;
-    Ok(ScriptDef {
-        scope,
-        slug,
-        source: s.source.clone(),
-        params: s
-            .params
-            .iter()
-            .map(param_from_pack)
-            .collect::<Result<Vec<_>, _>>()?,
-        callable,
-        budgets: budgets_from_pack(&s.budgets),
-        description: s.description.clone(),
-    })
-}
-
-fn endpoint_target_to_pack(t: &EndpointTarget) -> PackEndpointTarget {
-    match t {
-        EndpointTarget::ApiCall(s) => PackEndpointTarget::ApiCall(s.as_str().to_owned()),
-        EndpointTarget::Script(s) => PackEndpointTarget::Script(s.as_str().to_owned()),
-    }
-}
-
-fn endpoint_target_from_pack(t: &PackEndpointTarget) -> Result<EndpointTarget, String> {
-    Ok(match t {
-        PackEndpointTarget::ApiCall(s) => EndpointTarget::ApiCall(parse_slug(s)?),
-        PackEndpointTarget::Script(s) => EndpointTarget::Script(parse_slug(s)?),
-    })
+    crate::pack::convert::script_from_pack(scope, slug, s).map_err(|e| e.to_string())
 }
 
 pub fn endpoint_to_pack(e: &EndpointDef) -> PackEndpoint {
-    PackEndpoint {
-        tag_expr: tag_expr::to_string(&e.tag_expr),
-        write_ceiling: access_to_str(e.write_ceiling).to_owned(),
-        budgets: budgets_to_pack(&e.budgets),
-        instructions: e.instructions.clone(),
-        enabled: e.enabled,
-        aliases: e
-            .aliases
-            .iter()
-            .map(|(a, t)| (a.clone(), endpoint_target_to_pack(t)))
-            .collect(),
-        auth_providers: e
-            .auth_providers
-            .iter()
-            .map(|s| s.as_str().to_owned())
-            .collect(),
-    }
+    crate::pack::convert::endpoint_to_pack(e)
 }
 
 pub fn endpoint_from_pack(
@@ -145,28 +88,7 @@ pub fn endpoint_from_pack(
     slug: Slug,
     e: &PackEndpoint,
 ) -> Result<EndpointDef, String> {
-    let tag_expr = tag_expr::parse(&e.tag_expr).map_err(|err| format!("tag_expr: {err}"))?;
-    let aliases = e
-        .aliases
-        .iter()
-        .map(|(a, t)| Ok((a.clone(), endpoint_target_from_pack(t)?)))
-        .collect::<Result<BTreeMap<_, _>, String>>()?;
-    let auth_providers = e
-        .auth_providers
-        .iter()
-        .map(|s| parse_slug(s))
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    Ok(EndpointDef {
-        scope,
-        slug,
-        tag_expr,
-        write_ceiling: access_from_str(&e.write_ceiling)?,
-        budgets: budgets_from_pack(&e.budgets),
-        instructions: e.instructions.clone(),
-        enabled: e.enabled,
-        aliases,
-        auth_providers,
-    })
+    crate::pack::convert::endpoint_from_pack(scope, slug, e).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -221,16 +143,21 @@ mod tests {
         let endpoint = EndpointDef {
             scope,
             slug: "ep".parse().unwrap(),
-            tag_expr: crate::model::TagExpr::Has(Tag("demo".parse().unwrap())),
+            items: vec![
+                crate::model::EndpointItem::Instance("crm".parse().unwrap()),
+                crate::model::EndpointItem::Script("s".parse().unwrap()),
+            ],
             write_ceiling: crate::model::Access::Read,
             budgets: crate::model::Budgets::default(),
             instructions: Some("hi".to_owned()),
             enabled: true,
-            aliases: BTreeMap::from([(
+            aliases: Map::from([(
                 "renamed".to_owned(),
-                EndpointTarget::ApiCall("call-a".parse().unwrap()),
+                crate::model::AliasTarget::Method {
+                    instance: "crm".parse().unwrap(),
+                    method: "call-a".parse().unwrap(),
+                },
             )]),
-            auth_providers: BTreeSet::new(),
         };
         let pack = endpoint_to_pack(&endpoint);
         let back = endpoint_from_pack(scope, endpoint.slug.clone(), &pack).unwrap();

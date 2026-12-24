@@ -88,7 +88,7 @@ fn not_found(resp: &Value, slug: &str) -> bool {
 }
 
 fn endpoint(slug: &str, scope: &str) -> Value {
-    json!({"slug": slug, "scope": scope, "tag_expr": "has(nothing-here)"})
+    json!({"slug": slug, "scope": scope, "items": []})
 }
 
 #[tokio::test]
@@ -208,7 +208,7 @@ async fn the_control_plane_writes_the_space_only_for_an_admin() -> Result<()> {
     let create = |slug: &str, scope: &str| {
         json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "endpoint.create",
-            "arguments": {"slug": slug, "scope": scope, "tag_expr": "has(x)"}
+            "arguments": {"slug": slug, "scope": scope, "items": []}
         }})
     };
     let (_, member) = token_for(&h, &["member"], true).await?;
@@ -276,6 +276,7 @@ async fn a_disabled_users_oauth_token_is_refused_on_mcp() -> Result<()> {
         .oauth()
         .issue_token(
             switchyard::store::TokenGrant {
+                grant_id: None,
                 client_id: client.id,
                 user_id: user,
                 scope: Some("mcp".into()),

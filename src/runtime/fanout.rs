@@ -37,7 +37,7 @@ pub struct ConcurrencyLimits {
 impl ConcurrencyLimits {
     pub fn build(plan: &EndpointPlan, budget_max_concurrency: Option<u32>) -> Self {
         let mut by_service = std::collections::BTreeMap::new();
-        for planned in plan.calls.values() {
+        for planned in plan.all_methods() {
             by_service
                 .entry(planned.service.slug.clone())
                 .or_insert_with(|| {
@@ -61,7 +61,7 @@ impl ConcurrencyLimits {
 ///
 /// `items` is `(service_slug, future)` pairs; a service with no registered semaphore (shouldn't
 /// happen for anything `dispatch` actually resolved, since [`ConcurrencyLimits::build`] covers
-/// every service in `plan.calls`) runs unbounded rather than panicking — a defensive fallback,
+/// every service of the plan's instances) runs unbounded rather than panicking — a defensive fallback,
 /// not a path any real batch should take.
 pub async fn fan_out<'a, T: Send + 'a>(
     limits: &ConcurrencyLimits,
@@ -101,7 +101,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::model::{Access, ApiCall, Budgets, Origin, Pagination, Service};
+    use crate::model::{Access, ApiCall, Origin, Pagination, Service};
     use crate::resolve::plan::PlannedApiCall;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -146,21 +146,14 @@ mod tests {
             service: svc,
             projection: None,
         };
-        let mut calls = BTreeMap::new();
-        calls.insert(call.slug.clone(), planned);
-        EndpointPlan {
-            scope: crate::model::Scope::Space,
-            slug: "ep".parse().unwrap(),
-            write_ceiling: Access::Read,
-            instructions: None,
-            tools: vec![],
-            calls,
-            scripts: BTreeMap::new(),
-            callable_by: BTreeMap::new(),
-            origins: BTreeSet::new(),
-            budgets: Budgets::default(),
-            digest: "digest".to_owned(),
-        }
+        EndpointPlan::for_tests(
+            "ep",
+            vec![crate::resolve::plan::PlannedInstance::for_tests(
+                "inst",
+                vec![planned],
+            )],
+            vec![],
+        )
     }
 
     #[tokio::test]

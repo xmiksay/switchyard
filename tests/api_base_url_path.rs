@@ -14,7 +14,7 @@ use serde_json::json;
 
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Pagination, Param, ParamLocation, ParamType, Scope,
-    Slug, Tag, TagExpr,
+    Slug, Tag,
 };
 
 use api_support::{admin, setup};
@@ -79,6 +79,15 @@ async fn an_api_call_on_a_base_url_with_a_path_requests_the_prefixed_path() -> R
     let (status, resp) = admin(&h, Method::POST, "/api/services", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "body: {resp:?}");
 
+    let (status, resp) = admin(
+        &h,
+        Method::POST,
+        "/api/instances",
+        Some(json!({"slug": "svc-prefixed-inst", "service": "svc-prefixed"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body: {resp:?}");
+
     let tag = Tag(slug("prefixed"));
     h.stores
         .api_call()
@@ -92,13 +101,14 @@ async fn an_api_call_on_a_base_url_with_a_path_requests_the_prefixed_path() -> R
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-prefixed"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![switchyard::model::EndpointItem::Instance(slug(
+                "svc-prefixed-inst",
+            ))],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 

@@ -10,7 +10,7 @@ use anyhow::Result;
 use common::ScratchDb;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag,
 };
 use switchyard::pack;
 use switchyard::store::Stores;
@@ -67,13 +67,14 @@ async fn seed(stores: &Stores, owner_id: Uuid) -> Result<Slug> {
     let ep = EndpointDef {
         scope: Scope::User(owner_id),
         slug: slug("ep-desc"),
-        tag_expr: TagExpr::Has(tag("expose")),
+        items: vec![switchyard::model::EndpointItem::Instance(
+            common::instance_for(stores, &svc).await?,
+        )],
         write_ceiling: Access::Read,
         budgets: Budgets::default(),
         instructions: None,
         enabled: true,
         aliases: BTreeMap::new(),
-        auth_providers: BTreeSet::new(),
     };
     stores.endpoint().create(&ep).await?;
     Ok(ep.slug)

@@ -243,7 +243,7 @@ async fn a_session_round_trips_and_logout_invalidates_it() -> Result<()> {
         caller.kind,
         switchyard::server::identity::CallerKind::Session
     );
-    auth::delete_session(&state.stores(), &cookie).await?;
+    auth::delete_session(&state, &cookie).await?;
     assert!(auth::resolve_session(&state, &cookie).await?.is_none());
     db.teardown().await
 }

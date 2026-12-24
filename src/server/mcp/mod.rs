@@ -173,7 +173,8 @@ async fn dispatch_method(
             } else {
                 let executor =
                     Executor::new(state.stores(), state.upstream.clone(), state.ssrf_policy())
-                        .with_state_limits(state.cfg.state);
+                        .with_state_limits(state.cfg.state)
+                        .with_minter(state.minter.clone());
                 handlers::tools_call(req.id, &plan, &executor, caller, req.params).await
             }
         }

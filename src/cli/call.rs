@@ -26,12 +26,14 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::config::Config;
+use crate::credential::Delegation;
 use crate::http::{CallResponse, HickoryDns, SsrfPolicy, UpstreamPool};
 use crate::model::Slug;
 use crate::resolve::plan::ToolTarget;
 use crate::resolve::{self, EndpointPlan};
 use crate::runtime::budget::BudgetMeter;
-use crate::runtime::dispatch::{AuthProviders, DispatchContext};
+use crate::runtime::credentials::{Minter, RunCredentials};
+use crate::runtime::dispatch::{CallName, DispatchContext};
 use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::{self, BatchEntry, BatchStatus, ItemOutcome};
 use crate::runtime::recorder::{self, RunRecord};
@@ -118,24 +120,29 @@ pub async fn execute(
     // Shell input is text; `parse_args` had to guess a JSON type before the parameter list was
     // known. Now that it is, narrow that guess back where it over-reached.
     let args = match (&args, &tool.target) {
-        (Value::Object(map), ToolTarget::ApiCall(slug)) => match plan.calls.get(slug) {
-            Some(planned) => {
-                let mut map = map.clone();
-                crate::cli::retype_args_for_params(&planned.api_call.params, &mut map);
-                Value::Object(map)
+        (Value::Object(map), ToolTarget::Method { instance, method }) => {
+            match plan.method(instance, method) {
+                Some((_, planned)) => {
+                    let mut map = map.clone();
+                    crate::cli::retype_args_for_params(&planned.api_call.params, &mut map);
+                    Value::Object(map)
+                }
+                None => args,
             }
-            None => args,
-        },
+        }
         _ => args,
     };
 
-    let auth = AuthProviders::load(&stores.auth_provider(), plan)
-        .await
-        .context("loading auth providers")?;
+    // The CLI has no user, so no delegation: a delegated instance fails `no_user_assertion`.
+    let credentials = RunCredentials::new(
+        std::sync::Arc::new(Minter::offline()),
+        Some(stores.clone()),
+        Delegation::None,
+    );
     let ctx = DispatchContext {
         pool,
         policy: &policy,
-        auth: &auth,
+        credentials: &credentials,
         max_redirects: MAX_REDIRECTS,
     };
     let limits = ConcurrencyLimits::build(plan, tool.budgets.max_concurrency);
@@ -147,7 +154,7 @@ pub async fn execute(
         &limits,
         &meter,
         None,
-        vec![(name.to_owned(), args.clone())],
+        vec![(CallName::Tool(name.to_owned()), args.clone())],
     )
     .await;
 
@@ -177,6 +184,7 @@ pub async fn execute(
                 id: CALLER_ID.to_owned(),
                 user_id: None,
             },
+            delegation: &Delegation::None,
             request_id,
             args,
             output_redacted: projected.clone(),

@@ -30,16 +30,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(has_many = "super::auth_providers::Entity")]
-    AuthProviders,
     #[sea_orm(has_many = "super::api_calls::Entity")]
     ApiCalls,
-}
-
-impl Related<super::auth_providers::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::AuthProviders.def()
-    }
 }
 
 impl Related<super::api_calls::Entity> for Entity {

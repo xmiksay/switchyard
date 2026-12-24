@@ -246,8 +246,13 @@ fn budgets_view(b: &Budgets) -> BudgetsView {
 pub(crate) struct ToolView {
     name: String,
     input_schema: Value,
+    /// `method` (an instance's api_call) or `script`.
     target_kind: &'static str,
+    /// The api_call or script slug.
     target_slug: String,
+    /// For a method: the instance it goes through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
     budgets: BudgetsView,
 }
 
@@ -279,15 +284,20 @@ pub(crate) async fn plan_visible(
         .tools
         .iter()
         .map(|t| {
-            let (target_kind, target_slug) = match &t.target {
-                ToolTarget::ApiCall(s) => ("api_call", s.as_str().to_owned()),
-                ToolTarget::Script(s) => ("script", s.as_str().to_owned()),
+            let (target_kind, target_slug, instance) = match &t.target {
+                ToolTarget::Method { instance, method } => (
+                    "method",
+                    method.as_str().to_owned(),
+                    Some(instance.as_str().to_owned()),
+                ),
+                ToolTarget::Script(s) => ("script", s.as_str().to_owned(), None),
             };
             ToolView {
                 name: t.name.clone(),
                 input_schema: t.input_schema.clone(),
                 target_kind,
                 target_slug,
+                instance,
                 budgets: budgets_view(&t.budgets),
             }
         })

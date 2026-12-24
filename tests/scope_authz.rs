@@ -25,7 +25,7 @@ fn service(slug: &str, scope: &str) -> Value {
 }
 
 fn endpoint(slug: &str, scope: &str) -> Value {
-    json!({"slug": slug, "scope": scope, "tag_expr": "has(nothing-here)"})
+    json!({"slug": slug, "scope": scope, "items": []})
 }
 
 async fn post(h: &Harness, cookie: &str, path: &str, body: Value) -> (StatusCode, Value) {
@@ -243,11 +243,19 @@ async fn a_space_definition_cannot_reference_a_personal_one() -> Result<()> {
     });
     let (status, body) = admin(&h, Method::POST, "/api/api_calls", Some(space_call)).await;
     assert!(status.is_client_error(), "{status}: {body:?}");
+    let (status, body) = admin(
+        &h,
+        Method::POST,
+        "/api/instances",
+        Some(json!({"slug": "mine-inst", "service": "mine"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
     let script = json!({
         "slug": "space-script",
         "scope": "space",
         "source": "pub async fn main(args) { Ok(args) }",
-        "callable": {"x": "mine-call"}
+        "instances": ["mine-inst"]
     });
     let (status, body) = admin(&h, Method::POST, "/api/scripts", Some(script)).await;
     assert!(status.is_client_error(), "{status}: {body:?}");

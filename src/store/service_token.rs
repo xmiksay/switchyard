@@ -232,10 +232,9 @@ impl ServiceTokenStore {
             .all(&self.db)
             .await
             .map_err(db_err("service_token::load_endpoint_grants"))?;
-        let endpoints = EndpointStore::new(self.db.clone());
         let mut out = BTreeSet::new();
         for row in rows {
-            out.insert(endpoints.slug_by_id(row.endpoint_id).await?);
+            out.insert(EndpointStore::slug_by_id(&self.db, row.endpoint_id).await?);
         }
         Ok(out)
     }
@@ -245,11 +244,9 @@ impl ServiceTokenStore {
         owner_id: Uuid,
         slugs: &BTreeSet<Slug>,
     ) -> Result<BTreeSet<Uuid>, StoreError> {
-        let endpoints = EndpointStore::new(self.db.clone());
         let mut ids = BTreeSet::new();
         for slug in slugs {
-            let id = endpoints
-                .id_visible_to(owner_id, slug)
+            let id = EndpointStore::id_visible_to(&self.db, owner_id, slug)
                 .await
                 .map_err(|e| match e {
                     StoreError::NotFound => {

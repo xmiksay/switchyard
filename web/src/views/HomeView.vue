@@ -4,7 +4,7 @@
 // and a health check, not a fabricated metric.
 import { onMounted } from "vue";
 import { useServicesStore } from "@/stores/services";
-import { useAuthProvidersStore } from "@/stores/authProviders";
+import { useInstancesStore } from "@/stores/instances";
 import { useApiCallsStore } from "@/stores/apiCalls";
 import { useScriptsStore } from "@/stores/scripts";
 import { useEndpointsStore } from "@/stores/endpoints";
@@ -12,7 +12,7 @@ import { useHealthStore } from "@/stores/health";
 import StatusPill from "@/components/StatusPill.vue";
 
 const services = useServicesStore();
-const authProviders = useAuthProvidersStore();
+const instances = useInstancesStore();
 const apiCalls = useApiCallsStore();
 const scripts = useScriptsStore();
 const endpoints = useEndpointsStore();
@@ -20,7 +20,7 @@ const health = useHealthStore();
 
 onMounted(() => {
   services.fetchList();
-  authProviders.fetchList();
+  instances.fetchList();
   apiCalls.fetchList();
   scripts.fetchList();
   endpoints.fetchList();
@@ -29,7 +29,7 @@ onMounted(() => {
 
 const cards = [
   { to: "/services", label: "services", store: services },
-  { to: "/auth-providers", label: "auth providers", store: authProviders },
+  { to: "/instances", label: "instances", store: instances },
   { to: "/api-calls", label: "api calls", store: apiCalls },
   { to: "/scripts", label: "scripts", store: scripts },
   { to: "/endpoints", label: "endpoints", store: endpoints },

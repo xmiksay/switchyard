@@ -102,6 +102,7 @@ async fn exchange_code(state: &AppState, req: TokenRequest) -> Result<Response, 
             TokenGrant {
                 client_id: consumed.client_id,
                 user_id: consumed.user_id,
+                grant_id: consumed.grant_id,
                 scope: Some(scope.clone()),
                 resource: consumed.resource,
             },

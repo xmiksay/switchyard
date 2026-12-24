@@ -168,6 +168,40 @@ fn with_db_name(url: &str, database: &str) -> Result<String> {
     Ok(parsed.into())
 }
 
+/// Creates `<service>-inst`, an authorization-less instance over `service` (in the service's own
+/// scope, bound to its origin), and returns its slug — what an endpoint item or a script manifest
+/// names.
+pub async fn instance_for(
+    stores: &switchyard::store::Stores,
+    service: &switchyard::model::Service,
+) -> Result<switchyard::model::Slug> {
+    let slug: switchyard::model::Slug = format!("{}-inst", service.slug.as_str())
+        .parse()
+        .context("instance slug")?;
+    stores
+        .instance()
+        .create_without_authorization(&switchyard::model::Instance {
+            scope: service.scope,
+            slug: slug.clone(),
+            service_slug: service.slug.clone(),
+            authorization: None,
+            scopes: Vec::new(),
+            audience: None,
+            bound_origin: switchyard::model::Origin::of(&service.base_url)
+                .context("service origin")?,
+        })
+        .await
+        .context("creating the instance")?;
+    Ok(slug)
+}
+
+/// The slug [`instance_for`] gives the instance over `service_slug`.
+pub fn inst(service_slug: &switchyard::model::Slug) -> switchyard::model::Slug {
+    format!("{}-inst", service_slug.as_str())
+        .parse()
+        .expect("an instance slug derived from a valid slug")
+}
+
 #[cfg(test)]
 mod tests {
     use super::with_db_name;

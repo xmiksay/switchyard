@@ -213,3 +213,14 @@ pub async fn as_cookie(
 pub async fn anonymous(h: &Harness, method: Method, path: &str) -> (StatusCode, Value) {
     request(&h.router, method, path, None, None, None).await
 }
+
+/// A request authenticated as some other session (`Harness::cookie_for`).
+pub async fn with_cookie(
+    h: &Harness,
+    cookie: &str,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    request(&h.router, method, path, Some(cookie), None, body.as_ref()).await
+}

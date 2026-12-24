@@ -189,9 +189,9 @@ async fn script_run_composes_two_api_calls_in_input_order_with_a_breakdown() -> 
     // `item-summary`'s source calls `list` then `get` — input order, not completion order (stable order).
     assert_eq!(outcome.calls.len(), 2);
     assert_eq!(outcome.calls[0].index, 0);
-    assert_eq!(outcome.calls[0].name, "list");
+    assert_eq!(outcome.calls[0].name, "demo.list-items");
     assert_eq!(outcome.calls[1].index, 1);
-    assert_eq!(outcome.calls[1].name, "get");
+    assert_eq!(outcome.calls[1].name, "demo.get-item");
     assert!(outcome.calls.iter().all(|e| e.outcome.is_ok()));
 
     let (summary, _calls) = stores
@@ -214,16 +214,15 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
     };
     let pool = loopback_pool();
 
-    // A hand-built script calling an alias it never declared — `dispatch::resolve` rejects it
+    // A hand-built script calling an instance it never declared — `dispatch::resolve` rejects it
     // (I1) before any HTTP happens, giving a deterministic runtime failure with a known line,
-    // with no dependency on fixture behaviour. Tagged `demo` so the "demo" endpoint's
-    // `has(demo)` tag_expr picks it up once the plan is rebuilt.
+    // with no dependency on fixture behaviour. Listed on the "demo" endpoint below.
     let broken = ScriptDef {
         scope: Scope::User(owner),
         slug: slug("broken-script"),
-        source: "let x = 1;\napi(\"not-declared\", #{}).await.unwrap();\n".to_owned(),
+        source: "let x = 1;\napi(\"demo\", \"not-declared\", #{}).await.unwrap();\n".to_owned(),
         params: vec![],
-        callable: Default::default(),
+        instances: Default::default(),
         budgets: Default::default(),
         description: None,
     };
@@ -231,6 +230,16 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
         .script()
         .create(&broken, &BTreeSet::from([Tag(slug("demo"))]))
         .await?;
+    let mut demo = stores
+        .endpoint()
+        .get(Scope::User(owner), &slug("demo"))
+        .await?
+        .expect("demo endpoint imported");
+    demo.items
+        .push(switchyard::model::EndpointItem::Script(slug(
+            "broken-script",
+        )));
+    stores.endpoint().update(&demo).await?;
     let plan = build_plan(&stores, Scope::User(owner), &slug("demo")).await?;
 
     let outcome = script::execute(

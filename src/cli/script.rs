@@ -11,12 +11,14 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::credential::Delegation;
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::ToolTarget;
 use crate::runtime::budget::BudgetMeter;
-use crate::runtime::dispatch::{AuthProviders, DispatchContext};
+use crate::runtime::credentials::{Minter, RunCredentials};
+use crate::runtime::dispatch::DispatchContext;
 use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::BatchEntry;
 use crate::runtime::recorder::{self, RunRecord};
@@ -56,7 +58,7 @@ pub async fn execute(
         .ok_or_else(|| anyhow!("no such tool {name:?} on endpoint {:?}", plan.slug.as_str()))?;
     let script_slug: &Slug = match &tool.target {
         ToolTarget::Script(slug) => slug,
-        ToolTarget::ApiCall(_) => {
+        ToolTarget::Method { .. } => {
             bail!("{name:?} is an api_call, not a script — use `switchyard call` instead")
         }
     };
@@ -78,13 +80,16 @@ pub async fn execute(
         _ => args,
     };
 
-    let auth = AuthProviders::load(&stores.auth_provider(), plan)
-        .await
-        .context("loading auth providers")?;
+    // The CLI has no user, so no delegation: a delegated instance fails `no_user_assertion`.
+    let credentials = RunCredentials::new(
+        std::sync::Arc::new(Minter::offline()),
+        Some(stores.clone()),
+        Delegation::None,
+    );
     let ctx = DispatchContext {
         pool,
         policy: &policy,
-        auth: &auth,
+        credentials: &credentials,
         max_redirects: MAX_REDIRECTS,
     };
     let limits = ConcurrencyLimits::build(plan, tool.budgets.max_concurrency);
@@ -123,6 +128,7 @@ pub async fn execute(
                 id: CALLER_ID.to_owned(),
                 user_id: None,
             },
+            delegation: &Delegation::None,
             request_id,
             args,
             output_redacted: value.clone(),

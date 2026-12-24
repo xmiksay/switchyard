@@ -1,0 +1,115 @@
+<script setup lang="ts">
+// New/edit form for an external app. `federated` (workload identity) is a space-only setting;
+// the client secret is write-only (a blank field keeps the stored one).
+import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ApiError } from "@/api";
+import type { ExternalAppWrite, ScopeKind } from "@/api";
+import { useExternalAppsStore } from "@/stores/externalApps";
+import PageHeader from "@/components/PageHeader.vue";
+import DetailSection from "@/components/DetailSection.vue";
+import LoadingState from "@/components/LoadingState.vue";
+import FormField from "@/components/form/FormField.vue";
+import ValidationErrors from "@/components/form/ValidationErrors.vue";
+import ScopeSelect from "@/components/ScopeSelect.vue";
+import { dangerButtonClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
+import { slugError } from "@/lib/slug";
+
+const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
+const router = useRouter();
+const store = useExternalAppsStore();
+
+const slugInput = ref(props.slug ?? "");
+const scope = ref<ScopeKind>("personal");
+const form = ref<ExternalAppWrite>({ issuer: "", client_id: "", client_auth: "secret" });
+const secret = ref("");
+const hasSecret = ref(false);
+const submitting = ref(false);
+const errors = ref<string[]>([]);
+const loading = ref(props.mode === "edit");
+
+onMounted(async () => {
+  if (props.mode === "edit" && props.slug) {
+    const existing = await store.fetchOne(props.slug);
+    if (existing) {
+      form.value = { issuer: existing.issuer, client_id: existing.client_id, client_auth: existing.client_auth };
+      scope.value = existing.scope;
+      hasSecret.value = existing.has_client_secret;
+    }
+    loading.value = false;
+  }
+});
+
+const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
+
+async function submit(): Promise<void> {
+  if (slugProblem.value) return;
+  submitting.value = true;
+  errors.value = [];
+  const payload: ExternalAppWrite = { ...form.value, client_secret: secret.value || undefined };
+  try {
+    if (props.mode === "create") await store.create(slugInput.value, { ...payload, scope: scope.value });
+    else if (props.slug) await store.update(props.slug, payload);
+    router.push("/external-apps");
+  } catch (e) {
+    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function remove(): Promise<void> {
+  if (!props.slug) return;
+  try {
+    await store.remove(props.slug);
+    router.push("/external-apps");
+  } catch (e) {
+    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  }
+}
+</script>
+
+<template>
+  <LoadingState v-if="loading" label="loading external app" />
+  <div v-else>
+    <PageHeader
+      :title="mode === 'create' ? 'New External App' : `Edit ${props.slug}`"
+      subtitle="external app (OIDC client)"
+      :back="{ to: '/external-apps', label: 'external apps' }"
+    />
+    <ValidationErrors :errors="errors" />
+    <form class="flex flex-col gap-6" @submit.prevent="submit">
+      <DetailSection title="client">
+        <div class="flex flex-col gap-4">
+          <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
+            <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="crm-app" />
+          </FormField>
+          <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
+          <FormField v-if="mode === 'create'" label="scope" required>
+            <ScopeSelect v-model="scope" />
+          </FormField>
+          <FormField label="issuer" required help="Its discovery document names the token endpoint.">
+            <input v-model="form.issuer" :class="fieldClass + ' font-mono'" placeholder="https://login.example.com/tenant/v2.0" />
+          </FormField>
+          <FormField label="client id" required>
+            <input v-model="form.client_id" :class="fieldClass + ' font-mono'" />
+          </FormField>
+          <FormField label="client authentication" required>
+            <select v-model="form.client_auth" :class="fieldClass + ' max-w-64'">
+              <option value="secret">client secret</option>
+              <option value="federated" :disabled="scope !== 'space'">federated (workload identity, space only)</option>
+            </select>
+          </FormField>
+          <FormField v-if="form.client_auth === 'secret'" label="client secret" :help="hasSecret ? 'A secret is stored. Leave blank to keep it.' : 'Sealed in the database and never shown again.'">
+            <input v-model="secret" type="password" autocomplete="new-password" :class="fieldClass + ' font-mono'" :placeholder="hasSecret ? 'unchanged' : ''" />
+          </FormField>
+        </div>
+      </DetailSection>
+      <div class="flex items-center gap-3">
+        <button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save" }}</button>
+        <RouterLink to="/external-apps" :class="ghostButtonClass">cancel</RouterLink>
+        <button v-if="mode === 'edit'" type="button" :class="dangerButtonClass" @click="remove">delete</button>
+      </div>
+    </form>
+  </div>
+</template>

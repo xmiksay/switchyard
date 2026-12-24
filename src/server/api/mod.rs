@@ -21,12 +21,15 @@
 // second time. See each module's own doc for the specific functions it exposes for that reuse.
 pub(crate) mod access;
 pub(crate) mod api_calls;
-pub(crate) mod auth_providers;
+pub(crate) mod authorizations;
 pub(crate) mod convert;
 pub(crate) mod convert_items;
 pub(crate) mod dto;
 pub(crate) mod endpoints;
+pub(crate) mod external_apps;
+
 mod health;
+pub(crate) mod instances;
 mod me;
 mod packs;
 pub(crate) mod runs;
@@ -50,7 +53,9 @@ pub fn router() -> Router<AppState> {
         .route("/health", get(health::health))
         .route("/me", get(me::me))
         .merge(services::router())
-        .merge(auth_providers::router())
+        .merge(external_apps::router())
+        .merge(authorizations::router())
+        .merge(instances::router())
         .merge(api_calls::router())
         .merge(scripts::router())
         .merge(endpoints::router())

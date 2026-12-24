@@ -1,6 +1,6 @@
 //! [`EndpointPlan`] — the immutable, fully-typed output of [`super::build_plan`]. Everything
 //! here is already validated: templates parsed, projections compiled, auth bound, origins
-//! computed, budgets folded. An executor (`runtime`, a later chunk) only ever reads this
+//! computed, budgets folded. An executor (`runtime`) only ever reads this
 //! type; it never re-derives any of it.
 
 use crate::model::Scope;
@@ -10,7 +10,11 @@ use serde_json::Value;
 use serde_json_path::JsonPath;
 
 use crate::http::UrlTemplate;
-use crate::model::{Access, ApiCall, Budgets, Cardinality, Origin, ParamType, Service, Slug};
+use uuid::Uuid;
+
+use crate::model::{
+    Access, ApiCall, Budgets, Cardinality, DelegatedFlow, Origin, ParamType, Service, Slug,
+};
 
 /// A projection field with its JSONPath already parsed — the resolve-time compile step
 /// `model::Projection`'s own doc comment defers to this crate's `project`/`resolve` layer.
@@ -33,7 +37,7 @@ pub struct CompiledProjection {
 /// its path template already parsed (I3), its projection (if any) already compiled, and its
 /// statically-derived origin (I2) — always `Origin::of(&service.base_url)`, since
 /// `http::bind` never lets a param move the request off that origin (I3). Computed once,
-/// here, rather than re-derived by both `origins::reachable_origins` and `auth_bind`.
+/// here, rather than re-derived by both `origins::reachable_origins` and `instance_bind`.
 #[derive(Debug, Clone)]
 pub struct PlannedApiCall {
     pub api_call: ApiCall,
@@ -43,17 +47,76 @@ pub struct PlannedApiCall {
     pub projection: Option<CompiledProjection>,
 }
 
+/// How a planned instance authenticates — the authorization's shape without any secret. The
+/// runtime turns it into a header (`credential`), minting a token if it has to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlannedAuth {
+    None,
+    Token {
+        authorization: Slug,
+        id: Uuid,
+    },
+    App {
+        authorization: Slug,
+        id: Uuid,
+        app: Slug,
+        app_id: Uuid,
+        scopes: Vec<String>,
+    },
+    Delegated {
+        authorization: Slug,
+        id: Uuid,
+        flow: DelegatedFlow,
+        scopes: Vec<String>,
+        audience: Option<String>,
+    },
+}
+
+impl PlannedAuth {
+    /// `run_calls.auth`: `none`, `token`, `app/client_credentials`, `delegated/obo`, ….
+    pub fn label(&self) -> String {
+        match self {
+            PlannedAuth::None => "none".to_owned(),
+            PlannedAuth::Token { .. } => "token".to_owned(),
+            PlannedAuth::App { .. } => "app/client_credentials".to_owned(),
+            PlannedAuth::Delegated { flow, .. } => format!("delegated/{}", flow.as_str()),
+        }
+    }
+
+    /// The authorization's slug, unless `none`.
+    pub fn authorization(&self) -> Option<&Slug> {
+        match self {
+            PlannedAuth::None => None,
+            PlannedAuth::Token { authorization, .. }
+            | PlannedAuth::App { authorization, .. }
+            | PlannedAuth::Delegated { authorization, .. } => Some(authorization),
+        }
+    }
+}
+
+/// One instance on the plan: its service, its authorization and the methods it offers under
+/// this endpoint (the service's api_calls, minus those above the write ceiling — T6).
+#[derive(Debug, Clone)]
+pub struct PlannedInstance {
+    pub slug: Slug,
+    pub scope: Scope,
+    pub service: Service,
+    /// I5: the instance's `bound_origin`, already checked against the service's origin.
+    pub origin: Origin,
+    pub auth: PlannedAuth,
+    pub methods: BTreeMap<Slug, PlannedApiCall>,
+}
+
 /// What an MCP tool name resolves to.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolTarget {
-    ApiCall(Slug),
+    Method { instance: Slug, method: Slug },
     Script(Slug),
 }
 
 /// One row of `tools/list`: the name the agent sees, its generated `inputSchema`, what it
-/// dispatches to, and the budget ceiling that applies when it runs. For an api_call tool
-/// that ceiling is just the endpoint's own [`EndpointPlan::budgets`] (an `ApiCall` carries no
-/// independent budget opinion); for a script tool it is
+/// dispatches to, and the budget ceiling that applies when it runs. For a method tool that
+/// ceiling is just the endpoint's own [`EndpointPlan::budgets`]; for a script tool it is
 /// `Budgets::fold(endpoint.budgets, script.budgets)` (I6) — narrower, never wider.
 #[derive(Debug, Clone)]
 pub struct PlannedTool {
@@ -63,60 +126,138 @@ pub struct PlannedTool {
     pub budgets: Budgets,
 }
 
-/// The compiled, immutable plan for one endpoint. See the module doc and
-/// [`super::build_plan`] for how this gets built; nothing downstream may re-derive any of
-/// these fields — that is the whole point of doing it once, here.
+/// The compiled, immutable plan for one endpoint. See [`super::build_plan`] for how this gets
+/// built; nothing downstream may re-derive any of these fields.
 #[derive(Debug, Clone)]
 pub struct EndpointPlan {
-    /// The endpoint definition's own owner. Every store read this plan is built from was scoped
-    /// to this same id (`resolve::build_plan`'s `scope` parameter) — carried here so anything
-    /// downstream of a *built* plan (auth loading, the run recorder) can read it back off the
-    /// plan instead of needing its own `scope` parameter threaded in separately.
+    /// The endpoint's own scope; every item was resolved in it.
     pub scope: Scope,
     pub slug: Slug,
     pub write_ceiling: Access,
     pub instructions: Option<String>,
 
-    /// One [`PlannedTool`] per selected api_call and script — see [`super::build_plan`] for
-    /// tool-name resolution (alias-or-slug) and the uniqueness check.
+    /// One [`PlannedTool`] per method of every listed instance and per listed script — the tool
+    /// name is the method (or script) slug, or its alias.
     pub tools: Vec<PlannedTool>,
 
-    /// The endpoint's own tag-expression selection of api_calls, keyed by their own slug —
-    /// not by tool name. This is also the full set of api_calls reachable through any
-    /// selected script, since [`Self::callable_by`] is defined as an intersection with this
-    /// map's keys (I1) and can therefore never name an api_call outside it.
-    pub calls: BTreeMap<Slug, PlannedApiCall>,
+    /// Every instance the plan can call: those the endpoint lists and those its scripts'
+    /// manifests name (definer rights, design §9), each with only the methods the write ceiling
+    /// allows.
+    pub instances: BTreeMap<Slug, PlannedInstance>,
 
-    /// The endpoint's selected scripts, keyed by their own slug.
+    /// The endpoint's listed scripts, keyed by their own slug.
     pub scripts: BTreeMap<Slug, crate::model::ScriptDef>,
 
-    /// script slug -> (alias used in that script's `api()`/`api_many()` calls -> api_call
-    /// slug). I1's data structure: the intersection of a script's declared calls
-    /// (`ScriptDef::callable`) with [`Self::calls`]'s keys. `runtime::dispatch` (a later
-    /// chunk) resolves every script-initiated call through exactly this map; a name absent
-    /// from it can never reach HTTP, whether because the script never declared it or because
-    /// this endpoint doesn't expose it.
-    pub callable_by: BTreeMap<Slug, BTreeMap<String, Slug>>,
+    /// script slug -> the instances its `api()` may name (I1's data structure: its manifest).
+    /// `runtime::dispatch` resolves every script-initiated call through this and
+    /// [`PlannedInstance::methods`]; anything outside them never reaches HTTP.
+    pub script_instances: BTreeMap<Slug, BTreeSet<Slug>>,
 
-    /// The statically computed reachable-origin set (I2) — every origin any selected
-    /// api_call's service can send a request to.
+    /// The statically computed reachable-origin set (I2).
     pub origins: BTreeSet<Origin>,
 
-    /// The endpoint's own folded budget ceiling (I6). A script's own budget opinion narrows
-    /// this further per-tool; see [`PlannedTool::budgets`].
+    /// The endpoint's own folded budget ceiling (I6).
     pub budgets: Budgets,
 
-    /// sha256 (hex) over the canonical JSON of every definition this plan was built from —
-    /// see [`super::digest`]. Two plans with an identical digest are guaranteed to behave
-    /// identically; a differing digest means *something* in the underlying definitions
-    /// changed, without needing a diff to find out.
+    /// sha256 (hex) over the canonical JSON of every definition this plan was built from.
     pub digest: String,
 }
 
 impl EndpointPlan {
-    /// The tool named `name`, if any — the lookup `server::mcp::tools_call` (a later chunk)
-    /// needs before it can dispatch.
     pub fn tool(&self, name: &str) -> Option<&PlannedTool> {
         self.tools.iter().find(|t| t.name == name)
+    }
+
+    /// The planned method `method` of instance `instance`.
+    pub fn method(
+        &self,
+        instance: &Slug,
+        method: &Slug,
+    ) -> Option<(&PlannedInstance, &PlannedApiCall)> {
+        let planned = self.instances.get(instance)?;
+        Some((planned, planned.methods.get(method)?))
+    }
+
+    /// Every planned method, across every instance.
+    pub fn all_methods(&self) -> impl Iterator<Item = &PlannedApiCall> {
+        self.instances.values().flat_map(|i| i.methods.values())
+    }
+}
+
+impl PlannedInstance {
+    /// An instance with the `none` authorization over its methods' (first) service — for tests
+    /// that build a plan by hand.
+    #[doc(hidden)]
+    pub fn for_tests(slug: &str, methods: Vec<PlannedApiCall>) -> Self {
+        let service = methods
+            .first()
+            .map(|m| m.service.clone())
+            .expect("for_tests needs at least one method");
+        let origin = Origin::of(&service.base_url).expect("test service has an origin");
+        Self {
+            slug: slug.parse().expect("valid test slug"),
+            scope: service.scope,
+            service,
+            origin,
+            auth: PlannedAuth::None,
+            methods: methods
+                .into_iter()
+                .map(|m| (m.api_call.slug.clone(), m))
+                .collect(),
+        }
+    }
+}
+
+impl EndpointPlan {
+    /// A plan exposing every method of `instances` as a tool named after the method, plus
+    /// `scripts` (each with its manifest) — for tests that build a plan by hand.
+    #[doc(hidden)]
+    pub fn for_tests(
+        slug: &str,
+        instances: Vec<PlannedInstance>,
+        scripts: Vec<crate::model::ScriptDef>,
+    ) -> Self {
+        let mut tools = Vec::new();
+        for i in &instances {
+            for (method, call) in &i.methods {
+                tools.push(PlannedTool {
+                    name: method.as_str().to_owned(),
+                    input_schema: crate::schema::input_schema(&call.api_call.params),
+                    target: ToolTarget::Method {
+                        instance: i.slug.clone(),
+                        method: method.clone(),
+                    },
+                    budgets: Budgets::default(),
+                });
+            }
+        }
+        for s in &scripts {
+            tools.push(PlannedTool {
+                name: s.slug.as_str().to_owned(),
+                input_schema: crate::schema::input_schema(&s.params),
+                target: ToolTarget::Script(s.slug.clone()),
+                budgets: Budgets::fold(Budgets::default(), s.budgets),
+            });
+        }
+        let origins = instances
+            .iter()
+            .flat_map(|i| i.methods.values().map(|m| m.origin.clone()))
+            .collect();
+        Self {
+            scope: Scope::Space,
+            slug: slug.parse().expect("valid test slug"),
+            write_ceiling: Access::Write,
+            instructions: None,
+            tools,
+            script_instances: scripts
+                .iter()
+                .map(|s| (s.slug.clone(), s.instances.clone()))
+                .collect(),
+            scripts: scripts.into_iter().map(|s| (s.slug.clone(), s)).collect(),
+            instances: instances.into_iter().map(|i| (i.slug.clone(), i)).collect(),
+            origins,
+            budgets: Budgets::default(),
+            digest: "test".to_owned(),
+        }
     }
 }

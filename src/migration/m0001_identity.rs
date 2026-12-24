@@ -10,7 +10,10 @@
 //!
 //! **`grants`** hold an IdP refresh token, sealed (`{kid, nonce, ct}`, `secret::keyring`). A
 //! session that came from an OIDC login points at its grant; deleting the grant ends the
-//! session. `kind` is ready for 2b's MCP grant and Fáze 3's trigger grant.
+//! session. An `mcp` grant (2b) belongs to one OAuth client: the codes and tokens issued on it
+//! point at it (`grant_id`, cascade), so revoking the grant ends them; a remembered consent keeps a
+//! `SET NULL` link to reuse a live grant. `trigger` is Fáze 3. Every sealed column carries
+//! `COMMENT … 'sealed'` (the `store::sealed` registry is tested against it).
 //!
 //! Every token (session cookie, service token, OAuth code/access/refresh) is stored as a sha256
 //! hash: each is 256 bits of CSPRNG output, so a fast hash is enough.
@@ -48,16 +51,31 @@ const UP: &[&str] = &[
         WHERE oidc_issuer IS NOT NULL",
     "CREATE UNIQUE INDEX ux_users_password_email ON users (email) WHERE password_hash IS NOT NULL",
     "CREATE INDEX ix_users_email ON users (email)",
+    "CREATE TABLE oauth_clients (
+        id                         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        client_secret_hash         text        NULL,
+        client_name                text        NOT NULL,
+        redirect_uris              jsonb       NOT NULL,
+        grant_types                jsonb       NOT NULL
+                                               DEFAULT '[\"authorization_code\", \"refresh_token\"]',
+        token_endpoint_auth_method text        NOT NULL DEFAULT 'none',
+        scope                      text        NULL,
+        created_at                 timestamptz NOT NULL DEFAULT now()
+    )",
     "CREATE TABLE grants (
         id                uuid        PRIMARY KEY,
         user_id           uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         kind              text        NOT NULL CHECK (kind IN ('session', 'mcp', 'trigger')),
+        oauth_client_id   uuid        NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
         refresh_token     jsonb       NOT NULL,
         access_expires_at timestamptz NOT NULL,
         last_refreshed_at timestamptz NULL,
-        created_at        timestamptz NOT NULL DEFAULT now()
+        created_at        timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT ck_grants_mcp_client CHECK ((kind = 'mcp') = (oauth_client_id IS NOT NULL))
     )",
     "CREATE INDEX ix_grants_user ON grants (user_id)",
+    "CREATE INDEX ix_grants_user_client ON grants (user_id, oauth_client_id)",
+    "COMMENT ON COLUMN grants.refresh_token IS 'sealed'",
     "CREATE TABLE sessions (
         token_hash text        PRIMARY KEY,
         user_id    uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -80,17 +98,6 @@ const UP: &[&str] = &[
     )",
     "CREATE UNIQUE INDEX ux_service_tokens_token_hash ON service_tokens (token_hash)",
     "CREATE TABLE meta (key text PRIMARY KEY, value text NOT NULL)",
-    "CREATE TABLE oauth_clients (
-        id                         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-        client_secret_hash         text        NULL,
-        client_name                text        NOT NULL,
-        redirect_uris              jsonb       NOT NULL,
-        grant_types                jsonb       NOT NULL
-                                               DEFAULT '[\"authorization_code\", \"refresh_token\"]',
-        token_endpoint_auth_method text        NOT NULL DEFAULT 'none',
-        scope                      text        NULL,
-        created_at                 timestamptz NOT NULL DEFAULT now()
-    )",
     "CREATE TABLE oauth_codes (
         code_hash             text        PRIMARY KEY,
         client_id             uuid        NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
@@ -100,6 +107,7 @@ const UP: &[&str] = &[
         code_challenge_method text        NOT NULL DEFAULT 'S256',
         resource              text        NULL,
         scope                 text        NULL,
+        grant_id              uuid        NULL REFERENCES grants(id) ON DELETE CASCADE,
         used                  boolean     NOT NULL DEFAULT false,
         expires_at            timestamptz NOT NULL,
         created_at            timestamptz NOT NULL DEFAULT now()
@@ -121,6 +129,7 @@ const UP: &[&str] = &[
         user_id    uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         client_id  uuid        NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
         scope      text        NOT NULL,
+        grant_id   uuid        NULL REFERENCES grants(id) ON DELETE SET NULL,
         created_at timestamptz NOT NULL DEFAULT now()
     )",
     "CREATE UNIQUE INDEX ux_oauth_consents_user_client ON oauth_consents (user_id, client_id)",
@@ -131,6 +140,7 @@ const UP: &[&str] = &[
         client_id          uuid        NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
         user_id            uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         family_id          uuid        NOT NULL,
+        grant_id           uuid        NULL REFERENCES grants(id) ON DELETE CASCADE,
         scope              text        NULL,
         resource           text        NULL,
         revoked            boolean     NOT NULL DEFAULT false,
@@ -147,11 +157,11 @@ const DOWN: &[&str] = &[
     "DROP TABLE oauth_consents",
     "DROP TABLE oauth_consent_requests",
     "DROP TABLE oauth_codes",
-    "DROP TABLE oauth_clients",
     "DROP TABLE meta",
     "DROP TABLE service_tokens",
     "DROP TABLE sessions",
     "DROP TABLE grants",
+    "DROP TABLE oauth_clients",
     "DROP TABLE users",
 ];
 

@@ -44,17 +44,16 @@ fn tool_descriptor(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
 /// forms below are only the fallback for a definition nobody has documented yet.
 fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
     match &tool.target {
-        ToolTarget::ApiCall(slug) => plan
-            .calls
-            .get(slug)
-            .map(|planned| {
+        ToolTarget::Method { instance, method } => plan
+            .method(instance, method)
+            .map(|(_, planned)| {
                 planned.api_call.description.clone().unwrap_or_else(|| {
                     let access = match planned.api_call.access {
                         Access::Read => "read",
                         Access::Write => "write",
                     };
                     format!(
-                        "{} {} ({access} api call on {})",
+                        "{} {} ({access} api call on {} via {instance})",
                         planned.api_call.method,
                         planned.api_call.path_template,
                         planned.service.slug
@@ -156,22 +155,14 @@ mod tests {
     }
 
     fn empty_plan() -> EndpointPlan {
-        EndpointPlan {
-            scope: crate::model::Scope::Space,
-            slug: "ep".parse().unwrap(),
-            write_ceiling: Access::Read,
-            instructions: None,
-            tools: vec![planned_tool(
-                "get-item",
-                ToolTarget::ApiCall("get-item".parse().unwrap()),
+        EndpointPlan::for_tests(
+            "ep",
+            vec![crate::resolve::plan::PlannedInstance::for_tests(
+                "demo",
+                vec![planned_api_call()],
             )],
-            calls: BTreeMap::from([("get-item".parse().unwrap(), planned_api_call())]),
-            scripts: BTreeMap::new(),
-            callable_by: BTreeMap::new(),
-            origins: Default::default(),
-            budgets: crate::model::Budgets::default(),
-            digest: "digest".to_owned(),
-        }
+            vec![],
+        )
     }
 
     #[test]
@@ -203,7 +194,10 @@ mod tests {
     #[test]
     fn an_api_call_tool_uses_the_stored_description_when_present() {
         let mut plan = empty_plan();
-        plan.calls
+        plan.instances
+            .get_mut(&"demo".parse().unwrap())
+            .unwrap()
+            .methods
             .get_mut(&"get-item".parse().unwrap())
             .unwrap()
             .api_call
@@ -233,7 +227,7 @@ mod tests {
             slug: "compose".parse().unwrap(),
             source: "()".to_owned(),
             params: vec![],
-            callable: BTreeMap::new(),
+            instances: Default::default(),
             budgets: crate::model::Budgets::default(),
             description: None,
         };

@@ -1,4 +1,4 @@
-//! m0003 — the run log (`runs`, `run_calls`) and the script state store (`state_entries`).
+//! m0004 — the run log (`runs`, `run_calls`) and the script state store (`state_entries`).
 //!
 //! **`runs`** carry the scope of the endpoint they ran through (who may read them, identity §7),
 //! `initiator_user_id` (the person who started the run — `NULL` for the CLI or a deleted user)
@@ -19,7 +19,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0003_runs_state"
+        "m0004_runs_state"
     }
 }
 
@@ -34,8 +34,11 @@ const UP: &[&str] = &[
         target_kind         text        NOT NULL CHECK (target_kind IN ('api_call', 'script')),
         target_slug         text        NOT NULL,
         caller_kind         text        NOT NULL
-                                        CHECK (caller_kind IN ('session', 'oauth', 'service_token', 'cli')),
+                                        CHECK (caller_kind IN ('session', 'oauth', 'idp_token', 'service_token', 'cli')),
         caller_id           text        NOT NULL,
+        delegation          text        NULL
+                                        CHECK (delegation IN ('session', 'mcp', 'idp_token', 'trigger')),
+        delegation_subject  text        NULL,
         request_id          text        NOT NULL,
         execution_start     timestamptz NOT NULL,
         definition_snapshot jsonb       NOT NULL,
@@ -62,6 +65,8 @@ const UP: &[&str] = &[
         run_id             uuid        NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
         seq                integer     NOT NULL,
         api_call_slug      text        NOT NULL,
+        instance_slug      text        NULL,
+        auth               text        NULL,
         service_slug       text        NOT NULL,
         method             text        NOT NULL,
         url_redacted       text        NOT NULL,

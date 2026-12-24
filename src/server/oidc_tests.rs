@@ -9,6 +9,9 @@ fn test_cfg() -> OidcConfig {
         redirect_uri: "https://tools.example.com/login/oidc/callback".into(),
         perms_claim: "perms".into(),
         extra_scopes: vec!["api://switchyard/access".into()],
+        allowed_clients: Vec::new(),
+        audiences: vec!["client-1".into()],
+        tenant_id: None,
     }
 }
 
