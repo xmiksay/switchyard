@@ -14,6 +14,9 @@
 
 mod items;
 
+#[cfg(test)]
+mod cycle_tests;
+
 use std::collections::BTreeSet;
 
 use super::convert;
