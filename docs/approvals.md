@@ -96,9 +96,9 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   neschvaluje; v testech schvaluje pomocník přes `authz::Approver::for_tests`.
 - **Draft běh** (test-run nad čekající verzí cíle nebo endpointu) smí jen autor aktuální
   verze. Plán vzniká nad sadou zmaterializovanou do vrácené transakce. Instance, která (nebo
-  jejíž služba) se liší od schválené, jede jen s `delegated` / `none`, jinak
+  její služba, autorizace či externí aplikace té autorizace) se liší od schválené, jede jen s `delegated` / `none`, jinak
   `unapproved_instance`; **výjimka O2:** autor s rolí `approver` / `admin` smí i aplikační
-  autorizaci (`app`, space `token`). Nikdy neschválená autorizace se nepoužije. Schválená
+  autorizaci (`app`, space `token`). Nikdy neschválená autorizace ani externí aplikace se nepoužije. Schválená
   space instance se volá jako volání autora (B1): `approver` / `admin`, nebo `call` na
   schválený endpoint, který ji pod svým stropem obsahuje, jinak `draft_call_denied`.
 - **Stav draft běhu (O1):** vrstva draftu klíčovaná id čekající verze (design §5). Čtení

@@ -16,10 +16,12 @@ use super::EndpointPlan;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DraftRefusal {
-    /// The instance (or its service) is not approved and its authorization acts as an
-    /// application (`app`, space `token`): only an approver or admin may run that (O2).
+    /// The instance (its service, authorization or that authorization's app) is not approved and
+    /// its authorization acts as an application (`app`, space `token`): only an approver or
+    /// admin may run that (O2).
     UnapprovedApplication,
-    /// Its authorization has never been approved: a pending authorization is never minted.
+    /// Its authorization (or that authorization's external app) has never been approved: a
+    /// pending authorization is never minted.
     UnapprovedAuthorization,
 }
 

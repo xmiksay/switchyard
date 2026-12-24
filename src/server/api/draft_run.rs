@@ -5,10 +5,11 @@
 //! - The plan is built over the change set(s) involved, materialized into a rolled-back
 //!   transaction (`versioning::draft_plans`); nothing of the draft is ever committed.
 //! - Every instance of the plan is classified ([`DraftInstance`]) and `runtime::dispatch`
-//!   enforces it before minting anything: an instance that differs from the approved state (it or
-//!   its service) runs only on `delegated` / `none` — or on an application authorization when the
-//!   author is an `approver` / `admin` (O2); a never-approved authorization is never used; an
-//!   approved space instance is called as the author would call it (B1).
+//!   enforces it before minting anything: an instance that differs from the approved state (it,
+//!   its service, its authorization or that authorization's external app) runs only on
+//!   `delegated` / `none` — or on an application authorization when the author is an `approver`
+//!   / `admin` (O2); a never-approved authorization or external app is never used; an approved
+//!   space instance is called as the author would call it (B1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -112,13 +113,23 @@ fn classify(
     planned: &crate::resolve::plan::PlannedInstance,
 ) -> DraftInstance {
     let p = &caller.principal;
-    if let Some(a) = planned.auth.authorization()
-        && changes.get(&(ObjectKind::Authorization, a.clone())) == Some(&ChangeKind::Created)
+    // The instance's whole credential closure: its authorization and that authorization's app.
+    let auth = planned.auth.authorization();
+    let app = match &planned.auth {
+        PlannedAuth::App { app, .. } => Some(app),
+        _ => None,
+    };
+    let created =
+        |kind, slug: &Slug| changes.get(&(kind, slug.clone())) == Some(&ChangeKind::Created);
+    if auth.is_some_and(|a| created(ObjectKind::Authorization, a))
+        || app.is_some_and(|a| created(ObjectKind::ExternalApp, a))
     {
         return DraftInstance::Refused(DraftRefusal::UnapprovedAuthorization);
     }
     let unapproved = differs(changes, ObjectKind::Instance, slug)
-        || differs(changes, ObjectKind::Service, &planned.service.slug);
+        || differs(changes, ObjectKind::Service, &planned.service.slug)
+        || auth.is_some_and(|a| differs(changes, ObjectKind::Authorization, a))
+        || app.is_some_and(|a| differs(changes, ObjectKind::ExternalApp, a));
     if unapproved {
         let application = matches!(
             planned.auth,
