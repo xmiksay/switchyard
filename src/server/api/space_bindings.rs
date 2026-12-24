@@ -206,25 +206,31 @@ pub(crate) async fn put_authorization(
         existing(state, ObjectKind::Authorization, &slug).await?;
     }
     let content = Content::Authorization(AuthorizationContent::from_model(&model));
-    let change = if o.approved.is_some() {
-        // T7: the approved row's credential and expiry change now.
-        let id = state
-            .stores()
-            .authorization()
-            .set_credential(Scope::Space, &slug, secret.as_ref(), model.expires_at)
-            .await
-            .map_err(ApiError::from_store)?;
-        state.tokens.purge_authorization(id);
-        DraftChange::upsert(slug.clone(), content)
-    } else {
-        DraftChange::Upsert {
+    if o.approved.is_none() {
+        let change = DraftChange::Upsert {
             slug: slug.clone(),
             content: Box::new(content),
             secret,
             expires_at: model.expires_at,
-        }
-    };
-    drafts::propose(state, caller, vec![change]).await?;
+        };
+        drafts::propose(state, caller, vec![change]).await?;
+        return get_authorization(state, slug.as_str()).await;
+    }
+    // T7: the approved row's credential and expiry change now — but only once the proposal was
+    // accepted, so a refused request leaves the live credential as it was.
+    drafts::propose(
+        state,
+        caller,
+        vec![DraftChange::upsert(slug.clone(), content)],
+    )
+    .await?;
+    let id = state
+        .stores()
+        .authorization()
+        .set_credential(Scope::Space, &slug, secret.as_ref(), model.expires_at)
+        .await
+        .map_err(ApiError::from_store)?;
+    state.tokens.purge_authorization(id);
     get_authorization(state, slug.as_str()).await
 }
 
@@ -303,27 +309,33 @@ pub(crate) async fn put_external_app(
         existing(state, ObjectKind::ExternalApp, &slug).await?;
     }
     let content = Content::ExternalApp(ExternalAppContent::from_model(&app));
-    let change = match (&app.client_secret, o.approved.is_some()) {
-        (Some(secret), true) => {
-            state
-                .stores()
-                .external_app()
-                .set_client_secret(Scope::Space, &slug, secret)
-                .await
-                .map_err(ApiError::from_store)?;
-            // Tokens minted with the old secret must not outlive the change.
-            state.tokens.clear();
-            DraftChange::upsert(slug.clone(), content)
-        }
-        (_, true) => DraftChange::upsert(slug.clone(), content),
-        (secret, false) => DraftChange::Upsert {
+    if o.approved.is_none() {
+        let change = DraftChange::Upsert {
             slug: slug.clone(),
             content: Box::new(content),
-            secret: secret.clone(),
+            secret: app.client_secret.clone(),
             expires_at: None,
-        },
-    };
-    drafts::propose(state, caller, vec![change]).await?;
+        };
+        drafts::propose(state, caller, vec![change]).await?;
+        return get_external_app(state, slug.as_str()).await;
+    }
+    // T7, as for authorizations: the live secret changes only after the proposal was accepted.
+    drafts::propose(
+        state,
+        caller,
+        vec![DraftChange::upsert(slug.clone(), content)],
+    )
+    .await?;
+    if let Some(secret) = &app.client_secret {
+        state
+            .stores()
+            .external_app()
+            .set_client_secret(Scope::Space, &slug, secret)
+            .await
+            .map_err(ApiError::from_store)?;
+        // Tokens minted with the old secret must not outlive the change.
+        state.tokens.clear();
+    }
     get_external_app(state, slug.as_str()).await
 }
 
