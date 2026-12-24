@@ -89,11 +89,11 @@ mod tests {
 
     #[test]
     fn attaches_the_header_when_the_origin_matches() {
-        unsafe { std::env::set_var("SY_TEST_AUTH_APPLY_MATCH", "sh-token") };
+        unsafe { std::env::set_var("SY_CRED_TEST_AUTH_APPLY_MATCH", "sh-token") };
         let mut headers = ::http::HeaderMap::new();
         let url = url::Url::parse("https://api.example.com/x").expect("valid url");
         apply(
-            &provider("https://api.example.com", "SY_TEST_AUTH_APPLY_MATCH"),
+            &provider("https://api.example.com", "SY_CRED_TEST_AUTH_APPLY_MATCH"),
             &url,
             &mut headers,
         )
@@ -103,22 +103,25 @@ mod tests {
             .expect("header set");
         assert_eq!(value.to_str().expect("ascii"), "Bearer sh-token");
         assert!(value.is_sensitive());
-        unsafe { std::env::remove_var("SY_TEST_AUTH_APPLY_MATCH") };
+        unsafe { std::env::remove_var("SY_CRED_TEST_AUTH_APPLY_MATCH") };
     }
 
     #[test]
     fn skips_silently_on_a_cross_origin_url() {
-        unsafe { std::env::set_var("SY_TEST_AUTH_APPLY_CROSS_ORIGIN", "sh-token") };
+        unsafe { std::env::set_var("SY_CRED_TEST_AUTH_APPLY_CROSS_ORIGIN", "sh-token") };
         let mut headers = ::http::HeaderMap::new();
         let url = url::Url::parse("https://evil.example.com/x").expect("valid url");
         apply(
-            &provider("https://api.example.com", "SY_TEST_AUTH_APPLY_CROSS_ORIGIN"),
+            &provider(
+                "https://api.example.com",
+                "SY_CRED_TEST_AUTH_APPLY_CROSS_ORIGIN",
+            ),
             &url,
             &mut headers,
         )
         .expect("no error");
         assert!(headers.get(::http::header::AUTHORIZATION).is_none());
-        unsafe { std::env::remove_var("SY_TEST_AUTH_APPLY_CROSS_ORIGIN") };
+        unsafe { std::env::remove_var("SY_CRED_TEST_AUTH_APPLY_CROSS_ORIGIN") };
     }
 
     #[test]
@@ -128,7 +131,7 @@ mod tests {
         let err = apply(
             &provider(
                 "https://api.example.com",
-                "SY_TEST_AUTH_APPLY_DEFINITELY_UNSET",
+                "SY_CRED_TEST_AUTH_APPLY_DEFINITELY_UNSET",
             ),
             &url,
             &mut headers,

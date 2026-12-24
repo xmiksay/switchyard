@@ -29,6 +29,7 @@ use axum::{Json, Router};
 
 use uuid::Uuid;
 
+use crate::config::CREDENTIAL_PREFIX;
 use crate::model::{AuthProvider, CredentialSource, Service};
 use crate::pack::PackAuthProvider;
 use crate::pack::validate_credentials::looks_like_credential;
@@ -88,6 +89,15 @@ fn credential_shape_ok(def: &PackAuthProvider) -> Result<(), ApiError> {
              one"
             .to_owned(),
         );
+    }
+    // Any signed-in user writes this field, and the server reads whatever it names at send
+    // time — without the prefix gate a provider could exfiltrate DATABASE_URL upstream.
+    if let Some(key) = &def.credential_env_key
+        && !key.starts_with(CREDENTIAL_PREFIX)
+    {
+        errors.push(format!(
+            "credential_env_key must name a {CREDENTIAL_PREFIX}* environment variable"
+        ));
     }
     if looks_like_credential(&def.value_template) {
         errors.push(

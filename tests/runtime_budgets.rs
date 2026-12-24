@@ -243,7 +243,7 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     db.migrate_up().await.expect("migrate");
 
     unsafe {
-        std::env::set_var("SY_TEST_RUNTIME_BUDGETS_CRED", "sh-super-secret-token");
+        std::env::set_var("SY_CRED_TEST_RUNTIME_BUDGETS_CRED", "sh-super-secret-token");
     }
 
     let owner_id = db.create_user().await.expect("create user");
@@ -328,7 +328,7 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     assert!(!raw.contains("sh-super-secret-token"));
 
     unsafe {
-        std::env::remove_var("SY_TEST_RUNTIME_BUDGETS_CRED");
+        std::env::remove_var("SY_CRED_TEST_RUNTIME_BUDGETS_CRED");
     }
     db.teardown().await.expect("teardown");
 }

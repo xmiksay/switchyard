@@ -191,7 +191,7 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
             "slug": "cred-provider",
             "service": service_slug.as_str(),
             "kind": "static_header",
-            "credential_env_key": "SY_TEST_RUN_AUDIT_CRED",
+            "credential_env_key": "SY_CRED_TEST_RUN_AUDIT_CRED",
             "header_name": "X-Api-Key",
             "value_template": "",
             "bound_origin": bound_origin,
@@ -228,7 +228,7 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
         .await?;
 
     const SECRET: &str = "sh-super-secret-run-audit-value";
-    unsafe { std::env::set_var("SY_TEST_RUN_AUDIT_CRED", SECRET) };
+    unsafe { std::env::set_var("SY_CRED_TEST_RUN_AUDIT_CRED", SECRET) };
 
     let (status, body) = admin(
         &h,
@@ -237,7 +237,7 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
         Some(json!({"args": {}, "endpoint": "ep-cred"})),
     )
     .await;
-    unsafe { std::env::remove_var("SY_TEST_RUN_AUDIT_CRED") };
+    unsafe { std::env::remove_var("SY_CRED_TEST_RUN_AUDIT_CRED") };
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
     assert_eq!(
         body["status"],

@@ -24,6 +24,8 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde::Serialize;
 use zeroize::Zeroizing;
 
+use crate::config::CREDENTIAL_PREFIX;
+
 /// A credential value, read either from the environment or from the row that stores it. See the
 /// module docs for what's deliberately *not* implemented on this type. `Clone` is safe to derive:
 /// it duplicates the wrapped `Zeroizing<String>` (each copy still zeroizes its own memory on
@@ -55,13 +57,31 @@ pub enum CredError {
     InvalidHeaderValue,
     #[error("auth provider stores its credential on the row, but no value has been set yet")]
     MissingStoredCredential,
+    #[error(
+        "environment variable {env_key:?} is not a credential variable (must start with {prefix})"
+    )]
+    DisallowedEnvKey {
+        env_key: String,
+        prefix: &'static str,
+    },
 }
 
 impl Secret {
     /// Reads the credential value from the environment variable named `env_key`. The name
     /// itself is never a secret — it's `AuthProvider::credential_env_key`, a plain DB column —
     /// only the value it points at is.
+    ///
+    /// Only names under [`CREDENTIAL_PREFIX`] are readable. A row's `credential_env_key` is set
+    /// by any signed-in user, so without this gate one could name `DATABASE_URL` or
+    /// `SY_OIDC_CLIENT_SECRET` and have the server send it upstream. `/api/auth_providers`
+    /// rejects such a key on write; this is the defense in depth for rows that predate that.
     pub fn load(env_key: &str) -> Result<Secret, CredError> {
+        if !env_key.starts_with(CREDENTIAL_PREFIX) {
+            return Err(CredError::DisallowedEnvKey {
+                env_key: env_key.to_owned(),
+                prefix: CREDENTIAL_PREFIX,
+            });
+        }
         let value = env::var(env_key).map_err(|_| CredError::MissingEnvVar {
             env_key: env_key.to_owned(),
         })?;
@@ -143,41 +163,55 @@ mod tests {
     #[test]
     fn load_reads_the_named_env_var() {
         // SAFETY: single-threaded within this test's own env var, unique key avoids collision.
-        unsafe { env::set_var("SY_TEST_SECRET_LOAD_OK", "sh-secret-value") };
-        let secret = Secret::load("SY_TEST_SECRET_LOAD_OK").expect("var is set");
+        unsafe { env::set_var("SY_CRED_TEST_SECRET_LOAD_OK", "sh-secret-value") };
+        let secret = Secret::load("SY_CRED_TEST_SECRET_LOAD_OK").expect("var is set");
         let header = secret.into_header_value("Bearer ").expect("valid header");
         assert_eq!(header.to_str().expect("ascii"), "Bearer sh-secret-value");
-        unsafe { env::remove_var("SY_TEST_SECRET_LOAD_OK") };
+        unsafe { env::remove_var("SY_CRED_TEST_SECRET_LOAD_OK") };
     }
 
     #[test]
     fn load_errors_when_env_var_is_absent() {
-        let err = Secret::load("SY_TEST_SECRET_DEFINITELY_UNSET").unwrap_err();
+        let err = Secret::load("SY_CRED_TEST_SECRET_DEFINITELY_UNSET").unwrap_err();
         assert_eq!(
             err,
             CredError::MissingEnvVar {
-                env_key: "SY_TEST_SECRET_DEFINITELY_UNSET".to_owned()
+                env_key: "SY_CRED_TEST_SECRET_DEFINITELY_UNSET".to_owned()
             }
         );
     }
 
     #[test]
+    fn load_refuses_a_key_outside_the_credential_prefix() {
+        for key in ["DATABASE_URL", "SY_OIDC_CLIENT_SECRET", "PATH"] {
+            assert_eq!(
+                Secret::load(key).unwrap_err(),
+                CredError::DisallowedEnvKey {
+                    env_key: key.to_owned(),
+                    prefix: CREDENTIAL_PREFIX,
+                },
+                "{key} must not be readable as a credential"
+            );
+        }
+    }
+
+    #[test]
     fn debug_never_prints_the_value() {
-        unsafe { env::set_var("SY_TEST_SECRET_DEBUG", "should-never-appear") };
-        let secret = Secret::load("SY_TEST_SECRET_DEBUG").expect("var is set");
+        unsafe { env::set_var("SY_CRED_TEST_SECRET_DEBUG", "should-never-appear") };
+        let secret = Secret::load("SY_CRED_TEST_SECRET_DEBUG").expect("var is set");
         let rendered = format!("{secret:?}");
         assert_eq!(rendered, "Secret(<redacted>)");
         assert!(!rendered.contains("should-never-appear"));
-        unsafe { env::remove_var("SY_TEST_SECRET_DEBUG") };
+        unsafe { env::remove_var("SY_CRED_TEST_SECRET_DEBUG") };
     }
 
     #[test]
     fn into_header_value_marks_the_value_sensitive() {
-        unsafe { env::set_var("SY_TEST_SECRET_SENSITIVE", "x") };
-        let secret = Secret::load("SY_TEST_SECRET_SENSITIVE").expect("var is set");
+        unsafe { env::set_var("SY_CRED_TEST_SECRET_SENSITIVE", "x") };
+        let secret = Secret::load("SY_CRED_TEST_SECRET_SENSITIVE").expect("var is set");
         let header = secret.into_header_value("").expect("valid header");
         assert!(header.is_sensitive());
-        unsafe { env::remove_var("SY_TEST_SECRET_SENSITIVE") };
+        unsafe { env::remove_var("SY_CRED_TEST_SECRET_SENSITIVE") };
     }
 
     #[test]
@@ -225,10 +259,10 @@ mod tests {
 
     #[test]
     fn into_header_value_rejects_a_value_with_control_bytes() {
-        unsafe { env::set_var("SY_TEST_SECRET_INVALID", "line1\nline2") };
-        let secret = Secret::load("SY_TEST_SECRET_INVALID").expect("var is set");
+        unsafe { env::set_var("SY_CRED_TEST_SECRET_INVALID", "line1\nline2") };
+        let secret = Secret::load("SY_CRED_TEST_SECRET_INVALID").expect("var is set");
         let err = secret.into_header_value("").unwrap_err();
         assert_eq!(err, CredError::InvalidHeaderValue);
-        unsafe { env::remove_var("SY_TEST_SECRET_INVALID") };
+        unsafe { env::remove_var("SY_CRED_TEST_SECRET_INVALID") };
     }
 }

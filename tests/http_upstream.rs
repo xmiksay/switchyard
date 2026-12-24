@@ -200,14 +200,14 @@ async fn a_redirect_to_a_different_allowlisted_origin_does_not_carry_the_first_o
         slug: slug("demo-auth"),
         service_slug: service.slug.clone(),
         kind: AuthKind::StaticHeader,
-        credential: CredentialSource::Env("SY_TEST_HTTP_UPSTREAM_REDIRECT_AUTH".to_owned()),
+        credential: CredentialSource::Env("SY_CRED_TEST_HTTP_UPSTREAM_REDIRECT_AUTH".to_owned()),
         header_name: "Authorization".to_owned(),
         value_template: "Bearer ".to_owned(),
         scopes: Vec::new(),
         token_url: None,
         bound_origin: origin_a_id,
     };
-    unsafe { std::env::set_var("SY_TEST_HTTP_UPSTREAM_REDIRECT_AUTH", "top-secret") };
+    unsafe { std::env::set_var("SY_CRED_TEST_HTTP_UPSTREAM_REDIRECT_AUTH", "top-secret") };
 
     let policy = SsrfPolicy {
         allow_loopback: true,
@@ -221,7 +221,7 @@ async fn a_redirect_to_a_different_allowlisted_origin_does_not_carry_the_first_o
     let response = http::send(&client, bound_get(url), params)
         .await
         .expect("ok");
-    unsafe { std::env::remove_var("SY_TEST_HTTP_UPSTREAM_REDIRECT_AUTH") };
+    unsafe { std::env::remove_var("SY_CRED_TEST_HTTP_UPSTREAM_REDIRECT_AUTH") };
 
     assert_eq!(response.status, ::http::StatusCode::OK);
 

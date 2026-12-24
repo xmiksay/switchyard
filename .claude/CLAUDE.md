@@ -64,7 +64,8 @@ provider's `bound_origin` must match the service's origin), once per service now
 per api_call.
 
 **A credential is either an env var name or a stored value.** `auth_providers` names exactly one
-source: `credential_env_key` (a variable the server reads at send time) or `credential_value` (the
+source: `credential_env_key` (a variable the server reads at send time — only `SY_CRED_*`, checked
+on write and again in `Secret::load`, so a user cannot point it at `DATABASE_URL`) or `credential_value` (the
 credential itself, in **plaintext**, for the per-owner case — each owner needs their own token for
 the same upstream, which a process-wide variable cannot express). The accepted trade is that a
 database dump carries every stored credential. I4 is unaffected: it forbids a credential reaching

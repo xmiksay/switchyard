@@ -99,7 +99,11 @@ fn next_cred(e: &CredError) -> Option<CredError> {
     match e {
         MissingEnvVar { .. } => Some(InvalidHeaderValue),
         InvalidHeaderValue => Some(MissingStoredCredential),
-        MissingStoredCredential => None,
+        MissingStoredCredential => Some(DisallowedEnvKey {
+            env_key: s("K"),
+            prefix: "P_",
+        }),
+        DisallowedEnvKey { .. } => None,
     }
 }
 

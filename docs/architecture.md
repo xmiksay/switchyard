@@ -154,6 +154,9 @@ and the OAuth AS's own `oauth_clients`/`oauth_codes`/`oauth_tokens`/`oauth_conse
 **Exactly one column can hold a usable credential: `auth_providers.credential_value`** (migration
 `m0009_stored_credentials`), the alternative to `credential_env_key` for the per-owner case — each
 owner needs their own token for the same upstream, which a process-wide env var cannot express.
+`credential_env_key` may only name an `SY_CRED_*` variable (`config::CREDENTIAL_PREFIX`): the
+API rejects anything else on write and `Secret::load` refuses it at send time, so no user can
+have the server send `DATABASE_URL` or the OIDC client secret upstream.
 It is plaintext, so a database dump carries every stored upstream credential; that is an accepted
 trade. Everything else credential-shaped is a hash (`users`, `sessions`, `service_tokens`,
 `oauth_clients`, `oauth_codes`, `oauth_tokens`) or never touches the database (the OIDC client
