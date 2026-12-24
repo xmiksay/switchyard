@@ -63,10 +63,10 @@ pub struct CallOutcome {
 }
 
 /// The endpoint slug `cli::call`/`cli::script run` fall back to when `--endpoint` is omitted.
-/// Used to live as `Config::default_endpoint` (the env var `SY_DEFAULT_ENDPOINT`), back when
-/// bare `POST /mcp` resolved to it too; now that bare `/mcp` is the control plane instead (see
-/// `server::mcp`'s module doc), there is no server-side notion of a "default endpoint" left to
-/// share — this is purely a CLI convenience for a single-endpoint deployment.
+/// Used to be a `Config::default_endpoint` env setting, back when bare `POST /mcp` resolved to
+/// it too; now that bare `/mcp` is the control plane instead (see `server::mcp`'s module doc),
+/// there is no server-side notion of a "default endpoint" left to share — this is purely a CLI
+/// convenience for a single-endpoint deployment.
 const DEFAULT_ENDPOINT_SLUG: &str = "default";
 
 /// Connects, resolves `endpoint` (or [`DEFAULT_ENDPOINT_SLUG`]) to a validated plan, and builds

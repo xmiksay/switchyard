@@ -88,7 +88,6 @@ pub async fn setup() -> Result<Option<Harness>> {
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "SY_DEFAULT_ENDPOINT" => Some("demo".to_owned()),
         "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         _ => None,
     })?;

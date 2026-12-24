@@ -1,5 +1,6 @@
-# The pack `make seed` imports (see the Makefile's `seed` target) and `SY_DEFAULT_ENDPOINT`
-# in `.env.example` points at. Demoable with no credentials and no network: `demo-api`'s
+# The pack `make seed` imports (see the Makefile's `seed` target). Its endpoint slug is `demo`,
+# not the `default` slug `switchyard call`/`script run` fall back to without `--endpoint`, so pass
+# `--endpoint demo` when driving it from the CLI. Demoable with no credentials and no network: `demo-api`'s
 # base_url below is a placeholder loopback address meant to be pointed at a local fixture —
 # `tests/pack_roundtrip.rs`'s `demo_pack_resolves_and_runs_against_the_fixture` test loads this
 # exact file, patches only `services.demo-api.base_url`/`origin_allowlist` to a freshly started

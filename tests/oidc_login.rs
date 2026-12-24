@@ -37,7 +37,6 @@ async fn build_state(idp: &MockIdp, db_url_conn: &sea_orm::DatabaseConnection) -
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
         "SY_BASE_URL" => Some("http://test.local:8080".to_owned()),
-        "SY_DEFAULT_ENDPOINT" => Some("default".to_owned()),
         "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         "SY_OIDC_ISSUER" => Some(idp.base_url.clone()),
         "SY_OIDC_CLIENT_ID" => Some("test-client".to_owned()),

@@ -95,7 +95,6 @@ fn minimal_endpoint(owner_id: Uuid, name: &str) -> EndpointDef {
 async fn router_for(db: &ScratchDb) -> Router {
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "SY_DEFAULT_ENDPOINT" => Some("demo".to_owned()),
         "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         _ => None,
     })
