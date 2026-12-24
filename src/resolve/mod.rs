@@ -1,20 +1,19 @@
 //! Rows to a validated [`plan::EndpointPlan`]. The invariant chokepoint.
 //!
-//! [`build_plan`] loads one endpoint's definitions, evaluates its tag expression over every
-//! candidate api_call/script, compiles everything that can be compiled once (path templates,
-//! projections, JSON Schemas), folds budgets, binds auth, and computes the reachable-origin
+//! [`build_plan`] loads one endpoint's explicit item list, plans every instance it lists and every
+//! instance its scripts' manifests name (`instance_bind`: I5, the scope rules once more, the
+//! authorization's shape, the write ceiling), compiles everything that can be compiled once
+//! (path templates, projections, JSON Schemas), folds budgets and computes the reachable-origin
 //! set — every statically checkable invariant this crate has (I1's data structure, I2, I3's
 //! cross-check, I5, I6's static half), decided here, once, before an executor can exist. Any
 //! failure fails the whole plan: a half-valid endpoint must never serve.
 
-mod auth_bind;
-mod budgets;
 mod cache;
 mod compile;
 mod digest;
+mod instance_bind;
 mod origins;
 pub mod plan;
-pub mod tag_expr;
 mod tools;
 
 pub use cache::PlanCache;
@@ -28,7 +27,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::http::TemplateError;
-use crate::model::{ScriptDef, Slug, eval_tag_expr};
+use crate::model::{EndpointItem, ScriptDef, Slug};
 use crate::store::Stores;
 
 /// Everything that can make [`build_plan`] fail, each naming the definition responsible.
@@ -80,22 +79,25 @@ pub enum ResolveError {
     },
 
     #[error(
-        "api_call {api_call:?}: auth provider {provider:?} is bound to {bound_origin}, not this api_call's origin {api_call_origin}"
+        "instance {instance:?} is bound to {bound_origin}, not its service's origin {service_origin}"
     )]
-    AuthOriginMismatch {
-        api_call: String,
-        provider: String,
+    InstanceOriginMismatch {
+        instance: String,
         bound_origin: String,
-        api_call_origin: String,
+        service_origin: String,
     },
 
-    #[error(
-        "api_call {api_call:?}: auth provider {provider:?} is outside this endpoint's auth_providers scope"
-    )]
-    AuthProviderOutOfScope { api_call: String, provider: String },
+    #[error("instance {instance:?} does not exist")]
+    InstanceNotFound { instance: String },
 
-    #[error("api_call {api_call:?} has access=write, above this endpoint's read write_ceiling")]
-    WriteCeilingViolation { api_call: String },
+    #[error("script {script:?} does not exist")]
+    ScriptNotFound { script: String },
+
+    #[error("instance {instance:?}: {message}")]
+    ScopeRule { instance: String, message: String },
+
+    #[error("alias {alias:?} names a target this endpoint does not expose")]
+    UnknownAliasTarget { alias: String },
 
     #[error("tool name {name:?} is claimed by more than one selected api_call/script")]
     DuplicateToolName { name: String },
@@ -110,13 +112,7 @@ pub enum ResolveError {
 }
 
 /// Loads endpoint `slug`'s definitions, validates every static invariant, and returns the
-/// resulting immutable plan — or the first violation found, naming what failed. See the
-/// module doc for the pipeline this runs.
-///
-/// Every store read below is scoped to `scope` — the shared space or one user's personal
-/// space. A definition references only definitions in its own scope, so a bare slug reference —
-/// the endpoint itself, its selected api_calls and scripts, an alias target, an auth-provider
-/// scope entry — always resolves *within this one scope*, never across into another.
+/// resulting immutable plan — or the first violation found, naming what failed.
 pub async fn build_plan(
     stores: &Stores,
     scope: Scope,
@@ -131,63 +127,63 @@ pub async fn build_plan(
             slug: slug.as_str().to_owned(),
         })?;
 
-    let all_api_calls = stores
-        .api_call()
-        .list_all(scope)
-        .await
-        .map_err(|e| ResolveError::Store(e.to_string()))?;
-    let all_scripts = stores
-        .script()
-        .list_all(scope)
-        .await
-        .map_err(|e| ResolveError::Store(e.to_string()))?;
-
-    let mut calls = BTreeMap::new();
-    for tagged in &all_api_calls {
-        if !eval_tag_expr(&endpoint.tag_expr, &tagged.tags) {
-            continue;
-        }
-        let planned = compile::compile_api_call(stores, scope, &tagged.api_call).await?;
-        calls.insert(tagged.api_call.slug.clone(), planned);
-    }
-
+    let mut instances = BTreeMap::new();
+    let mut exposed: BTreeSet<Slug> = BTreeSet::new();
     let mut scripts: BTreeMap<Slug, ScriptDef> = BTreeMap::new();
-    let mut callable_by: BTreeMap<Slug, BTreeMap<String, Slug>> = BTreeMap::new();
-    for tagged in &all_scripts {
-        if !eval_tag_expr(&endpoint.tag_expr, &tagged.tags) {
-            continue;
+    for item in &endpoint.items {
+        match item {
+            EndpointItem::Instance(instance) => {
+                let planned = instance_bind::plan_instance(
+                    stores,
+                    endpoint.scope,
+                    "endpoint",
+                    instance,
+                    endpoint.write_ceiling,
+                )
+                .await?;
+                exposed.insert(instance.clone());
+                instances.insert(instance.clone(), planned);
+            }
+            EndpointItem::Script(script) => {
+                let def = load_script(stores, endpoint.scope, script).await?;
+                scripts.insert(script.clone(), def);
+            }
         }
-        // I1's data structure: the intersection of what the script declared with what this
-        // endpoint actually selected. An api_call a script declares but this endpoint doesn't
-        // expose can never become reachable through it.
-        let reachable: BTreeMap<String, Slug> = tagged
-            .script
-            .callable
-            .iter()
-            .filter(|(_, target)| calls.contains_key(*target))
-            .map(|(alias, target)| (alias.clone(), target.clone()))
-            .collect();
-        callable_by.insert(tagged.script.slug.clone(), reachable);
-        scripts.insert(tagged.script.slug.clone(), tagged.script.clone());
     }
 
-    let origins = origins::reachable_origins(&calls)?;
-    auth_bind::assert_bound(
-        &stores.auth_provider(),
-        scope,
-        &calls,
-        &endpoint.auth_providers,
-    )
-    .await?;
-    budgets::assert_write_ceiling(&calls, endpoint.write_ceiling)?;
+    // Definer rights (design §9): a listed script reaches its manifest's instances even when the
+    // endpoint does not expose them as tools — but only within the same write ceiling.
+    let mut script_instances = BTreeMap::new();
+    for (slug, script) in &scripts {
+        for instance in &script.instances {
+            if !instances.contains_key(instance) {
+                let planned = instance_bind::plan_instance(
+                    stores,
+                    script.scope,
+                    "script",
+                    instance,
+                    endpoint.write_ceiling,
+                )
+                .await?;
+                instances.insert(instance.clone(), planned);
+            }
+        }
+        script_instances.insert(slug.clone(), script.instances.clone());
+    }
 
-    let tools = tools::build_tools(&endpoint.aliases, &endpoint.budgets, &calls, &scripts)?;
-
+    let origins = origins::reachable_origins(instances.values().flat_map(|i| i.methods.values()))?;
+    let tools = tools::build_tools(
+        &endpoint.aliases,
+        &endpoint.budgets,
+        &instances,
+        &exposed,
+        &scripts,
+    )?;
     let digest = digest::compute(
         &endpoint.slug,
         endpoint.write_ceiling,
         endpoint.budgets,
-        &calls,
+        &instances,
         &scripts,
         &tools,
     );
@@ -198,114 +194,29 @@ pub async fn build_plan(
         write_ceiling: endpoint.write_ceiling,
         instructions: endpoint.instructions,
         tools,
-        calls,
+        instances,
         scripts,
-        callable_by,
+        script_instances,
         origins,
         budgets: endpoint.budgets,
         digest,
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::{
-        AuthKind, AuthProvider, CredentialSource, EndpointDef, Origin, Pagination, Service, Tag,
+async fn load_script(
+    stores: &Stores,
+    scope: Scope,
+    slug: &Slug,
+) -> Result<ScriptDef, ResolveError> {
+    let not_found = || ResolveError::ScriptNotFound {
+        script: slug.as_str().to_owned(),
     };
-    use crate::store::test_support::ScratchDb;
-
-    #[test]
-    fn eval_tag_expr_is_reexported_correctly() {
-        // Sanity check that this module's `use` of `eval_tag_expr` really is
-        // `model::tag::eval` and not something shadowing it.
-        let expr = crate::model::TagExpr::Has(Tag("read".parse().unwrap()));
-        let tags = BTreeSet::from([Tag("read".parse().unwrap())]);
-        assert!(eval_tag_expr(&expr, &tags));
-    }
-
-    /// I5, end to end through `build_plan` (not just `auth_bind::assert_bound` in isolation).
-    /// This has to live here rather than in `tests/resolve.rs`: setting up the fixture needs
-    /// `AuthProviderStore::create`, which is `pub(crate)` (I5's structural enforcement — see
-    /// `store::auth_provider`'s module doc) and therefore unreachable from an integration test,
-    /// which compiles as a separate crate. `tests/resolve.rs` documents this same accommodation.
-    #[tokio::test]
-    async fn auth_provider_bound_to_a_foreign_origin_fails_the_plan_end_to_end() {
-        let Some(db) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let stores = db.stores();
-        let scope = crate::model::Scope::Space; // env-key credentials are space-only
-
-        let base_url: url::Url = "https://svc-i5-e2e.example.com/".parse().unwrap();
-        let service = Service {
-            scope,
-            slug: "svc-i5-e2e".parse().unwrap(),
-            base_url: base_url.clone(),
-            origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
-            default_headers: BTreeMap::new(),
-            timeout_ms: 5_000,
-            max_concurrency: 4,
-            rate_limit_per_min: None,
-            max_response_bytes: 1_000_000,
-        };
-        stores.service().create(&service).await.unwrap();
-
-        let provider = AuthProvider {
-            scope,
-            slug: "prov-e2e".parse().unwrap(),
-            service_slug: service.slug.clone(),
-            kind: AuthKind::StaticHeader,
-            credential: CredentialSource::Env("SY_CRED_TEST_RESOLVE_E2E".into()),
-            header_name: "Authorization".into(),
-            value_template: "Bearer {token}".into(),
-            scopes: vec![],
-            token_url: None,
-            // Bound to a different origin than the service it's attached to actually serves.
-            bound_origin: "https://elsewhere.example.com".parse().unwrap(),
-        };
-        db.stores().auth_provider().create(&provider).await.unwrap();
-
-        let call = crate::model::ApiCall {
-            scope,
-            slug: "call-i5-e2e".parse().unwrap(),
-            service_slug: service.slug.clone(),
-            method: http::Method::GET,
-            path_template: "/things".to_owned(),
-            query_fixed: BTreeMap::new(),
-            body_template: None,
-            access: crate::model::Access::Read,
-            idempotent: true,
-            projection: None,
-            pagination: Pagination::None,
-            timeout_ms: None,
-            max_response_bytes: None,
-            params: vec![],
-            description: None,
-        };
-        stores
-            .api_call()
-            .create(&call, &BTreeSet::from([Tag("expose".parse().unwrap())]))
-            .await
-            .unwrap();
-
-        let ep = EndpointDef {
-            scope,
-            slug: "ep-i5-e2e".parse().unwrap(),
-            tag_expr: crate::model::TagExpr::Has(Tag("expose".parse().unwrap())),
-            write_ceiling: crate::model::Access::Read,
-            budgets: crate::model::Budgets::default(),
-            instructions: None,
-            enabled: true,
-            aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
-        };
-        stores.endpoint().create(&ep).await.unwrap();
-
-        let err = build_plan(&stores, scope, &ep.slug).await.unwrap_err();
-        assert!(matches!(err, ResolveError::AuthOriginMismatch { .. }));
-
-        db.teardown().await.unwrap();
-    }
+    let script = stores
+        .script()
+        .get(scope, slug)
+        .await
+        .map_err(|e| ResolveError::Store(e.to_string()))?
+        .ok_or_else(not_found)?
+        .script;
+    Ok(script)
 }

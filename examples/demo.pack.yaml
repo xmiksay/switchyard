@@ -7,7 +7,11 @@
 # `tests/fixture::Fixture` instance, imports it, and drives `get-item`/`list-items` for real —
 # proving this shape (a path param, a definer-fixed param, a projection, and a script composing
 # two calls) actually works end to end, not just that it parses.
-version: 1
+#
+# Pack format 2 (roadmap 2b): `demo` is an instance of `demo-api` with no authorization (a pack
+# never carries one); the endpoint lists its items explicitly, and the script names the instances
+# it may call in `instances` and calls them as `api("demo", "<method>", args)`.
+version: 2
 
 services:
   demo-api:
@@ -18,6 +22,10 @@ services:
     timeout_ms: 5000
     max_concurrency: 4
     max_response_bytes: 1048576
+
+instances:
+  demo:
+    service: demo-api
 
 api_calls:
   get-item:
@@ -80,21 +88,20 @@ scripts:
   item-summary:
     description: >-
       Fetches a page of items, then the detail of the first one — a minimal example of a
-      script composing two api_calls (I1: only through their declared aliases below, never
-      raw HTTP).
+      script composing two methods of one instance (I1: only through the instances it declares
+      below, never raw HTTP).
     source: |
-      let listing = api("list", #{}).await?;
+      let listing = api("demo", "list-items", #{}).await?;
       let items = listing["items"];
       if items.len() == 0 {
           #{ "count": 0, "first": () }
       } else {
           let first_id = items[0]["id"];
-          let detail = api("get", #{ "id": first_id }).await?;
+          let detail = api("demo", "get-item", #{ "id": first_id }).await?;
           #{ "count": items.len(), "first": detail }
       }
-    callable:
-      get: get-item
-      list: list-items
+    instances:
+      - demo
     budgets:
       max_calls: 5
     tags:
@@ -102,7 +109,9 @@ scripts:
 
 endpoints:
   demo:
-    tag_expr: "has(demo)"
+    items:
+      - instance: demo
+      - script: item-summary
     write_ceiling: read
     instructions: >-
       Demo endpoint for the switchyard skeleton — backed by a local fixture, no credentials

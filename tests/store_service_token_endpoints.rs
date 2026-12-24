@@ -7,12 +7,13 @@ mod common;
 use std::collections::BTreeSet;
 
 use anyhow::Result;
+use chrono::{Duration as ChronoDuration, Utc};
 use common::ScratchDb;
 use sea_orm::EntityTrait;
 
-use switchyard::entity::service_token_endpoints;
-use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug, TagExpr};
-use switchyard::store::{NewUser, StoreError, Stores};
+use switchyard::entity::{service_token_endpoints, service_tokens};
+use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug};
+use switchyard::store::{NewUser, ServiceTokenStore, StoreError, Stores};
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
@@ -25,13 +26,12 @@ fn minimal_endpoint(owner_id: uuid::Uuid, name: &str) -> EndpointDef {
         // No api_call carries this tag — the plan this endpoint resolves to is simply empty,
         // which is fine: these tests only need the endpoint row and its id to exist, never a
         // working plan.
-        tag_expr: TagExpr::Has(switchyard::model::Tag(slug("unused-tag"))),
+        items: Vec::new(),
         write_ceiling: Access::Read,
         budgets: Budgets::default(),
         instructions: None,
         enabled: true,
         aliases: Default::default(),
-        auth_providers: BTreeSet::new(),
     }
 }
 
@@ -206,6 +206,64 @@ async fn deleting_a_granted_endpoint_leaves_no_dangling_grant_row() -> Result<()
         .await?
         .expect("token still exists");
     assert!(record.endpoints.is_empty());
+
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn service_token_mint_resolve_revoke_and_expiry() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let stores = Stores::for_tests(db.conn.clone());
+
+    let user = stores
+        .user()
+        .create(NewUser {
+            email: "owner@example.com".to_owned(),
+            password: "hunter2-hunter2".to_owned(),
+            perms: vec!["member".to_owned()],
+        })
+        .await?;
+
+    let tokens = ServiceTokenStore::new(db.conn.clone());
+    let minted = tokens
+        .mint(
+            user.id,
+            "ci token".to_owned(),
+            None,
+            Default::default(),
+            false,
+        )
+        .await?;
+
+    // The plaintext must not appear anywhere in the persisted row.
+    let raw = service_tokens::Entity::find_by_id(minted.record.id)
+        .one(&db.conn)
+        .await?
+        .expect("row exists");
+    assert_ne!(raw.token_hash, minted.plaintext);
+    assert!(!raw.token_prefix.is_empty());
+    assert_ne!(raw.token_prefix, minted.plaintext);
+
+    let resolved = tokens.resolve(&minted.plaintext).await?.expect("resolves");
+    assert_eq!(resolved.id, minted.record.id);
+
+    tokens.revoke(minted.record.id).await?;
+    assert!(tokens.resolve(&minted.plaintext).await?.is_none());
+
+    let expired = tokens
+        .mint(
+            user.id,
+            "already expired".to_owned(),
+            Some(Utc::now() - ChronoDuration::seconds(1)),
+            Default::default(),
+            false,
+        )
+        .await?;
+    assert!(tokens.resolve(&expired.plaintext).await?.is_none());
 
     db.teardown().await
 }

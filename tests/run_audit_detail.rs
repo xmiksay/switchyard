@@ -15,7 +15,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Scope, Service, Slug,
+    Tag,
 };
 use switchyard::store::Stores;
 
@@ -45,6 +46,7 @@ async fn seed_service(
         max_response_bytes: 1_000_000,
     };
     stores.service().create(&service).await?;
+    common::instance_for(stores, &service).await?;
     Ok(service.slug)
 }
 
@@ -95,13 +97,12 @@ async fn execution_start_round_trips_and_the_detail_route_exposes_the_full_recor
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-detail"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![EndpointItem::Instance(common::inst(&service_slug))],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 
@@ -177,7 +178,6 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
     let Some(h) = setup().await? else {
         return Ok(());
     };
-    // A personal provider stores its own (sealed) credential; env keys are space-only.
     const SECRET: &str = "sh-super-secret-run-audit-value";
     let fixture = Fixture::start().await;
     fixture.set("/secure", Behavior::Json(json!({"ok": true})));
@@ -185,29 +185,46 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-cred", &fixture).await?;
     let bound_origin = Origin::of(&fixture.base_url())?.to_string();
 
+    // A personal `token` authorization stores its own (sealed) credential; the instance over
+    // the service is bound to it through the session API (I5).
     let (status, resp) = admin(
         &h,
         Method::POST,
-        "/api/auth_providers",
+        "/api/authorizations",
         Some(json!({
-            "slug": "cred-provider",
-            "service": service_slug.as_str(),
-            "kind": "static_header",
-            "credential_value": SECRET,
+            "slug": "cred-token",
+            "kind": "token",
+            "credential": SECRET,
             "header_name": "X-Api-Key",
-            "value_template": "",
-            "bound_origin": bound_origin,
+            "value_template": "{token}",
         })),
     )
     .await;
     assert_eq!(
         status,
         StatusCode::CREATED,
-        "seeding auth provider: {resp:?}"
+        "seeding authorization: {resp:?}"
+    );
+    assert_eq!(resp["has_credential"], json!(true));
+    assert!(!resp.to_string().contains(SECRET));
+    let (status, resp) = admin(
+        &h,
+        Method::PUT,
+        &format!("/api/instances/{}", common::inst(&service_slug)),
+        Some(json!({
+            "service": service_slug.as_str(),
+            "authorization": "cred-token",
+            "bound_origin": bound_origin,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "binding the authorization: {resp:?}"
     );
 
-    // No per-call wiring needed: the provider just created is already bound to `service_slug`,
-    // and a service has at most one — this api_call picks it up automatically (Change 1).
+    // Every api_call of the service is a method of the instance, so it goes out with the token.
     let call = plain_get_call(h.admin_id, "secure-thing", &service_slug, "/secure");
     let tag = Tag(slug("tag-cred"));
     h.stores
@@ -219,13 +236,12 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-cred"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![EndpointItem::Instance(common::inst(&service_slug))],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 

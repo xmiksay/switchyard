@@ -13,6 +13,9 @@ pub struct Model {
     /// Input index of this call within its fan-out batch — see the module doc.
     pub seq: i32,
     pub api_call_slug: String,
+    pub instance_slug: Option<String>,
+    /// `delegated/obo`, `app/client_credentials`, `token`, `none`.
+    pub auth: Option<String>,
     pub service_slug: String,
     pub method: String,
     pub url_redacted: String,

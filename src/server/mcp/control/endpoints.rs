@@ -1,14 +1,9 @@
-//! `endpoint.list`/`get`/`create`/`update`/`delete`/`plan` — a `tag_expr` selecting which
-//! api_calls/scripts are exposed as tools at `/mcp/{slug}`, plus a write ceiling and a budget.
+//! `endpoint.list`/`get`/`create`/`update`/`delete`/`plan` — an explicit list of items (whole
+//! instances and scripts) exposed as tools at `/mcp/{slug}`, plus a write ceiling and a budget.
 //!
-//! **`auth_providers` never appears here** — an endpoint's own I5 join (`endpoint_auth_providers`,
-//! `store::endpoint`'s own doc: "which auth providers this endpoint may bind to"), hidden for the
-//! same reason `super::api_calls` exposes no auth field at all (see `super`'s module doc): a
-//! human sets it, never this tool. A freshly created endpoint gets the permissive empty default
-//! (every provider a selected api_call's service is otherwise allowed to bind); `endpoint.update`
-//! always preserves whatever is already on the row.
-
-use std::collections::BTreeSet;
+//! An item names an instance only by slug: which authorization the instance uses (and so which
+//! credential, I4) and which origin it is bound to (I5) are a human's choice in the UI — this
+//! tool cannot create or change an instance, only list existing ones (`instance.list`).
 
 use serde_json::{Value, json};
 
@@ -19,23 +14,28 @@ use crate::server::state::AppState;
 
 use super::ToolOutcome;
 use super::schema::{budgets_schema, slug_schema, with_slug};
-use super::support::{SlugArgs, api_error_outcome, outcome_of, parse_args};
+use super::support::{SlugArgs, outcome_of, parse_args};
 
 fn pack_endpoint_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "tag_expr": {
-                "type": "string",
-                "description": "Boolean expression over tags selecting which api_calls/scripts \
-                    this endpoint exposes, e.g. \"has(read) and not has(deprecated)\". Grammar: \
-                    has(tag) | not EXPR | EXPR and EXPR | EXPR or EXPR | (EXPR)."
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "description": "{\"instance\": \"<slug>\"} (every method of the instance) \
+                        or {\"script\": \"<slug>\"}"
+                },
+                "description": "What this endpoint exposes, in order. Instances and scripts \
+                    must be in the endpoint's own scope."
             },
             "write_ceiling": {
                 "enum": ["read", "write"],
                 "default": "read",
-                "description": "The highest access any selected api_call/script may declare; a \
-                    selected api_call above this is a validation error, not a silent exclusion."
+                "description": "The highest access a method may declare: an instance's methods \
+                    above it are not tools here, and a script under this endpoint cannot call \
+                    them either."
             },
             "budgets": budgets_schema(),
             "instructions": {
@@ -48,15 +48,15 @@ fn pack_endpoint_schema() -> Value {
                 "type": "object",
                 "additionalProperties": {
                     "type": "object",
-                    "description": "{\"api_call\": \"<slug>\"} or {\"script\": \"<slug>\"} — \
-                        renames that tool's exposed name to the alias key instead of its own \
-                        slug."
+                    "description": "{\"method\": {\"instance\": \"<slug>\", \"method\": \
+                        \"<api_call slug>\"}} or {\"script\": \"<slug>\"} — renames that \
+                        tool. Two instances offering the same method need an alias."
                 },
-                "description": "Exposed tool name -> target. Omit for every selected item to \
-                    keep its own slug as its tool name."
+                "description": "Exposed tool name -> target. Omit to keep each method's or \
+                    script's own slug as its tool name."
             }
         },
-        "required": ["tag_expr"]
+        "required": ["items"]
     })
 }
 
@@ -70,7 +70,7 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "endpoint.get",
-            "description": "Get one endpoint's own stored definition by slug — its tag_expr, \
+            "description": "Get one endpoint's own stored definition by slug — its items, \
                 budgets and aliases as written, not the resolved tool list (use endpoint.plan \
                 for that).",
             "inputSchema": {
@@ -81,8 +81,8 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "endpoint.create",
-            "description": "Define a new endpoint: a tag_expr selecting which api_calls/scripts \
-                become tools at /mcp/{slug}. Takes effect immediately — there is no draft or \
+            "description": "Define a new endpoint: an explicit list of instances and scripts \
+                that become tools at /mcp/{slug}. Takes effect immediately — there is no draft or \
                 publish step. Check it with endpoint.plan afterwards to see the resolved tool \
                 list and reachable origins.",
             "inputSchema": create_schema.clone()
@@ -107,8 +107,8 @@ pub(super) fn descriptors() -> Vec<Value> {
             "name": "endpoint.plan",
             "description": "Resolve an endpoint: the exact tool list a consumer of /mcp/{slug} \
                 would see (with generated inputSchemas), plus the statically computed set of \
-                origins any of its tools can reach. Use this to check a tag_expr actually \
-                selects what you meant, and to see the whole reachable-origin surface at a \
+                origins any of its tools can reach. Use this to check the items expose what you \
+                meant, and to see the whole reachable-origin surface at a \
                 glance.",
             "inputSchema": {
                 "type": "object",
@@ -132,23 +132,11 @@ pub(super) async fn dispatch(
             Err(o) => o,
         },
         "endpoint.create" => match parse_args::<EndpointCreate>(args) {
-            Ok(mut a) => {
-                // I5: the permissive empty default, never a caller-supplied set — see this
-                // module's own doc.
-                a.def.auth_providers = BTreeSet::new();
-                outcome_of(endpoints::create_as(state, caller, a.scope, a.slug, a.def).await)
-            }
+            Ok(a) => outcome_of(endpoints::create_as(state, caller, a.scope, a.slug, a.def).await),
             Err(o) => o,
         },
         "endpoint.update" => match parse_args::<EndpointCreate>(args) {
-            Ok(mut a) => match endpoints::get_visible(state, caller, &a.slug).await {
-                // I5: whatever is already on the row stays exactly as it was.
-                Ok(existing) => {
-                    a.def.auth_providers = existing.def.auth_providers.clone();
-                    outcome_of(endpoints::update_as(state, caller, a.slug, a.def).await)
-                }
-                Err(err) => api_error_outcome(err),
-            },
+            Ok(a) => outcome_of(endpoints::update_as(state, caller, a.slug, a.def).await),
             Err(o) => o,
         },
         "endpoint.delete" => match parse_args::<SlugArgs>(args) {

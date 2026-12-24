@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::runtime::budget::{BudgetAxis, BudgetMeter};
-use crate::runtime::dispatch::{self, DispatchContext};
+use crate::runtime::dispatch::{self, CallName, DispatchContext};
 use crate::runtime::error_object;
 use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::{BatchEntry, BatchStatus, ItemOutcome, run_batch};
@@ -40,7 +40,8 @@ pub enum HostCall {
 /// `api`/`api_try`; `api_many` sends the whole list at once so it becomes a single
 /// [`run_batch`] call — the shared budget/fan-out machinery, not a loop of single calls.
 pub struct BindingCall {
-    pub name: String,
+    pub instance: String,
+    pub method: String,
     pub batch: Vec<Value>,
     pub reply: oneshot::Sender<BridgeReply>,
 }
@@ -118,18 +119,21 @@ async fn service_one(
             ),
         ));
     }
-    // The pure, no-I/O half of I1: a name absent from `plan.callable_by[caller_script]` (never
-    // declared, or declared but not exposed by this endpoint) or naming a script instead of an
-    // api_call can never reach `run_batch` at all.
-    if let Err(err) = dispatch::resolve(plan, Some(caller_script), &call.name) {
+    // The pure, no-I/O half of I1: an instance outside the script's manifest, or a method its
+    // instance does not offer under this endpoint's write ceiling, can never reach `run_batch`.
+    let name = CallName::Method {
+        instance: call.instance.clone(),
+        method: call.method.clone(),
+    };
+    if let Err(err) = dispatch::resolve(plan, Some(caller_script), &name) {
         return BridgeReply::Refused(error_object::of_dispatch_error(&err));
     }
 
-    let items: Vec<(String, Value)> = call
+    let items: Vec<(CallName, Value)> = call
         .batch
         .iter()
         .cloned()
-        .map(|args| (call.name.clone(), args))
+        .map(|args| (name.clone(), args))
         .collect();
     let outcome = run_batch(plan, ctx, limits, meter, Some(caller_script), items).await;
 

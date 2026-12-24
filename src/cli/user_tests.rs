@@ -64,6 +64,7 @@ async fn disable_revokes_sessions_and_grants_and_enable_reverses_the_block() {
         .create(NewGrant {
             user_id,
             kind: "session",
+            oauth_client_id: None,
             refresh_token: Secret::from_raw("rt".into()),
             access_expires_at: chrono::Utc::now(),
         })

@@ -20,7 +20,7 @@ mod send;
 mod ssrf;
 mod url_template;
 
-pub use auth::{AuthError, apply as apply_auth};
+pub use auth::{AppliedAuth, apply as apply_auth};
 pub use bind::{BoundRequest, bind};
 pub use body::{BodyError, read_capped};
 pub use client::{ClientBuildError, UpstreamPool};

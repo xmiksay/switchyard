@@ -67,6 +67,15 @@ pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
         Err(e) => tracing::error!(error = %e, "retention: failed to purge orphaned grants"),
     }
 
+    // O5: an MCP grant lives as long as its OAuth token family (30 days absolute) and goes an
+    // hour after its last token. The run's live check refuses a deleted grant, so tokens a
+    // server still caches for it are never used again.
+    match SessionStore::new(db.clone()).purge_idle_mcp().await {
+        Ok(ids) if ids.is_empty() => {}
+        Ok(ids) => tracing::info!(deleted = ids.len(), "retention: purged idle MCP grants"),
+        Err(e) => tracing::error!(error = %e, "retention: failed to purge idle MCP grants"),
+    }
+
     match StateStore::new(db.clone()).purge_expired().await {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged expired state entries"),

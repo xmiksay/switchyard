@@ -24,6 +24,7 @@ pub mod engine;
 pub mod errors;
 pub mod marshal;
 pub mod regex_lib;
+mod rune_engine;
 pub mod serde_stdlib;
 pub mod state;
 pub mod text;
@@ -45,17 +46,49 @@ use crate::runtime::partial::BatchEntry;
 use crate::schema;
 
 pub use errors::{RunScriptError, ScriptFailure, ScriptFailureKind};
+pub use rune_engine::RuneEngine;
 pub use state::StateAccess;
 
 /// Everything a script run shares with the rest of its tool run —
 /// [`crate::runtime::Executor::run_tool`] builds these once per run and passes them through.
 /// `state` is `None` when there is no database behind the run (unit tests).
 pub struct ScriptHost<'a, 'b> {
+    pub engine: Arc<dyn ScriptEngine>,
     pub plan: &'a EndpointPlan,
     pub ctx: &'a DispatchContext<'b>,
     pub limits: &'a ConcurrencyLimits,
     pub meter: &'a BudgetMeter,
     pub state: Option<StateAccess>,
+}
+
+/// The script-runner seam (design §11, *Vyměnitelné vrstvy*). An engine gets the script's
+/// source, its bound params as JSON and the bridge sender; it must expose the host API contract
+/// (`bindings::BINDING_NAMES`) over that sender and nothing else. [`RuneEngine`] is the only
+/// implementation.
+///
+/// `run` is called on a dedicated blocking thread (`spawn_blocking`); `handle` lets an async VM
+/// drive itself there.
+pub trait ScriptEngine: Send + Sync + 'static {
+    fn run(&self, job: ScriptJob, handle: &tokio::runtime::Handle) -> Result<Value, ScriptFailure>;
+}
+
+/// One script run as an engine sees it. Only JSON and the bridge sender — nothing that could
+/// reach HTTP or the database directly (I1).
+pub struct ScriptJob {
+    pub source: String,
+    /// Declared param names, in declaration order; each becomes a script variable.
+    pub param_names: Vec<String>,
+    pub params: BTreeMap<String, Value>,
+    /// The run's wall-clock deadline, if it has one.
+    pub deadline: Option<Instant>,
+    /// Frozen for the run (`execution_start()`).
+    pub execution_start: DateTime<Utc>,
+    pub host: mpsc::UnboundedSender<bridge::HostCall>,
+}
+
+/// The engine every run uses today.
+pub fn default_engine() -> Arc<dyn ScriptEngine> {
+    Arc::new(RuneEngine)
 }
 
 /// A finished script run: what it returned (or why it failed), plus every upstream call it made
@@ -87,20 +120,17 @@ pub async fn run_script(
     };
 
     let (tx, rx) = mpsc::unbounded_channel::<bridge::HostCall>();
-    let vm_host = bindings::Host {
-        tx,
-        terminated: Arc::new(Mutex::new(None)),
-    };
-    let job = VmJob {
+    let job = ScriptJob {
         source: script.source.clone(),
-        names: script.params.iter().map(|p| p.name.clone()).collect(),
+        param_names: script.params.iter().map(|p| p.name.clone()).collect(),
         params,
         deadline: wall_clock_deadline(host.meter),
         execution_start: host.meter.execution_start(),
-        host: vm_host,
+        host: tx,
     };
+    let engine = Arc::clone(&host.engine);
     let handle = tokio::runtime::Handle::current();
-    let join = tokio::task::spawn_blocking(move || job.run(&handle));
+    let join = tokio::task::spawn_blocking(move || engine.run(job, &handle));
 
     let audit = Mutex::new(Vec::new());
     bridge::service(rx, host, caller_script, &audit).await;
@@ -114,53 +144,6 @@ pub async fn run_script(
         ))),
     };
     ScriptRun { outcome, calls }
-}
-
-/// Everything the VM thread owns. Rune values are not `Send`, so the context, the compiled unit
-/// and every value the script produces are created and dropped on that thread; only JSON and
-/// [`ScriptFailure`] cross back.
-struct VmJob {
-    source: String,
-    names: Vec<String>,
-    params: BTreeMap<String, Value>,
-    deadline: Option<Instant>,
-    execution_start: DateTime<Utc>,
-    host: bindings::Host,
-}
-
-impl VmJob {
-    fn run(self, handle: &tokio::runtime::Handle) -> Result<Value, ScriptFailure> {
-        let terminated = Arc::clone(&self.host.terminated);
-        let context = engine::build_context(Some(self.host), self.execution_start, self.params)
-            .map_err(|e| ScriptFailure::panic(format!("building the script context: {e}")))?;
-        let compiled = engine::compile(&context, &self.source, &self.names)?;
-        let runtime = context
-            .runtime()
-            .map_err(|e| ScriptFailure::panic(format!("building the script runtime: {e}")))?;
-        // The context holds the host functions (and so the bridge sender); dropping it here lets
-        // the bridge close as soon as the VM finishes.
-        drop(context);
-
-        let vm = engine::execute(Arc::new(runtime), compiled.unit);
-        let deadline = self.deadline;
-        let result = handle.block_on(async move {
-            match deadline {
-                Some(at) => tokio::time::timeout_at(at.into(), vm).await.ok(),
-                None => Some(vm.await),
-            }
-        });
-        match result {
-            None => Err(ScriptFailure::terminated("budget exceeded: wall_clock")),
-            Some(Ok(value)) => engine::finish(value),
-            Some(Err(error)) => {
-                let reason = terminated.lock().ok().and_then(|mut cell| cell.take());
-                Err(match reason {
-                    Some(reason) => ScriptFailure::terminated(reason),
-                    None => engine::vm_failure(&error, &self.source, compiled.prelude_len),
-                })
-            }
-        }
-    }
 }
 
 /// Binds `args` against the script's own params, then gives **every** declared param a value:

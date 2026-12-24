@@ -63,9 +63,9 @@ async fn unit_for_an_optional_api_call_param_is_omitted_from_the_request() {
     let plan = plan_with_script(&f, &script_slug);
     let script = script_def(
         r#"
-        let one = api("item", #{id: "1", q: ()}).await?;
-        let many = api_many("item", [#{id: "1", q: ()}]).await?;
-        let tried = api_try("item", #{id: "1", q: ()}).await?;
+        let one = api("items", "item", #{id: "1", q: ()}).await?;
+        let many = api_many("items", "item", [#{id: "1", q: ()}]).await?;
+        let tried = api_try("items", "item", #{id: "1", q: ()}).await?;
         [one, many[0].ok, tried.ok]
         "#,
     );
@@ -88,7 +88,7 @@ async fn unit_for_an_optional_api_call_param_with_a_default_sends_the_default() 
     f.set("/items/1", Behavior::Json(serde_json::json!({"n": 1})));
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"api("item", #{id: "1", limit: ()}).await?"#);
+    let script = script_def(r#"api("items", "item", #{id: "1", limit: ()}).await?"#);
 
     run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -122,7 +122,7 @@ async fn unit_for_a_required_api_call_param_is_still_a_validation_error() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"api_try("item", #{id: ()}).await?"#);
+    let script = script_def(r#"api_try("items", "item", #{id: ()}).await?"#);
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
         .await

@@ -15,12 +15,10 @@
 //! fields) before handing back a `RunResult`, whose `error` field is a plain `Option<String>`
 //! shared by every caller of `run_tool` — widening it to carry a structured [`ScriptFailure`]
 //! would change that shape for all of them, not just this route. [`run_script_test`] instead
-//! calls the same `pub` building blocks
-//! `Executor::run_tool` itself is built from — `budget::BudgetMeter`, `dispatch::AuthProviders`,
-//! `fanout::ConcurrencyLimits`, `recorder::record` — so it is the identical pipeline (same
-//! budgets, same auth loading, same audit write), just assembled here instead of inside
-//! `Executor`, specifically so the structured [`ScriptFailure`] survives long enough to reach the
-//! response body.
+//! calls the same `pub` building blocks `Executor::run_tool` is built from (`BudgetMeter`,
+//! `RunCredentials`, `ConcurrencyLimits`, `recorder::record`) — the identical pipeline, assembled
+//! here so the structured [`ScriptFailure`] reaches the response body. Both delegate on the
+//! signed-in user's own session grant.
 //!
 //! Both paths persist exactly one `runs` row, same as any other tool call — a test run is a real
 //! run.
@@ -38,7 +36,8 @@ use crate::model::Slug;
 use crate::resolve::plan::{PlannedTool, ToolTarget};
 use crate::resolve::{EndpointPlan, ResolveError};
 use crate::runtime::budget::BudgetMeter;
-use crate::runtime::dispatch::{self, AuthProviders, DispatchContext};
+use crate::runtime::credentials::RunCredentials;
+use crate::runtime::dispatch::{self, CallName, DispatchContext};
 use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::BatchEntry;
 use crate::runtime::recorder::{RunRecord, record};
@@ -49,11 +48,8 @@ use crate::store::{RunCall, RunCaller, RunStatus, RunVisibility, Stores};
 
 use super::{ApiError, Caller};
 
-/// A test run is triggered by the admin session that requested it, so it records
-/// `RunCallerKind::Session` — `caller.kind` is always `CallerKind::Session` here since this
-/// route only ever runs behind the `Caller` session extractor (`server::identity`); the
-/// `admin-test:` prefix on `caller_id` (below) is what keeps a test run visually distinct from a
-/// real one in the audit trail, not the caller kind.
+/// A test run records `RunCallerKind::Session` (this route runs only behind the session
+/// extractor); the `admin-test:` prefix on `caller_id` keeps it distinct in the audit trail.
 fn test_run_caller(caller: &Caller) -> RunCaller {
     RunCaller {
         id: format!("admin-test:{}", caller.id()),
@@ -112,7 +108,7 @@ pub fn find_tool<'a>(
     target_slug: &Slug,
 ) -> Option<&'a PlannedTool> {
     plan.tools.iter().find(|t| match &t.target {
-        ToolTarget::ApiCall(s) => !want_script && s == target_slug,
+        ToolTarget::Method { method, .. } => !want_script && method == target_slug,
         ToolTarget::Script(s) => want_script && s == target_slug,
     })
 }
@@ -155,9 +151,16 @@ pub async fn run_api_call_test(
     })?;
 
     let executor = Executor::new(state.stores(), state.upstream.clone(), state.ssrf_policy())
-        .with_state_limits(state.cfg.state);
+        .with_state_limits(state.cfg.state)
+        .with_minter(state.minter.clone());
     let result = executor
-        .run_tool(&plan, &tool.name, args, test_run_caller(caller))
+        .run_tool(
+            &plan,
+            &tool.name,
+            args,
+            test_run_caller(caller),
+            caller.delegation.clone(),
+        )
         .await
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
@@ -245,15 +248,17 @@ pub async fn run_script_test(
 
     let stores = state.stores();
     let started = Instant::now();
-    let auth_provider_store = stores.auth_provider();
-    let auth = AuthProviders::load(&auth_provider_store, &plan)
-        .await
-        .map_err(ApiError::from_store)?;
+    // A test run delegates on the signed-in user's own session grant (identity §4).
+    let credentials = RunCredentials::new(
+        state.minter.clone(),
+        Some(stores.clone()),
+        caller.delegation.clone(),
+    );
     let policy = state.ssrf_policy();
     let ctx = DispatchContext {
         pool: &state.upstream,
         policy: &policy,
-        auth: &auth,
+        credentials: &credentials,
         // Mirrors `Executor::new`'s own default (`runtime/mod.rs`) — no separate opinion here.
         max_redirects: 5,
     };
@@ -261,6 +266,7 @@ pub async fn run_script_test(
     let meter = BudgetMeter::new(tool.budgets);
 
     let host = crate::script::ScriptHost {
+        engine: crate::script::default_engine(),
         plan: &plan,
         ctx: &ctx,
         limits: &limits,
@@ -284,6 +290,7 @@ pub async fn run_script_test(
             plan: &plan,
             tool,
             caller: test_run_caller(caller),
+            delegation: &caller.delegation,
             request_id: Uuid::new_v4().to_string(),
             args,
             output_redacted,
@@ -362,15 +369,21 @@ async fn script_call_views(
                 None => {
                     // An entry only exists once the bridge already resolved its alias, so this
                     // lookup cannot miss; the alias itself is the fallback if it ever did.
-                    let planned = dispatch::resolve(plan, Some(script_slug), &entry.name).ok();
+                    let planned = entry.name.split_once('.').and_then(|(i, m)| {
+                        let name = CallName::Method {
+                            instance: i.to_owned(),
+                            method: m.to_owned(),
+                        };
+                        dispatch::resolve(plan, Some(script_slug), &name).ok()
+                    });
                     ScriptCallView {
                         seq,
                         api_call_slug: planned.map_or_else(
                             || entry.name.clone(),
-                            |p| p.api_call.slug.as_str().to_owned(),
+                            |(_, p)| p.api_call.slug.as_str().to_owned(),
                         ),
                         service_slug: planned
-                            .map(|p| p.service.slug.as_str().to_owned())
+                            .map(|(_, p)| p.service.slug.as_str().to_owned())
                             .unwrap_or_default(),
                         status_code: None,
                         response_bytes: None,

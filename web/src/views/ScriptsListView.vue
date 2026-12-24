@@ -20,7 +20,7 @@ onMounted(() => store.fetchList());
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
-  { key: "callable", label: "calls" },
+  { key: "instances", label: "instances" },
   { key: "budgets", label: "max calls", class: "text-right" },
   { key: "tags", label: "tags" },
 ];
@@ -56,8 +56,8 @@ function open(row: ScriptView): void {
     <template #cell-scope="{ row }">
       <ScopeBadge :item="row" />
     </template>
-    <template #cell-callable="{ row }">
-      <span class="font-mono text-xs text-ink-dim">{{ Object.keys(row.callable).join(", ") || "—" }}</span>
+    <template #cell-instances="{ row }">
+      <span class="font-mono text-xs text-ink-dim">{{ row.instances.join(", ") || "—" }}</span>
     </template>
     <template #cell-budgets="{ row }">
       <span class="text-ink-dim">{{ row.budgets.max_calls ?? "—" }}</span>

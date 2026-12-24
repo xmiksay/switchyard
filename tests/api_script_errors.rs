@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
-    Scope, ScriptDef, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Param, ParamLocation,
+    ParamType, Scope, ScriptDef, Service, Slug, Tag,
 };
 
 use api_support::{Harness, admin, bearer, setup};
@@ -42,6 +42,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
         max_response_bytes: 1_000_000,
     };
     h.stores.service().create(&service).await?;
+    let inst = common::instance_for(&h.stores, &service).await?;
 
     let tag = Tag(slug("errs"));
     let call = ApiCall {
@@ -83,7 +84,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
                 slug: slug("probe"),
                 source: source.to_owned(),
                 params: Vec::new(),
-                callable: BTreeMap::from([("get".to_owned(), slug("get-item"))]),
+                instances: BTreeSet::from([inst.clone()]),
                 budgets,
                 description: None,
             },
@@ -95,13 +96,15 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
         .create(&EndpointDef {
             scope: Scope::User(owner_id),
             slug: slug("ep"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![
+                EndpointItem::Instance(inst),
+                EndpointItem::Script(slug("probe")),
+            ],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
     Ok(())
@@ -129,8 +132,8 @@ async fn a_caught_api_error_is_the_typed_object_with_kind_and_status() -> Result
     fixture.set("/items/1", Behavior::Status(401));
     fixture.set("/items/2", Behavior::Status(429));
     let source = r#"
-        let unauthorized = match api("get", #{ "id": "1" }).await { Ok(_) => (), Err(e) => e };
-        let limited = api_try("get", #{ "id": "2" }).await?;
+        let unauthorized = match api("svc-inst", "get-item", #{ "id": "1" }).await { Ok(_) => (), Err(e) => e };
+        let limited = api_try("svc-inst", "get-item", #{ "id": "2" }).await?;
         #{
             "unauthorized": unauthorized,
             "limited": limited.error,
@@ -176,9 +179,9 @@ async fn calls_refused_before_any_request_are_listed_with_their_error() -> Resul
     let fixture = Fixture::start().await;
     fixture.set("/items/1", Behavior::Json(json!({"id": "1"})));
     let source = r#"
-        let bad_args = match api("get", #{}).await { Ok(_) => (), Err(e) => e };
-        api("get", #{ "id": "1" }).await?;
-        let over_budget = match api("get", #{ "id": "1" }).await { Ok(_) => (), Err(e) => e };
+        let bad_args = match api("svc-inst", "get-item", #{}).await { Ok(_) => (), Err(e) => e };
+        api("svc-inst", "get-item", #{ "id": "1" }).await?;
+        let over_budget = match api("svc-inst", "get-item", #{ "id": "1" }).await { Ok(_) => (), Err(e) => e };
         #{
             "bad_args": bad_args,
             "over_budget": over_budget,
@@ -237,7 +240,7 @@ async fn an_uncaught_api_error_keeps_its_call_and_names_the_kind() -> Result<()>
     seed(
         &h,
         &fixture,
-        r#"api("get", #{ "id": "1" }).await?"#,
+        r#"api("svc-inst", "get-item", #{ "id": "1" }).await?"#,
         Budgets::default(),
     )
     .await?;
@@ -270,7 +273,7 @@ async fn a_failed_script_over_mcp_still_records_its_calls() -> Result<()> {
     seed(
         &h,
         &fixture,
-        r#"api("get", #{ "id": "1" }).await?"#,
+        r#"api("svc-inst", "get-item", #{ "id": "1" }).await?"#,
         Budgets::default(),
     )
     .await?;

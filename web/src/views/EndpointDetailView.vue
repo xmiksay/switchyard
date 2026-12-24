@@ -17,7 +17,7 @@ import StatusPill from "@/components/StatusPill.vue";
 import { accessTone } from "@/lib/tone";
 import { ghostButtonClass } from "@/lib/formStyle";
 import { ApiError } from "@/api";
-import type { PackEndpointTarget } from "@/api";
+import type { PackAliasTarget } from "@/api";
 
 const session = useSessionStore();
 
@@ -48,8 +48,10 @@ async function remove(): Promise<void> {
   }
 }
 
-function targetLink(t: PackEndpointTarget): { to: string; label: string } {
-  if ("api_call" in t) return { to: `/api-calls/${t.api_call}`, label: t.api_call };
+function targetLink(t: PackAliasTarget): { to: string; label: string } {
+  if ("method" in t) {
+    return { to: `/api-calls/${t.method.method}`, label: `${t.method.instance} · ${t.method.method}` };
+  }
   return { to: `/scripts/${t.script}`, label: t.script };
 }
 </script>
@@ -78,7 +80,21 @@ function targetLink(t: PackEndpointTarget): { to: string; label: string } {
 
     <DetailSection title="selection">
       <dl>
-        <FieldRow label="tag expression" mono>{{ endpoint.tag_expr }}</FieldRow>
+        <FieldRow label="items">
+          <span v-if="endpoint.items.length === 0" class="text-xs text-ink-faint italic">nothing listed</span>
+          <span v-else class="flex flex-wrap gap-2">
+            <template v-for="(it, i) in endpoint.items" :key="i">
+              <RouterLink
+                v-if="'instance' in it"
+                :to="`/instances/${it.instance}/edit`"
+                class="font-mono text-xs text-read hover:underline"
+              >{{ it.instance }}</RouterLink>
+              <RouterLink v-else :to="`/scripts/${it.script}`" class="font-mono text-xs text-read hover:underline">
+                {{ it.script }} (script)
+              </RouterLink>
+            </template>
+          </span>
+        </FieldRow>
         <FieldRow label="write ceiling">
           <StatusPill :label="endpoint.write_ceiling" :tone="accessTone(endpoint.write_ceiling)" />
         </FieldRow>
@@ -87,19 +103,6 @@ function targetLink(t: PackEndpointTarget): { to: string; label: string } {
         </FieldRow>
         <FieldRow label="budgets"><BudgetsSummary :budgets="endpoint.budgets" /></FieldRow>
         <FieldRow v-if="endpoint.instructions" label="instructions">{{ endpoint.instructions }}</FieldRow>
-        <FieldRow label="scoped auth providers">
-          <span v-if="endpoint.auth_providers.length === 0" class="text-xs text-ink-faint italic">
-            every provider belonging to a selected service
-          </span>
-          <span v-else class="flex flex-wrap gap-2">
-            <RouterLink
-              v-for="p in endpoint.auth_providers"
-              :key="p"
-              :to="`/auth-providers/${p}`"
-              class="font-mono text-xs text-read hover:underline"
-            >{{ p }}</RouterLink>
-          </span>
-        </FieldRow>
       </dl>
     </DetailSection>
 

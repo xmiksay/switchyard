@@ -14,9 +14,7 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use switchyard::model::{
-    Access, ApiCall, EndpointDef, Origin, Pagination, Scope, Service, Tag, TagExpr,
-};
+use switchyard::model::{Access, ApiCall, EndpointDef, Origin, Pagination, Scope, Service, Tag};
 use switchyard::store::Stores;
 use uuid::Uuid;
 
@@ -68,13 +66,14 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid) -> Result<()> {
     let endpoint = EndpointDef {
         scope: Scope::User(owner_id),
         slug: slug("ep-api-read"),
-        tag_expr: TagExpr::Has(Tag(slug("read-tag"))),
+        items: vec![switchyard::model::EndpointItem::Instance(
+            common::instance_for(stores, &service).await?,
+        )],
         write_ceiling: Access::Read,
         budgets: Default::default(),
         instructions: Some("read-only demo endpoint".to_owned()),
         enabled: true,
         aliases: BTreeMap::new(),
-        auth_providers: BTreeSet::new(),
     };
     stores.endpoint().create(&endpoint).await?;
     Ok(())

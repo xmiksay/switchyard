@@ -27,8 +27,9 @@ use crate::store::{OauthStore, Stores};
 pub use crate::authz::EndpointGrants;
 
 use super::identity::{Caller, CallerKind};
-use super::principal::load_principal;
+use super::principal::{gate_idp, load_principal};
 use super::state::AppState;
+use crate::credential::Delegation;
 
 pub use super::principal::{create_session, delete_session, resolve_session};
 
@@ -62,19 +63,16 @@ pub async fn authenticate_bearer(
     };
     let stores = state.stores();
 
+    // A JWT is a raw login-IdP access token — switchyard's own tokens never contain a dot.
+    if token.split('.').count() == 3 {
+        return idp_token(state, &stores, token).await;
+    }
+
     match OauthStore::new(state.db.clone())
         .resolve_access_token(token)
         .await
     {
-        Ok(Some(record)) => {
-            return match principal(&stores, &state.cfg, record.user_id, EndpointGrants::All).await {
-                Some(p) => Ok(ResolvedCredential {
-                    caller: Caller::new(CallerKind::Oauth, p),
-                    control_plane: true,
-                }),
-                None => Err(challenge(&state.cfg)),
-            };
-        }
+        Ok(Some(record)) => return oauth_token(state, &stores, record).await,
         Ok(None) => {}
         Err(e) => {
             tracing::error!(error = %e, "authenticate_bearer: oauth access token lookup failed");
@@ -104,6 +102,124 @@ pub async fn authenticate_bearer(
             Err(challenge(&state.cfg))
         }
     }
+}
+
+/// RFC 8707: a token issued for `{base}/mcp/{slug}` reaches only that endpoint; one for
+/// `{base}/mcp` (or with no resource) reaches every endpoint the user may call.
+pub(crate) fn resource_grants(base_url: &str, resource: Option<&str>) -> EndpointGrants {
+    let Some(resource) = resource else {
+        return EndpointGrants::All;
+    };
+    let mcp = format!("{}/mcp", base_url.trim_end_matches('/'));
+    let rest = resource.trim_end_matches('/');
+    if rest == mcp {
+        return EndpointGrants::All;
+    }
+    match rest
+        .strip_prefix(&format!("{mcp}/"))
+        .and_then(|slug| slug.parse().ok())
+    {
+        Some(slug) => EndpointGrants::Only([slug].into()),
+        // A resource that is not this server's MCP surface reaches nothing.
+        None => EndpointGrants::Only(Default::default()),
+    }
+}
+
+/// An OAuth access token of switchyard's own AS. A token issued on an MCP grant (2b) refreshes
+/// the grant lazily — which re-reads the permission claim — and is refused once the grant is
+/// gone (`invalid_grant`, revoke, `user disable`); it then delegates through that grant.
+async fn oauth_token(
+    state: &AppState,
+    stores: &Stores,
+    record: crate::store::OauthToken,
+) -> Result<ResolvedCredential, BearerChallenge> {
+    let mut delegation = Delegation::None;
+    if let Some(grant_id) = record.grant_id {
+        let ctx = super::grant::GrantCtx::from_state(state);
+        match super::grant::ensure_fresh_with(&ctx, grant_id).await {
+            Ok(true) => {}
+            Ok(false) => return Err(challenge(&state.cfg)),
+            Err(e) => {
+                tracing::error!(error = %e, "authenticate_bearer: refreshing the MCP grant failed");
+                return Err(challenge(&state.cfg));
+            }
+        }
+        delegation = match super::principal::grant_delegation(
+            stores,
+            grant_id,
+            record.user_id,
+            crate::credential::GrantKind::Mcp,
+        )
+        .await
+        {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::error!(error = %e, "authenticate_bearer: loading the grant's subject failed");
+                return Err(challenge(&state.cfg));
+            }
+        };
+    }
+    let grants = resource_grants(&state.cfg.base_url, record.resource.as_deref());
+    // RFC 8707: a token issued for `{base}/mcp/{slug}` reaches that endpoint only — the control
+    // plane (bare `/mcp`) would let it write definitions and test-run other endpoints.
+    let control_plane = matches!(grants, EndpointGrants::All);
+    match principal(stores, &state.cfg, record.user_id, grants).await {
+        Some(p) => Ok(ResolvedCredential {
+            caller: Caller::new(CallerKind::Oauth, p).with_delegation(delegation),
+            control_plane,
+        }),
+        None => Err(challenge(&state.cfg)),
+    }
+}
+
+/// A raw login-IdP access token (2b, T8): validated against the IdP's JWKS
+/// (`credential::jwks`), matched to an existing account by `(iss, sub)` — an unknown subject is
+/// refused, there is no sign-up here — and gated on the token's own claim. It delegates as
+/// itself and never reaches the control plane.
+async fn idp_token(
+    state: &AppState,
+    stores: &Stores,
+    token: &str,
+) -> Result<ResolvedCredential, BearerChallenge> {
+    let refuse = || Err(challenge(&state.cfg));
+    let Some(validator) = &state.idp_tokens else {
+        return refuse();
+    };
+    let claims = match validator.validate(token).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::info!(error = %e, "authenticate_bearer: raw IdP token refused");
+            return refuse();
+        }
+    };
+    let user = match stores
+        .user()
+        .get_by_oidc_identity(&claims.issuer, &claims.subject)
+        .await
+    {
+        Ok(Some(user)) => user,
+        Ok(None) => return refuse(),
+        Err(e) => {
+            tracing::error!(error = %e, "authenticate_bearer: user lookup failed");
+            return refuse();
+        }
+    };
+    let Some(perms) = gate_idp(&user, &claims.perms, state.cfg.password_login) else {
+        return refuse();
+    };
+    let principal =
+        crate::authz::Principal::user(user.id, std::sync::Arc::new(perms), EndpointGrants::All);
+    let delegation = Delegation::IdpToken {
+        token: crate::secret::Secret::from_raw(token.to_owned()),
+        token_hash: crate::runtime::credentials::token_hash(token),
+        subject: claims.subject,
+        user_id: user.id,
+        expires_at: claims.expires_at,
+    };
+    Ok(ResolvedCredential {
+        caller: Caller::new(CallerKind::IdpToken, principal).with_delegation(delegation),
+        control_plane: false,
+    })
 }
 
 /// [`load_principal`], failing closed on a store error.
@@ -227,6 +343,24 @@ mod tests {
         assert_ne!(a, b);
         // base64url, no padding, of 32 raw bytes: ceil(32 * 4 / 3) = 43 chars.
         assert_eq!(a.len(), 43);
+    }
+
+    #[test]
+    fn a_resource_bound_token_reaches_only_its_endpoint() {
+        let base = "https://sy.example.com";
+        assert_eq!(resource_grants(base, None), EndpointGrants::All);
+        assert_eq!(
+            resource_grants(base, Some("https://sy.example.com/mcp")),
+            EndpointGrants::All
+        );
+        assert_eq!(
+            resource_grants(base, Some("https://sy.example.com/mcp/crm")),
+            EndpointGrants::Only(["crm".parse().unwrap()].into())
+        );
+        assert_eq!(
+            resource_grants(base, Some("https://elsewhere.example.com/mcp/crm")),
+            EndpointGrants::Only(Default::default())
+        );
     }
 
     #[test]

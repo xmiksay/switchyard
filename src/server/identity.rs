@@ -19,6 +19,7 @@ use axum::http::{StatusCode, header};
 use uuid::Uuid;
 
 use crate::authz::Principal;
+use crate::credential::Delegation;
 use crate::model::Scope;
 use crate::store::{RunCaller, RunCallerKind};
 
@@ -45,6 +46,9 @@ pub enum CallerKind {
     /// OAuth token over `/mcp`" is not "presented a cookie in a browser" even when both name the
     /// same person.
     Oauth,
+    /// A raw access token of the login IdP presented on `/mcp` (2b): permissions come from the
+    /// token's own claim, the snapshot is never rewritten, and there is no control plane (T8).
+    IdpToken,
     /// The trusted local operator running the `switchyard` binary directly. Never reachable
     /// from a network request — there is no transport that produces this variant.
     Cli,
@@ -59,22 +63,36 @@ impl From<CallerKind> for RunCallerKind {
             CallerKind::Session => RunCallerKind::Session,
             CallerKind::ServiceToken => RunCallerKind::ServiceToken,
             CallerKind::Oauth => RunCallerKind::Oauth,
+            CallerKind::IdpToken => RunCallerKind::IdpToken,
             CallerKind::Cli => RunCallerKind::Cli,
         }
     }
 }
 
-/// An authenticated caller: how they showed up ([`CallerKind`], for the audit log) and what they
-/// may do ([`Principal`], for `authz`).
+/// An authenticated caller: how they showed up ([`CallerKind`], for the audit log), what they
+/// may do ([`Principal`], for `authz`) and whose identity a delegated instance acts as
+/// ([`Delegation`] — their session or MCP grant, or the raw IdP token they presented; never
+/// anyone else's).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub kind: CallerKind,
     pub principal: Principal,
+    pub delegation: Delegation,
 }
 
 impl Caller {
+    /// A caller without a delegation (a service token, a password user).
     pub fn new(kind: CallerKind, principal: Principal) -> Self {
-        Self { kind, principal }
+        Self {
+            kind,
+            principal,
+            delegation: Delegation::None,
+        }
+    }
+
+    pub fn with_delegation(mut self, delegation: Delegation) -> Self {
+        self.delegation = delegation;
+        self
     }
 
     /// The trusted local operator. A process that can run `switchyard` at all already holds the
@@ -83,6 +101,7 @@ impl Caller {
         Self {
             kind: CallerKind::Cli,
             principal: Principal::cli(),
+            delegation: Delegation::None,
         }
     }
 
@@ -175,6 +194,7 @@ mod tests {
             RunCallerKind::from(CallerKind::Session),
             RunCallerKind::from(CallerKind::ServiceToken),
             RunCallerKind::from(CallerKind::Oauth),
+            RunCallerKind::from(CallerKind::IdpToken),
             RunCallerKind::from(CallerKind::Cli),
         ];
         for i in 0..mapped.len() {

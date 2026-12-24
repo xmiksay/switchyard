@@ -42,7 +42,16 @@ pub(super) async fn tools_call(
     // service token, and `caller.kind` (`CallerKind::Oauth`/`CallerKind::ServiceToken`) already
     // says which — `From<CallerKind> for RunCallerKind` (`server::identity`) is the one place
     // that mapping is written down.
-    match invoke::dispatch(executor, plan, name, arguments, caller.run_caller()).await {
+    match invoke::dispatch(
+        executor,
+        plan,
+        name,
+        arguments,
+        caller.run_caller(),
+        caller.delegation.clone(),
+    )
+    .await
+    {
         Ok(outcome) => JsonRpcResponse::success(id, tool_envelope(outcome)),
         Err(DispatchError::UnknownTool(name)) => {
             JsonRpcResponse::error(id, -32602, format!("Unknown tool: {name}"))

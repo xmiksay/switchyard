@@ -19,7 +19,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use switchyard::config::Config;
-use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug, Tag, TagExpr};
+use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug};
 use switchyard::resolve::PlanCache;
 use switchyard::server::{AppState, build_router};
 use switchyard::store::{NewUser, Stores};
@@ -32,19 +32,18 @@ fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
 }
 
-/// An endpoint whose tag expression selects nothing — fine here, since every test in this
+/// An endpoint that lists no items — fine here, since every test in this
 /// file only calls `initialize`, which needs a resolvable endpoint row, not a working tool.
 fn minimal_endpoint(owner_id: uuid::Uuid, name: &str) -> EndpointDef {
     EndpointDef {
         scope: Scope::User(owner_id),
         slug: slug(name),
-        tag_expr: TagExpr::Has(Tag(slug("unused-tag"))),
+        items: Vec::new(),
         write_ceiling: Access::Read,
         budgets: Budgets::default(),
         instructions: None,
         enabled: true,
         aliases: Default::default(),
-        auth_providers: BTreeSet::new(),
     }
 }
 
@@ -114,7 +113,7 @@ async fn setup() -> Result<Option<Grants>> {
         Arc::new(cfg),
         Arc::new(loopback_pool()),
         Arc::new(PlanCache::new()),
-    );
+    )?;
     let router = build_router(state);
 
     Ok(Some(Grants {

@@ -11,11 +11,15 @@ alongside a snapshot of the definition that produced it.
 
 Three levels of use:
 
-1. **Declarative** — define an `api_call` and expose it as a tool.
-2. **Compositional** — a Rune script folds several `api_call`s into one model-usable answer, and
-   can keep small pieces of state between runs (`state_*`).
-3. **Portable** — definitions export as a credential-free YAML pack; the recipient supplies their
-   own service URL and token.
+1. **Declarative** — define an `api_call` on a service, bind the service to an authorization as
+   an **instance**, and list the instance on an endpoint: every api_call becomes a tool.
+2. **Compositional** — a Rune script folds several calls (`api(instance, method, args)`) into one
+   model-usable answer, and can keep small pieces of state between runs (`state_*`).
+3. **Delegated** — an instance can call an API *as the caller* (Entra on-behalf-of, RFC 8693 token
+   exchange) on their own token, never a shared service account; or as an app (client
+   credentials), or with a stored token.
+4. **Portable** — definitions export as a credential-free YAML pack; the recipient wires up their
+   own authorization.
 
 It is explicitly **not** an aggregator of existing MCP servers, not a generic OpenAPI→MCP
 generator, and not a host for anyone else's credentials.
@@ -38,6 +42,8 @@ permissions come from the ID token's permission claim (`member`, `admin`, `endpo
 with `switchyard user add <email> --perms member,admin` (`make dev-user`). `serve` refuses to start
 with neither. Definitions live in the **shared space** (readable by every `member`, writable only
 by `admin` until approvals land) or in each user's **personal space**; slugs are unique across both.
+The demo pack's `demo` instance has no authorization (a pack never carries one); bind one in the
+UI (Instances, Authorizations) when an upstream needs a credential.
 
 The demo needs no credentials and no network: `make demo-upstream` serves a small catalogue on
 `127.0.0.1:8089`, and the demo pack curates it. Set `SY_ALLOW_LOOPBACK_UPSTREAM=1` so the SSRF
@@ -85,6 +91,7 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 | `switchyard token mint --label <l> [--endpoint <slug>] [--owner <email\|id>]` | mint a bearer token, optionally restricted to specific endpoints |
 | `switchyard import --space\|--user <email\|id> <pack>` | import a pack into the space or a personal space |
 | `switchyard export --endpoint <slug>` | write a portable YAML pack |
+| `switchyard secrets status` / `switchyard secrets rotate [--dry-run]` | count sealed values per key / rewrap them onto the active key |
 
 `--owner` is only needed once more than one account exists.
 
@@ -115,6 +122,8 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_BASE_URL` | the public origin — the OAuth issuer; set it, the default is the bind address |
 | `SY_OIDC_ISSUER` / `SY_OIDC_CLIENT_ID` / `SY_OIDC_CLIENT_SECRET` | the login IdP, all three or none; the issuer must be https (http only to loopback) |
 | `SY_OIDC_EXTRA_SCOPES` / `SY_OIDC_PERMS_CLAIM` / `SY_PERMS_TTL_HOURS` | extra login scopes / permission claim name (`perms`) / snapshot TTL (168 h) |
+| `SY_OIDC_ALLOWED_CLIENTS` / `SY_OIDC_AUDIENCES` / `SY_OIDC_TENANT_ID` | raw login-IdP access tokens on `/mcp`: allowed `azp`/`appid` (empty = off) / accepted `aud` (default the client id) / required `tid` |
+| `SY_FEDERATED_TOKEN_FILE` | workload-identity token file for `federated` external apps (default `AZURE_FEDERATED_TOKEN_FILE`) |
 | `SY_PASSWORD_LOGIN` | dev/test only: the local password form, off by default |
 | `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per scope / 10 compares per run) |
 | `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
@@ -138,7 +147,9 @@ writes a placeholder first so a clean clone compiles with no Node installed.
 Permissions come from the IdP's claim (`member`, `editor`, `approver`, `admin`,
 `endpoint.<slug>.call|review`, `agent.<slug>.*`), matched exactly and enforced in one module
 (`src/authz`). The session cookie works only on the admin API; `/mcp*` and `/api/v1/*` take a
-bearer token (service token or OAuth access token) only.
+bearer token only (service token, OAuth access token, or — with `SY_OIDC_ALLOWED_CLIENTS` — a raw
+access token of the login IdP). Every secret is sealed in the database through a replaceable
+`SecretBackend` (today a local AES-256-GCM keyring).
 See [`docs/architecture.md`](docs/architecture.md) for the auth model and data model, and
 [`docs/scripting.md`](docs/scripting.md) for what a Rune script can call.
 

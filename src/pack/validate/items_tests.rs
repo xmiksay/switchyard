@@ -37,10 +37,11 @@ fn reports_every_failure_at_once() {
         PackScript {
             source: "()".to_owned(),
             params: Vec::new(),
-            callable: BTreeMap::from([("a".to_owned(), "no-such-call".to_owned())]),
+            instances: BTreeSet::from(["no-such-instance".to_owned()]),
             budgets: Default::default(),
             description: None,
             tags: BTreeSet::new(),
+            v1: Default::default(),
         },
     );
 

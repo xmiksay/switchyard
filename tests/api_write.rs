@@ -1,5 +1,5 @@
 //! The admin API's write routes: CRUD per entity, `pack::validate` reporting every failure at
-//! once, the I5 edge on `/api/auth_providers`, the credential guards and the generation bump.
+//! once and the generation bump. Authorizations and instances: `tests/api_authorizations.rs`.
 
 mod api_support;
 mod common;
@@ -9,7 +9,7 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use api_support::{admin, bearer, setup};
+use api_support::{admin, setup};
 
 #[tokio::test]
 async fn service_create_read_update_delete_roundtrip() -> Result<()> {
@@ -54,18 +54,8 @@ async fn service_create_read_update_delete_roundtrip() -> Result<()> {
 }
 
 async fn seed_service(h: &api_support::Harness, slug: &str) {
-    seed_service_in(h, slug, "personal").await;
-}
-
-/// Env-key providers need a space service (the harness user is an admin).
-async fn seed_space_service(h: &api_support::Harness, slug: &str) {
-    seed_service_in(h, slug, "space").await;
-}
-
-async fn seed_service_in(h: &api_support::Harness, slug: &str, scope: &str) {
     let body = json!({
         "slug": slug,
-        "scope": scope,
         "base_url": format!("https://{slug}.example.com/"),
         "origin_allowlist": [format!("https://{slug}.example.com")],
         "timeout_ms": 5000,
@@ -192,166 +182,6 @@ async fn deleting_a_service_still_referenced_by_an_api_call_is_rejected() -> Res
 }
 
 #[tokio::test]
-async fn auth_providers_post_rejects_a_service_token() -> Result<()> {
-    let Some(h) = setup().await? else {
-        return Ok(());
-    };
-    seed_space_service(&h, "svc-for-auth-i5").await;
-
-    let body = json!({
-        "slug": "provider-i5",
-        "service": "svc-for-auth-i5",
-        "kind": "static_header",
-        "credential_env_key": "SY_CRED_I5_TEST",
-        "header_name": "Authorization",
-        "value_template": "Bearer {token}",
-        "bound_origin": "https://svc-for-auth-i5.example.com"
-    });
-
-    let (status, resp) = bearer(
-        &h,
-        Method::POST,
-        "/api/auth_providers",
-        &h.mcp_token,
-        Some(body.clone()),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "I5: a service token must never bind an auth provider — only a human session may: \
-         {resp:?}"
-    );
-
-    // The admin session, in contrast, succeeds.
-    let (status, resp) = admin(&h, Method::POST, "/api/auth_providers", Some(body)).await;
-    assert_eq!(status, StatusCode::CREATED, "body: {resp:?}");
-
-    h.db.teardown().await
-}
-
-#[tokio::test]
-async fn a_credential_shaped_value_is_rejected_and_never_echoed() -> Result<()> {
-    let Some(h) = setup().await? else {
-        return Ok(());
-    };
-    seed_space_service(&h, "svc-for-leaky-cred").await;
-
-    let leaky_body = json!({
-        "slug": "provider-leaky",
-        "service": "svc-for-leaky-cred",
-        "kind": "static_header",
-        // A live-looking token where an env var *name* belongs.
-        "credential_env_key": "ghp_aBcDeFgHiJkLmNoPqRsT1234567890",
-        "header_name": "Authorization",
-        "value_template": "Bearer {token}",
-        "bound_origin": "https://svc-for-leaky-cred.example.com"
-    });
-    let (status, body) = admin(&h, Method::POST, "/api/auth_providers", Some(leaky_body)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body:?}");
-    let errors = body["errors"].as_array().expect("errors array");
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.as_str().unwrap().contains("credential"))
-    );
-
-    // A legitimate env key is accepted; the response carries only the key name.
-    let clean_body = json!({
-        "slug": "provider-clean",
-        "service": "svc-for-leaky-cred",
-        "kind": "static_header",
-        "credential_env_key": "SY_CRED_CLEAN_TEST",
-        "header_name": "Authorization",
-        "value_template": "Bearer {token}",
-        "bound_origin": "https://svc-for-leaky-cred.example.com"
-    });
-    let (status, body) = admin(&h, Method::POST, "/api/auth_providers", Some(clean_body)).await;
-    assert_eq!(status, StatusCode::CREATED, "body: {body:?}");
-    assert_eq!(body["credential_env_key"], json!("SY_CRED_CLEAN_TEST"));
-    // `value_template` is the header template; no field may carry the credential itself.
-    let keys: Vec<&str> = body
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert!(
-        !keys
-            .iter()
-            .any(|&k| k == "value" || k == "credential_value" || k.contains("secret"))
-    );
-
-    h.db.teardown().await
-}
-
-/// A stored credential can be set over this API but never read back (create, GET, list); an
-/// update that omits it keeps the stored value.
-#[tokio::test]
-async fn a_stored_credential_can_be_set_but_never_read_back() -> Result<()> {
-    let Some(h) = setup().await? else {
-        return Ok(());
-    };
-    seed_service(&h, "svc-for-stored-cred").await;
-
-    let body = json!({
-        "slug": "provider-stored",
-        "service": "svc-for-stored-cred",
-        "kind": "static_header",
-        "credential_value": "a-per-owner-token",
-        "header_name": "Authorization",
-        "value_template": "Bearer {token}",
-        "bound_origin": "https://svc-for-stored-cred.example.com"
-    });
-    let (status, created) = admin(&h, Method::POST, "/api/auth_providers", Some(body)).await;
-    assert_eq!(status, StatusCode::CREATED, "body: {created:?}");
-    assert_eq!(created["has_stored_credential"], json!(true));
-
-    let serialized = created.to_string();
-    assert!(
-        !serialized.contains("a-per-owner-token"),
-        "the credential must never appear in a response: {serialized}"
-    );
-    assert!(
-        created.get("credential_env_key").is_none(),
-        "a stored-source provider names no env var: {created:?}"
-    );
-
-    // A read is the likelier leak than the create echo, so check it separately.
-    let (status, fetched) =
-        admin(&h, Method::GET, "/api/auth_providers/provider-stored", None).await;
-    assert_eq!(status, StatusCode::OK, "body: {fetched:?}");
-    assert_eq!(fetched["has_stored_credential"], json!(true));
-    assert!(!fetched.to_string().contains("a-per-owner-token"));
-
-    // An update with no `credential_value` must leave the stored one in place.
-    let edit = json!({
-        "service": "svc-for-stored-cred",
-        "kind": "static_header",
-        "header_name": "X-Api-Key",
-        "value_template": "{token}",
-        "bound_origin": "https://svc-for-stored-cred.example.com"
-    });
-    let (status, updated) = admin(
-        &h,
-        Method::PUT,
-        "/api/auth_providers/provider-stored",
-        Some(edit),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {updated:?}");
-    assert_eq!(updated["header_name"], json!("X-Api-Key"));
-    assert_eq!(
-        updated["has_stored_credential"],
-        json!(true),
-        "omitting credential_value must not clear the stored credential"
-    );
-
-    h.db.teardown().await
-}
-
-/// Scripts' own write roundtrip (services, api_calls and providers have theirs above).
-#[tokio::test]
 async fn a_session_can_create_a_script() -> Result<()> {
     let Some(h) = setup().await? else {
         return Ok(());
@@ -367,10 +197,19 @@ async fn a_session_can_create_a_script() -> Result<()> {
     let (status, resp) = admin(&h, Method::POST, "/api/api_calls", Some(call_body)).await;
     assert_eq!(status, StatusCode::CREATED, "seeding api_call: {resp:?}");
 
+    let (status, resp) = admin(
+        &h,
+        Method::POST,
+        "/api/instances",
+        Some(json!({"slug": "inst-for-script-write", "service": "svc-for-script-write"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "seeding instance: {resp:?}");
+
     let script_body = json!({
         "slug": "script-write",
-        "source": "let r = api(\"first\", #{}); r",
-        "callable": {"first": "call-for-script-write"}
+        "source": "let r = api(\"inst-for-script-write\", \"call-for-script-write\", #{}); r",
+        "instances": ["inst-for-script-write"]
     });
     let (status, body) = admin(&h, Method::POST, "/api/scripts", Some(script_body)).await;
     assert_eq!(status, StatusCode::CREATED, "body: {body:?}");
@@ -378,7 +217,7 @@ async fn a_session_can_create_a_script() -> Result<()> {
 
     let (status, body) = admin(&h, Method::GET, "/api/scripts/script-write", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["callable"]["first"], json!("call-for-script-write"));
+    assert_eq!(body["instances"], json!(["inst-for-script-write"]));
 
     h.db.teardown().await
 }
@@ -408,7 +247,7 @@ async fn every_write_path_bumps_definitions_generation() -> Result<()> {
 
     let endpoint_body = json!({
         "slug": "ep-gen-bump",
-        "tag_expr": "has(does-not-matter)"
+        "items": []
     });
     let (status, resp) = admin(&h, Method::POST, "/api/endpoints", Some(endpoint_body)).await;
     assert_eq!(status, StatusCode::CREATED, "body: {resp:?}");

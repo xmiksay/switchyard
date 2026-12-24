@@ -1,7 +1,7 @@
 //! MCP server: two hand-rolled JSON-RPC 2.0 endpoints.
 //!
 //! **`POST /mcp/{endpoint_slug}`** is the data plane, unchanged from before this module split:
-//! a curated set of api_calls/scripts, tag-selected by one `endpoint` row, served as MCP tools
+//! the methods of the instances and the scripts one `endpoint` row lists, served as MCP tools
 //! to whatever agent consumes them.
 //!
 //! **Bare `POST /mcp`** is the control plane ([`control`]): the factory an authoring agent
@@ -173,7 +173,8 @@ async fn dispatch_method(
             } else {
                 let executor =
                     Executor::new(state.stores(), state.upstream.clone(), state.ssrf_policy())
-                        .with_state_limits(state.cfg.state);
+                        .with_state_limits(state.cfg.state)
+                        .with_minter(state.minter.clone());
                 handlers::tools_call(req.id, &plan, &executor, caller, req.params).await
             }
         }

@@ -1,0 +1,215 @@
+//! External apps, authorizations and instances (identity §1, §3; roadmap 2b).
+//!
+//! A definition carries only *what* (a service and its api_calls), never a token. An
+//! [`Authorization`] carries *how* a token is obtained, and an [`Instance`] binds the two:
+//! service + authorization (`None` = the `none` authorization) + a human-set `bound_origin` (I5).
+//! A run mints short-lived tokens only when it uses an instance (`credential`).
+//!
+//! **I4.** A stored credential or client secret is a [`Secret`]: write-only from every surface.
+//! The API reports `has_credential` / `has_client_secret`, a pack carries no authorization, and
+//! the MCP control plane can only read the metadata.
+
+use chrono::{DateTime, Utc};
+
+use super::Scope;
+use super::origin::Origin;
+use super::slug::Slug;
+use crate::secret::Secret;
+
+/// The reserved slug of the built-in external app synthesised from `SY_OIDC_*` — the login IdP,
+/// the only app a `delegated` authorization may use (roadmap 2b, O1).
+pub const LOGIN_APP: &str = "login";
+
+/// How switchyard authenticates to an external app's token endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientAuth {
+    /// `client_secret_basic` with the sealed `client_secret`.
+    Secret,
+    /// A workload-identity assertion read from `SY_FEDERATED_TOKEN_FILE` (space apps only).
+    Federated,
+}
+
+impl ClientAuth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClientAuth::Secret => "secret",
+            ClientAuth::Federated => "federated",
+        }
+    }
+}
+
+/// An OIDC client registration switchyard uses for `app` authorizations. The forge kinds,
+/// `private_key_jwt` and the flow list are reserved for later phases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalApp {
+    pub scope: Scope,
+    pub slug: Slug,
+    /// The IdP issuer; its discovery document names the token endpoint.
+    pub issuer: url::Url,
+    pub client_id: String,
+    pub client_auth: ClientAuth,
+    /// Write-only. On read: `Some` when one is stored. On write: `None` keeps the stored one.
+    pub client_secret: Option<Secret>,
+}
+
+/// The delegated flows — both run against the login IdP on the caller's own token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DelegatedFlow {
+    /// Entra ID on-behalf-of (`jwt-bearer`, `requested_token_use=on_behalf_of`).
+    Obo,
+    /// RFC 8693 token exchange.
+    TokenExchange,
+}
+
+impl DelegatedFlow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DelegatedFlow::Obo => "obo",
+            DelegatedFlow::TokenExchange => "token_exchange",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthorizationKind {
+    /// On behalf of the caller; holds no token. Uses the built-in `login` app.
+    Delegated(DelegatedFlow),
+    /// The app's own identity: client credentials against `app`.
+    App { app: Slug },
+    /// A stored static token.
+    Token,
+}
+
+impl AuthorizationKind {
+    /// What a run's `run_calls.auth` records: `delegated/obo`, `app/client_credentials`, `token`.
+    pub fn label(&self) -> String {
+        match self {
+            AuthorizationKind::Delegated(flow) => format!("delegated/{}", flow.as_str()),
+            AuthorizationKind::App { .. } => "app/client_credentials".to_owned(),
+            AuthorizationKind::Token => "token".to_owned(),
+        }
+    }
+
+    /// `app` and `token` are application authorizations: the identity is not the caller's.
+    pub fn is_application(&self) -> bool {
+        !matches!(self, AuthorizationKind::Delegated(_))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Authorization {
+    pub scope: Scope,
+    pub slug: Slug,
+    pub kind: AuthorizationKind,
+    /// The `token` value. Write-only, like [`ExternalApp::client_secret`].
+    pub credential: Option<Secret>,
+    /// The header the minted or stored token goes into, and its template (`{token}`).
+    pub header_name: String,
+    pub value_template: String,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// Whether an authorization can be used right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthorizationStatus {
+    Active,
+    Expired,
+    Revoked,
+}
+
+impl AuthorizationStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuthorizationStatus::Active => "active",
+            AuthorizationStatus::Expired => "expired",
+            AuthorizationStatus::Revoked => "revoked",
+        }
+    }
+}
+
+impl Authorization {
+    pub fn status(&self, now: DateTime<Utc>) -> AuthorizationStatus {
+        if self.revoked_at.is_some() {
+            AuthorizationStatus::Revoked
+        } else if self.expires_at.is_some_and(|at| at <= now) {
+            AuthorizationStatus::Expired
+        } else {
+            AuthorizationStatus::Active
+        }
+    }
+}
+
+/// A service bound to an authorization. Its methods are the api_calls of its service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instance {
+    pub scope: Scope,
+    pub slug: Slug,
+    pub service_slug: Slug,
+    /// `None` is the `none` authorization: the instance sends no credential.
+    pub authorization: Option<Slug>,
+    /// The resource/scopes requested for a minted token (OBO, token exchange, client
+    /// credentials).
+    pub scopes: Vec<String>,
+    /// RFC 8693 `audience`.
+    pub audience: Option<String>,
+    /// I5: human-set; `resolve` requires it to equal the service's origin.
+    pub bound_origin: Origin,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn auth(expires_at: Option<DateTime<Utc>>, revoked: bool) -> Authorization {
+        Authorization {
+            scope: Scope::Space,
+            slug: "a".parse().unwrap(),
+            kind: AuthorizationKind::Token,
+            credential: None,
+            header_name: "Authorization".into(),
+            value_template: "Bearer {token}".into(),
+            expires_at,
+            revoked_at: revoked.then(Utc::now),
+        }
+    }
+
+    #[test]
+    fn status_prefers_revoked_then_expired() {
+        let past = Utc::now() - chrono::Duration::seconds(1);
+        let future = Utc::now() + chrono::Duration::hours(1);
+        assert_eq!(
+            auth(None, false).status(Utc::now()),
+            AuthorizationStatus::Active
+        );
+        assert_eq!(
+            auth(Some(future), false).status(Utc::now()),
+            AuthorizationStatus::Active
+        );
+        assert_eq!(
+            auth(Some(past), false).status(Utc::now()),
+            AuthorizationStatus::Expired
+        );
+        assert_eq!(
+            auth(Some(past), true).status(Utc::now()),
+            AuthorizationStatus::Revoked
+        );
+    }
+
+    #[test]
+    fn labels_name_kind_and_flow() {
+        assert_eq!(
+            AuthorizationKind::Delegated(DelegatedFlow::Obo).label(),
+            "delegated/obo"
+        );
+        assert_eq!(
+            AuthorizationKind::App {
+                app: "x".parse().unwrap()
+            }
+            .label(),
+            "app/client_credentials"
+        );
+        assert!(!AuthorizationKind::Delegated(DelegatedFlow::TokenExchange).is_application());
+        assert!(AuthorizationKind::Token.is_application());
+    }
+}

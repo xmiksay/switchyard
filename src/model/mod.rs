@@ -5,7 +5,7 @@
 //! order here is observable downstream (generated JSON Schema, fan-out slot assignment).
 
 mod api_call;
-mod auth;
+mod authorization;
 mod budget;
 mod endpoint;
 mod origin;
@@ -19,9 +19,12 @@ mod state;
 mod tag;
 
 pub use api_call::{Access, ApiCall, Pagination};
-pub use auth::{AuthKind, AuthProvider, CredentialSource};
+pub use authorization::{
+    Authorization, AuthorizationKind, AuthorizationStatus, ClientAuth, DelegatedFlow, ExternalApp,
+    Instance, LOGIN_APP,
+};
 pub use budget::Budgets;
-pub use endpoint::{EndpointDef, EndpointTarget};
+pub use endpoint::{AliasTarget, EndpointDef, EndpointItem};
 pub use origin::{Origin, OriginError};
 pub use param::{
     AllowedHeaderName, HEADER_PARAM_ALLOWLIST, HeaderNameNotAllowed, Param, ParamLocation,
@@ -35,4 +38,4 @@ pub use slug::{Slug, SlugError};
 pub use state::{
     StateCompareOutcome, StateEntry, StateLimits, StateMode, StateWrite, StateWriteOutcome,
 };
-pub use tag::{Tag, TagExpr, eval as eval_tag_expr};
+pub use tag::Tag;

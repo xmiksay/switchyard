@@ -18,6 +18,8 @@ pub struct Model {
     pub scope: Option<String>,
     pub used: bool,
     pub expires_at: DateTimeWithTimeZone,
+    /// The MCP grant (2b) this row delegates through, if any.
+    pub grant_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }
 

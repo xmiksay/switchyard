@@ -17,7 +17,8 @@ use fixture::harness::loopback_pool;
 use fixture::{Behavior, Fixture};
 use switchyard::http::{SsrfPolicy, UpstreamPool};
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Scope, Service, Slug,
+    Tag,
 };
 use switchyard::pack::{self, Pack};
 use switchyard::resolve::build_plan;
@@ -76,68 +77,63 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid, suffix: &str) -> Result<S
     let ep = EndpointDef {
         scope: Scope::User(owner_id),
         slug: slug(&format!("ep-{suffix}")),
-        tag_expr: TagExpr::Has(tag("expose")),
+        items: vec![EndpointItem::Instance(
+            common::instance_for(stores, &svc).await?,
+        )],
         write_ceiling: Access::Read,
         budgets: Budgets::default(),
         instructions: None,
         enabled: true,
         aliases: BTreeMap::new(),
-        auth_providers: BTreeSet::new(),
     };
     stores.endpoint().create(&ep).await?;
     Ok(ep.slug)
 }
 
-/// The highest-value test, restated for Change 2: a pack carries no auth providers at all, so
-/// "export → wipe → import" can no longer reproduce a service's auth binding — only everything
-/// else. Seeds a service *with* a bound auth provider (created over `/api/auth_providers`, since
-/// `AuthProviderStore::create` is `pub(crate)` and unreachable from this separate test crate —
-/// see `store::auth_provider`'s own doc), exports, imports into a completely separate scratch
-/// database (standing in for "wipe and reimport"), and proves two things at once: an identical
-/// `EndpointPlan::digest`/reachable-origin set (the structural portability claim that *is* still
-/// true) and a target service with **no** auth provider at all (the one thing that deliberately
-/// didn't travel). The endpoint still resolves on the target either way — a provider-less
-/// service is a normal state, not a build failure (Change 1).
+/// The highest-value test, restated for 2b: a pack carries no authorization at all, so
+/// "export → wipe → import" reproduces everything but the instance's credential binding. The
+/// source instance is bound to a `token` authorization (over the session API — binding is I5's
+/// human step); the imported one arrives as `none`, and the plan it resolves to is exactly the
+/// source plan from before the binding (same digest, same origins).
 #[tokio::test]
-async fn pack_export_reimport_reproduces_everything_but_the_auth_binding() -> Result<()> {
+async fn pack_export_reimport_reproduces_everything_but_the_authorization() -> Result<()> {
     let Some(source) = api_support::setup().await? else {
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
     let source_owner = source.admin_id;
     let ep_slug = seed_minimal(&source.stores, source_owner, "authbind").await?;
-    let service_slug = slug("svc-authbind");
+    let unbound = build_plan(&source.stores, Scope::User(source_owner), &ep_slug).await?;
 
-    let provider_body = json!({
-        "slug": "prov-authbind",
-        "service": "svc-authbind",
-        "kind": "static_header",
-        "credential_value": "test-roundtrip-token",
-        "header_name": "Authorization",
-        "value_template": "Bearer {token}",
-        "bound_origin": "https://svc-authbind.example.com",
-    });
     let (status, body) = api_support::admin(
         &source,
         Method::POST,
-        "/api/auth_providers",
-        Some(provider_body),
+        "/api/authorizations",
+        Some(
+            json!({"slug": "tok-authbind", "kind": "token", "credential": "test-roundtrip-token"}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body: {body:?}");
-    assert!(
-        source
-            .stores
-            .auth_provider()
-            .get_for_service(Scope::User(source_owner), &service_slug)
-            .await?
-            .is_some(),
-        "the source service must actually have a provider bound, or this test proves nothing"
+    let (status, body) = api_support::admin(
+        &source,
+        Method::PUT,
+        "/api/instances/svc-authbind-inst",
+        Some(json!({"service": "svc-authbind", "authorization": "tok-authbind"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body:?}");
+    let bound = build_plan(&source.stores, Scope::User(source_owner), &ep_slug).await?;
+    assert_ne!(
+        unbound.digest, bound.digest,
+        "the binding is part of the plan"
     );
 
     let exported =
         pack::export_endpoint(&source.stores, Scope::User(source_owner), &ep_slug).await?;
     pack::validate(&exported).expect("exported pack is always valid");
+    let yaml = serde_norway::to_string(&exported)?;
+    assert!(!yaml.contains("tok-authbind") && !yaml.contains("test-roundtrip-token"));
 
     let Some(target) = ScratchDb::create().await? else {
         eprintln!("TEST_DATABASE_URL unset — skipping");
@@ -148,20 +144,17 @@ async fn pack_export_reimport_reproduces_everything_but_the_auth_binding() -> Re
     let target_owner = Scope::User(target.create_user().await?);
     pack::import(&target_stores, &exported, false, target_owner).await?;
 
-    // Everything but the auth binding: an identical plan digest and reachable-origin set.
-    let plan_source = build_plan(&source.stores, Scope::User(source_owner), &ep_slug).await?;
     let plan_target = build_plan(&target_stores, target_owner, &ep_slug).await?;
-    assert_eq!(plan_source.digest, plan_target.digest);
-    assert_eq!(plan_source.origins, plan_target.origins);
-
-    // The auth binding itself: deliberately not reproduced.
-    assert!(
-        target_stores
-            .auth_provider()
-            .get_for_service(target_owner, &service_slug)
-            .await?
-            .is_none(),
-        "a pack must never carry an auth provider across the wire"
+    assert_eq!(unbound.digest, plan_target.digest);
+    assert_eq!(unbound.origins, plan_target.origins);
+    let imported = target_stores
+        .instance()
+        .get(target_owner, &slug("svc-authbind-inst"))
+        .await?
+        .expect("instance imported");
+    assert_eq!(
+        imported.authorization, None,
+        "a pack never carries an authorization"
     );
 
     source.db.teardown().await?;
@@ -257,62 +250,6 @@ async fn import_is_idempotent_in_state_and_digest() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn validation_reports_multiple_independent_failures_at_once() {
-    let pack = Pack {
-        version: 999, // failure #1: unsupported version
-        services: BTreeMap::new(),
-        api_calls: BTreeMap::new(),
-        scripts: BTreeMap::new(),
-        endpoints: BTreeMap::from([(
-            "ep-bad".to_owned(),
-            switchyard::pack::PackEndpoint {
-                tag_expr: "has(".to_owned(), // failure #2: malformed tag_expr
-                write_ceiling: "read".to_owned(),
-                budgets: Default::default(),
-                instructions: None,
-                enabled: true,
-                // failure #3: alias target this pack never declares
-                aliases: BTreeMap::from([(
-                    "renamed".to_owned(),
-                    switchyard::pack::PackEndpointTarget::ApiCall("ghost-call".to_owned()),
-                )]),
-                auth_providers: BTreeSet::new(),
-            },
-        )]),
-        tags: BTreeSet::from(["orphaned-tag".to_owned()]), // failure #4: tag vocabulary mismatch
-    };
-    let errors = pack::validate(&pack).unwrap_err();
-    assert!(
-        errors.len() >= 3,
-        "expected several independent failures, got {errors:?}"
-    );
-}
-
-/// A pack carries no auth providers to smuggle a credential-shaped value through any more (see
-/// `pack`'s own module doc) — the heuristic still has to catch one pasted into a field a pack
-/// author fully controls, like a service's own default headers.
-#[test]
-fn a_credential_shaped_value_is_rejected() {
-    let text = std::fs::read_to_string("examples/demo.pack.yaml").expect("demo pack readable");
-    let mut demo: Pack = serde_norway::from_str(&text).expect("demo pack parses");
-    demo.services
-        .get_mut("demo-api")
-        .unwrap()
-        .default_headers
-        .insert(
-            "X-Leaky".to_owned(),
-            // A live-looking token where an ordinary header value belongs.
-            "ghp_aBcDeFgHiJkLmNoPqRsT1234567890".to_owned(),
-        );
-    let errors = pack::validate(&demo).unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|e| matches!(e, pack::ValidationError::Credential { .. }))
-    );
-}
-
 /// The demo pack (`examples/demo.pack.yaml`, what `make seed` imports) actually runs: load it,
 /// point its one service at a freshly started `tests/fixture::Fixture` — the local fixture
 /// server used throughout this test suite, not a real external service — import, resolve, and
@@ -356,9 +293,8 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
     let pool: UpstreamPool = loopback_pool();
 
     // `list-items`, no projection: read the raw upstream JSON straight through.
-    let list = plan
-        .calls
-        .get(&slug("list-items"))
+    let (_, list) = plan
+        .method(&slug("demo"), &slug("list-items"))
         .expect("list-items planned");
     let args = switchyard::schema::bind_args(&list.api_call.params, &serde_json::json!({}))?;
     let bound = switchyard::http::bind(&list.api_call, &list.service, &args)?;
@@ -379,7 +315,9 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
         .to_owned();
 
     // `get-item`, with a path param and a definer-fixed query param, projected on the way out.
-    let get = plan.calls.get(&slug("get-item")).expect("get-item planned");
+    let (_, get) = plan
+        .method(&slug("demo"), &slug("get-item"))
+        .expect("get-item planned");
     let args =
         switchyard::schema::bind_args(&get.api_call.params, &serde_json::json!({"id": first_id}))?;
     let bound = switchyard::http::bind(&get.api_call, &get.service, &args)?;
@@ -404,15 +342,13 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
     assert_eq!(projected["id"], serde_json::json!("1"));
     assert_eq!(projected["title"], serde_json::json!("One"));
 
-    // The script tool is present and its declared calls resolve through this endpoint's
-    // selection (I1) — executing it needs the script engine.
+    // The script tool is present and its manifest names the demo instance (I1) — executing it
+    // needs the script engine.
     assert!(plan.tool("item-summary").is_some());
-    let callable = plan
-        .callable_by
-        .get(&slug("item-summary"))
-        .expect("script planned");
-    assert_eq!(callable.get("get"), Some(&slug("get-item")));
-    assert_eq!(callable.get("list"), Some(&slug("list-items")));
+    assert_eq!(
+        plan.script_instances.get(&slug("item-summary")),
+        Some(&BTreeSet::from([slug("demo")]))
+    );
 
     // Every request went to the fixture, over loopback, with no credential in sight.
     assert_eq!(f.seen().len(), 2);

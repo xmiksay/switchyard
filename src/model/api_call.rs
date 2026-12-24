@@ -42,9 +42,8 @@ pub struct ApiCall {
     /// Always the scope of `service_slug`'s service (enforced at write time).
     pub scope: Scope,
     pub slug: Slug,
-    /// Which service this call targets — and, transitively, which auth provider (if any) it
-    /// uses: a service has at most one ([`crate::model::AuthProvider::service_slug`] is
-    /// `UNIQUE`), so an api_call names no provider of its own. See `resolve::auth_bind`.
+    /// Which service this call belongs to. It is a *method* of every instance over that service;
+    /// the instance, not the api_call, decides the credential (`resolve::instance_bind`).
     pub service_slug: Slug,
     pub method: http::Method,
     /// Raw template, e.g. `/users/{id}`; compiled by `http::url_template` at resolve time.

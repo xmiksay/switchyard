@@ -1,38 +1,23 @@
-//! Per-api_call compilation: loads the api_call's service, parses its path template (I3),
+//! Per-api_call compilation: parses its path template (I3),
 //! cross-checks the template's placeholders against its `location = path` params, derives its
 //! static origin, and compiles its projection (if any). One api_call's worth of
 //! [`super::build_plan`]'s work, split out to keep that function's own line count down.
 
-use crate::model::Scope;
 use std::collections::BTreeSet;
 
 use serde_json_path::JsonPath;
 
 use crate::http::{Segment, UrlTemplate};
-use crate::model::{ApiCall, ParamLocation, Projection, Slug};
-use crate::store::Stores;
+use crate::model::{ApiCall, ParamLocation, Projection, Service, Slug};
 
 use super::ResolveError;
 use super::plan::{CompiledProjection, CompiledProjectionField, PlannedApiCall};
 
-pub(super) async fn compile_api_call(
-    stores: &Stores,
-    scope: Scope,
+pub(super) fn compile_api_call(
+    service: &Service,
     api_call: &ApiCall,
 ) -> Result<PlannedApiCall, ResolveError> {
-    let service = stores
-        .service()
-        .get_by_slug(scope, &api_call.service_slug)
-        .await
-        .map_err(|e| ResolveError::Store(e.to_string()))?
-        .ok_or_else(|| {
-            ResolveError::Store(format!(
-                "api_call {:?} references service {:?}, which no longer exists",
-                api_call.slug.as_str(),
-                api_call.service_slug.as_str()
-            ))
-        })?;
-
+    let service = service.clone();
     let url_template =
         UrlTemplate::parse(&api_call.path_template).map_err(|source| ResolveError::Template {
             api_call: api_call.slug.as_str().to_owned(),

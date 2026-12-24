@@ -8,6 +8,8 @@ mod common;
 mod flow;
 #[path = "oidc_support/idp.rs"]
 mod idp;
+#[path = "oidc_support/idp_grants.rs"]
+mod idp_grants;
 #[path = "oauth_support/wire.rs"]
 mod wire;
 

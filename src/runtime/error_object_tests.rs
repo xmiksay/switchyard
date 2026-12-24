@@ -59,6 +59,8 @@ fn distinguishes_never_attempted_from_budget_cut() {
         body: Vec::new(),
     };
     let sent = DispatchOutcome {
+        instance_slug: "crm".parse().unwrap(),
+        auth: "none".to_owned(),
         api_call_slug: "call-a".parse().unwrap(),
         service_slug: "svc".parse().unwrap(),
         method: ::http::Method::GET,

@@ -78,36 +78,59 @@ export interface ServiceView extends PackService, ScopeFields {
 /** A create body: `scope` defaults to `personal`; `space` is admin-only until approvals land. */
 export type Creatable<D> = D & { scope?: ScopeKind };
 
-export type PackAuthKind = "static_header" | "oauth2_client_credentials";
+// --- Instances, authorizations, external apps (roadmap 2b) -------------------------------------
+// Mirrors `src/server/api/{instances,authorizations,external_apps}.rs`. A credential or client
+// secret is write-only: a read reports only whether one is set.
 
-export interface PackAuthProvider {
+export interface InstanceDef {
   service: string;
-  kind: PackAuthKind;
-  /**
-   * An env var *name*, never a credential value — see `pack::mod`'s module doc. Omitted when the
-   * provider stores its credential on its own row instead; the value itself travels only on
-   * `AuthProviderWrite.credential_value`, write-only, and is never returned by any read.
-   */
-  credential_env_key?: string;
+  /** `null` is the `none` authorization: the instance sends no credential. */
+  authorization: string | null;
+  scopes: string[];
+  audience?: string | null;
+  /** Human-set (I5); defaults to the service's origin. */
+  bound_origin?: string;
+}
+export interface InstanceView extends InstanceDef, ScopeFields {
+  slug: string;
+}
+
+export type AuthorizationKind = "delegated" | "app" | "token";
+export type AuthorizationFlow = "obo" | "token_exchange" | "client_credentials";
+
+export interface AuthorizationDef {
+  kind: AuthorizationKind;
+  flow?: AuthorizationFlow | null;
+  /** The external app of an `app` authorization (`login` is implied for `delegated`). */
+  app?: string | null;
   header_name: string;
   value_template: string;
-  scopes: string[];
-  token_url?: string;
-  bound_origin: string;
+  expires_at?: string | null;
 }
-export interface AuthProviderView extends PackAuthProvider, ScopeFields {
+/** A write body: `credential` (a token value) is write-only; absent keeps the stored one. */
+export interface AuthorizationWrite extends AuthorizationDef {
+  credential?: string;
+}
+export interface AuthorizationView extends AuthorizationDef, ScopeFields {
   slug: string;
-  /** Whether a stored credential is set. Never the value itself. */
-  has_stored_credential: boolean;
+  revoked_at: string | null;
+  status: "active" | "expired" | "revoked";
+  has_credential: boolean;
 }
 
-/**
- * A create/update body. `credential_value` is write-only and applies only when
- * `credential_env_key` is absent: omitting it on an update leaves whatever is stored untouched
- * (so editing a header doesn't require re-entering the token), and `""` clears it.
- */
-export interface AuthProviderWrite extends PackAuthProvider {
-  credential_value?: string;
+export type ClientAuth = "secret" | "federated";
+export interface ExternalAppDef {
+  issuer: string;
+  client_id: string;
+  client_auth: ClientAuth;
+}
+export interface ExternalAppWrite extends ExternalAppDef {
+  client_secret?: string;
+}
+export interface ExternalAppView extends ExternalAppDef, ScopeFields {
+  slug: string;
+  kind: "oidc";
+  has_client_secret: boolean;
 }
 
 export interface PackApiCall {
@@ -133,8 +156,8 @@ export interface ApiCallView extends PackApiCall, ScopeFields {
 export interface PackScript {
   source: string;
   params: PackParam[];
-  /** alias (used inside `api()`/`api_many()`) -> api_call slug. */
-  callable: Record<string, string>;
+  /** The manifest: instances `api(instance, method, args)` may name. */
+  instances: string[];
   budgets: PackBudgets;
   description?: string;
   tags: string[];
@@ -143,18 +166,20 @@ export interface ScriptView extends PackScript, ScopeFields {
   slug: string;
 }
 
-// `PackEndpointTarget` is externally tagged: `{ "api_call": "<slug>" }` or `{ "script": "<slug>" }`.
-export type PackEndpointTarget = { api_call: string } | { script: string };
+// Both externally tagged: `{ "instance": "<slug>" }` / `{ "script": "<slug>" }`, and an alias
+// target `{ "method": { "instance", "method" } }` / `{ "script": "<slug>" }`.
+export type PackEndpointItem = { instance: string } | { script: string };
+export type PackAliasTarget = { method: { instance: string; method: string } } | { script: string };
 
 export interface PackEndpoint {
-  tag_expr: string;
+  /** What the endpoint exposes: every method of an instance, or a script. */
+  items: PackEndpointItem[];
   write_ceiling: Access;
   budgets: PackBudgets;
   instructions?: string;
   enabled: boolean;
   /** alias -> target: renames a tool's exposed name away from its own slug. */
-  aliases: Record<string, PackEndpointTarget>;
-  auth_providers: string[];
+  aliases: Record<string, PackAliasTarget>;
 }
 export interface EndpointView extends PackEndpoint, ScopeFields {
   slug: string;
@@ -173,8 +198,11 @@ export interface BudgetsView {
 export interface ToolView {
   name: string;
   input_schema: JsonSchema;
-  target_kind: "api_call" | "script";
+  target_kind: "method" | "script";
+  /** The api_call (method) or script slug. */
   target_slug: string;
+  /** For a method: the instance it goes through. */
+  instance?: string;
   budgets: BudgetsView;
 }
 
@@ -213,7 +241,7 @@ export interface MeView {
   email: string | null;
   display_name: string | null;
   /** How the caller authenticated — a fact about the credential, not about the human. */
-  kind: "session" | "oauth" | "service_token" | "cli";
+  kind: "session" | "oauth" | "idp_token" | "service_token" | "cli";
   /** The recognised roles of the permission snapshot. Presentation only: the server decides. */
   roles: Role[];
   /** The raw permission claim, exactly as the IdP (or a dev user) sent it. */
@@ -323,4 +351,15 @@ export interface RunFilterParams {
   status?: RunStatus;
   limit?: number;
   offset?: number;
+}
+
+// --- GET /api/grants?kind=mcp ------------------------------------------------------------------
+
+/** An MCP client's delegation grant (2b): consented once, revocable here. Never a token. */
+export interface GrantView {
+  id: string;
+  kind: "session" | "mcp";
+  client_name: string | null;
+  created_at: string;
+  last_refreshed_at: string | null;
 }

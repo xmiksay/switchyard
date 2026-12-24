@@ -17,7 +17,9 @@ use crate::store::RunVisibility;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Service,
-    AuthProvider,
+    ExternalApp,
+    Authorization,
+    Instance,
     ApiCall,
     Script,
     Endpoint,
@@ -27,7 +29,9 @@ impl Kind {
     fn noun(self) -> &'static str {
         match self {
             Kind::Service => "service",
-            Kind::AuthProvider => "auth provider",
+            Kind::ExternalApp => "external app",
+            Kind::Authorization => "authorization",
+            Kind::Instance => "instance",
             Kind::ApiCall => "api_call",
             Kind::Script => "script",
             Kind::Endpoint => "endpoint",
@@ -80,7 +84,9 @@ async fn scope_of(state: &AppState, kind: Kind, slug: &str) -> Result<Option<Sco
     let stores = state.stores();
     let found = match kind {
         Kind::Service => stores.service().scope_of(&parsed).await,
-        Kind::AuthProvider => stores.auth_provider().scope_of(&parsed).await,
+        Kind::ExternalApp => stores.external_app().scope_of(&parsed).await,
+        Kind::Authorization => stores.authorization().scope_of(&parsed).await,
+        Kind::Instance => stores.instance().scope_of(&parsed).await,
         Kind::ApiCall => stores.api_call().scope_of(&parsed).await,
         Kind::Script => stores.script().scope_of(&parsed).await,
         Kind::Endpoint => stores.endpoint().scope_of(&parsed).await,

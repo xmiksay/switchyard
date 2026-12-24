@@ -3,27 +3,26 @@
 //! on-demand-façade pattern), so adding a new store aggregate never means adding a new field
 //! here.
 //!
-//! Two fields the skeleton plan sketched for this struct don't appear, both for the same reason:
-//! nothing in the crate as built actually needs them held centrally.
+//! One field the skeleton plan sketched for this struct doesn't appear, because nothing in the
+//! crate as built needs it held centrally:
 //! - `limits` (a `runtime::fanout::ConcurrencyLimits`): built fresh per tool call from *that
 //!   call's* `EndpointPlan` (`ConcurrencyLimits::build`, inside `Executor::run_tool`) — there is
 //!   no cross-request concurrency state to hold, only a per-run one already owned elsewhere.
-//! - `secrets` (a `CredentialResolver`): never implemented in `secret/`. Every credential read
-//!   goes straight through `secret::Secret::load(env_key)` at its one call site
-//!   (`http::auth::apply`), so there is nothing for a resolver type to cache.
 //!
-//! Both are noted here rather than silently dropped so a later chunk that actually needs
-//! request-scoped concurrency limiting or credential caching knows this is where the plan
-//! expected it and why it isn't.
+//! Noted here rather than silently dropped so a later chunk that actually needs request-scoped
+//! concurrency limiting knows this is where the plan expected it and why it isn't.
 
 use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
 
 use crate::config::Config;
+use crate::credential::TokenCache;
+use crate::credential::jwks::{AccessTokenPolicy, AccessTokenValidator, JwksValidator};
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
-use crate::secret::Keyring;
+use crate::runtime::credentials::{LoginApp, Minter};
+use crate::secret::SecretBackend;
 use crate::store::Stores;
 
 #[derive(Clone)]
@@ -35,10 +34,17 @@ pub struct AppState {
     pub upstream: Arc<UpstreamPool>,
     /// Compiled `EndpointPlan`s, generation-guarded against `meta.definitions_generation`.
     pub plans: Arc<PlanCache>,
-    /// `cfg.keyring`, shared by every [`Stores`] this state builds.
-    pub keyring: Arc<Keyring>,
+    /// The crypto seam (`cfg.keyring` today), shared by every [`Stores`] this state builds.
+    pub secrets: Arc<dyn SecretBackend>,
     /// The one client for talking to the login IdP (discovery, token, refresh).
     pub http: reqwest::Client,
+    /// Minted downstream tokens and caller tokens (T0), in memory only (identity §8).
+    pub tokens: Arc<TokenCache>,
+    /// Turns an instance's authorization into a header (`runtime::credentials`).
+    pub minter: Arc<Minter>,
+    /// Raw login-IdP access tokens on `/mcp` (2b) — `None` unless `SY_OIDC_ALLOWED_CLIENTS` is
+    /// set.
+    pub idp_tokens: Option<Arc<dyn AccessTokenValidator>>,
 }
 
 impl AppState {
@@ -47,26 +53,69 @@ impl AppState {
         cfg: Arc<Config>,
         upstream: Arc<UpstreamPool>,
         plans: Arc<PlanCache>,
-    ) -> Self {
-        let keyring = Arc::new(cfg.keyring.clone());
+    ) -> Result<Self, crate::http::ClientBuildError> {
+        let secrets: Arc<dyn SecretBackend> = Arc::new(cfg.keyring.clone());
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
             .unwrap_or_default();
-        Self {
+        let tokens = Arc::new(TokenCache::new());
+        let login = cfg.oidc.as_ref().map(|o| LoginApp {
+            issuer: o.issuer.clone(),
+            client_id: o.client_id.clone(),
+            client_secret: o.client_secret.clone(),
+        });
+        // External apps' token endpoints (a user-set `issuer`) go through the SSRF-guarded
+        // resolver (T9). No fallback to the plain client: that would fail open.
+        let app_http = upstream.token_client()?;
+        let subject_tokens = Arc::new(super::grant::GrantSubjectTokens::new(
+            db.clone(),
+            Arc::clone(&cfg),
+            Arc::clone(&secrets),
+            http.clone(),
+            Arc::clone(&tokens),
+        ));
+        let minter = Arc::new(Minter::new(
+            Arc::clone(&tokens),
+            login,
+            http.clone(),
+            app_http,
+            subject_tokens,
+            cfg.federated_token_file.clone(),
+        ));
+        let idp_tokens = cfg
+            .oidc
+            .as_ref()
+            .filter(|o| !o.allowed_clients.is_empty())
+            .map(|o| {
+                Arc::new(JwksValidator::new(
+                    http.clone(),
+                    AccessTokenPolicy {
+                        issuer: o.issuer.clone(),
+                        audiences: o.audiences.iter().cloned().collect(),
+                        allowed_clients: o.allowed_clients.iter().cloned().collect(),
+                        tenant: o.tenant_id.clone(),
+                        perms_claim: o.perms_claim.clone(),
+                    },
+                )) as Arc<dyn AccessTokenValidator>
+            });
+        Ok(Self {
             db,
             cfg,
             upstream,
             plans,
-            keyring,
+            secrets,
             http,
-        }
+            tokens,
+            minter,
+            idp_tokens,
+        })
     }
 
     /// One façade per aggregate, built fresh from the shared connection — see `store::Stores`'s
     /// own module doc for why this is a method here, not a field per aggregate.
     pub fn stores(&self) -> Stores {
-        Stores::new(self.db.clone(), self.keyring.clone())
+        Stores::new(self.db.clone(), self.secrets.clone())
     }
 
     /// The SSRF policy every `runtime::Executor` this process builds must share. Derived from

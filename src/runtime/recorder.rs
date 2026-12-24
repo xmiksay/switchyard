@@ -28,6 +28,7 @@ pub struct RunRecord<'a> {
     pub plan: &'a EndpointPlan,
     pub tool: &'a PlannedTool,
     pub caller: RunCaller,
+    pub delegation: &'a crate::credential::Delegation,
     pub request_id: String,
     pub args: Value,
     pub output_redacted: Option<Value>,
@@ -50,6 +51,8 @@ pub async fn record(stores: &Stores, run: RunRecord<'_>) -> Result<Uuid, StoreEr
         initiator_user_id: run.caller.user_id,
         caller_kind: run.caller.kind,
         caller_id: run.caller.id,
+        delegation: run.delegation.kind_str().map(str::to_owned),
+        delegation_subject: run.delegation.subject().map(str::to_owned),
         request_id: run.request_id,
         definition_snapshot: build_snapshot(run.plan, run.tool),
         definition_digest: run.plan.digest.clone(),
@@ -78,7 +81,9 @@ pub async fn record(stores: &Stores, run: RunRecord<'_>) -> Result<Uuid, StoreEr
 
 fn target_of(tool: &PlannedTool) -> (RunTargetKind, Slug) {
     match &tool.target {
-        crate::resolve::plan::ToolTarget::ApiCall(slug) => (RunTargetKind::ApiCall, slug.clone()),
+        crate::resolve::plan::ToolTarget::Method { method, .. } => {
+            (RunTargetKind::ApiCall, method.clone())
+        }
         crate::resolve::plan::ToolTarget::Script(slug) => (RunTargetKind::Script, slug.clone()),
     }
 }
@@ -95,6 +100,7 @@ fn new_run_call(entry: &BatchEntry) -> Option<NewRunCall> {
     match &entry.outcome {
         ItemOutcome::Ok(outcome) => Some(row_from_pages(
             entry.index,
+            (&outcome.instance_slug, &outcome.auth),
             &outcome.api_call_slug,
             &outcome.service_slug,
             &outcome.method,
@@ -103,6 +109,7 @@ fn new_run_call(entry: &BatchEntry) -> Option<NewRunCall> {
         )),
         ItemOutcome::BudgetCut(axis, outcome) => Some(row_from_pages(
             entry.index,
+            (&outcome.instance_slug, &outcome.auth),
             &outcome.api_call_slug,
             &outcome.service_slug,
             &outcome.method,
@@ -112,6 +119,7 @@ fn new_run_call(entry: &BatchEntry) -> Option<NewRunCall> {
         ItemOutcome::Failed(e) => e.attempt().map(|attempt| {
             row_from_pages(
                 entry.index,
+                (&attempt.instance_slug, &attempt.auth),
                 &attempt.api_call_slug,
                 &attempt.service_slug,
                 &attempt.method,
@@ -133,6 +141,7 @@ fn new_run_call(entry: &BatchEntry) -> Option<NewRunCall> {
 /// [`super::dispatch::DispatchAttempt`] alike.
 fn row_from_pages(
     index: usize,
+    (instance_slug, auth): (&Slug, &String),
     api_call_slug: &Slug,
     service_slug: &Slug,
     method: &::http::Method,
@@ -154,6 +163,8 @@ fn row_from_pages(
 
     NewRunCall {
         seq: index as i32,
+        instance_slug: Some(instance_slug.clone()),
+        auth: Some(auth.clone()),
         api_call_slug: api_call_slug.clone(),
         service_slug: service_slug.clone(),
         method: method.clone(),
@@ -285,6 +296,8 @@ mod tests {
 
     fn sample_outcome() -> super::super::dispatch::DispatchOutcome {
         super::super::dispatch::DispatchOutcome {
+            instance_slug: "crm".parse().unwrap(),
+            auth: "none".to_owned(),
             api_call_slug: "call-a".parse().unwrap(),
             service_slug: "svc".parse().unwrap(),
             method: ::http::Method::GET,

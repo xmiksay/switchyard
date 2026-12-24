@@ -15,6 +15,7 @@
 //! [`Principal`] exists at all (`server::principal::load_principal`).
 
 mod perms;
+pub mod scope_rules;
 
 pub use perms::{Perms, Role};
 

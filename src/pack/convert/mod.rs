@@ -1,9 +1,8 @@
 //! Conversions between the wire ([`super::Pack*`]) shapes and [`crate::model`] types. Split into
 //! this file (scalars, `Param`/`Projection`/`Pagination`/`Budgets`/`Service`) and [`items`]
 //! (`ApiCall`/`ScriptDef`/`EndpointDef`, which compose the former) to keep both under the
-//! workspace's 400-line cap. No `AuthProvider` conversion lives here: a pack carries no auth
-//! providers at all (see `pack`'s own module doc) — `server::api::convert`'s own
-//! `auth_provider_to_pack`/`from_pack` are the live read-write API's, unconnected to this one.
+//! workspace's 400-line cap. No authorization conversion lives here: a pack carries no
+//! authorization at all (see `pack`'s own module doc).
 //!
 //! Deliberately not `crate::store`'s `parse_slug`/`parse_url`/`parse_origin`/`access_to_str`/
 //! `str_to_access` even though those already exist: they return `StoreError`, and threading that
@@ -18,8 +17,8 @@
 mod items;
 
 pub(crate) use items::{
-    api_call_from_pack, api_call_to_pack, endpoint_from_pack, endpoint_to_pack, script_from_pack,
-    script_to_pack,
+    api_call_from_pack, api_call_to_pack, endpoint_from_pack, endpoint_to_pack, instance_from_pack,
+    instance_to_pack, script_from_pack, script_to_pack,
 };
 
 use crate::model::Scope;
@@ -53,8 +52,6 @@ pub enum ConvertError {
     Cardinality(String),
     #[error("json pointer {0:?}: {1}")]
     Pointer(String, String),
-    #[error("tag_expr {0:?}: {1}")]
-    TagExprParse(String, String),
 }
 
 pub(crate) fn parse_slug(s: &str) -> Result<Slug, ConvertError> {

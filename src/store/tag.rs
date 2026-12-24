@@ -1,4 +1,5 @@
-//! `tags` façade — the vocabulary `endpoint.tag_expr` selects api_calls/scripts over, plus
+//! `tags` façade — the label vocabulary of api_calls and scripts (labels only: an endpoint lists
+//! its items explicitly), plus
 //! the `api_call_tags`/`script_tags` membership joins. Membership-setting is
 //! `pub(crate)`: it's an internal helper `store::api_call`/`store::script` use while
 //! writing an aggregate, not something callers reach directly (a tag write always happens
@@ -100,8 +101,8 @@ impl TagStore {
 
     /// Replaces every tag membership row for `api_call_id` with `wanted`, creating any tag
     /// that doesn't exist yet. Takes the caller's connection (generic over
-    /// [`ConnectionTrait`], matching `EndpointStore::replace_aliases`/`replace_auth_providers`
-    /// and `ScriptStore::replace_callable`/`replace_params`) rather than opening its own
+    /// [`ConnectionTrait`], matching `EndpointStore::replace_items`/`replace_aliases`
+    /// and `ScriptStore::replace_instances`/`replace_params`) rather than opening its own
     /// transaction: `ApiCallStore::create`/`update` call this while their own row insert is
     /// still uncommitted on a separate transaction, so a second, independent transaction here
     /// couldn't see that row yet and every tag insert would trip the `api_call_tags` foreign

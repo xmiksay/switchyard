@@ -124,7 +124,11 @@ authorization server vlastní AS i login IdP.
 - Grant session se obnovuje **líně při použití session** po vypršení `access_expires_at`, pod
   zámkem řádku, takže souběžné požadavky udělají jediné volání `/token`. `invalid_grant` smaže
   grant i session.
-- **Holý token login IdP na `/mcp`** (resource server výše) přijde až ve 2b spolu s OBO.
+- **Holý token login IdP na `/mcp`** (2b): jen access token login IdP (ne ID token), podepsaný
+  klíčem z JWKS (RS256/ES256/PS256), `iss`, `aud` ∈ `SY_OIDC_AUDIENCES`, `azp`/`appid` ∈
+  `SY_OIDC_ALLOWED_CLIENTS` (prázdné = vypnuto), volitelně `tid` = `SY_OIDC_TENANT_ID`. Účet musí
+  existovat (neznámý `sub` → 401), práva se berou z claimu tokenu při každém požadavku (snapshot
+  se nepřepisuje), control plane nikdy. Token deleguje sám za sebe.
 - **Heslový login** je jen pro vývoj a testy, ve výchozím stavu vypnutý. Heslové uživatele a
   jejich lokální seznam práv zakládá CLI (`switchyard user add --perms`). Projde stejnou bránou
   (`member`, `disabled_at`), TTL se na lokální seznam nevztahuje. S vypnutým `SY_PASSWORD_LOGIN`
@@ -186,6 +190,10 @@ permissions a consent, jinak OBO selže (`consent_required`). Pravidla *kdo co s
 `roles`/`scp`) a cílové API při volání. U Keycloaku určují token exchange permissions na
 cílovém klientovi.
 
+**Vestavěná aplikace `login` (2b, O1).** Delegované toky jedou přes aplikaci `login`
+syntetizovanou z `SY_OIDC_*` (rezervovaný slug, žádný secret v DB). `delegated` autorizace se
+na externí aplikaci neodkazuje vůbec.
+
 ### Autorizace
 
 | Druh | Obsah | Třída | Typické použití |
@@ -203,6 +211,13 @@ Space je nikdy nevolá a půjčovat je nejde. Zanikají s `user disable` vlastn�
 **Uživatel nikdy nepoužije space aplikační autorizaci.** Osobní instance smí odkazovat jen na
 autorizace téhož vlastníka (nebo `none`). Space aplikační autorizace (`app`, space `token`) se
 používají výhradně přes schválené space instance. Validace to vynucuje při uložení.
+
+**Osobní `delegated` autorizace (2b, O2)** je dovolená: uživatel si ji založí nad `login` a
+použije ve své osobní instanci (i nad space službou). OBO tak jede na jeho vlastním tokenu,
+práva nepřidává.
+
+**`oauth` (2b, O4)** je ve 2b jen rezervovaná hodnota schématu (stejně jako `runner_login`);
+validace ji odmítne. Tok „Připojit účet“ přijde, až ho bude potřebovat první plugin.
 
 UI ukazuje expiraci a stav (`active` / `expired` / `revoked`) a upozorní před vypršením.
 Zrušení autorizace okamžitě zastaví všechny instance a běhy, které ji používají.
@@ -314,60 +329,8 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   přístup každému. Endpointy s takovými delegovanými instancemi se pak udělují úzce stejně
   jako aplikační.
 
-### Schvalování (definer rights)
-
-- Jednotkou schválení je **balíček**: skript, agent nebo command spolu se svými skills,
-  **subagenty** (vždy členové, nikdy odkaz na cizí balíček) a setupem. Api_calls patří službě
-  a schvalují se s její verzí.
-  Mění a schvaluje se celý najednou.
-- Manifest balíčku staticky vyjmenuje použité instance (API, MCP, repozitáře), commandy a
-  jiné balíčky. Runtime nedovolí nic, co v manifestu není.
-- **Hash** pokrývá všechny členy, jejich konfiguraci a hashe odkazovaných instancí a balíčků.
-  Draft spouští jen **autor aktuální verze** a jen se svými právy. **Draft používá jen
-  schválené verze** instancí, definic a autorizací. Neschválenou instanci smí draft volat
-  jen s delegovanou nebo osobní autorizací autora, nikdy s aplikační (`app`, space `token`).
-  Tak editor nepošle token aplikace na origin, který sám změnil. **Volání space věcí v draftu
-  se autorizuje jako volání autora:** autor musí být `approver`/`admin`, nebo mít `call` na
-  endpoint, který danou věc pod svým stropem obsahuje. Schválení nese hash, který
-  UI zobrazilo, a server ho porovná s aktuálním.
-- **Schvaluje `approver`, výhradně v UI** (session), nikdy přes MCP, token ani CLI. Čtyři oči (schvalovatel ≠ autor změny) jsou volitelné nastavení
-  space, ve výchozím stavu vypnuté.
-- **Běh:** volajícímu stačí právo na endpoint (nebo agenta), přes který balíček volá. Aplikační instance jedou na schválení, delegované
-  na delegaci volajícího.
-- **Skládání:** balíček A volá schválený balíček B. Své instance si nese B sám.
-- Skills z volání (`agent(slug, #{skill})`) jen ty vyjmenované v manifestu agenta.
-- Space hook a cron spravuje `admin` (nemají vlastní hash, admin je důvěryhodný) a smí
-  spouštět **jen schválené** balíčky bez delegovaných instancí. Kontrola je **tranzitivní**
-  přes celý strom manifestů (balíček → vnořený balíček → agent). Probíhá při uložení
-  triggeru i při schválení každé nové verze balíčku ve stromu. Nemají vlastní práva.
-- **Surové credentialy** (`env_from`, token externího MCP, git token) dostane jen schválený
-  space balíček na serveru nebo space runneru. Osobní kontext používá space instance jen
-  voláním přes server (api_call nebo schválený space balíček). `env_from` míří na instanci
-  (má scope), nikdy na delegovanou.
-- **Ztráta role schvalovatele** schválení nezneplatní, schvalovatel slouží pro audit. UI má
-  report „schválení od lidí, kteří už roli nemají“ s hromadnou revokací.
-
-### Verze
-
-- **Identita:** objekt má stálé **id objektu** (uuid), každá verze má vlastní **id verze**
-  (uuid) a čas vytvoření. Všechny verze objektu `cyberscore` sdílejí id objektu. Odkazy mezi
-  objekty (piny) míří na id verze, run zaznamenává id verzí, na kterých běžel.
-- Každá space věc má **historii verzí**. Schválená verze je neměnná. Úprava vytvoří čekající
-  verzi vedle ní a produkce (hooky, crony, MCP) dál běží na schválené.
-- **Piny:** každá verze pinuje konkrétní verze svých závislostí. Schválená verze tak běží
-  vždy s tou kombinací, se kterou byla schválena.
-- **Nejvýš jedna čekající verze** na objekt. Další úpravy ji mění, nevzniká druhá.
-- Změna závislosti (např. služby) vytvoří, nebo u existujících čekajících verzí přepíše, pin
-  v závislých instancích a balíčcích. **Sada změn** je tranzitivní uzávěr čekajících verzí
-  spočtený při schválení. `approver` ji schválí jedním krokem a celá sada se přepne
-  **v jedné transakci**, takže nikdy neběží nová služba se starým balíčkem.
-- Sada se schvaluje nebo zamítá celá. Zamítnutí zahodí čekající verze sady, schválené dál
-  běží.
-- Schvalovací obrazovka vždy ukazuje **diff proti schválené verzi**, včetně změn
-  v závislostech (path, origin, tools, prompt…).
-- Run si pamatuje id verzí, na kterých běžel. Návrat ke starší verzi je nová čekající verze
-  se starým obsahem.
-- Osobní prostor verze nemá a změna platí hned.
+Schvalování (definer rights, balíčky, hash) a verze space věcí (piny, sady změn):
+[`approvals.md`](approvals.md).
 
 ---
 
@@ -381,6 +344,18 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   šifrované AES-256-GCM. Klíče jsou v `SY_SECRET_KEYS` (`kid:key,…`, první aktivní), sloupec
   obsahuje `{kid, nonce, ct}` a AAD je (tabulka, sloupec, id řádku), takže šifrovaný secret
   nejde přesunout do jiného řádku. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
+- **Žádný credential z env (2b, O3).** `SY_CRED_*` je pryč: každý secret je zapečetěný v DB.
+  Jedinou výjimkou je client secret login IdP (`SY_OIDC_CLIENT_SECRET`), konfigurace provozovatele.
+- **Šev `SecretBackend` (2b).** Pečetění a otevírání jde přes trait `secret::SecretBackend`;
+  dnes jediná implementace je lokální keyring. Vault/OpenBao Transit je **volitelná budoucí**
+  komponenta (encrypt/decrypt/rewrap a rotace klíče v Transitu, šifrované hodnoty dál v
+  Postgresu); formát `{kid, nonce, ct}` se nemění, Transit kid bude `vault:<key>:v<N>`.
+- **Rotace:** nový klíč dát na první místo `SY_SECRET_KEYS`, restart, `switchyard secrets
+  rotate`, `switchyard secrets status` ověří, že pod starým kid nic nezbylo, pak starý klíč
+  odebrat. Rotace je idempotentní, běží i za chodu serveru a nečitelné hodnoty nikdy nemaže.
+- **MCP grant (2b, O5)** nemá vlastní strop životnosti: žije, dokud žije OAuth rodina tokenů
+  (absolutně 30 dní); retention ho smaže hodinu po zániku posledního tokenu. Revoke v UI
+  („MCP klienti“) ho smaže okamžitě i s jeho tokeny.
 
 ## 9. Chyby, které musí UI ukázat srozumitelně
 

@@ -10,19 +10,18 @@ use switchyard::model::{
     ScriptDef, Slug,
 };
 use switchyard::resolve::EndpointPlan;
-use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
+use switchyard::resolve::plan::{PlannedApiCall, PlannedInstance, PlannedTool, ToolTarget};
 use switchyard::runtime::budget::BudgetMeter;
-use switchyard::runtime::dispatch::{
-    self, AuthProviders, CallBudget, DispatchContext, DispatchError,
-};
+use switchyard::runtime::credentials::RunCredentials;
+use switchyard::runtime::dispatch::{self, CallBudget, CallName, DispatchContext, DispatchError};
 use switchyard::runtime::fanout::ConcurrencyLimits;
 use switchyard::script::{RunScriptError, ScriptHost, StateAccess, run_script};
 
 use crate::fixture::Fixture;
 use crate::fixture::harness::{service_for, slug};
 
-/// One api_call, `path_template: "/items/{id}"`, reachable by `script_slug` under the alias
-/// `"item"` — the shape every test in `tests/script.rs` shares. `id` is a `Path` param so each
+/// One api_call `item` (`path_template: "/items/{id}"`), a method of instance `items` in
+/// `script_slug`'s manifest — the shape every test in `tests/script.rs` shares. `id` is a `Path` param so each
 /// batch item's own args can steer it to a distinct fixture route, which is what lets a test
 /// control per-item timing/content despite `api_many` always naming the same alias. `q` (no
 /// default) and `limit` (default `"10"`, so every request carries `?limit=10` unless overridden)
@@ -88,32 +87,23 @@ pub fn plan_with_script(fixture: &Fixture, script_slug: &Slug) -> EndpointPlan {
         projection: None,
     };
 
-    let mut calls = BTreeMap::new();
-    calls.insert(call.slug.clone(), planned);
-
-    let mut callable = BTreeMap::new();
-    callable.insert("item".to_owned(), call.slug.clone());
-    let mut callable_by = BTreeMap::new();
-    callable_by.insert(script_slug.clone(), callable);
-
-    EndpointPlan {
-        scope: Scope::Space,
-        slug: slug("ep-script"),
-        write_ceiling: Access::Read,
-        instructions: None,
-        tools: vec![PlannedTool {
-            name: "run-script".to_owned(),
-            input_schema: serde_json::json!({}),
-            target: ToolTarget::Script(script_slug.clone()),
-            budgets: Budgets::default(),
-        }],
-        calls,
-        scripts: BTreeMap::new(),
-        callable_by,
-        origins: BTreeSet::from([Origin::of(&service.base_url).expect("valid origin")]),
+    let _ = &service;
+    // The script reaches instance `items` (its manifest), never exposed as a tool itself.
+    let mut plan = EndpointPlan::for_tests(
+        "ep-script",
+        vec![PlannedInstance::for_tests("items", vec![planned])],
+        vec![],
+    );
+    plan.tools.clear();
+    plan.tools.push(PlannedTool {
+        name: "run-script".to_owned(),
+        input_schema: serde_json::json!({}),
+        target: ToolTarget::Script(script_slug.clone()),
         budgets: Budgets::default(),
-        digest: "test-digest".to_owned(),
-    }
+    });
+    plan.script_instances
+        .insert(script_slug.clone(), BTreeSet::from([slug("items")]));
+    plan
 }
 
 pub fn script_def(source: &str) -> ScriptDef {
@@ -122,7 +112,7 @@ pub fn script_def(source: &str) -> ScriptDef {
         slug: slug("demo-script"),
         source: source.to_owned(),
         params: vec![],
-        callable: BTreeMap::new(),
+        instances: BTreeSet::new(),
         budgets: Budgets::default(),
         description: None,
     }
@@ -137,18 +127,21 @@ pub async fn dispatch_direct(
     plan.tools.push(PlannedTool {
         name: "item".to_owned(),
         input_schema: serde_json::json!({}),
-        target: ToolTarget::ApiCall(slug("item")),
+        target: ToolTarget::Method {
+            instance: slug("items"),
+            method: slug("item"),
+        },
         budgets: Budgets::default(),
     });
     let pool = crate::fixture::harness::loopback_pool();
     let policy = SsrfPolicy {
         allow_loopback: true,
     };
-    let auth = AuthProviders::default();
+    let credentials = RunCredentials::unauthenticated();
     let ctx = DispatchContext {
         pool: &pool,
         policy: &policy,
-        auth: &auth,
+        credentials: &credentials,
         max_redirects: 5,
     };
     let budget = CallBudget {
@@ -156,7 +149,8 @@ pub async fn dispatch_direct(
         max_pages: 1,
         deadline: Duration::from_secs(10),
     };
-    dispatch::dispatch(&plan, &ctx, None, "item", &args, budget)
+    let name = CallName::Tool("item".to_owned());
+    dispatch::dispatch(&plan, &ctx, None, &name, &args, budget)
         .await
         .map(|o| o.value)
 }
@@ -182,17 +176,18 @@ pub async fn run_with_state(
     let policy = SsrfPolicy {
         allow_loopback: true,
     };
-    let auth = AuthProviders::default();
+    let credentials = RunCredentials::unauthenticated();
     let ctx = DispatchContext {
         pool: &pool,
         policy: &policy,
-        auth: &auth,
+        credentials: &credentials,
         max_redirects: 5,
     };
     let limits = ConcurrencyLimits::build(plan, budgets.max_concurrency);
     let meter = BudgetMeter::new(budgets);
 
     let host = ScriptHost {
+        engine: switchyard::script::default_engine(),
         plan,
         ctx: &ctx,
         limits: &limits,

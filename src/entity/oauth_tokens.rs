@@ -20,6 +20,8 @@ pub struct Model {
     pub revoked: bool,
     pub access_expires_at: DateTimeWithTimeZone,
     pub refresh_expires_at: Option<DateTimeWithTimeZone>,
+    /// The MCP grant (2b) this row delegates through, if any.
+    pub grant_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }
 

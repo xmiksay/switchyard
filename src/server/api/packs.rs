@@ -75,6 +75,7 @@ struct ImportReportView {
     dry_run: bool,
     services: Vec<ImportRowView>,
     api_calls: Vec<ImportRowView>,
+    instances: Vec<ImportRowView>,
     scripts: Vec<ImportRowView>,
     endpoints: Vec<ImportRowView>,
 }
@@ -97,6 +98,7 @@ fn view_report(dry_run: bool, r: &ImportReport) -> ImportReportView {
         dry_run,
         services: view_rows(&r.services),
         api_calls: view_rows(&r.api_calls),
+        instances: view_rows(&r.instances),
         scripts: view_rows(&r.scripts),
         endpoints: view_rows(&r.endpoints),
     }

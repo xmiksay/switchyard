@@ -22,8 +22,8 @@ use anyhow::Result;
 use serde_json::json;
 
 use cp::{
-    api_call_body, call_tool, create_minimal_endpoint, endpoint_body, is_error, service_body,
-    setup, tool_json,
+    api_call_body, call_tool, create_minimal_endpoint, endpoint_body, human_creates_instance,
+    is_error, service_body, setup, tool_json,
 };
 use fixture::Behavior;
 use harness::{req, rpc};
@@ -147,11 +147,24 @@ async fn a_control_token_can_list_and_create_and_the_result_becomes_callable() -
     .await;
     assert!(!is_error(&created), "got {created:?}");
 
+    // The one human step: an instance over the service (the control plane cannot create one).
+    let inst = human_creates_instance(&h, "svc-a").await?;
+    let listed = rpc(
+        &h.router,
+        &h.control_token,
+        "/mcp",
+        call_tool(40, "instance.list", json!({})),
+    )
+    .await;
+    assert!(
+        tool_json(&listed).to_string().contains(&inst),
+        "instance.list shows it: {listed:?}"
+    );
     let created = rpc(
         &h.router,
         &h.control_token,
         "/mcp",
-        call_tool(4, "endpoint.create", endpoint_body("ep-a", "has(x)")),
+        call_tool(4, "endpoint.create", endpoint_body("ep-a", &inst)),
     )
     .await;
     assert!(!is_error(&created), "got {created:?}");

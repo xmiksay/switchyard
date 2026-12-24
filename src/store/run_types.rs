@@ -27,6 +27,8 @@ pub enum RunCallerKind {
     Session,
     /// An OAuth 2.1 access token.
     Oauth,
+    /// A raw login-IdP access token (2b).
+    IdpToken,
     /// A minted, hashed-at-rest bearer token.
     ServiceToken,
     /// The trusted local operator invoking the `switchyard` binary directly.
@@ -55,6 +57,10 @@ pub struct NewRun {
     pub target_slug: Slug,
     pub caller_kind: RunCallerKind,
     pub caller_id: String,
+    /// `session` | `mcp` | `idp_token` — where the caller's delegation came from, if any.
+    pub delegation: Option<String>,
+    /// The delegation's IdP subject (never the token, identity §4).
+    pub delegation_subject: Option<String>,
     pub request_id: String,
     /// The run's frozen wall-clock start (`runtime::budget::BudgetMeter::execution_start`) — see
     /// that field's own doc for why it's the source of truth a reproducible script reads from.
@@ -75,6 +81,9 @@ pub struct NewRun {
 #[derive(Debug, Clone)]
 pub struct NewRunCall {
     pub seq: i32,
+    pub instance_slug: Option<Slug>,
+    /// `none`, `token`, `app/client_credentials`, `delegated/obo`, …
+    pub auth: Option<String>,
     pub api_call_slug: Slug,
     pub service_slug: Slug,
     pub method: http::Method,
@@ -114,6 +123,8 @@ pub struct RunDetail {
     pub summary: RunSummary,
     pub caller_kind: RunCallerKind,
     pub caller_id: String,
+    pub delegation: Option<String>,
+    pub delegation_subject: Option<String>,
     pub request_id: String,
     pub execution_start: DateTime<Utc>,
     pub definition_snapshot: Value,
@@ -128,6 +139,8 @@ pub struct RunDetail {
 #[derive(Debug, Clone)]
 pub struct RunCall {
     pub seq: i32,
+    pub instance_slug: Option<Slug>,
+    pub auth: Option<String>,
     pub api_call_slug: Slug,
     pub service_slug: Slug,
     pub method: http::Method,
@@ -192,6 +205,7 @@ pub(super) fn caller_kind_to_str(kind: RunCallerKind) -> &'static str {
     match kind {
         RunCallerKind::Session => "session",
         RunCallerKind::Oauth => "oauth",
+        RunCallerKind::IdpToken => "idp_token",
         RunCallerKind::ServiceToken => "service_token",
         RunCallerKind::Cli => "cli",
     }
@@ -222,6 +236,7 @@ pub(super) fn str_to_caller_kind(s: &str) -> Result<RunCallerKind, StoreError> {
     match s {
         "session" => Ok(RunCallerKind::Session),
         "oauth" => Ok(RunCallerKind::Oauth),
+        "idp_token" => Ok(RunCallerKind::IdpToken),
         "service_token" => Ok(RunCallerKind::ServiceToken),
         "cli" => Ok(RunCallerKind::Cli),
         other => Err(StoreError::Malformed(format!(

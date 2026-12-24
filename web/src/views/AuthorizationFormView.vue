@@ -1,0 +1,169 @@
+<script setup lang="ts">
+// New/edit form for an authorization. `delegated` always runs over the built-in `login` app on
+// the caller's own token; `app` uses an external app's client credentials; `token` stores a
+// sealed value that is never shown again (a blank field keeps the stored one).
+import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ApiError } from "@/api";
+import type { AuthorizationWrite, ScopeKind } from "@/api";
+import { authorizationsApi } from "@/api";
+import { useAuthorizationsStore } from "@/stores/authorizations";
+import { useExternalAppsStore } from "@/stores/externalApps";
+import PageHeader from "@/components/PageHeader.vue";
+import DetailSection from "@/components/DetailSection.vue";
+import LoadingState from "@/components/LoadingState.vue";
+import FormField from "@/components/form/FormField.vue";
+import ValidationErrors from "@/components/form/ValidationErrors.vue";
+import ScopeSelect from "@/components/ScopeSelect.vue";
+import { dangerButtonClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
+import { slugError } from "@/lib/slug";
+
+const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
+const router = useRouter();
+const store = useAuthorizationsStore();
+const apps = useExternalAppsStore();
+
+const slugInput = ref(props.slug ?? "");
+const scope = ref<ScopeKind>("personal");
+const form = ref<AuthorizationWrite>({
+  kind: "token",
+  flow: null,
+  app: null,
+  header_name: "Authorization",
+  value_template: "Bearer {token}",
+  expires_at: null,
+});
+const credential = ref("");
+const hasCredential = ref(false);
+const status = ref<string | null>(null);
+const submitting = ref(false);
+const errors = ref<string[]>([]);
+const loading = ref(props.mode === "edit");
+
+onMounted(async () => {
+  await apps.fetchList();
+  if (props.mode === "edit" && props.slug) {
+    const existing = await store.fetchOne(props.slug);
+    if (existing) {
+      form.value = { ...existing, app: existing.kind === "app" ? existing.app : null };
+      scope.value = existing.scope;
+      hasCredential.value = existing.has_credential;
+      status.value = existing.status;
+    }
+    loading.value = false;
+  }
+});
+
+const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
+const usableApps = computed(() => apps.items.filter((a) => a.scope === scope.value));
+
+function payload(): AuthorizationWrite {
+  const f = form.value;
+  return {
+    kind: f.kind,
+    flow: f.kind === "delegated" ? (f.flow ?? "obo") : f.kind === "app" ? "client_credentials" : null,
+    app: f.kind === "app" ? f.app : null,
+    header_name: f.header_name,
+    value_template: f.value_template,
+    expires_at: f.expires_at || null,
+    credential: f.kind === "token" && credential.value ? credential.value : undefined,
+  };
+}
+
+async function submit(): Promise<void> {
+  if (slugProblem.value) return;
+  submitting.value = true;
+  errors.value = [];
+  try {
+    if (props.mode === "create") await store.create(slugInput.value, { ...payload(), scope: scope.value });
+    else if (props.slug) await store.update(props.slug, payload());
+    router.push("/authorizations");
+  } catch (e) {
+    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function act(action: "revoke" | "remove"): Promise<void> {
+  if (!props.slug) return;
+  errors.value = [];
+  try {
+    if (action === "revoke") await authorizationsApi.revoke(props.slug);
+    else await store.remove(props.slug);
+    await store.fetchList(true);
+    router.push("/authorizations");
+  } catch (e) {
+    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  }
+}
+</script>
+
+<template>
+  <LoadingState v-if="loading" label="loading authorization" />
+  <div v-else>
+    <PageHeader
+      :title="mode === 'create' ? 'New Authorization' : `Edit ${props.slug}`"
+      :subtitle="status ? `authorization — ${status}` : 'authorization'"
+      :back="{ to: '/authorizations', label: 'authorizations' }"
+    />
+    <ValidationErrors :errors="errors" />
+    <form class="flex flex-col gap-6" @submit.prevent="submit">
+      <DetailSection title="identity">
+        <div class="flex flex-col gap-4">
+          <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
+            <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="crm-obo" />
+          </FormField>
+          <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
+          <FormField v-if="mode === 'create'" label="scope" required>
+            <ScopeSelect v-model="scope" />
+          </FormField>
+          <FormField label="kind" required>
+            <select v-model="form.kind" :class="fieldClass + ' max-w-64'">
+              <option value="delegated">delegated — on behalf of the caller</option>
+              <option value="app">app — client credentials</option>
+              <option value="token">token — a stored value</option>
+            </select>
+          </FormField>
+          <FormField v-if="form.kind === 'delegated'" label="flow" required help="Runs on the caller's own login-IdP token via the built-in login app. Never falls back to an app identity.">
+            <select v-model="form.flow" :class="fieldClass + ' max-w-64'">
+              <option value="obo">on-behalf-of (Entra)</option>
+              <option value="token_exchange">token exchange (RFC 8693)</option>
+            </select>
+          </FormField>
+          <FormField v-if="form.kind === 'app'" label="external app" required>
+            <select v-model="form.app" :class="fieldClass + ' max-w-64'">
+              <option v-for="a in usableApps" :key="a.slug" :value="a.slug">{{ a.slug }}</option>
+            </select>
+          </FormField>
+          <FormField
+            v-if="form.kind === 'token'"
+            label="token"
+            :help="hasCredential ? 'A value is stored. Leave blank to keep it; it is never shown again.' : 'Sealed in the database and never shown again.'"
+          >
+            <input v-model="credential" type="password" autocomplete="new-password" :class="fieldClass + ' font-mono'" :placeholder="hasCredential ? 'unchanged' : ''" />
+          </FormField>
+          <FormField label="expires at" help="ISO 8601; empty for none. An expired authorization is refused at call time.">
+            <input v-model="form.expires_at" :class="fieldClass + ' max-w-64 font-mono'" placeholder="2027-01-01T00:00:00Z" />
+          </FormField>
+        </div>
+      </DetailSection>
+      <DetailSection title="header">
+        <div class="flex flex-col gap-4">
+          <FormField label="header name" required>
+            <input v-model="form.header_name" :class="fieldClass + ' font-mono'" />
+          </FormField>
+          <FormField label="value template" required help="{token} is replaced by the token.">
+            <input v-model="form.value_template" :class="fieldClass + ' font-mono'" />
+          </FormField>
+        </div>
+      </DetailSection>
+      <div class="flex items-center gap-3">
+        <button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save" }}</button>
+        <RouterLink to="/authorizations" :class="ghostButtonClass">cancel</RouterLink>
+        <button v-if="mode === 'edit' && status !== 'revoked'" type="button" :class="dangerButtonClass" @click="act('revoke')">revoke</button>
+        <button v-if="mode === 'edit'" type="button" :class="dangerButtonClass" @click="act('remove')">delete</button>
+      </div>
+    </form>
+  </div>
+</template>

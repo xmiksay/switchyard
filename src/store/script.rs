@@ -1,13 +1,13 @@
 //! `scripts` façade. [`ScriptStore::get`] mirrors `api_call.rs`'s composite read: the
-//! script row, its `script_params`, its `script_api_calls` allowlist (I1's *declarative*
-//! half — the fixed, human-curated set of api_calls a script may reach, resolved here into
-//! [`crate::model::ScriptDef::callable`]) and its tags.
+//! script row, its `script_params`, its `script_instances` manifest (I1's *declarative* half —
+//! the fixed, human-curated set of instances a script may name in `api()`, resolved here into
+//! [`crate::model::ScriptDef::instances`], each in the script's own scope) and its tags.
 //!
 //! `scripts` stores its own [`crate::model::Budgets`] opinion (I6) as five nullable
 //! columns, one per axis, rather than one JSONB blob — see the migration's module doc for
 //! why every axis needs to be independently representable here.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use sea_orm::{
@@ -16,15 +16,16 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::entity::{script_api_calls, script_params, scripts};
+use crate::authz::scope_rules::Reference;
+use crate::entity::{script_instances, script_params, scripts};
 use crate::model::{Param, ParamLocation, Scope, ScriptDef, Slug, Tag};
 
-use super::api_call::ApiCallStore;
+use super::InstanceStore;
 use super::api_call_params::{data_type_to_str, str_to_data_type};
 use super::meta::MetaStore;
 use super::{
-    StoreError, TagStore, db_err, enum_values_to_json, in_scope, json_to_enum_values, parse_slug,
-    slug_taken,
+    StoreError, TagStore, check_reference, db_err, enum_values_to_json, in_scope,
+    json_to_enum_values, parse_slug, slug_taken,
 };
 
 /// A script plus the tags it carries — see [`super::api_call::TaggedApiCall`] for why this
@@ -38,11 +39,12 @@ pub struct TaggedScript {
 #[derive(Clone)]
 pub struct ScriptStore {
     db: DatabaseConnection,
+    instances: InstanceStore,
 }
 
 impl ScriptStore {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: DatabaseConnection, instances: InstanceStore) -> Self {
+        Self { db, instances }
     }
 
     /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
@@ -100,7 +102,7 @@ impl ScriptStore {
             .await
             .map_err(db_err("script::create"))?;
         replace_params(&txn, id, &script.params).await?;
-        self.replace_callable(&txn, script.scope, id, &script.callable)
+        self.replace_instances(&txn, script.scope, id, &script.instances)
             .await?;
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
@@ -117,7 +119,7 @@ impl ScriptStore {
             .await
             .map_err(db_err("script::update"))?;
         replace_params(&txn, id, &script.params).await?;
-        self.replace_callable(&txn, script.scope, id, &script.callable)
+        self.replace_instances(&txn, script.scope, id, &script.instances)
             .await?;
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
@@ -132,7 +134,10 @@ impl ScriptStore {
         scripts::Entity::delete_by_id(id)
             .exec(&txn)
             .await
-            .map_err(db_err("script::delete"))?;
+            .map_err(super::in_use_err(
+                "script::delete",
+                format!("script {:?}", slug.as_str()),
+            ))?;
         MetaStore::bump_generation_in(&txn).await?;
         txn.commit().await.map_err(db_err("script::delete"))
     }
@@ -148,57 +153,64 @@ impl ScriptStore {
             .ok_or(StoreError::NotFound)
     }
 
+    pub(crate) async fn slug_by_id(&self, id: Uuid) -> Result<Slug, StoreError> {
+        let row = scripts::Entity::find_by_id(id)
+            .one(&self.db)
+            .await
+            .map_err(db_err("script::slug_by_id"))?
+            .ok_or(StoreError::NotFound)?;
+        parse_slug(&row.slug)
+    }
+
     async fn assemble(&self, row: scripts::Model) -> Result<TaggedScript, StoreError> {
         let id = row.id;
         let params = load_script_params(&self.db, id).await?;
-        let callable = self.load_callable(id).await?;
+        let instances = self.load_instances(id).await?;
         let tags = TagStore::new(self.db.clone()).tags_for_script(id).await?;
-        let script = to_model(row, params, callable)?;
+        let script = to_model(row, params, instances)?;
         Ok(TaggedScript { script, tags })
     }
 
-    async fn load_callable(&self, script_id: Uuid) -> Result<BTreeMap<String, Slug>, StoreError> {
-        let rows = script_api_calls::Entity::find()
-            .filter(script_api_calls::Column::ScriptId.eq(script_id))
+    async fn load_instances(&self, script_id: Uuid) -> Result<BTreeSet<Slug>, StoreError> {
+        let rows = script_instances::Entity::find()
+            .filter(script_instances::Column::ScriptId.eq(script_id))
             .all(&self.db)
             .await
-            .map_err(db_err("script::load_callable"))?;
-        let api_calls = ApiCallStore::new(self.db.clone());
-        let mut callable = BTreeMap::new();
+            .map_err(db_err("script::load_instances"))?;
+        let mut out = BTreeSet::new();
         for row in rows {
-            let slug = api_calls.slug_by_id(row.api_call_id).await?;
-            callable.insert(row.alias, slug);
+            out.insert(self.instances.slug_by_id(row.instance_id).await?);
         }
-        Ok(callable)
+        Ok(out)
     }
 
-    async fn replace_callable<C: ConnectionTrait>(
+    async fn replace_instances<C: ConnectionTrait>(
         &self,
         conn: &C,
         scope: Scope,
         script_id: Uuid,
-        callable: &BTreeMap<String, Slug>,
+        manifest: &BTreeSet<Slug>,
     ) -> Result<(), StoreError> {
-        script_api_calls::Entity::delete_many()
-            .filter(script_api_calls::Column::ScriptId.eq(script_id))
+        script_instances::Entity::delete_many()
+            .filter(script_instances::Column::ScriptId.eq(script_id))
             .exec(conn)
             .await
-            .map_err(db_err("script::replace_callable"))?;
-        let api_calls = ApiCallStore::new(self.db.clone());
-        for (alias, api_call_slug) in callable {
-            // Scoped to this script's own owner (I1): a script's `api()` binding must never
-            // resolve to another owner's api_call of the same slug, even though the bare slug
-            // string could coincide.
-            let api_call_id = api_calls.id_by_slug_for_owner(scope, api_call_slug).await?;
-            script_api_calls::ActiveModel {
-                id: Set(Uuid::new_v4()),
+            .map_err(db_err("script::replace_instances"))?;
+        for slug in manifest {
+            // I1 + "space never calls personal": the manifest stays in the script's own scope.
+            let target = check_reference(
+                Reference::SameScope("script", "instance"),
+                scope,
+                self.instances.scope_of(slug).await?,
+            )?;
+            let instance_id = self.instances.id_by_slug(target, slug).await?;
+            script_instances::ActiveModel {
                 script_id: Set(script_id),
-                api_call_id: Set(api_call_id),
-                alias: Set(alias.clone()),
+                instance_id: Set(instance_id),
             }
             .insert(conn)
             .await
-            .map_err(db_err("script::replace_callable"))?;
+            .map_err(db_err("script::replace_instances"))?;
         }
         Ok(())
     }
@@ -227,14 +239,14 @@ fn to_active_model(script: &ScriptDef, id: Uuid) -> scripts::ActiveModel {
 fn to_model(
     row: scripts::Model,
     params: Vec<Param>,
-    callable: BTreeMap<String, Slug>,
+    instances: BTreeSet<Slug>,
 ) -> Result<ScriptDef, StoreError> {
     Ok(ScriptDef {
         scope: Scope::from_owner(row.owner_id),
         slug: parse_slug(&row.slug)?,
         source: row.source,
         params,
-        callable,
+        instances,
         budgets: crate::model::Budgets {
             max_calls: row.max_calls.map(|v| v.max(0) as u32),
             max_bytes: row.max_bytes.map(|v| v.max(0) as u64),

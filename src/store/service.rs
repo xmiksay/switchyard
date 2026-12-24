@@ -108,16 +108,20 @@ impl ServiceStore {
     pub async fn delete(&self, scope: Scope, slug: &Slug) -> Result<(), StoreError> {
         let id = self.id_by_slug(scope, slug).await?;
         let txn = self.db.begin().await.map_err(db_err("service::delete"))?;
+        // Its instances cascade, but an instance an endpoint lists is `RESTRICT`ed.
         services::Entity::delete_by_id(id)
             .exec(&txn)
             .await
-            .map_err(db_err("service::delete"))?;
+            .map_err(super::in_use_err(
+                "service::delete",
+                format!("service {:?}", slug.as_str()),
+            ))?;
         MetaStore::bump_generation_in(&txn).await?;
         txn.commit().await.map_err(db_err("service::delete"))
     }
 
     /// Resolves a service's primary key from `(scope, slug)` — an internal join helper for
-    /// sibling stores (`api_call`, `auth_provider`); a `Uuid` is a plain scalar, never an
+    /// sibling stores (`api_call`, `instance`); a `Uuid` is a plain scalar, never an
     /// `entity::Model`.
     pub(crate) async fn id_by_slug(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
         services::Entity::find()

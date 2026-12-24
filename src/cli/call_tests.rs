@@ -15,6 +15,8 @@ fn sample_outcome(
     body: &[u8],
 ) -> crate::runtime::dispatch::DispatchOutcome {
     crate::runtime::dispatch::DispatchOutcome {
+        instance_slug: "crm".parse().unwrap(),
+        auth: "none".to_owned(),
         api_call_slug: slug("call-a"),
         service_slug: slug("svc"),
         method: ::http::Method::GET,

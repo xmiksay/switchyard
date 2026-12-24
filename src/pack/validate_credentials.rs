@@ -2,8 +2,8 @@
 //! free-form string reachable from a param's `default`/`fixed`, an api_call's
 //! `query_fixed`/`body_template`, or a service's `default_headers`. This is the backstop
 //! `plan.md` §6 calls for ("a pack never contains a credential, nor a reference to one"): the
-//! *type* already rules out an actual secret-value field, or even an auth-provider reference,
-//! existing anywhere in [`super::Pack`] (a pack carries no auth providers at all — see `pack`'s
+//! *type* already rules out an actual secret-value field, or even an authorization reference,
+//! existing anywhere in [`super::Pack`] (a pack carries no authorization at all — see `pack`'s
 //! own module doc), so the only way a credential can leak into a pack is a human pasting one
 //! into a string field that wasn't meant to hold one.
 //!

@@ -1,4 +1,4 @@
-// Shared shape behind every slug-addressed definition store (services, auth_providers, api_calls,
+// Shared shape behind every slug-addressed definition store (services, instances, authorizations, external apps, api_calls,
 // scripts, endpoints): a cached list plus per-slug detail fetch/upsert. Extracted once five stores
 // turned out to need the identical loading/error/cache dance — see `stores/services.ts` etc. for
 // the thin instantiations.

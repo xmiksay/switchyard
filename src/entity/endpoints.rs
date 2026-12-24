@@ -1,7 +1,7 @@
-//! `endpoints` — a tag-expression selection of tools exposed at `POST /mcp/{slug}` (bare
+//! `endpoints` — an explicit list of items (`endpoint_items`) exposed at `POST /mcp/{slug}` (bare
 //! `POST /mcp` is the control plane, `server::mcp::control`, and is never resolved as one of
 //! these). `write_ceiling` bounds the `access` level
-//! of any api_call the tag expression selects; `budgets` is folded element-wise (`min`)
+//! of any method an item exposes; `budgets` is folded element-wise (`min`)
 //! against every selected api_call's own budget before an [`crate::runtime::budget`]
 //! meter is built.
 
@@ -17,7 +17,6 @@ pub struct Model {
     /// `NULL` for a space object.
     pub owner_id: Option<Uuid>,
     pub slug: String,
-    pub tag_expr: String,
     /// `read` | `write`.
     pub write_ceiling: String,
     #[sea_orm(column_type = "JsonBinary")]

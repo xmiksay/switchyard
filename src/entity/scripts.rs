@@ -1,5 +1,5 @@
 //! `scripts` — a Rune program exposed as a tool. `source` is the Rune text;
-//! `script_api_calls` (I1's declarative half) is the only way its `api()`/`api_many()`
+//! `script_instances` (I1's declarative half) is the only way its `api()`/`api_many()`
 //! calls can reach HTTP. No `projection` column: a script returns its own
 //! already-composed value, so there is nothing for a declarative JSONPath projection to
 //! act on — that is strictly an `api_call` concept.
@@ -34,19 +34,11 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::script_params::Entity")]
     Params,
-    #[sea_orm(has_many = "super::script_api_calls::Entity")]
-    ApiCalls,
 }
 
 impl Related<super::script_params::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Params.def()
-    }
-}
-
-impl Related<super::script_api_calls::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ApiCalls.def()
     }
 }
 

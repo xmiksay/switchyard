@@ -14,8 +14,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
-    Scope, ScriptDef, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Param, ParamLocation,
+    ParamType, Scope, ScriptDef, Service, Slug, Tag,
 };
 use switchyard::store::Stores;
 
@@ -45,6 +45,7 @@ async fn seed_service(
         max_response_bytes: 1_000_000,
     };
     stores.service().create(&service).await?;
+    common::instance_for(stores, &service).await?;
     Ok(service.slug)
 }
 
@@ -100,13 +101,12 @@ async fn a_404_response_still_writes_a_run_calls_row_and_names_the_failure() -> 
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-404"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![EndpointItem::Instance(common::inst(&service_slug))],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 
@@ -184,13 +184,12 @@ async fn bad_arguments_fail_before_sending_and_write_no_run_calls_row() -> Resul
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-bad-args"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![EndpointItem::Instance(common::inst(&service_slug))],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 
@@ -231,7 +230,7 @@ async fn bad_arguments_fail_before_sending_and_write_no_run_calls_row() -> Resul
 }
 
 const THREE_CALLS_SCRIPT: &str = r#"
-api_many("thing", [#{ "id": "1" }, #{ "id": "2" }, #{ "id": "3" }]).await?
+api_many("svc-three-calls-inst", "thing", [#{ "id": "1" }, #{ "id": "2" }, #{ "id": "3" }]).await?
 "#;
 
 #[tokio::test]
@@ -261,7 +260,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
                 slug: slug("three-calls"),
                 source: THREE_CALLS_SCRIPT.to_owned(),
                 params: Vec::new(),
-                callable: BTreeMap::from([("thing".to_owned(), slug("thing"))]),
+                instances: BTreeSet::from([common::inst(&service_slug)]),
                 budgets: Budgets::default(),
                 description: None,
             },
@@ -273,13 +272,15 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
         .create(&EndpointDef {
             scope: h.admin_scope(),
             slug: slug("ep-three-calls"),
-            tag_expr: TagExpr::Has(tag),
+            items: vec![
+                EndpointItem::Instance(common::inst(&service_slug)),
+                EndpointItem::Script(slug("three-calls")),
+            ],
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: BTreeMap::new(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
 

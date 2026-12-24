@@ -54,6 +54,23 @@ impl UpstreamPool {
     }
 }
 
+impl UpstreamPool {
+    /// A client for external apps' discovery and token endpoints (T9): the same guarded
+    /// resolver as every upstream, so an app's `issuer` cannot point a token request at an
+    /// internal address.
+    pub fn token_client(&self) -> Result<Client, ClientBuildError> {
+        let resolver = Arc::new(GuardedResolver::new(Arc::clone(&self.dns), self.policy));
+        Client::builder()
+            .dns_resolver(resolver)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .referer(false)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| ClientBuildError(e.to_string()))
+    }
+}
+
 fn build_client(
     service: &Service,
     dns: Arc<dyn DnsBackend>,

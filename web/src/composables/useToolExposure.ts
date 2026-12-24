@@ -1,9 +1,8 @@
 // Derives "which endpoints expose this api_call/script, as what tool" by cross-referencing the
-// endpoints list against each endpoint's already-resolved plan. There is no direct API for "which
-// endpoints select definition X" — an endpoint's tag_expr is only evaluated server-side inside
-// `resolve::build_plan` — so the honest way to answer it client-side is to fetch every endpoint's
-// plan and look for a tool whose target matches, not to re-implement tag-expression evaluation
-// here. A plain composable rather than a store: it holds no state of its own, only derives from
+// endpoints list against each endpoint's already-resolved plan. An api_call is exposed as a
+// method of every listed instance over its service (minus the write ceiling), which only
+// `resolve::build_plan` decides — so the honest way to answer it client-side is to fetch every
+// endpoint's plan and look for a tool whose target matches. A plain composable rather than a store: it holds no state of its own, only derives from
 // `useEndpointsStore`/`useEndpointPlanStore`.
 import { computed } from "vue";
 import { useEndpointsStore, useEndpointPlanStore } from "@/stores/endpoints";
@@ -14,7 +13,8 @@ export interface ToolExposure {
   tool: ToolView;
 }
 
-export function useToolExposure(targetKind: "api_call" | "script", targetSlug: () => string) {
+export function useToolExposure(kind: "api_call" | "script", targetSlug: () => string) {
+  const targetKind = kind === "api_call" ? "method" : "script";
   const endpoints = useEndpointsStore();
   const plans = useEndpointPlanStore();
 

@@ -24,9 +24,9 @@ rows (or an imported YAML pack)
         │
         ▼
    resolve::build_plan ───► every statically checkable invariant is decided HERE
-        │                    I1 declared-calls  I2 reachable origins
-        │                    I3 template compile  I5 auth↔origin binding
-        │                    I6 budget folding
+        │                    I1 instance manifests  I2 reachable origins
+        │                    I3 template compile    I5 instance↔origin binding
+        │                    I6 budget folding      scope rules (again)
         ▼
   EndpointPlan (immutable, cached, generation-guarded)
         │
@@ -35,7 +35,7 @@ rows (or an imported YAML pack)
         └──► cli             switchyard call / script run
                  │
                  ▼
-            runtime::Executor ──► http:: bind → guard → auth → send → body → project
+            runtime::Executor ──► credentials (mint once) ──► http:: bind → guard → auth → send → body → project
                  │
                  ▼
             runs + run_calls (definition snapshot, redacted I/O, per-call timings)
@@ -63,17 +63,18 @@ fast and the integration suite small, and it is worth defending against convenie
 | `model` | Domain types. No `sea_orm`, no clock, no I/O. |
 | `schema` | Generates the MCP `inputSchema` from the typed param list, and binds caller arguments against that list — never against the generated schema. |
 | `http` | The upstream client. Where I2, I3 and I4 are physically enforced. |
-| `secret` | `Secret`: no `Debug`/`Display`/`Serialize`, `pub(crate)` exits only into a sensitive `HeaderValue` or an IdP token request; `Keyring` seals every stored secret (AES-256-GCM, AAD per row). |
-| `authz` | Pure authorization: the permission claim parser (`Perms`), `Principal`, `check(caller, endpoint, tool, verb)`, `can_read`/`can_write`/`can_test_run`/`can_read_run`. |
+| `secret` | `Secret`: no `Debug`/`Display`/`Serialize`, `pub(crate)` exits only into a sensitive `HeaderValue` or a token-request form; `SecretBackend` (the crypto seam) seals every stored secret — `Keyring` (AES-256-GCM, AAD per row) is the only implementation. |
+| `credential` | Token acquisition without axum or the store: `TokenExchanger` (OAuth token endpoint: OBO, RFC 8693, client credentials), `SubjectTokens` (the caller's T0), `jwks::AccessTokenValidator` (raw login-IdP tokens), the in-memory single-flight `TokenCache`, `Delegation` and the typed `DelegationError`. |
+| `authz` | Pure authorization: the permission claim parser (`Perms`), `Principal`, `check(caller, endpoint, tool, verb)`, `can_read`/`can_write`/`can_test_run`/`can_read_run`, and `scope_rules` (which scope may reference which). |
 | `project` | Declarative JSONPath projection. |
 | `resolve` | Rows → validated `EndpointPlan`. The invariant chokepoint. |
-| `runtime` | Budgets, dispatch, fan-out, partial failure, the tagged `{kind, message, status}` error object (`error_object`) every failed call is described by, the audit record. |
-| `script` | Rune: sandboxed engine (instruction budget, memory limit, wall-clock watchdog), the host API (`api`/`api_many`/`api_try`, `state_*`), the bridge from the VM's blocking thread to the run's task, the date/JSON/YAML/regex/text standard library. See [`docs/scripting.md`](scripting.md) for the full script-callable reference. |
-| `store` | Per-aggregate façades over the database, including `StateStore` for the script state store. |
+| `runtime` | Budgets, `credentials` (an instance's authorization → a ready header, minted per call; `Minter` holds the cache and token endpoints), dispatch, fan-out, partial failure, the tagged `{kind, message, status}` error object (`error_object`) every failed call is described by, the audit record. |
+| `script` | `ScriptEngine` (the engine seam; `RuneEngine` the only one). Rune: sandboxed engine (instruction budget, memory limit, wall-clock watchdog), the host API (`api`/`api_many`/`api_try(instance, method, args)`, `state_*`), the bridge from the VM's blocking thread to the run's task, the date/JSON/YAML/regex/text standard library. See [`docs/scripting.md`](scripting.md) for the full script-callable reference. |
+| `store` | Per-aggregate façades over the database, including `StateStore` for the script state store and `SealedStore` (the sealed-column registry behind `secrets status|rotate`). |
 | `entity`, `migration` | SeaORM entities and in-crate migrations. |
-| `pack` | Portable YAML export/import — carries no auth providers at all (an api_call names none of its own, and a pack has no `auth_providers` map either). |
-| `server` | Login (OIDC, `server::grant` refresh; dev password form), the account gate (`server::principal`), MCP data plane, OAuth 2.1 AS, the `/api/v1` bearer-only stub, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`), embedded SPA. |
-| `cli` | Local-process entry points, including everything an agent must never be able to do. |
+| `pack` | Portable YAML export/import (format 2) — instances travel without an authorization, endpoints as item lists, scripts with their instance manifests; a pack carries no authorization, external app or credential. |
+| `server` | Login (OIDC, `server::grant` refresh and `GrantSubjectTokens`; dev password form), the MCP grant round at consent (`server::mcp_grant`), the account gate (`server::principal`), MCP data plane, OAuth 2.1 AS, the `/api/v1` bearer-only stub, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`, `/api/{external_apps,authorizations,instances,grants}`), embedded SPA. |
+| `cli` | Local-process entry points, including everything an agent must never be able to do (`secrets status|rotate` among them). |
 
 ## Auth model
 
@@ -118,9 +119,24 @@ for space runs — the holder of that endpoint's `review`.
 | Kind | Resolved from | Can reach |
 |---|---|---|
 | `Session` | the `sy_session` cookie, via `Caller`'s `FromRequestParts` impl | `/api/*` (the SPA's admin API) only — refused on `/api/v1/*` |
-| `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_bearer`) | `/mcp*`, `/api/v1/*` — with the granting user's permissions |
+| `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_bearer`) | `/mcp*`, `/api/v1/*` — with the granting user's permissions; one bound by RFC 8707 `resource` to `/mcp/{slug}` reaches only that endpoint, never the control plane |
 | `ServiceToken` | a bearer minted by `switchyard token mint` or `POST /api/tokens` | `/mcp*`, `/api/v1/*` — the owner's current permissions ∩ the token's endpoint grants |
 | `Cli` | running the `switchyard` binary directly | everything; a process that can run it already has full DB and key access |
+
+| `IdpToken` | a raw access token of the login IdP (a JWT), validated against its JWKS — only with `SY_OIDC_ALLOWED_CLIENTS` set | `/mcp/{slug}`, `/api/v1/*` — the token's own claim, per request; never the control plane |
+
+**Delegation** (identity §2, §4; roadmap 2b). A caller carries a `credential::Delegation`: a
+session's grant (a test run from the UI), the MCP grant its OAuth token was issued on, or the raw
+IdP token it presented — never anyone else's, and never a token from a grant, only a reference. A
+service token and the CLI carry none, so a delegated instance fails `no_user_assertion` rather than
+falling back to an app identity. Approving an MCP client as an OIDC user runs a separate OIDC round
+(`prompt=none`, then interactive) that stores an `mcp` grant of that client; its OAuth tokens
+point at it (`grant_id`), refresh it lazily (re-reading the claim) and die with it. A token issued
+for `{base}/mcp/{slug}` (RFC 8707 `resource`) reaches only that endpoint (not the control plane),
+and its consent screen describes only an endpoint the user may call. Minted downstream tokens
+live in memory only, keyed (grant or raw token, subject, app, scope), until `exp − 60 s` (expired
+entries dropped on the next insert); logout,
+revoke and `invalid_grant` purge them, and the grant is checked live before any lookup.
 
 The cookie/bearer split is structural (design §2): `Caller`'s extractor never inspects
 `Authorization`, and the bearer paths never read the cookie. `/api/v1/*` exists only as a
@@ -132,52 +148,59 @@ works for an `admin` only (roadmap O6).
 
 ## Data model
 
-Five definition entities, each in one scope, plus identity, grants, tokens and audit.
+Definitions, each in one scope, plus identity, grants, tokens and audit.
 
 | Entity | Holds |
 |---|---|
-| `service` | Base URL, origin allowlist, rate limit, default headers, timeouts, concurrency. The thing that changes when a pack is shared. A path on the base URL (`https://host/api/v1`) is a prefix every api_call's `path_template` is appended to; a query string or fragment is rejected at write time. |
-| `auth_provider` | Kind (bearer / api key / OAuth), the credential source — either the env **key name** (space only) or the value itself, sealed on the row (a personal provider) — declared scopes, and the origin it is bound to. `service_id` is `UNIQUE`: a service has at most one, and every api_call on it uses it — an api_call carries no auth reference of its own. |
-| `api_call` | One operation: method, path template, typed params, projection, read/write class, idempotency, tags. |
-| `script` | A Rune composition, its declared api_calls, its budgets. |
-| `endpoint` | What an agent sees: a tag expression over api_calls and scripts, aliases, budgets, a read/write ceiling. |
+| `service` | Base URL, origin allowlist, rate limit, default headers, timeouts, concurrency. A path on the base URL (`https://host/api/v1`) is a prefix every api_call's `path_template` is appended to; a query string or fragment is rejected at write time. |
+| `api_call` | One operation of a service: method, path template, typed params, projection, read/write class, idempotency, tags. |
+| `external_app` | An OIDC client registration (issuer, `client_id`, client auth `secret` or `federated` — space only; `client_secret` sealed). `login` is reserved: the built-in app synthesised from `SY_OIDC_*`. Forge kinds and `private_key_jwt` are reserved values. |
+| `authorization` | How a token is obtained: `delegated` (`obo` / `token_exchange` over `login`, holds nothing), `app` (`client_credentials` of an external app), `token` (a sealed value with expiry and `revoked_at`). `oauth` and `runner_login` are reserved. Header name and `{token}` template. |
+| `instance` | A service + an authorization (`NULL` = `none`) + requested scopes/audience + the human-set `bound_origin` (I5). Its *methods* are its service's api_calls. |
+| `script` | A Rune composition, its `instances` manifest (`script_instances`), its budgets. |
+| `endpoint` | What an agent sees: an explicit list of `endpoint_items` (whole instances, scripts; `endpoint`/`command` reserved), aliases (a method or a script), budgets, a read/write ceiling that filters methods. |
+| `plugin` | Schema only (2b): a plugin's YAML; `source_plugin_id` on every definition marks what it created. |
 
-Grouping is by **tags, many-to-many** — not a tree. A tag comes from the service, the domain and
-the read/write class; an endpoint selects with an expression over them.
+Tags are labels for finding things; they select nothing. Deleting an instance or script an
+endpoint lists, an authorization an instance uses, or an external app an authorization uses is
+refused (`RESTRICT`), naming the user — an endpoint never changes silently.
 
-**Scope** (design §2): every definition — `service`, `auth_provider`, `api_call`, `script`,
-`endpoint` — and every `run` and `state_entries` row carries `scope_kind` (`space` | `user`) and a
-nullable `owner_id`, kept consistent by a `CHECK`. Slugs are `UNIQUE` per kind **across every
-scope** — no shadowing; endpoint slugs `agents`, `runs`, `openapi` are reserved. A definition
-references only definitions in its own scope (the space never calls a personal one); stores filter
-every lookup through `store::in_scope`. `tags` and their membership joins have no scope — a tag is
-a shared vocabulary hanging off already-scoped rows. Writes to the space are `admin`-only until 2c.
+**Scope** (design §2): every definition and every `run` and `state_entries` row carries
+`scope_kind` (`space` | `user`) and a nullable `owner_id`, kept consistent by a `CHECK`. Slugs are
+`UNIQUE` per kind **across every scope** — no shadowing; endpoint slugs `agents`, `runs`, `openapi`
+are reserved. `authz::scope_rules` decides references, enforced by the stores on write and again by
+`resolve` over the rows it loads: the space never uses anything personal; a personal instance uses
+only its owner's authorization (a space service is fine); an authorization uses an external app of
+its own scope; endpoint items and script manifests stay in their own scope. A reference into another
+user's personal space answers "not found". Writes to the space are `admin`-only until 2c.
 
 Identity: `users` (an OIDC identity *or* a dev password — `ck_users_one_login` —, the permission
-snapshot, `disabled_at`), `grants` (sealed IdP refresh tokens: `session` now, `mcp`/`trigger` in
-2b/Fáze 3), `sessions` (hashed cookies, bound to their grant; the hourly retention sweep deletes an expired
-session together with its grant, and `session` grants left with no session after an hour), `service_tokens` +
-`service_token_endpoints`, and the OAuth AS's `oauth_*` tables. The schema is a squashed baseline
-(`m0001_identity`, `m0002_definitions`, `m0003_runs_state`); Fáze 2 recreates the database, and the
-sub-phases may edit the baseline until the first switchyard release.
+snapshot, `disabled_at`), `grants` (sealed IdP refresh tokens: `session`, `mcp` — one per OAuth
+client, `trigger` in Fáze 3), `sessions` (hashed cookies, bound to their grant; the hourly retention
+sweep deletes an expired session together with its grant, `session` grants left with no session
+after an hour, and an `mcp` grant an hour after its last OAuth token), `service_tokens` +
+`service_token_endpoints`, and the OAuth AS's `oauth_*` tables (codes, tokens and remembered
+consents point at their MCP grant). The schema is a squashed baseline (`m0001_identity`,
+`m0002_definitions`, `m0003_endpoints`, `m0004_runs_state`); Fáze 2 recreates the database, and
+the sub-phases may edit the baseline until the first switchyard release.
 
-**Secrets are sealed** (identity §8, `secret::keyring`): AES-256-GCM with keys from
-`SY_SECRET_KEYS` (`kid:base64,…`, the first active), stored as `{kid, nonce, ct}` JSONB with AAD
-`(table, column, row id)` so a ciphertext cannot be moved to another row. Two columns hold one:
-`auth_providers.credential_value` (a personal provider's own credential) and
-`grants.refresh_token`. A `credential_env_key` (`SY_CRED_*` only, checked on write and at send
-time) is a space-only source — a user never uses a process-wide credential (identity §3).
-Everything else credential-shaped is a hash or never touches the database (the OIDC client
-secret).
+**Secrets are sealed** (identity §8) through the `secret::SecretBackend` seam — today the local
+`Keyring`: AES-256-GCM with keys from `SY_SECRET_KEYS` (`kid:base64,…`, the first active), stored
+as `{kid, nonce, ct}` JSONB with AAD `(table, column, row id)` so a ciphertext cannot be moved to
+another row. The sealed columns — `authorizations.credential`, `external_apps.client_secret`,
+`grants.refresh_token` — are `COMMENT … 'sealed'` and listed in `store::sealed::SEALED_COLUMNS`
+(a test keeps the two equal); `switchyard secrets status|rotate` counts and rewraps them. There is
+no credential from the environment any more (`SY_CRED_*` is gone, 2b O3); the login IdP's client
+secret is the one environment-only credential. A Vault/OpenBao Transit backend is an optional later
+component behind the same seam (a `vault:` key id can never collide with a local one).
 
 I4 forbids a credential reaching a model-visible surface, not persistence, and a stored value is
 write-only from every surface: the store reads it back only as a `secret::Secret` (no `Display`,
-`Serialize` or `Deref`; its only exits are a sensitive outgoing header and its own column), the
-`/api/auth_providers` reads return just `has_stored_credential`, no control-plane MCP tool can
-read, create or modify an auth provider or any credential (`endpoint.list`/`endpoint.get` expose
-only the slugs of the providers an endpoint is scoped to, and an `endpoint.plan` error can name a
-provider slug and its `bound_origin` — never a credential), a pack carries no auth providers at
-all, and a run's definition snapshot holds none either. `script_api_calls` is I1's declarative half.
+`Serialize` or `Deref`; its exits are a sensitive outgoing header, a token-request form and its own
+column), the API reports `has_credential` / `has_client_secret`, the MCP control plane only lists
+instance and authorization metadata (`instance.list`, `authorization.list`) and cannot create or
+change either, a pack carries no authorization, and a run's definition snapshot records an instance
+only by its authorization's slug and kind. `script_instances` is I1's declarative half.
 
 List-valued columns (`origin_allowlist`, `scopes`, `redirect_uris`) are **`JSONB`, not `TEXT[]`**.
 SeaORM's Postgres array support sits behind a feature flag, and the schema is already JSONB-heavy
@@ -189,7 +212,10 @@ buys nothing here. Switching later needs a migration — the two are wire-incomp
 `runs` stores a full `definition_snapshot` of what actually executed plus a `definition_digest`.
 Because definitions are mutable (see below), that snapshot is the *only* answer to "what did this
 tool look like when it ran", so it carries the api_call/script, its params, its projection, the
-service minus credentials, and the folded budgets. Each entry in a run's `errors` array carries a stable `kind` (`http_status`, `budget_exceeded`,
+service minus credentials, the instance (its authorization's slug and kind), and the folded
+budgets. `runs.delegation`/`delegation_subject` record whose identity a delegated call used (the
+subject, never a token), and each `run_calls` row its instance and authorization kind
+(`delegated/obo`, `app/client_credentials`, `token`, `none`). Each entry in a run's `errors` array carries a stable `kind` (`http_status`, `budget_exceeded`,
 and the rest) beside its human-readable message — the same tag a script sees on a failed
 `api_many` item, built by one shared function so the two cannot describe the same failure
 differently. Without it the log could only be filtered by matching prose.
@@ -197,7 +223,7 @@ differently. Without it the log could only be filtered by matching prose.
 `run_calls.seq` is the **input** index of a
 fan-out, never the completion index — the ordering guarantee that survived I7's retirement.
 
-**`state_entries`** (migration `m0003_runs_state`) is the script state store (design §5, *Stav*): one row
+**`state_entries`** (migration `m0004_runs_state`) is the script state store (design §5, *Stav*): one row
 per `(scope, namespace, key)` (`UNIQUE NULLS NOT DISTINCT`, the space being `owner_id IS NULL`) with a `mode` (`value` — JSONB, readable; `hash` — an argon2id PHC
 string, write and compare only), a `version` taken from the global `state_entry_version` sequence on every
 write, so it never repeats for an address even after a delete or purge (compare-and-swap via
@@ -220,9 +246,16 @@ in the rest behind the same interface, never by widening it.
 |---|---|---|---|
 | execution | `Executor` | `runtime::Executor`, in-process on the server | runner daemon → k8s Job |
 | agent | `AgentRuntime` | — (not built yet) | Claude Code first, other CLIs later |
-| scripts | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rune behind `script::bindings` (`api` / `api_many` / `api_try`, `state_*`); the golden probe pins the surface | any other engine |
-| authorization | authorization kind | `auth_providers` per service (`http::auth`) | new flows and IdPs |
+| scripts | `script::ScriptEngine` + host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` behind `script::bindings` (`api` / `api_many` / `api_try(instance, method, args)`, `state_*`); the golden probe pins the surface | any other engine |
+| crypto | `secret::SecretBackend` | the local keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (optional, later) |
+| token acquisition | `credential::TokenExchanger` | the OAuth token endpoint (OBO, RFC 8693, client credentials) | GitHub App installation tokens, more flows |
+| the caller's token | `credential::SubjectTokens` | session and MCP grants (`server::grant::GrantSubjectTokens`) | trigger grants (Fáze 3) |
+| IdP token validation | `credential::jwks::AccessTokenValidator` | the login IdP's JWKS (`JwksValidator`) | other IdPs |
+| authorization | authorization kind | `delegated`, `app`, `token` (`runtime::credentials`) | `oauth`, `runner_login`, `app_installation` |
 | inputs | hook, cron, MCP, HTTP API, message channels | MCP (`server::mcp`) and the session-only admin API (`server::api`) | more channels and plugins |
+
+The principle (design §11): a critical part sits behind one trait per real seam, with one
+implementation today — no speculative generic layers.
 
 **Contracts that change only deliberately** — each change is a conscious, documented decision,
 never a side effect of an implementation swap:

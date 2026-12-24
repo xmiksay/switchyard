@@ -48,6 +48,8 @@ impl RunStore {
             target_slug: Set(run.target_slug.as_str().to_owned()),
             caller_kind: Set(caller_kind_to_str(run.caller_kind).to_owned()),
             caller_id: Set(run.caller_id.clone()),
+            delegation: Set(run.delegation.clone()),
+            delegation_subject: Set(run.delegation_subject.clone()),
             request_id: Set(run.request_id.clone()),
             execution_start: Set(run.execution_start.into()),
             definition_snapshot: Set(run.definition_snapshot.clone()),
@@ -72,6 +74,8 @@ impl RunStore {
                 id: Set(Uuid::new_v4()),
                 run_id: Set(id),
                 seq: Set(call.seq),
+                instance_slug: Set(call.instance_slug.as_ref().map(|s| s.as_str().to_owned())),
+                auth: Set(call.auth.clone()),
                 api_call_slug: Set(call.api_call_slug.as_str().to_owned()),
                 service_slug: Set(call.service_slug.as_str().to_owned()),
                 method: Set(call.method.to_string()),
@@ -271,6 +275,8 @@ fn summary_to_model(row: runs::Model) -> Result<RunSummary, StoreError> {
 fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError> {
     let caller_kind = str_to_caller_kind(&row.caller_kind)?;
     let caller_id = row.caller_id.clone();
+    let delegation = row.delegation.clone();
+    let delegation_subject = row.delegation_subject.clone();
     let request_id = row.request_id.clone();
     let execution_start = row.execution_start.with_timezone(&Utc);
     let definition_snapshot = row.definition_snapshot.clone();
@@ -284,6 +290,8 @@ fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError> {
         summary: summary_to_model(row)?,
         caller_kind,
         caller_id,
+        delegation,
+        delegation_subject,
         request_id,
         execution_start,
         definition_snapshot,
@@ -305,6 +313,8 @@ fn call_to_model(row: run_calls::Model) -> Result<RunCall, StoreError> {
     })?;
     Ok(RunCall {
         seq: row.seq,
+        instance_slug: row.instance_slug.as_deref().map(parse_slug).transpose()?,
+        auth: row.auth,
         api_call_slug: parse_slug(&row.api_call_slug)?,
         service_slug: parse_slug(&row.service_slug)?,
         method,

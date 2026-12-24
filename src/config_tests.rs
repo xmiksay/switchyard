@@ -167,15 +167,41 @@ fn db_url_password_is_redacted() {
 }
 
 #[test]
-fn credential_keys_are_filtered_and_sorted() {
-    let keys = credential_env_keys(|| {
-        vec![
-            ("SY_CRED_Z".into(), "s".into()),
-            ("PATH".into(), "/bin".into()),
-            ("SY_CRED_A".into(), "s".into()),
-        ]
-    });
-    assert_eq!(keys, vec!["SY_CRED_A", "SY_CRED_Z"]);
+fn raw_token_settings_parse_with_defaults() {
+    let base = [
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_OIDC_ISSUER", "https://idp.example.com"),
+        ("SY_OIDC_CLIENT_ID", "sy"),
+        ("SY_OIDC_CLIENT_SECRET", "s"),
+    ];
+    let c = Config::from_lookup(lookup(&base)).unwrap();
+    let oidc = c.oidc.unwrap();
+    assert!(oidc.allowed_clients.is_empty(), "raw tokens off by default");
+    assert_eq!(oidc.audiences, vec!["sy".to_owned()]);
+    assert_eq!(oidc.tenant_id, None);
+
+    let mut more = base.to_vec();
+    more.extend([
+        ("SY_OIDC_ALLOWED_CLIENTS", "claude, cli ,"),
+        ("SY_OIDC_AUDIENCES", "api://switchyard,sy"),
+        ("SY_OIDC_TENANT_ID", "t1"),
+        ("SY_FEDERATED_TOKEN_FILE", "/var/run/token"),
+    ]);
+    let c = Config::from_lookup(lookup(&more)).unwrap();
+    let oidc = c.oidc.clone().unwrap();
+    assert_eq!(
+        oidc.allowed_clients,
+        vec!["claude".to_owned(), "cli".to_owned()]
+    );
+    assert_eq!(
+        oidc.audiences,
+        vec!["api://switchyard".to_owned(), "sy".to_owned()]
+    );
+    assert_eq!(oidc.tenant_id.as_deref(), Some("t1"));
+    assert_eq!(
+        c.federated_token_file,
+        Some(std::path::PathBuf::from("/var/run/token"))
+    );
 }
 
 #[test]

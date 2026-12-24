@@ -23,9 +23,11 @@
 //! since a script run can make more than one batch's worth of calls.
 
 pub mod budget;
+pub mod credentials;
 pub mod dispatch;
 pub mod error_object;
 pub mod fanout;
+mod minter;
 pub mod partial;
 pub mod recorder;
 pub mod snapshot;
@@ -42,11 +44,12 @@ use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::model::StateLimits;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::ToolTarget;
-use crate::script::{ScriptHost, StateAccess, run_script};
+use crate::script::{ScriptEngine, ScriptHost, StateAccess, run_script};
 use crate::store::{RunCaller, RunStatus, StoreError, Stores};
 
 use budget::{BudgetAxis, BudgetMeter};
-use dispatch::{AuthProviders, DispatchContext};
+use credentials::{Minter, RunCredentials};
+use dispatch::{CallName, DispatchContext};
 use fanout::ConcurrencyLimits;
 use partial::{BatchStatus, run_batch};
 use recorder::RunRecord;
@@ -61,8 +64,6 @@ pub enum ExecutorError {
     ToolNotFound { name: String },
     #[error("tool {name:?} names a script that is not on this endpoint's plan")]
     ScriptNotOnPlan { name: String },
-    #[error("loading auth providers: {0}")]
-    Auth(StoreError),
     #[error("recording the run: {0}")]
     Record(StoreError),
 }
@@ -128,6 +129,8 @@ pub struct Executor {
     policy: SsrfPolicy,
     max_redirects: u8,
     state_limits: StateLimits,
+    engine: Arc<dyn ScriptEngine>,
+    minter: Arc<Minter>,
 }
 
 impl Executor {
@@ -138,7 +141,16 @@ impl Executor {
             policy,
             max_redirects: 5,
             state_limits: StateLimits::default(),
+            engine: crate::script::default_engine(),
+            minter: Arc::new(Minter::offline()),
         }
+    }
+
+    /// The process's minter (token cache, token endpoints, caller tokens); without one, only
+    /// `none` and `token` authorizations work.
+    pub fn with_minter(mut self, minter: Arc<Minter>) -> Self {
+        self.minter = minter;
+        self
     }
 
     /// The operator's `SY_STATE_*` ceilings for scripts' state operations; defaults otherwise.
@@ -159,6 +171,7 @@ impl Executor {
         tool_name: &str,
         args: Value,
         caller: RunCaller,
+        delegation: crate::credential::Delegation,
     ) -> Result<RunResult, ExecutorError> {
         let started = Instant::now();
 
@@ -167,13 +180,15 @@ impl Executor {
             .ok_or_else(|| ExecutorError::ToolNotFound {
                 name: tool_name.to_owned(),
             })?;
-        let auth = AuthProviders::load(&self.stores.auth_provider(), plan)
-            .await
-            .map_err(ExecutorError::Auth)?;
+        let credentials = RunCredentials::new(
+            Arc::clone(&self.minter),
+            Some(self.stores.clone()),
+            delegation,
+        );
         let ctx = DispatchContext {
             pool: &self.pool,
             policy: &self.policy,
-            auth: &auth,
+            credentials: &credentials,
             max_redirects: self.max_redirects,
         };
         let limits = ConcurrencyLimits::build(plan, tool.budgets.max_concurrency);
@@ -190,6 +205,7 @@ impl Executor {
                     }
                 })?;
                 let host = ScriptHost {
+                    engine: Arc::clone(&self.engine),
                     plan,
                     ctx: &ctx,
                     limits: &limits,
@@ -206,14 +222,14 @@ impl Executor {
                     Err(e) => (RunStatus::Error, None, Some(e.to_string()), run.calls),
                 }
             }
-            ToolTarget::ApiCall(_) => {
+            ToolTarget::Method { .. } => {
                 let batch = run_batch(
                     plan,
                     &ctx,
                     &limits,
                     &meter,
                     None,
-                    vec![(tool_name.to_owned(), args.clone())],
+                    vec![(CallName::Tool(tool_name.to_owned()), args.clone())],
                 )
                 .await;
                 let status = to_run_status(batch.status);
@@ -238,6 +254,7 @@ impl Executor {
                 plan,
                 tool,
                 caller,
+                delegation: credentials.delegation(),
                 request_id,
                 args,
                 output_redacted: value.clone(),

@@ -1,9 +1,9 @@
 //! `GET/POST/PUT/DELETE /api/api_calls[/{slug}]` and `POST /api/api_calls/{slug}/test`.
 //!
 //! `api_calls.slug` is unique across every scope, so this resource is addressed by its bare slug
-//! — [`find`] does the lookup within the slug's scope. Moving an api_call to a different service via `PUT` is rejected for
-//! the same reason `auth_providers.rs` rejects it: `ApiCallStore::update` looks the existing row
-//! up by `(service_slug, slug)`.
+//! — [`find`] does the lookup within the slug's scope. Moving an api_call to a different service
+//! via `PUT` is rejected: `ApiCallStore::update` looks the existing row up by
+//! `(service_slug, slug)`.
 
 use std::collections::BTreeSet;
 

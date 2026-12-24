@@ -30,11 +30,11 @@ use super::state::AppState;
 use super::{auth, oidc};
 
 const OIDC_FLOW_COOKIE_NAME: &str = "sy_oidc_flow";
-const FLOW_TTL_SECS: u64 = 600;
+pub(super) const FLOW_TTL_SECS: u64 = 600;
 /// When the IdP does not say how long the access token lives.
 const DEFAULT_EXPIRES_IN_SECS: i64 = 300;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct OidcCallbackQuery {
     #[serde(default)]
     pub code: Option<String>,
@@ -47,11 +47,14 @@ pub struct OidcCallbackQuery {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct FlowState {
-    state: String,
-    verifier: String,
-    nonce: String,
-    next: String,
+pub(super) struct FlowState {
+    pub(super) state: String,
+    pub(super) verifier: String,
+    pub(super) nonce: String,
+    pub(super) next: String,
+    /// Set when this round obtains an MCP grant at OAuth consent (2b) rather than a login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mcp_grant: Option<super::mcp_grant::McpGrantRound>,
 }
 
 /// `GET /login/oidc/start` — discovers the provider, mints `state`/`nonce`/PKCE, stashes them
@@ -75,6 +78,7 @@ pub async fn get_oidc_start(
         verifier: pkce.verifier,
         nonce: auth::new_token(),
         next,
+        mcp_grant: None,
     };
     let authorize_url = match oidc::authorize_url(
         &discovery,
@@ -82,6 +86,8 @@ pub async fn get_oidc_start(
         &flow.state,
         &pkce.challenge,
         &flow.nonce,
+        None,
+        None,
     ) {
         Ok(u) => u,
         Err(e) => {
@@ -114,6 +120,10 @@ pub async fn get_oidc_callback(
         tracing::warn!("oidc callback: missing or unreadable flow cookie");
         return clear_flow_and_fail(cfg, "/");
     };
+    if let Some(round) = flow.mcp_grant.clone() {
+        return super::mcp_grant::callback(state, oidc_cfg, query, &flow, round, cookie_header)
+            .await;
+    }
     if let Some(err) = query.error {
         tracing::warn!(provider_error = %err, "oidc callback: provider returned an error");
         return clear_flow_and_fail(cfg, &flow.next);
@@ -196,6 +206,7 @@ async fn complete_login(
                     .create(NewGrant {
                         user_id: user.id,
                         kind: "session",
+                        oauth_client_id: None,
                         refresh_token,
                         access_expires_at: Utc::now() + Duration::seconds(expires_in),
                     })
@@ -229,14 +240,14 @@ fn clear_flow_and_fail(cfg: &Config, next: &str) -> Response {
     response
 }
 
-fn clear_flow_cookie(cfg: &Config) -> HeaderValue {
+pub(super) fn clear_flow_cookie(cfg: &Config) -> HeaderValue {
     flow_cookie_header(cfg, "", 0)
 }
 
 /// Same `HttpOnly`/`SameSite=Lax`/conditional-`Secure` shape as
 /// [`super::login::set_cookie_header`], scoped to `Path=/login/oidc` (the only two routes that
 /// ever need to see it) instead of `/`.
-fn flow_cookie_header(cfg: &Config, value: &str, max_age_secs: u64) -> HeaderValue {
+pub(super) fn flow_cookie_header(cfg: &Config, value: &str, max_age_secs: u64) -> HeaderValue {
     let secure = if cfg.base_url.starts_with("https://") {
         "; Secure"
     } else {
@@ -250,7 +261,7 @@ fn flow_cookie_header(cfg: &Config, value: &str, max_age_secs: u64) -> HeaderVal
         .unwrap_or_else(|_| HeaderValue::from_static("sy_oidc_flow=; Path=/login/oidc; Max-Age=0"))
 }
 
-fn encode_flow(flow: &FlowState) -> String {
+pub(super) fn encode_flow(flow: &FlowState) -> String {
     // `FlowState` is three plain strings — this cannot fail in practice, and there is no
     // sensible fallback for a `Set-Cookie` value that failed to encode, so this is one of the
     // few places a `String` default (an empty flow, which just fails the next request's
@@ -283,6 +294,7 @@ mod tests {
             verifier: "v1".into(),
             nonce: "n1".into(),
             next: "/runs".into(),
+            mcp_grant: None,
         };
         let encoded = encode_flow(&flow);
         let decoded = decode_flow(&encoded).expect("round trips");

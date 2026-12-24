@@ -18,13 +18,13 @@ use crate::model::{
 };
 use crate::store::sha256_hex;
 
-use super::plan::{PlannedApiCall, PlannedTool, ToolTarget};
+use super::plan::{PlannedAuth, PlannedInstance, PlannedTool, ToolTarget};
 
 pub fn compute(
     endpoint_slug: &Slug,
     write_ceiling: Access,
     endpoint_budgets: Budgets,
-    calls: &BTreeMap<Slug, PlannedApiCall>,
+    instances: &BTreeMap<Slug, PlannedInstance>,
     scripts: &BTreeMap<Slug, ScriptDef>,
     tools: &[PlannedTool],
 ) -> String {
@@ -32,9 +32,9 @@ pub fn compute(
         "endpoint": endpoint_slug.as_str(),
         "write_ceiling": access_str(write_ceiling),
         "budgets": budgets_json(&endpoint_budgets),
-        "calls": calls
+        "instances": instances
             .iter()
-            .map(|(slug, c)| (slug.as_str().to_owned(), api_call_json(&c.api_call)))
+            .map(|(slug, i)| (slug.as_str().to_owned(), instance_json(i)))
             .collect::<BTreeMap<_, _>>(),
         "scripts": scripts
             .iter()
@@ -136,15 +136,51 @@ fn api_call_json(c: &ApiCall) -> Value {
     })
 }
 
+/// An instance's definition: its service, its authorization's *shape* (never a secret) and its
+/// methods.
+fn instance_json(i: &PlannedInstance) -> Value {
+    let auth = match &i.auth {
+        PlannedAuth::None => json!({"kind": "none"}),
+        PlannedAuth::Token { authorization, .. } => {
+            json!({"kind": "token", "authorization": authorization.as_str()})
+        }
+        PlannedAuth::App {
+            authorization,
+            app,
+            scopes,
+            ..
+        } => json!({
+            "kind": "app", "authorization": authorization.as_str(), "app": app.as_str(),
+            "scopes": scopes,
+        }),
+        PlannedAuth::Delegated {
+            authorization,
+            flow,
+            scopes,
+            audience,
+            ..
+        } => json!({
+            "kind": "delegated", "authorization": authorization.as_str(), "flow": flow.as_str(),
+            "scopes": scopes, "audience": audience,
+        }),
+    };
+    json!({
+        "service": i.service.slug.as_str(),
+        "origin": i.origin.to_string(),
+        "auth": auth,
+        "methods": i.methods
+            .iter()
+            .map(|(slug, c)| (slug.as_str().to_owned(), api_call_json(&c.api_call)))
+            .collect::<BTreeMap<_, _>>(),
+    })
+}
+
 fn script_json(s: &ScriptDef) -> Value {
     json!({
         "slug": s.slug.as_str(),
         "source": s.source,
         "params": s.params.iter().map(param_json).collect::<Vec<_>>(),
-        "callable": s.callable
-            .iter()
-            .map(|(alias, target)| (alias.clone(), target.as_str().to_owned()))
-            .collect::<BTreeMap<_, _>>(),
+        "instances": s.instances.iter().map(|i| i.as_str()).collect::<Vec<_>>(),
         "budgets": budgets_json(&s.budgets),
         "description": s.description,
     })
@@ -162,7 +198,9 @@ fn budgets_json(b: &Budgets) -> Value {
 
 fn tool_json(t: &PlannedTool) -> Value {
     let target = match &t.target {
-        ToolTarget::ApiCall(slug) => format!("api_call:{}", slug.as_str()),
+        ToolTarget::Method { instance, method } => {
+            format!("method:{}.{}", instance.as_str(), method.as_str())
+        }
         ToolTarget::Script(slug) => format!("script:{}", slug.as_str()),
     };
     json!({

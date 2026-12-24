@@ -15,34 +15,13 @@
 //! service pointed anywhere. That is the accepted shape of the risk, not a gap to close later
 //! (Decision, per the plan authorizing this module).
 //!
-//! **`auth_provider` is invisible here, entirely — not read-only, absent.** No tool on this
-//! surface lists, reads, creates, updates or deletes an auth provider, and none accepts an
-//! auth-provider slug as an input field: an api_call names no provider of its own in the first
-//! place (a service has at most one, and every api_call on it uses it — see `model::ApiCall`'s
-//! doc), so [`api_calls`] has nothing to expose, force or preserve there at all; [`endpoints`]
-//! still forces `auth_providers` (an endpoint's own I5 join, `endpoint_auth_providers` — see
-//! `store::endpoint`'s module doc) empty on create / preserves it on update, since that scope is
-//! independent of Change 1. I5's whole point is that the credential-to-origin binding is set by
-//! a human, never proposed, read or moved by an agent, and a read-only list would still leak
-//! which credentials exist and what they're bound to — so there is no auth-provider read surface
-//! either. The one thing that does surface is a *name*: `endpoint.list`/`endpoint.get` return
-//! the endpoint's `auth_providers` slug set as stored, and an `endpoint.plan` error can name a
-//! provider slug and its `bound_origin`. Never a credential, and never a way to change either.
-//!
-//! **The consequence, handled deliberately, not left to fall out as a bug:** an api_call created
-//! through this surface starts on a service with whatever auth provider (if any) that service
-//! already has — there is no per-call wiring for an agent to set or fail to set. That is the
-//! intended workflow, not a gap — an agent defines the *shape* of a capability, and a human wires
-//! a service's credential up afterwards through `/api` (a signed-in session; there is no CLI
-//! command for it), which is exactly what I5 reserves for a person. [`INSTRUCTIONS`] and
-//! [`api_calls::descriptors`]/[`endpoints::descriptors`]'s own tool descriptions say this
-//! plainly, so an agent is told *who*
-//! attaches a credential and *why it isn't this tool*, rather than discovering a silent gap or
-//! mistaking a resulting 401 for its own error. Calling an api_call on a service with no provider
-//! is not a special case at the HTTP layer either — `dispatch` (`runtime::dispatch::AuthProviders`)
-//! already sends no credential whenever a service has none, exactly as a human-authored,
-//! credential-less service over `/api` always has; the unauthenticated upstream response (a
-//! `401`, typically) is recorded and returned like any other non-2xx response, nothing more.
+//! **Instances, authorizations and external apps are read-only here** (T12; I4, I5). An
+//! authorization holds or obtains a credential, and an instance binds it to an origin — both are
+//! a signed-in human's choice in `/api`. This surface only lists their metadata
+//! (`instance.list`, `authorization.list`: slugs, kinds, the service and origin, never a
+//! credential) so an agent can name an existing instance in an endpoint's `items` or a script's
+//! `instances` manifest. An instance created on a pack import or by a human with no authorization
+//! sends no credential; the upstream's `401` is recorded like any other non-2xx response.
 //!
 //! Module layout: [`schema`] (shared `inputSchema` fragments), [`support`] (arg parsing +
 //! [`crate::server::error::ApiError`]-to-[`ToolOutcome`] rendering), [`registry`] (the static
@@ -54,6 +33,7 @@
 
 mod api_calls;
 mod endpoints;
+mod instances;
 mod registry;
 mod runs_tags;
 mod schema;
@@ -74,20 +54,22 @@ const INSTRUCTIONS: &str = "\
 
 This is the factory, not a curated tool endpoint: it exists so you can define the services, \
 api_calls, scripts and endpoints that `/mcp/{slug}` then serves to a consuming agent. Nothing \
-you define here becomes visible anywhere until an `endpoint`'s `tag_expr` selects it.
+you define here becomes visible anywhere until an `endpoint` lists it in its `items`.
 
-## The four kinds of definition, and how they relate
+## The kinds of definition, and how they relate
 
 - **service** — one upstream HTTP origin: base URL, allowed origins for redirects, timeouts, \
 concurrency. Every api_call belongs to exactly one service.
 - **api_call** — one HTTP request template against a service: method, path template, params, \
-optional response projection. This is what actually becomes an MCP tool.
-- **script** — a small Rune program that composes one or more api_calls (declared in its \
-`callable` map) into a single tool, for logic a single HTTP call can't express.
-- **endpoint** — a `tag_expr` (e.g. `has(read) and not has(deprecated)`) selecting which \
-api_calls/scripts are exposed as tools at `/mcp/{that endpoint's slug}`, plus a write ceiling and \
-a budget. A tool becomes visible on an endpoint purely by tag membership — tag an api_call or \
-script, then write (or reuse) a `tag_expr` that matches it.
+optional response projection.
+- **instance** — a service bound to an authorization (how its token is obtained) by a human. \
+Its *methods* are the api_calls of its service. You can list instances (`instance.list`) but \
+not create or change them.
+- **script** — a small Rune program composing calls to the instances named in its \
+`instances` manifest: `api(\"<instance>\", \"<method>\", #{..}).await?`.
+- **endpoint** — an explicit list of `items` (`{\"instance\": ..}` exposes every method of \
+the instance as a tool; `{\"script\": ..}` exposes the script) at `/mcp/{that endpoint's slug}`, \
+plus a write ceiling (methods above it are not tools) and a budget.
 
 ## Narrowing what a caller sees
 
@@ -99,13 +81,12 @@ endpoint's, never widen it.
 
 ## Credentials are not yours to attach
 
-There is no auth-provider tool here at all — not even to list one. An api_call you define has no \
-credential attached; a human wires one to it afterwards, outside this API, on purpose (that \
-binding is the one thing standing between a credential and an origin it was never meant to \
-authenticate against). Calling an api_call before that happens sends no credential and, against \
-most real APIs, gets back a 401 — that is expected, not a mistake on your part, and not something \
-you can fix from here. Define the api_call's shape (method, path, params, projection) and leave \
-the credential to its owner.
+There is no tool here to create or change an authorization or an instance, and nothing here \
+ever shows a credential. A human binds an instance to its authorization outside this API, on \
+purpose (that binding is what stands between a credential and an origin it was never meant to \
+authenticate against). If no instance exists for a service you defined, ask its owner to create \
+one. A call through an instance without an authorization sends no credential and, against most \
+real APIs, gets back a 401 — expected, not your mistake.
 
 ## Before you consider a definition done
 
@@ -188,6 +169,9 @@ async fn dispatch(
         return Some(o);
     }
     if let Some(o) = endpoints::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = instances::dispatch(state, caller, name).await {
         return Some(o);
     }
     runs_tags::dispatch(state, caller, name, args).await

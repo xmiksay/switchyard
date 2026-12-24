@@ -26,6 +26,9 @@ pub struct Model {
     /// `oauth` | `service_token`.
     pub caller_kind: String,
     pub caller_id: String,
+    /// `session` | `mcp` | `idp_token` | `trigger`, or `NULL` without a delegation.
+    pub delegation: Option<String>,
+    pub delegation_subject: Option<String>,
     pub request_id: String,
     /// The run's frozen wall-clock start — `script::dates::execution_start()`'s source of truth.
     pub execution_start: DateTimeWithTimeZone,

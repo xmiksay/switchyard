@@ -42,7 +42,7 @@ async fn api_calls_the_declared_alias_and_returns_the_projected_value() {
     f.set("/items/1", Behavior::Json(serde_json::json!({"n": 1})));
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"api("item", #{id: "1"}).await?"#);
+    let script = script_def(r#"api("items", "item", #{id: "1"}).await?"#);
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -60,7 +60,7 @@ async fn api_returns_an_err_the_script_can_match_on_an_upstream_failure() {
     // upstream failure itself — this is not a budget/termination case.
     let script = script_def(
         r#"
-        match api("item", #{id: "1"}).await {
+        match api("items", "item", #{id: "1"}).await {
             Ok(v) => v,
             Err(e) => `caught ${e.kind}`,
         }
@@ -95,7 +95,7 @@ async fn api_many_results_land_in_input_order_under_reversed_completion_order() 
         r#"
         let ids = [];
         for i in 0..5 { ids.push(#{id: `${i}`}); }
-        api_many("item", ids).await?
+        api_many("items", "item", ids).await?
         "#,
     );
 
@@ -133,7 +133,7 @@ async fn api_many_partial_failure_yields_exactly_batch_len_entries_with_correct_
         r#"
         let ids = [];
         for i in 0..4 { ids.push(#{id: `${i}`}); }
-        api_many("item", ids).await?
+        api_many("items", "item", ids).await?
         "#,
     );
 
@@ -169,7 +169,7 @@ async fn api_try_matches_the_api_many_element_shape_for_a_single_call() {
     f.set("/items/9", Behavior::ExactBody { len: 5, byte: b'x' });
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"api_try("item", #{id: "9"}).await?"#);
+    let script = script_def(r#"api_try("items", "item", #{id: "9"}).await?"#);
 
     let value = run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -191,7 +191,7 @@ async fn reading_value_on_a_failed_entry_is_an_error_forcing_an_ok_check() {
     let plan = plan_with_script(&f, &script_slug);
     // Reading `.value` on a failed `api_try` entry must itself error — a missing object field is
     // a VM error in Rune, and "value absent iff !ok" together force the author to check `ok`.
-    let script = script_def(r#"let r = api_try("item", #{id: "1"}).await?; r.value"#);
+    let script = script_def(r#"let r = api_try("items", "item", #{id: "1"}).await?; r.value"#);
 
     let err = run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -207,7 +207,7 @@ async fn an_undeclared_name_is_refused_i1() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def(r#"api("not-declared", #{}).await?"#);
+    let script = script_def(r#"api("items", "not-declared", #{}).await?"#);
 
     let err = run(&plan, Budgets::default(), &script_slug, &script)
         .await
@@ -234,7 +234,7 @@ async fn a_batch_over_the_static_cap_is_refused_without_attempting_any_call() {
         r#"
         let ids = [];
         for i in 0..501 { ids.push(#{id: `${i}`}); }
-        api_many("item", ids).await?
+        api_many("items", "item", ids).await?
         "#,
     );
 
@@ -301,7 +301,8 @@ async fn the_wall_clock_terminates_a_script_that_keeps_calling_the_host() {
     };
     // Every iteration awaits the host; once the deadline passes, the bridge answers
     // `Terminated` and matching on the result does not help.
-    let script = script_def(r#"loop { match api_try("item", #{id: "1"}).await { _ => () } }"#);
+    let script =
+        script_def(r#"loop { match api_try("items", "item", #{id: "1"}).await { _ => () } }"#);
 
     let err = run(&plan, budgets, &script_slug, &script)
         .await
@@ -344,7 +345,7 @@ async fn a_runtime_error_reports_the_line_of_the_offending_call() {
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let plan = plan_with_script(&f, &script_slug);
-    let script = script_def("let x = 1;\napi(\"not-declared\", #{}).await.unwrap();\n");
+    let script = script_def("let x = 1;\napi(\"items\", \"not-declared\", #{}).await.unwrap();\n");
 
     let err = run(&plan, Budgets::default(), &script_slug, &script)
         .await

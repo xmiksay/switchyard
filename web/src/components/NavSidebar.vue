@@ -10,7 +10,9 @@ const groups: { heading: string; items: NavItem[] }[] = [
     heading: "definitions",
     items: [
       { to: "/services", label: "services" },
-      { to: "/auth-providers", label: "auth providers" },
+      { to: "/instances", label: "instances" },
+      { to: "/authorizations", label: "authorizations" },
+      { to: "/external-apps", label: "external apps" },
       { to: "/api-calls", label: "api calls" },
       { to: "/scripts", label: "scripts" },
       { to: "/endpoints", label: "endpoints" },
@@ -22,7 +24,10 @@ const groups: { heading: string; items: NavItem[] }[] = [
   },
   {
     heading: "account",
-    items: [{ to: "/tokens", label: "tokens" }],
+    items: [
+      { to: "/tokens", label: "tokens" },
+      { to: "/mcp-clients", label: "mcp clients" },
+    ],
   },
   {
     heading: "system",

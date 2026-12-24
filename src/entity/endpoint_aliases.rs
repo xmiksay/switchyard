@@ -1,4 +1,4 @@
-//! `endpoint_aliases` — rename a tag-selected api_call or script as seen through one
+//! `endpoint_aliases` — rename one method (instance + api_call) or script as seen through one
 //! endpoint, without touching the underlying definition's own slug.
 
 use sea_orm::entity::prelude::*;
@@ -9,9 +9,11 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub endpoint_id: Uuid,
-    /// `api_call` | `script`.
+    /// `method` | `script`.
     pub target_kind: String,
-    pub target_slug: String,
+    pub instance_id: Option<Uuid>,
+    pub api_call_id: Option<Uuid>,
+    pub script_id: Option<Uuid>,
     pub alias: String,
 }
 

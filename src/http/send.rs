@@ -18,10 +18,10 @@ use serde::Serialize;
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::model::{AuthProvider, Origin};
+use crate::model::Origin;
 
 use super::GuardError;
-use super::auth::AuthError;
+use super::auth::AppliedAuth;
 use super::bind::BoundRequest;
 use super::body::{BodyError, read_capped};
 use super::redact::redact_message;
@@ -35,7 +35,7 @@ use super::ssrf::{SsrfPolicy, check_url};
 pub struct SendParams<'a> {
     pub allowlist: &'a BTreeSet<Origin>,
     pub policy: &'a SsrfPolicy,
-    pub auth: Option<&'a AuthProvider>,
+    pub auth: Option<&'a AppliedAuth>,
     pub max_response_bytes: u64,
     /// Wall-clock budget for the *whole* call, redirects included.
     pub deadline: Duration,
@@ -61,8 +61,6 @@ pub struct CallResponse {
 pub enum CallError {
     #[error("guard: {0}")]
     Guard(#[from] GuardError),
-    #[error("auth: {0}")]
-    Auth(#[from] AuthError),
     #[error("body: {0}")]
     Body(#[from] BodyError),
     #[error("more than {max} redirects")]
@@ -98,8 +96,8 @@ pub async fn send(
             .ok_or(CallError::Timeout)?;
 
         let mut headers = header_map(&request.headers)?;
-        if let Some(provider) = params.auth {
-            super::auth::apply(provider, &request.url, &mut headers)?;
+        if let Some(auth) = params.auth {
+            super::auth::apply(auth, &request.url, &mut headers);
         }
 
         let mut builder = client

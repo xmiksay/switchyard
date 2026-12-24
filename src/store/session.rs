@@ -143,6 +143,32 @@ impl SessionStore {
         Ok(via_grants.rows_affected() + direct.rows_affected)
     }
 
+    /// Retention (O5): an MCP grant whose OAuth tokens are all gone — revoked, or past the
+    /// family's absolute lifetime and purged — for more than an hour serves nobody. Returns the
+    /// ids deleted (the caller purges their cached tokens).
+    pub async fn purge_idle_mcp(&self) -> Result<Vec<Uuid>, StoreError> {
+        let rows = self
+            .db
+            .query_all(sea_orm::Statement::from_string(
+                self.db.get_database_backend(),
+                "DELETE FROM grants g WHERE g.kind = 'mcp' \
+                 AND g.created_at < now() - interval '1 hour' \
+                 AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id \
+                     AND NOT t.revoked AND (t.refresh_expires_at > now() - interval '1 hour' \
+                         OR t.access_expires_at > now() - interval '1 hour')) \
+                 RETURNING g.id"
+                    .to_owned(),
+            ))
+            .await
+            .map_err(db_err("grant::purge_idle_mcp"))?;
+        rows.into_iter()
+            .map(|r| {
+                r.try_get::<Uuid>("", "id")
+                    .map_err(db_err("grant::purge_idle_mcp"))
+            })
+            .collect()
+    }
+
     /// Deletes `session` grants no session references any more (e.g. the session insert after
     /// an OIDC login failed). Only grants older than [`ORPHAN_GRACE`] go: a login creates the
     /// grant a moment before its session, and the sweep must not delete it in between.

@@ -11,6 +11,7 @@
 
 use serde_json::{Value, json};
 
+use crate::credential::Delegation;
 use crate::http::redact_message;
 use crate::resolve::EndpointPlan;
 use crate::runtime::{Executor, ExecutorError, RunResult, RunStatusView};
@@ -42,7 +43,7 @@ impl ToolCallOutcome {
 
 /// Everything that keeps a `tools/call` from even reaching [`ToolCallOutcome`] — a protocol-level
 /// problem (an unknown tool name, a malformed `invoke` wrapper) or a genuine internal failure
-/// (the executor couldn't load auth providers or persist the run). Both are the caller's
+/// (the executor couldn't load an authorization or persist the run). Both are the caller's
 /// [`super::handlers::tools_call`]'s job to turn into a JSON-RPC `error`, never a `200` with
 /// `isError: true` — that envelope is for a tool that ran and didn't succeed, not for one that
 /// was never identifiable in the first place.
@@ -61,6 +62,7 @@ pub async fn dispatch(
     name: &str,
     arguments: Value,
     caller: RunCaller,
+    delegation: Delegation,
 ) -> Result<ToolCallOutcome, DispatchError> {
     match name {
         LIST_TOOLS_NAME => Ok(ToolCallOutcome::ok(list_tools_text(plan))),
@@ -71,9 +73,9 @@ pub async fn dispatch(
                 .ok_or(DispatchError::MissingToolName)?
                 .to_owned();
             let inner_args = arguments.get("args").cloned().unwrap_or_else(|| json!({}));
-            run_named_tool(executor, plan, &tool_name, inner_args, caller).await
+            run_named_tool(executor, plan, &tool_name, inner_args, caller, delegation).await
         }
-        other => run_named_tool(executor, plan, other, arguments, caller).await,
+        other => run_named_tool(executor, plan, other, arguments, caller, delegation).await,
     }
 }
 
@@ -83,15 +85,19 @@ async fn run_named_tool(
     name: &str,
     args: Value,
     caller: RunCaller,
+    delegation: Delegation,
 ) -> Result<ToolCallOutcome, DispatchError> {
     // `Executor::run_tool` already resolves `name` against the plan and returns
     // `ExecutorError::ToolNotFound` when it isn't there; checked again here so the "unknown tool
     // name" case (a caller typo, or a plan the client's cached tool list has drifted from) never
-    // needs to build an `Executor`/`AuthProviders` first just to say so.
+    // needs to build an `Executor` first just to say so.
     if plan.tool(name).is_none() {
         return Err(DispatchError::UnknownTool(name.to_owned()));
     }
-    match executor.run_tool(plan, name, args, caller).await {
+    match executor
+        .run_tool(plan, name, args, caller, delegation)
+        .await
+    {
         Ok(result) => Ok(run_result_outcome(result)),
         Err(ExecutorError::ToolNotFound { name }) => Err(DispatchError::UnknownTool(name)),
         // The plan named a script tool whose definition is not on the plan — a definition
@@ -99,10 +105,10 @@ async fn run_named_tool(
         Err(ExecutorError::ScriptNotOnPlan { name }) => Ok(ToolCallOutcome::error(format!(
             "tool {name:?} names a script that is not on this endpoint's plan"
         ))),
-        // Loading auth providers or persisting the run failed on our side, not the caller's —
+        // Persisting the run failed on our side, not the caller's —
         // that is a protocol-level problem (the server couldn't do its job), not "this call
         // didn't succeed".
-        Err(e @ (ExecutorError::Auth(_) | ExecutorError::Record(_))) => {
+        Err(e @ ExecutorError::Record(_)) => {
             Err(DispatchError::Internal(redact_message(&e.to_string())))
         }
     }

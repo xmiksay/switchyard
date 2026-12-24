@@ -86,7 +86,7 @@ async fn setup_with_initial_pair() -> Result<Option<(Harness, String, String)>> 
         std::sync::Arc::new(cfg),
         std::sync::Arc::new(dummy_upstream_pool()),
         std::sync::Arc::new(PlanCache::new()),
-    );
+    )?;
     let router = Router::new()
         .merge(server::oauth::router())
         .with_state(state);

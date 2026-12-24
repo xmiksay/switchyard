@@ -1,5 +1,5 @@
 //! A newtype over [`url::Origin`] that adds the total ordering `url::Origin` itself doesn't
-//! provide. `Service::origin_allowlist` and `AuthProvider::bound_origin` need to live in a
+//! provide. `Service::origin_allowlist` and `Instance::bound_origin` need to live in a
 //! `BTreeSet`/be compared, and I7 bans `Hash*` collections here, so a raw `url::Origin` (which
 //! derives only `PartialEq + Eq + Hash`) can't be the field type without this wrapper.
 

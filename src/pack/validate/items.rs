@@ -12,8 +12,8 @@ use crate::model::is_header_param_name_allowed;
 
 use super::ValidationError;
 use crate::pack::{
-    Pack, PackApiCall, PackEndpoint, PackEndpointTarget, PackPagination, PackParamLocation,
-    PackScript,
+    Pack, PackAliasTarget, PackApiCall, PackEndpoint, PackEndpointItem, PackPagination,
+    PackParamLocation, PackScript,
 };
 
 pub(super) fn validate_api_call(
@@ -147,13 +147,19 @@ pub(super) fn validate_script(
     slug: &str,
     script: &PackScript,
 ) {
-    for (alias, target) in &script.callable {
-        if !pack.api_calls.contains_key(target) {
+    if script.v1.callable.is_some() {
+        errors.push(ValidationError::Script {
+            slug: slug.to_owned(),
+            message: "`callable` is pack format 1; name instances in `instances` and call \
+                      api(instance, method, args)"
+                .to_owned(),
+        });
+    }
+    for instance in &script.instances {
+        if !pack.instances.contains_key(instance) {
             errors.push(ValidationError::Script {
                 slug: slug.to_owned(),
-                message: format!(
-                    "callable[{alias:?}] names api_call {target:?}, which is not in this pack"
-                ),
+                message: format!("instances names {instance:?}, which is not in this pack"),
             });
         }
     }
@@ -173,13 +179,28 @@ pub(super) fn validate_endpoint(
     slug: &str,
     endpoint: &PackEndpoint,
 ) {
-    if let Err(e) = crate::resolve::tag_expr::parse(&endpoint.tag_expr) {
-        // `TagExprError`'s own `Display` already reads "endpoints.tag_expr {input:?}: ...", so
-        // this doesn't re-wrap it with a second "tag_expr {:?}:" prefix.
-        errors.push(ValidationError::Endpoint {
-            slug: slug.to_owned(),
-            message: e.to_string(),
-        });
+    for (key, present) in [
+        ("tag_expr", endpoint.v1.tag_expr.is_some()),
+        ("auth_providers", endpoint.v1.auth_providers.is_some()),
+    ] {
+        if present {
+            errors.push(ValidationError::Endpoint {
+                slug: slug.to_owned(),
+                message: format!("`{key}` is pack format 1; list the endpoint's `items`"),
+            });
+        }
+    }
+    for item in &endpoint.items {
+        let missing = match item {
+            PackEndpointItem::Instance(s) => !pack.instances.contains_key(s),
+            PackEndpointItem::Script(s) => !pack.scripts.contains_key(s),
+        };
+        if missing {
+            errors.push(ValidationError::Endpoint {
+                slug: slug.to_owned(),
+                message: format!("item {item:?} is not in this pack"),
+            });
+        }
     }
     if endpoint.write_ceiling != "read" && endpoint.write_ceiling != "write" {
         errors.push(ValidationError::Endpoint {
@@ -192,8 +213,14 @@ pub(super) fn validate_endpoint(
     }
     for target in endpoint.aliases.values() {
         let missing = match target {
-            PackEndpointTarget::ApiCall(s) => !pack.api_calls.contains_key(s),
-            PackEndpointTarget::Script(s) => !pack.scripts.contains_key(s),
+            PackAliasTarget::Method { instance, method } => {
+                let service = pack.instances.get(instance).map(|i| &i.service);
+                !pack
+                    .api_calls
+                    .get(method)
+                    .is_some_and(|c| Some(&c.service) == service)
+            }
+            PackAliasTarget::Script(s) => !pack.scripts.contains_key(s),
         };
         if missing {
             errors.push(ValidationError::Endpoint {
@@ -202,11 +229,32 @@ pub(super) fn validate_endpoint(
             });
         }
     }
-    // `endpoint.auth_providers` (the endpoint's provider scope) is not checked against `pack`
-    // here: a pack carries no auth providers at all (see `pack`'s own module doc), so a scope
-    // entry can only ever be resolved against whatever the *importing* owner already has —
-    // `pack::import`/`store::endpoint::replace_auth_providers` is where a dangling one surfaces,
-    // as a store error, not a pre-write validation failure.
+}
+
+/// An instance's service must travel with it.
+pub(super) fn validate_instance(
+    errors: &mut Vec<ValidationError>,
+    pack: &Pack,
+    slug: &str,
+    instance: &crate::pack::PackInstance,
+) {
+    if !pack.services.contains_key(&instance.service) {
+        errors.push(ValidationError::Instance {
+            slug: slug.to_owned(),
+            message: format!(
+                "references service {:?}, which is not in this pack",
+                instance.service
+            ),
+        });
+    }
+    if let Some(origin) = &instance.bound_origin
+        && origin.parse::<crate::model::Origin>().is_err()
+    {
+        errors.push(ValidationError::Instance {
+            slug: slug.to_owned(),
+            message: format!("bound_origin {origin:?} is not an origin"),
+        });
+    }
 }
 
 #[cfg(test)]

@@ -39,9 +39,16 @@ async fn seed_service_and_call(h: &api_support::Harness, suffix: &str) {
     let (status, resp) = admin(h, Method::POST, "/api/api_calls", Some(call_body)).await;
     assert_eq!(status, StatusCode::CREATED, "seeding api_call: {resp:?}");
 
+    let instance_body = json!({
+        "slug": format!("inst-pack-{suffix}"),
+        "service": format!("svc-pack-{suffix}"),
+    });
+    let (status, resp) = admin(h, Method::POST, "/api/instances", Some(instance_body)).await;
+    assert_eq!(status, StatusCode::CREATED, "seeding instance: {resp:?}");
+
     let endpoint_body = json!({
         "slug": format!("ep-pack-{suffix}"),
-        "tag_expr": format!("has({})", format!("tag-pack-{suffix}"))
+        "items": [{"instance": format!("inst-pack-{suffix}")}]
     });
     let (status, resp) = admin(h, Method::POST, "/api/endpoints", Some(endpoint_body)).await;
     assert_eq!(status, StatusCode::CREATED, "seeding endpoint: {resp:?}");
@@ -163,7 +170,7 @@ async fn import_dry_run_classifies_without_writing_anything() -> Result<()> {
     assert_eq!(report["dry_run"], json!(true));
     // Everything already exists (it was seeded through the admin API, not this import), so a
     // dry run must classify every row `unchanged`, not `created`.
-    for section in ["services", "api_calls", "endpoints"] {
+    for section in ["services", "api_calls", "instances", "endpoints"] {
         for row in report[section].as_array().expect("rows array") {
             assert_eq!(
                 row["change"],
@@ -272,5 +279,23 @@ async fn a_service_token_cannot_reach_either_pack_route() -> Result<()> {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "body: {resp:?}");
 
+    h.db.teardown().await
+}
+
+/// "The space never calls anything personal" through a pack: importing into the space a pack
+/// whose instance (and endpoint, and service…) a personal space already holds is a conflict —
+/// slugs are global, so the space can never end up referencing the personal instance.
+#[tokio::test]
+async fn importing_into_the_space_a_pack_naming_a_personal_instance_is_a_conflict() -> Result<()> {
+    let Some(h) = setup().await? else {
+        return Ok(());
+    };
+    seed_service_and_call(&h, "to-space").await;
+    let (status, body, _) =
+        admin_raw(&h, Method::GET, "/api/endpoints/ep-pack-to-space/pack").await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let (status, report) = admin_yaml_import(&h, "/api/packs/import?scope=space", &body).await;
+    assert!(status.is_client_error(), "{status}: {report:?}");
+    assert!(report.to_string().contains("already taken"), "{report:?}");
     h.db.teardown().await
 }

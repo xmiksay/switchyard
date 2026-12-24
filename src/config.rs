@@ -10,20 +10,14 @@ use std::time::Duration;
 use crate::model::StateLimits;
 use crate::secret::{Keyring, Secret};
 
-/// Prefix for upstream credential env vars. An `auth_provider` row either names one of these
-/// (`credential_env_key`, space providers only) or stores its own value instead
-/// (`credential_value`, sealed); see [`crate::model::CredentialSource`] and [`crate::secret`].
-pub const CREDENTIAL_PREFIX: &str = "SY_CRED_";
-
 /// External OIDC provider configuration for human login (`server::oidc`). This crate is the
 /// relying party here — a *consumer* of someone else's identity provider — which is a different
 /// role from `server::oauth` (this crate acting as an authorization server for MCP clients).
 ///
-/// `client_secret` is a [`Secret`], never a plain `String`: I4 ("a credential has no path to a
-/// `String` that reaches a model-visible surface") applies just as much to this credential as it
-/// does to an upstream `auth_provider`'s. Unlike an upstream credential, which may be stored on
-/// its `auth_providers` row, there is no column that could hold this one — provider config is
-/// environment-only, by design (see this module's own doc).
+/// `client_secret` is a [`Secret`], never a plain `String` (I4). It is the one credential that
+/// lives in the environment: the login IdP is operator configuration, and it is also the
+/// built-in `login` external app every `delegated` authorization uses (roadmap 2b, O1). Every
+/// other secret is sealed in the database (O3).
 #[derive(Clone, Debug)]
 pub struct OidcConfig {
     /// Issuer URL, no trailing slash. `{issuer}/.well-known/openid-configuration` is where
@@ -39,6 +33,13 @@ pub struct OidcConfig {
     /// `SY_OIDC_EXTRA_SCOPES`, space-separated, requested on top of `openid profile email
     /// offline_access` — typically switchyard's own API scope (`api://switchyard/access`).
     pub extra_scopes: Vec<String>,
+    /// `SY_OIDC_ALLOWED_CLIENTS`: `azp`/`appid` values whose raw access tokens `/mcp` accepts.
+    /// Empty turns raw IdP tokens off.
+    pub allowed_clients: Vec<String>,
+    /// `SY_OIDC_AUDIENCES`: accepted `aud` of a raw access token; defaults to the client id.
+    pub audiences: Vec<String>,
+    /// `SY_OIDC_TENANT_ID`: when set, a raw access token's `tid` must equal it.
+    pub tenant_id: Option<String>,
 }
 
 /// Not `PartialEq`/`Eq`: [`Secret`] deliberately implements neither (see its own module doc), so
@@ -71,6 +72,9 @@ pub struct Config {
     pub state: StateLimits,
     /// `SY_SECRET_KEYS`, required: every secret column is sealed with it (identity §8).
     pub keyring: Keyring,
+    /// `SY_FEDERATED_TOKEN_FILE` (default `AZURE_FEDERATED_TOKEN_FILE`): the projected workload
+    /// identity token a `federated` external app authenticates with.
+    pub federated_token_file: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -118,6 +122,9 @@ impl Config {
                  `k1:$(openssl rand -base64 32)`)",
             )?)
             .context("parsing SY_SECRET_KEYS")?,
+            federated_token_file: get("SY_FEDERATED_TOKEN_FILE")
+                .or_else(|| get("AZURE_FEDERATED_TOKEN_FILE"))
+                .map(std::path::PathBuf::from),
         };
         cfg.validate()?;
         Ok(cfg)
@@ -154,6 +161,7 @@ impl Config {
             oidc: None,
             state: StateLimits::default(),
             keyring: Keyring::for_tests(),
+            federated_token_file: None,
         }
     }
 
@@ -216,13 +224,19 @@ fn build_oidc_config(
             }
             Ok(Some(OidcConfig {
                 issuer: issuer.trim_end_matches('/').to_string(),
-                client_id,
                 client_secret: Secret::from_raw(client_secret),
                 redirect_uri: format!("{base_url}/login/oidc/callback"),
                 perms_claim: get("SY_OIDC_PERMS_CLAIM").unwrap_or_else(|| "perms".into()),
                 extra_scopes: get("SY_OIDC_EXTRA_SCOPES")
                     .map(|v| v.split_whitespace().map(str::to_owned).collect())
                     .unwrap_or_default(),
+                allowed_clients: list(get("SY_OIDC_ALLOWED_CLIENTS")),
+                audiences: match list(get("SY_OIDC_AUDIENCES")) {
+                    a if a.is_empty() => vec![client_id.clone()],
+                    a => a,
+                },
+                tenant_id: get("SY_OIDC_TENANT_ID"),
+                client_id,
             }))
         }
         _ => bail!(
@@ -250,16 +264,16 @@ pub fn is_tls_or_loopback(raw: &str) -> bool {
     }
 }
 
-/// Upstream credentials, read by env key name. Held separately from [`Config`] because the
-/// values are [`crate::secret::Secret`] and must not be part of a `Debug`-able struct.
-pub fn credential_env_keys(get_all: impl Fn() -> Vec<(String, String)>) -> Vec<String> {
-    let mut keys: Vec<String> = get_all()
-        .into_iter()
-        .map(|(k, _)| k)
-        .filter(|k| k.starts_with(CREDENTIAL_PREFIX))
-        .collect();
-    keys.sort();
-    keys
+/// A comma-separated list, trimmed, empties dropped.
+fn list(v: Option<String>) -> Vec<String> {
+    v.map(|v| {
+        v.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// Replace the password in a Postgres DSN with `***`. Returns the input unchanged when it does

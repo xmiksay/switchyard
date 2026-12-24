@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// New/edit form for a `PackEndpoint` — the tag-expression selection an MCP client actually sees
-// at `/mcp/{slug}`.
+// New/edit form for a `PackEndpoint` — the explicit list of instances (every method a tool) and
+// scripts an MCP client sees at `/mcp/{slug}`.
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError } from "@/api";
@@ -8,7 +8,7 @@ import type { PackEndpoint } from "@/api";
 import { useEndpointsStore } from "@/stores/endpoints";
 import { useApiCallsStore } from "@/stores/apiCalls";
 import { useScriptsStore } from "@/stores/scripts";
-import { useAuthProvidersStore } from "@/stores/authProviders";
+import { useInstancesStore } from "@/stores/instances";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -18,6 +18,7 @@ import BudgetsEditor from "@/components/form/BudgetsEditor.vue";
 import AliasEditor from "@/components/form/AliasEditor.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import { hasItem as itemListed, toggleItem as toggleItemIn, type ItemKind } from "@/lib/endpointItems";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { ScopeKind } from "@/api";
 
@@ -26,10 +27,10 @@ const router = useRouter();
 const store = useEndpointsStore();
 const apiCalls = useApiCallsStore();
 const scripts = useScriptsStore();
-const authProviders = useAuthProvidersStore();
+const instances = useInstancesStore();
 
 function blank(): PackEndpoint {
-  return { tag_expr: "", write_ceiling: "read", budgets: {}, instructions: undefined, enabled: true, aliases: {}, auth_providers: [] };
+  return { items: [], write_ceiling: "read", budgets: {}, instructions: undefined, enabled: true, aliases: {} };
 }
 
 const slugInput = ref(props.slug ?? "");
@@ -40,10 +41,13 @@ const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 
 onMounted(async () => {
-  await Promise.all([apiCalls.fetchList(), scripts.fetchList(), authProviders.fetchList()]);
+  await Promise.all([apiCalls.fetchList(), scripts.fetchList(), instances.fetchList()]);
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
-    if (existing) form.value = { ...existing };
+    if (existing) {
+      form.value = { ...existing };
+      scope.value = existing.scope;
+    }
     loading.value = false;
   } else {
     form.value = blank();
@@ -52,10 +56,16 @@ onMounted(async () => {
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 
-function toggleAuthProvider(slug: string, on: boolean): void {
-  form.value.auth_providers = on
-    ? [...form.value.auth_providers, slug]
-    : form.value.auth_providers.filter((s) => s !== slug);
+// Items stay in the endpoint's own scope; personal -> space goes through nested endpoints (2d).
+const scopedInstances = computed(() => instances.items.filter((i) => i.scope === scope.value));
+const scopedScripts = computed(() => scripts.items.filter((s) => s.scope === scope.value));
+
+function hasItem(kind: ItemKind, slug: string): boolean {
+  return itemListed(form.value.items, kind, slug);
+}
+
+function toggleItem(kind: ItemKind, slug: string, on: boolean): void {
+  form.value.items = toggleItemIn(form.value.items, kind, slug, on);
 }
 
 async function submit(): Promise<void> {
@@ -100,10 +110,6 @@ async function submit(): Promise<void> {
           </FormField>
           <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
 
-          <FormField label="tag expression" required help="Boolean expression over api_call/script tags, e.g. has(demo) and not has(deprecated).">
-            <input v-model="form.tag_expr" :class="fieldClass + ' font-mono'" placeholder="has(demo)" />
-          </FormField>
-
           <div class="grid grid-cols-2 gap-4">
             <FormField label="write ceiling" required>
               <select v-model="form.write_ceiling" :class="fieldClass">
@@ -125,25 +131,44 @@ async function submit(): Promise<void> {
         </div>
       </DetailSection>
 
-      <DetailSection title="scoped auth providers">
-        <p class="mb-3 text-xs text-ink-dim">Empty means every provider belonging to a selected service.</p>
-        <div class="flex flex-col gap-1.5">
-          <label v-for="p in authProviders.items" :key="p.slug" class="flex items-center gap-2 text-sm text-ink-dim">
-            <input
-              type="checkbox"
-              :class="checkboxClass"
-              :checked="form.auth_providers.includes(p.slug)"
-              @change="toggleAuthProvider(p.slug, ($event.target as HTMLInputElement).checked)"
-            />
-            <span class="font-mono">{{ p.slug }}</span>
-          </label>
-          <p v-if="authProviders.items.length === 0" class="text-xs text-ink-faint italic">none defined</p>
+      <DetailSection title="items">
+        <p class="mb-3 text-xs text-ink-dim">
+          An instance exposes every method of its service (those above the write ceiling are filtered out); a script exposes itself.
+        </p>
+        <div class="grid grid-cols-2 gap-4">
+          <div class="flex flex-col gap-1.5">
+            <p class="text-xs font-medium text-ink">instances</p>
+            <label v-for="i in scopedInstances" :key="i.slug" class="flex items-center gap-2 text-sm text-ink-dim">
+              <input
+                type="checkbox"
+                :class="checkboxClass"
+                :checked="hasItem('instance', i.slug)"
+                @change="toggleItem('instance', i.slug, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="font-mono">{{ i.slug }}</span>
+              <span class="text-xs text-ink-faint">{{ i.service }} · {{ i.authorization ?? "none" }}</span>
+            </label>
+            <p v-if="scopedInstances.length === 0" class="text-xs text-ink-faint italic">none in this scope</p>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <p class="text-xs font-medium text-ink">scripts</p>
+            <label v-for="sc in scopedScripts" :key="sc.slug" class="flex items-center gap-2 text-sm text-ink-dim">
+              <input
+                type="checkbox"
+                :class="checkboxClass"
+                :checked="hasItem('script', sc.slug)"
+                @change="toggleItem('script', sc.slug, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="font-mono">{{ sc.slug }}</span>
+            </label>
+            <p v-if="scopedScripts.length === 0" class="text-xs text-ink-faint italic">none in this scope</p>
+          </div>
         </div>
       </DetailSection>
 
       <DetailSection title="aliases">
         <p class="mb-3 text-xs text-ink-dim">Renames a tool's exposed name away from its own slug.</p>
-        <AliasEditor v-model="form.aliases" :api-calls="apiCalls.items" :scripts="scripts.items" />
+        <AliasEditor v-model="form.aliases" :instances="scopedInstances" :api-calls="apiCalls.items" :scripts="scopedScripts" />
       </DetailSection>
 
       <DetailSection title="budgets">

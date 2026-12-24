@@ -174,6 +174,7 @@ async fn off_every_credential_of_a_password_account_is_refused() -> Result<()> {
         .oauth()
         .issue_token(
             switchyard::store::TokenGrant {
+                grant_id: None,
                 client_id: client.id,
                 user_id,
                 scope: Some("mcp".into()),

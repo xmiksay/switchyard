@@ -36,6 +36,8 @@ pub struct IssuedOauthToken {
 pub struct TokenGrant {
     pub client_id: Uuid,
     pub user_id: Uuid,
+    /// The MCP grant this token delegates through (2b), if any.
+    pub grant_id: Option<Uuid>,
     pub scope: Option<String>,
     pub resource: Option<String>,
 }
@@ -45,6 +47,7 @@ pub struct OauthToken {
     pub id: i64,
     pub client_id: Uuid,
     pub user_id: Uuid,
+    pub grant_id: Option<Uuid>,
     pub family_id: Uuid,
     pub scope: Option<String>,
     pub resource: Option<String>,
@@ -109,6 +112,7 @@ impl OauthStore {
         let grant = TokenGrant {
             client_id: row.client_id,
             user_id: row.user_id,
+            grant_id: row.grant_id,
             scope: row.scope,
             resource: row.resource,
         };
@@ -220,6 +224,7 @@ impl OauthStore {
             refresh_token_hash: Set(refresh_token.as_deref().map(|t| sha256_hex(t.as_bytes()))),
             client_id: Set(grant.client_id),
             user_id: Set(grant.user_id),
+            grant_id: Set(grant.grant_id),
             family_id: Set(family_id),
             scope: Set(grant.scope),
             resource: Set(grant.resource),
@@ -256,6 +261,7 @@ fn to_model(row: oauth_tokens::Model) -> OauthToken {
         id: row.id,
         client_id: row.client_id,
         user_id: row.user_id,
+        grant_id: row.grant_id,
         family_id: row.family_id,
         scope: row.scope,
         resource: row.resource,

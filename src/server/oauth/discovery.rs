@@ -12,7 +12,16 @@ use crate::server::identity::SCOPE_MCP;
 use crate::server::state::AppState;
 
 pub async fn protected_resource_metadata(State(state): State<AppState>) -> Json<Value> {
-    Json(protected_resource_metadata_json(&state.cfg.base_url))
+    let mut doc = protected_resource_metadata_json(&state.cfg.base_url);
+    // With raw login-IdP tokens accepted on `/mcp` (2b), the login IdP is an authorization server
+    // for this resource too.
+    if state.idp_tokens.is_some()
+        && let Some(oidc) = &state.cfg.oidc
+        && let Some(servers) = doc["authorization_servers"].as_array_mut()
+    {
+        servers.push(Value::String(oidc.issuer.clone()));
+    }
+    Json(doc)
 }
 
 pub async fn authorization_server_metadata(State(state): State<AppState>) -> Json<Value> {

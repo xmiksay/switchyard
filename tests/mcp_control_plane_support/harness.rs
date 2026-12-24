@@ -88,7 +88,7 @@ pub async fn setup() -> Result<Option<Cp>> {
         Arc::new(cfg),
         Arc::new(loopback_pool()),
         Arc::new(PlanCache::new()),
-    );
+    )?;
     let router = build_router(state);
 
     Ok(Some(Cp {
@@ -124,8 +124,9 @@ pub fn api_call_body(slug: &str, service: &str, path: &str, tags: &[&str]) -> Va
     })
 }
 
-pub fn endpoint_body(slug: &str, tag_expr: &str) -> Value {
-    json!({ "slug": slug, "tag_expr": tag_expr })
+/// An endpoint listing `instance` (a human-made instance — the control plane cannot create one).
+pub fn endpoint_body(slug: &str, instance: &str) -> Value {
+    json!({ "slug": slug, "items": [{"instance": instance}] })
 }
 
 /// A `tools/call` JSON-RPC request — built inline rather than through
@@ -155,20 +156,34 @@ pub fn is_error(resp: &Value) -> bool {
 }
 
 pub async fn create_minimal_endpoint(stores: &Stores, owner_id: Uuid, slug: &str) -> Result<()> {
-    use switchyard::model::{Access, Budgets, EndpointDef, Tag, TagExpr};
+    use switchyard::model::{Access, Budgets, EndpointDef};
     stores
         .endpoint()
         .create(&EndpointDef {
             scope: Scope::User(owner_id),
             slug: slug.parse().unwrap(),
-            tag_expr: TagExpr::Has(Tag("unused".parse().unwrap())),
+            items: Vec::new(),
             write_ceiling: Access::Read,
             budgets: Budgets::default(),
             instructions: None,
             enabled: true,
             aliases: Default::default(),
-            auth_providers: BTreeSet::new(),
         })
         .await?;
     Ok(())
+}
+
+/// What a human does in the UI between `service.create` and an endpoint over it: an instance
+/// (`<service>-inst`, no authorization).
+pub async fn human_creates_instance(cp: &Cp, service: &str) -> Result<String> {
+    let svc = cp
+        .stores
+        .service()
+        .get_by_slug(Scope::User(cp.owner_id), &service.parse()?)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("service {service} not found"))?;
+    Ok(crate::common::instance_for(&cp.stores, &svc)
+        .await?
+        .as_str()
+        .to_owned())
 }

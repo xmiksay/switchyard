@@ -1,5 +1,5 @@
 //! `grants` façade: an IdP refresh token held for a user (identity §2, §4), sealed with the
-//! [`Keyring`] under AAD `grants\0refresh_token\0<id>`.
+//! [`SecretBackend`] under AAD `grants\0refresh_token\0<id>`.
 //!
 //! Refreshing goes through [`GrantStore::lock`], which holds the row `FOR UPDATE` for the whole
 //! refresh. An IdP that rotates refresh tokens and detects reuse would revoke the whole token
@@ -11,12 +11,12 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QuerySelect, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
 use crate::entity::grants;
-use crate::secret::{Aad, Keyring, Sealed, Secret};
+use crate::secret::{Aad, Sealed, Secret, SecretBackend};
 
 use super::{StoreError, db_err};
 
@@ -30,8 +30,10 @@ fn aad(id: Uuid) -> Aad<'static> {
 
 pub struct NewGrant {
     pub user_id: Uuid,
-    /// `session` in 2a; `mcp` and `trigger` arrive with 2b and Fáze 3.
+    /// `session` or `mcp` (2b); `trigger` arrives with Fáze 3.
     pub kind: &'static str,
+    /// Exactly for an `mcp` grant: the OAuth client it was consented to.
+    pub oauth_client_id: Option<Uuid>,
     pub refresh_token: Secret,
     pub access_expires_at: DateTime<Utc>,
 }
@@ -41,6 +43,8 @@ pub struct GrantRecord {
     pub id: Uuid,
     pub user_id: Uuid,
     pub kind: String,
+    pub oauth_client_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
     pub access_expires_at: DateTime<Utc>,
     pub last_refreshed_at: Option<DateTime<Utc>>,
 }
@@ -48,12 +52,12 @@ pub struct GrantRecord {
 #[derive(Clone)]
 pub struct GrantStore {
     db: DatabaseConnection,
-    keyring: Arc<Keyring>,
+    secrets: Arc<dyn SecretBackend>,
 }
 
 impl GrantStore {
-    pub fn new(db: DatabaseConnection, keyring: Arc<Keyring>) -> Self {
-        Self { db, keyring }
+    pub fn new(db: DatabaseConnection, secrets: Arc<dyn SecretBackend>) -> Self {
+        Self { db, secrets }
     }
 
     pub async fn create(&self, new: NewGrant) -> Result<Uuid, StoreError> {
@@ -62,7 +66,8 @@ impl GrantStore {
             id: Set(id),
             user_id: Set(new.user_id),
             kind: Set(new.kind.to_owned()),
-            refresh_token: Set(seal(&self.keyring, id, &new.refresh_token)?),
+            oauth_client_id: Set(new.oauth_client_id),
+            refresh_token: Set(seal(self.secrets.as_ref(), id, &new.refresh_token).await?),
             access_expires_at: Set(new.access_expires_at.into()),
             ..Default::default()
         }
@@ -78,6 +83,40 @@ impl GrantStore {
             .await
             .map_err(db_err("grant::get"))?;
         Ok(row.map(to_record))
+    }
+
+    /// The user's live MCP grant for `client_id`, if any — a remembered consent reuses it (T7).
+    pub async fn find_mcp(
+        &self,
+        user_id: Uuid,
+        client_id: Uuid,
+    ) -> Result<Option<Uuid>, StoreError> {
+        Ok(grants::Entity::find()
+            .filter(grants::Column::UserId.eq(user_id))
+            .filter(grants::Column::OauthClientId.eq(client_id))
+            .filter(grants::Column::Kind.eq("mcp"))
+            .one(&self.db)
+            .await
+            .map_err(db_err("grant::find_mcp"))?
+            .map(|r| r.id))
+    }
+
+    /// The user's grants of `kind`, newest first (`GET /api/grants`).
+    pub async fn list_for_user(
+        &self,
+        user_id: Uuid,
+        kind: &str,
+    ) -> Result<Vec<GrantRecord>, StoreError> {
+        Ok(grants::Entity::find()
+            .filter(grants::Column::UserId.eq(user_id))
+            .filter(grants::Column::Kind.eq(kind))
+            .order_by_desc(grants::Column::CreatedAt)
+            .all(&self.db)
+            .await
+            .map_err(db_err("grant::list_for_user"))?
+            .into_iter()
+            .map(to_record)
+            .collect())
     }
 
     /// Deleting a grant ends every session bound to it (`ON DELETE CASCADE`).
@@ -113,12 +152,13 @@ impl GrantStore {
         let sealed: Sealed = serde_json::from_value(row.refresh_token.clone())
             .map_err(|e| StoreError::Malformed(format!("grants.refresh_token: {e}")))?;
         let refresh_token = self
-            .keyring
+            .secrets
             .open(&aad(id), &sealed)
+            .await
             .map_err(|e| StoreError::Malformed(format!("grants.refresh_token: {e}")))?;
         Ok(Some(GrantLock {
             txn,
-            keyring: self.keyring.clone(),
+            secrets: self.secrets.clone(),
             record: to_record(row),
             refresh_token,
         }))
@@ -129,7 +169,7 @@ impl GrantStore {
 /// rolls the transaction back and releases the lock.
 pub struct GrantLock {
     txn: DatabaseTransaction,
-    keyring: Arc<Keyring>,
+    secrets: Arc<dyn SecretBackend>,
     pub record: GrantRecord,
     refresh_token: Secret,
 }
@@ -154,7 +194,7 @@ impl GrantLock {
             ..Default::default()
         };
         if let Some(token) = new_refresh_token {
-            active.refresh_token = Set(seal(&self.keyring, id, &token)?);
+            active.refresh_token = Set(seal(self.secrets.as_ref(), id, &token).await?);
         }
         active
             .update(&self.txn)
@@ -189,9 +229,14 @@ impl GrantLock {
     }
 }
 
-fn seal(keyring: &Keyring, id: Uuid, token: &Secret) -> Result<serde_json::Value, StoreError> {
-    let sealed = keyring
+async fn seal(
+    secrets: &dyn SecretBackend,
+    id: Uuid,
+    token: &Secret,
+) -> Result<serde_json::Value, StoreError> {
+    let sealed = secrets
         .seal(&aad(id), token)
+        .await
         .map_err(|e| StoreError::Internal(format!("sealing a refresh token: {e}")))?;
     serde_json::to_value(sealed)
         .map_err(|e| StoreError::Internal(format!("encoding a sealed refresh token: {e}")))
@@ -202,6 +247,8 @@ fn to_record(row: grants::Model) -> GrantRecord {
         id: row.id,
         user_id: row.user_id,
         kind: row.kind,
+        oauth_client_id: row.oauth_client_id,
+        created_at: row.created_at.with_timezone(&Utc),
         access_expires_at: row.access_expires_at.with_timezone(&Utc),
         last_refreshed_at: row.last_refreshed_at.map(|t| t.with_timezone(&Utc)),
     }

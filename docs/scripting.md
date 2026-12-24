@@ -36,10 +36,14 @@ declares:
 
   An MCP caller of the script must **omit** an optional param to leave it out — sending an
   explicit `null` is a type error (`args`), exactly as it is for an api_call's params.
-- **`callable`** — a map from the alias a script uses inside `api(alias, ...)` to the `api_call`
-  slug it actually names. This is I1's declarative half: a script can only ever reach the api_calls
-  it declared here, intersected with what the endpoint that exposes it selects
-  (`EndpointPlan::callable_by`).
+- **`instances`** — the manifest: the instances a script may name in `api(instance, method, ...)`
+  (roadmap 2b). A *method* is the slug of an api_call of the instance's service; the instance's
+  authorization decides which credential goes out (a stored token, a client-credentials token,
+  or — delegated — the caller's own identity). This is I1's declarative half: a script can only
+  ever reach the methods of the instances in its manifest, as planned under the endpoint that
+  exposes it — a method above that endpoint's write ceiling is not reachable either
+  (`EndpointPlan::script_instances`, `PlannedInstance::methods`). Manifest instances need not be
+  tools of the endpoint (definer rights), but they are in the script's own scope.
 - **`budgets`** — a script's own `max_calls`/`max_bytes`/`wall_clock`/`max_pages`/
   `max_concurrency`, folded with its endpoint's via `Budgets::fold` (element-wise `min`), so a
   script can only *narrow* what its endpoint allows (I6).
@@ -52,8 +56,8 @@ returns a Rune `Result`: `Ok(value)` or `Err(error)`. Handle it with `match`, or
 `e`'s message; a top-level `Ok(v)` is unwrapped to `v`.
 
 ```rune
-let item = api("get", #{ id: "3" }).await?;            // propagate: the run fails on an error
-let maybe = match api("get", #{ id: "4" }).await {     // handle it here
+let item = api("crm", "get-item", #{ id: "3" }).await?;        // propagate: the run fails
+let maybe = match api("crm", "get-item", #{ id: "4" }).await { // handle it here
     Ok(v) => v,
     Err(e) => match e.status { 404 => (), _ => return Err(e) },
 };
@@ -77,27 +81,28 @@ marshals its arguments to JSON, sends them across a channel to the run's task, a
 reply. I1 is enforced on that side, in `runtime::dispatch::resolve` — the same place every other
 caller's call is resolved. All three are `async`: write `.await`.
 
-### `api(alias, args)` — one call, `Err` on failure
+### `api(instance, method, args)` — one call, `Err` on failure
 
 ```rune
-let item = api("get", #{ id: "3" }).await?;
+let item = api("crm", "get-item", #{ id: "3" }).await?;
 ```
 
-- `alias` — a key of this script's `callable` map.
+- `instance` — an instance in this script's `instances` manifest.
+- `method` — the slug of an api_call of that instance's service.
 - `args` — an object (`#{...}`) of the target api_call's own parameters. A `()` value for a param
   the caller may leave out — an **optional** one, or any param with a `default` — means "omitted":
   the key is dropped before validation, so the `default` (if any) applies. That lets a script
   forward its own possibly-omitted params without a cleanup pass:
-  `api("update", #{ id: id, labels: labels }).await?`. A `()` for a **required** param is still an
+  `api("crm", "update-item", #{ id: id, labels: labels }).await?`. A `()` for a **required** param is still an
   `args` error, and so is a key the api_call does not declare. The same holds for `api_many` and
   `api_try`. (A direct MCP caller's explicit `null` is still a type error.)
 - `Ok(value)` — the api_call's projected value. `Err(error)` — the
   [error object](#the-per-item-result-shape), for a refused call or a failed request.
 
-### `api_many(alias, args_list)` — a batch
+### `api_many(instance, method, args_list)` — a batch
 
 ```rune
-let results = api_many("get", [#{ id: "1" }, #{ id: "2" }, #{ id: "3" }]).await?;
+let results = api_many("crm", "get-item", [#{ id: "1" }, #{ id: "2" }, #{ id: "3" }]).await?;
 ```
 
 - `args_list` — an array of argument objects, sent as **one batch** through the shared
@@ -108,18 +113,18 @@ let results = api_many("get", [#{ id: "1" }, #{ id: "2" }, #{ id: "3" }]).await?
 - Capped at 500 items (`script::bridge::MAX_BATCH`); a bigger batch is `Err` with
   `kind: "batch_too_large"` and nothing in it is attempted.
 
-### `api_try(alias, args)` — one call, failure inline
+### `api_try(instance, method, args)` — one call, failure inline
 
 ```rune
-let r = api_try("get", #{ id: "999" }).await?;
+let r = api_try("crm", "get-item", #{ id: "999" }).await?;
 if r.ok { r.value } else { r.error.kind }
 ```
 
 `Ok` of the single per-item result `api_many` would have put at index 0. Use it to branch on a
 failure without a `match`.
 
-**`Err` from `api_try`/`api_many`** happens only for a script-authoring bug: an alias that is not
-declared (`not_declared`), a name that is not an api_call (`not_an_api_call`), an oversized batch,
+**`Err` from `api_try`/`api_many`** happens only for a script-authoring bug: an instance or
+method that is not declared (`not_declared`), a name that is not an api_call (`not_an_api_call`), an oversized batch,
 or arguments that are not JSON-representable (`invalid_argument`).
 
 ### The per-item result shape
@@ -142,8 +147,14 @@ Every element `api_many` returns, and everything `api_try` returns:
 
   | `kind` | Meaning |
   |---|---|
-  | `not_declared` | The alias is not in `callable`, or the endpoint does not expose its api_call — I1 refusing before HTTP. `Err` from all three functions. |
+  | `not_declared` | The instance is not in the manifest, or it has no such method under this endpoint's write ceiling — I1 refusing before HTTP. `Err` from all three functions. |
   | `not_an_api_call` | The name resolves to a script, not an api_call. |
+  | `no_user_assertion` | A delegated instance called without a user (a service token, the CLI) — never falls back to an app identity. |
+  | `delegation_expired` | The caller's delegation ended (signed out, MCP grant revoked, `invalid_grant`). |
+  | `interaction_required` | The IdP wants the user back (MFA, Conditional Access); carries `claims`. |
+  | `consent_required` | The IdP has no consent for the scope; carries `app` and `scope`. |
+  | `authorization_expired` / `authorization_revoked` / `authorization_missing_credential` | The instance's authorization cannot be used. |
+  | `login_not_configured` / `transient` | No login IdP for a delegated flow; a token endpoint failed. |
   | `batch_too_large` | An `api_many` batch over `MAX_BATCH`; nothing attempted. |
   | `invalid_argument` | Arguments that cannot become JSON, or `api_many` given a non-array. |
   | `args` | The arguments failed `schema::bind_args` — a required param missing, a type mismatch, an unknown key, a value outside `enum_values`. |
@@ -332,21 +343,22 @@ A termination is kind `terminated`; no script code runs after it.
 | `mod foo;` loading a file | Compilation uses a no-op source loader. |
 | `eval` | Rune has none. |
 | `timestamp()` | Time enters only through `execution_start()`/`now()`, visibly. |
-| HTTP beyond `api`/`api_many`/`api_try` | I1: those are the only path to `runtime::dispatch`, and only to api_calls the endpoint exposes to this script. |
+| HTTP beyond `api`/`api_many`/`api_try` | I1: those are the only path to `runtime::dispatch`, and only to the methods of the manifest's instances under this endpoint's write ceiling. A credential never enters the VM: the instance's authorization is applied after the call leaves it. |
 | Database access beyond `state_*` | Only its scope's `state_entries`, through the bridge. |
 
 ## A complete example
 
-`examples/demo.pack.yaml`'s `item-summary`, composing two api_calls through their declared aliases:
+`examples/demo.pack.yaml`'s `item-summary`, composing two methods of the `demo` instance in its
+manifest (`instances: [demo]`):
 
 ```rune
-let listing = api("list", #{}).await?;
+let listing = api("demo", "list-items", #{}).await?;
 let items = listing["items"];
 if items.len() == 0 {
     #{ "count": 0, "first": () }
 } else {
     let first_id = items[0]["id"];
-    let detail = api("get", #{ "id": first_id }).await?;
+    let detail = api("demo", "get-item", #{ "id": first_id }).await?;
     #{ "count": items.len(), "first": detail }
 }
 ```

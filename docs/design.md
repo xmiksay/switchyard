@@ -49,8 +49,7 @@ fází.
   používat (endpointy, na které má `call`, a space definice pro osobní instance).
 - Credential se nevybírá podle kontextu. Určuje ho instance API, na kterou se odkazuje
   ([`identity.md`](identity.md) §3). Žádný fallback osobní → space.
-- Run zaznamenává verze a scope každé použité definice (viz [`identity.md`](identity.md) §7,
-  Verze).
+- Run zaznamenává verze a scope každé použité definice (viz [`approvals.md`](approvals.md#verze)).
 
 ---
 
@@ -159,7 +158,7 @@ agentů pro polling, hesla k ověření…).
   úložiště. **V rámci prostoru je přístup volný**, každý schválený skript prostoru čte a
   píše cokoli v jeho úložišti.
 - **Draft a stav:** každá verze má vlastní id verze (objekt má stálé id, viz
-  [`identity.md`](identity.md) §7, Verze). Draft běh space skriptu čte
+  [`approvals.md`](approvals.md#verze)). Draft běh space skriptu čte
   produkční stav, ale **zapisuje do vrstvy svého draftu** (klíčované id verze). Vrstva
   zaniká se schválením nebo zahozením verze. Neschválený kód tak nikdy nepřepíše stav, ze
   kterého čtou schválené běhy.
@@ -334,34 +333,7 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 - Agent dostane přes `.mcp.json` endpoint ze své definice s run tokenem. Token platí jen po
   dobu runu a jeho práva jsou manifest agenta ∩ endpoint, jen systémové instance.
 
-### Agenti
-
-| Akce | HTTP | Rune | Právo |
-|---|---|---|---|
-| spustit | `POST /api/v1/agents/{agent}` (`202` s id instance, volitelně `wait` jako u endpointu) | `agent(name, args)` | `agent.<slug>.call` |
-| stav, přepis | `GET /api/v1/agents/{agent}/instances/{id}` | `agent_status(id)` | `agent.<slug>.read` |
-| komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
-
-- **Agent je autonomní a nemá žádná práva uživatele.** Používá jen systémové (aplikační)
-  instance a autorizace space: žádné OBO, token exchange, trigger grant ani osobní
-  autorizace toho, kdo ho spustil. Validace odmítne agenta s delegovanou nebo osobní
-  instancí v manifestu (API, externí MCP, repozitáře, Claude účet). Kdo agenta spustí, mu
-  tedy své oprávnění nikdy nepůjčí.
-- `read` a `write` jsou potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často
-  spustí automaticky schválený skript a člověk do něj pak zasahuje.
-- Schválený skript, který agenta spustil, s ním komunikuje na své schválení (definer
-  rights), `write` volajícího nepotřebuje.
-- **Rune na agenta aktivně nečeká.** `agent()` jen spustí a vrátí id. Výsledek si skript
-  zjistí pollováním přes `agent_status(id)`, typicky v pozdějším běhu (cron, další hook),
-  protože id jde uložit. Skript tak nedrží běh otevřený po dobu práce agenta a nenarazí na
-  `max_duration`.
-- UI chat používá totéž API. Přes MCP se agenti nezveřejňují.
-
-### Skills
-
-- Skills a agenti jsou v DB a mají scope. Skill je člen balíčku agenta, takže se
-  mění s agentem a schvaluje ho `approver`. Packy je přenášejí. Verze použitých skills a
-  subagentů se ukládají na run.
+Akce nad agenty (spustit, stav, komunikovat) a skills: [`agents.md`](agents.md#akce-nad-agenty).
 
 ## 10. Pluginy
 
@@ -369,13 +341,20 @@ Plugin jako verzovaný pack, instalace, konfigurace a zdroj: [`plugins.md`](plug
 
 ## 11. Vyměnitelné vrstvy
 
-| Vrstva | Rozhraní | Vyměnitelná implementace |
-|---|---|---|
-| exekuce | `Executor` | server → runner daemon → k8s Job |
-| agent | `AgentRuntime` | Claude Code → další CLI |
-| skripty | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rune → jiný engine |
-| autorizace | druh autorizace | nové toky a IdP |
-| vstupy | hook, cron, MCP, HTTP API, rozhraní zpráv | další kanály a pluginy |
+**Princip:** kritické části systému sedí za traitem, aby šel backend vyměnit nebo přidat. Jeden
+trait na skutečný šev a dnes jedna implementace; žádné spekulativní obecné vrstvy navíc.
+
+| Vrstva | Rozhraní (trait / kontrakt) | Dnes | Později |
+|---|---|---|---|
+| exekuce | `Executor` | server | runner daemon → k8s Job |
+| agent | `AgentRuntime` | — (Fáze 7) | Claude Code → další CLI |
+| skripty | `script::ScriptEngine` + host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` | jiný engine |
+| kryptografie | `secret::SecretBackend` | lokální keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (volitelně; šifrované hodnoty dál v Postgresu) |
+| získání tokenu | `credential::TokenExchanger` (token endpoint) | OAuth token endpoint: OBO, RFC 8693, client credentials | GitHub App installation, další toky |
+| token volajícího | `credential::SubjectTokens` | session a MCP granty (`server::grant`) | trigger grant (Fáze 3) |
+| validace IdP tokenu | `credential::jwks::AccessTokenValidator` | JWKS login IdP | další IdP |
+| autorizace | druh autorizace (`delegated`, `app`, `token`) | jeden kód v `runtime::credentials` | `oauth`, `runner_login`, `app_installation` |
+| vstupy | hook, cron, MCP, HTTP API, rozhraní zpráv | MCP, admin API | další kanály a pluginy |
 
 **Kontrakty, které se mění jen vědomě:** datový model jádra (objekty, verze, piny, `authz`),
 formát claimů v IdP, HTTP API `/api/v1`, jména MCP toolů a host API skriptů.

@@ -1,11 +1,9 @@
-//! `endpoints` façade: a tag-expression selection of tools, its aliases, its write ceiling,
-//! its folded budget and which auth providers it may bind (I5's other human-set join —
-//! `endpoint_auth_providers`).
+//! `endpoints` façade: an explicit list of items (`endpoint_items`: whole instances and
+//! scripts), its aliases, its write ceiling and its folded budget.
 //!
-//! `model::EndpointDef::tag_expr` is already the parsed [`crate::model::TagExpr`] AST, not
-//! the raw string the `tag_expr` column holds; parsing/printing that string is
-//! [`crate::resolve::tag_expr`]'s job, not this store's — this module only calls into it at the
-//! row <-> model boundary.
+//! Every item and alias target is resolved in the endpoint's own scope (`authz::scope_rules`:
+//! the space never lists anything personal, and personal → space goes through nested endpoints
+//! in 2d). A reference into another user's personal space is "not found".
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,26 +11,32 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, Set, TransactionTrait,
 };
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::{endpoint_aliases, endpoint_auth_providers, endpoints};
-use crate::model::{Budgets, EndpointDef, EndpointTarget, Scope, Slug};
+use crate::authz::scope_rules::Reference;
+use crate::entity::{endpoint_aliases, endpoint_items, endpoints, instances};
+use crate::model::{AliasTarget, EndpointDef, EndpointItem, Scope, Slug};
 
-use crate::resolve::tag_expr;
-
-use super::auth_provider::{provider_id_in_scope, provider_slug_by_id};
+use super::endpoint_budgets::{budgets_to_json, json_to_budgets};
 use super::meta::MetaStore;
-use super::{StoreError, access_to_str, db_err, in_scope, parse_slug, slug_taken, str_to_access};
+use super::{
+    ApiCallStore, InstanceStore, ScriptStore, StoreError, access_to_str, check_reference, db_err,
+    in_scope, parse_slug, slug_taken, str_to_access,
+};
 
 #[derive(Clone)]
 pub struct EndpointStore {
     db: DatabaseConnection,
+    instances: InstanceStore,
 }
 
 impl EndpointStore {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: DatabaseConnection, instances: InstanceStore) -> Self {
+        Self { db, instances }
+    }
+
+    fn scripts(&self) -> ScriptStore {
+        ScriptStore::new(self.db.clone(), self.instances.clone())
     }
 
     /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
@@ -89,8 +93,9 @@ impl EndpointStore {
             .insert(&txn)
             .await
             .map_err(db_err("endpoint::create"))?;
-        self.replace_aliases(&txn, id, &endpoint.aliases).await?;
-        self.replace_auth_providers(&txn, endpoint.scope, id, &endpoint.auth_providers)
+        self.replace_items(&txn, endpoint.scope, id, &endpoint.items)
+            .await?;
+        self.replace_aliases(&txn, endpoint.scope, id, &endpoint.aliases)
             .await?;
         MetaStore::bump_generation_in(&txn).await?;
         txn.commit().await.map_err(db_err("endpoint::create"))
@@ -103,8 +108,9 @@ impl EndpointStore {
             .update(&txn)
             .await
             .map_err(db_err("endpoint::update"))?;
-        self.replace_aliases(&txn, id, &endpoint.aliases).await?;
-        self.replace_auth_providers(&txn, endpoint.scope, id, &endpoint.auth_providers)
+        self.replace_items(&txn, endpoint.scope, id, &endpoint.items)
+            .await?;
+        self.replace_aliases(&txn, endpoint.scope, id, &endpoint.aliases)
             .await?;
         MetaStore::bump_generation_in(&txn).await?;
         txn.commit().await.map_err(db_err("endpoint::update"))
@@ -136,7 +142,7 @@ impl EndpointStore {
     /// what a service token's grant list may name. Another user's personal endpoint is
     /// `NotFound`, so minting does not reveal it exists.
     pub(crate) async fn id_visible_to(
-        &self,
+        db: &DatabaseConnection,
         user_id: Uuid,
         slug: &Slug,
     ) -> Result<Uuid, StoreError> {
@@ -147,7 +153,7 @@ impl EndpointStore {
                     .add(endpoints::Column::OwnerId.is_null())
                     .add(endpoints::Column::OwnerId.eq(user_id)),
             )
-            .one(&self.db)
+            .one(db)
             .await
             .map_err(db_err("endpoint::id_visible_to"))?
             .map(|r| r.id)
@@ -157,9 +163,9 @@ impl EndpointStore {
     /// The inverse of [`Self::id_by_slug`] — used by `store::service_token` to turn a service
     /// token's `service_token_endpoints` rows back into the `Slug`s its grant list is expressed
     /// in everywhere else in the crate.
-    pub(crate) async fn slug_by_id(&self, id: Uuid) -> Result<Slug, StoreError> {
+    pub(crate) async fn slug_by_id(db: &DatabaseConnection, id: Uuid) -> Result<Slug, StoreError> {
         endpoints::Entity::find_by_id(id)
-            .one(&self.db)
+            .one(db)
             .await
             .map_err(db_err("endpoint::slug_by_id"))?
             .ok_or(StoreError::NotFound)
@@ -168,55 +174,140 @@ impl EndpointStore {
 
     async fn assemble(&self, row: endpoints::Model) -> Result<EndpointDef, StoreError> {
         let id = row.id;
+        let items = self.load_items(id).await?;
         let aliases = self.load_aliases(id).await?;
-        let auth_providers = self.load_auth_providers(id).await?;
-        to_model(row, aliases, auth_providers)
+        to_model(row, items, aliases)
+    }
+
+    async fn load_items(&self, endpoint_id: Uuid) -> Result<Vec<EndpointItem>, StoreError> {
+        let rows = endpoint_items::Entity::find()
+            .filter(endpoint_items::Column::EndpointId.eq(endpoint_id))
+            .order_by_asc(endpoint_items::Column::Position)
+            .all(&self.db)
+            .await
+            .map_err(db_err("endpoint::load_items"))?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(match (row.kind.as_str(), row.instance_id, row.script_id) {
+                ("instance", Some(id), None) => {
+                    EndpointItem::Instance(self.instances.slug_by_id(id).await?)
+                }
+                ("script", None, Some(id)) => {
+                    EndpointItem::Script(self.scripts().slug_by_id(id).await?)
+                }
+                (kind, _, _) => {
+                    return Err(StoreError::Malformed(format!(
+                        "endpoint_items.kind: unsupported value {kind:?}"
+                    )));
+                }
+            });
+        }
+        Ok(out)
     }
 
     async fn load_aliases(
         &self,
         endpoint_id: Uuid,
-    ) -> Result<BTreeMap<String, EndpointTarget>, StoreError> {
+    ) -> Result<BTreeMap<String, AliasTarget>, StoreError> {
         let rows = endpoint_aliases::Entity::find()
             .filter(endpoint_aliases::Column::EndpointId.eq(endpoint_id))
             .all(&self.db)
             .await
             .map_err(db_err("endpoint::load_aliases"))?;
-        rows.into_iter()
-            .map(|r| {
-                let target_slug = parse_slug(&r.target_slug)?;
-                let target = match r.target_kind.as_str() {
-                    "api_call" => EndpointTarget::ApiCall(target_slug),
-                    "script" => EndpointTarget::Script(target_slug),
-                    other => {
-                        return Err(StoreError::Malformed(format!(
-                            "endpoint_aliases.target_kind: unrecognised value {other:?}"
-                        )));
-                    }
-                };
-                Ok((r.alias, target))
-            })
-            .collect()
-    }
-
-    async fn load_auth_providers(&self, endpoint_id: Uuid) -> Result<BTreeSet<Slug>, StoreError> {
-        let rows = endpoint_auth_providers::Entity::find()
-            .filter(endpoint_auth_providers::Column::EndpointId.eq(endpoint_id))
-            .all(&self.db)
-            .await
-            .map_err(db_err("endpoint::load_auth_providers"))?;
-        let mut out = BTreeSet::new();
-        for row in rows {
-            out.insert(provider_slug_by_id(&self.db, row.auth_provider_id).await?);
+        let api_calls = ApiCallStore::new(self.db.clone());
+        let mut out = BTreeMap::new();
+        for r in rows {
+            let target = match (
+                r.target_kind.as_str(),
+                r.instance_id,
+                r.api_call_id,
+                r.script_id,
+            ) {
+                ("method", Some(instance), Some(api_call), None) => AliasTarget::Method {
+                    instance: self.instances.slug_by_id(instance).await?,
+                    method: api_calls.slug_by_id(api_call).await?,
+                },
+                ("script", None, None, Some(script)) => {
+                    AliasTarget::Script(self.scripts().slug_by_id(script).await?)
+                }
+                (other, ..) => {
+                    return Err(StoreError::Malformed(format!(
+                        "endpoint_aliases.target_kind: unrecognised value {other:?}"
+                    )));
+                }
+            };
+            out.insert(r.alias, target);
         }
         Ok(out)
+    }
+
+    async fn instance_id(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
+        let target = check_reference(
+            Reference::SameScope("endpoint", "instance"),
+            scope,
+            self.instances.scope_of(slug).await?,
+        )?;
+        self.instances.id_by_slug(target, slug).await
+    }
+
+    async fn script_id(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
+        let scripts = self.scripts();
+        let target = check_reference(
+            Reference::SameScope("endpoint", "script"),
+            scope,
+            scripts.scope_of(slug).await?,
+        )?;
+        scripts.id_by_slug(target, slug).await
+    }
+
+    async fn replace_items<C: ConnectionTrait>(
+        &self,
+        conn: &C,
+        scope: Scope,
+        endpoint_id: Uuid,
+        items: &[EndpointItem],
+    ) -> Result<(), StoreError> {
+        endpoint_items::Entity::delete_many()
+            .filter(endpoint_items::Column::EndpointId.eq(endpoint_id))
+            .exec(conn)
+            .await
+            .map_err(db_err("endpoint::replace_items"))?;
+        let mut seen = BTreeSet::new();
+        for (position, item) in items.iter().enumerate() {
+            if !seen.insert(item) {
+                return Err(StoreError::Conflict(format!(
+                    "endpoint item {item:?} is listed twice"
+                )));
+            }
+            let (kind, instance_id, script_id) = match item {
+                EndpointItem::Instance(slug) => {
+                    ("instance", Some(self.instance_id(scope, slug).await?), None)
+                }
+                EndpointItem::Script(slug) => {
+                    ("script", None, Some(self.script_id(scope, slug).await?))
+                }
+            };
+            endpoint_items::ActiveModel {
+                id: Set(Uuid::new_v4()),
+                endpoint_id: Set(endpoint_id),
+                position: Set(position as i32),
+                kind: Set(kind.to_owned()),
+                instance_id: Set(instance_id),
+                script_id: Set(script_id),
+            }
+            .insert(conn)
+            .await
+            .map_err(db_err("endpoint::replace_items"))?;
+        }
+        Ok(())
     }
 
     async fn replace_aliases<C: ConnectionTrait>(
         &self,
         conn: &C,
+        scope: Scope,
         endpoint_id: Uuid,
-        aliases: &BTreeMap<String, EndpointTarget>,
+        aliases: &BTreeMap<String, AliasTarget>,
     ) -> Result<(), StoreError> {
         endpoint_aliases::Entity::delete_many()
             .filter(endpoint_aliases::Column::EndpointId.eq(endpoint_id))
@@ -224,47 +315,47 @@ impl EndpointStore {
             .await
             .map_err(db_err("endpoint::replace_aliases"))?;
         for (alias, target) in aliases {
-            let (target_kind, target_slug) = match target {
-                EndpointTarget::ApiCall(slug) => ("api_call", slug.as_str()),
-                EndpointTarget::Script(slug) => ("script", slug.as_str()),
-            };
-            endpoint_aliases::ActiveModel {
+            let mut row = endpoint_aliases::ActiveModel {
                 id: Set(Uuid::new_v4()),
                 endpoint_id: Set(endpoint_id),
-                target_kind: Set(target_kind.to_owned()),
-                target_slug: Set(target_slug.to_owned()),
                 alias: Set(alias.clone()),
+                instance_id: Set(None),
+                api_call_id: Set(None),
+                script_id: Set(None),
+                target_kind: Set(String::new()),
+            };
+            match target {
+                AliasTarget::Method { instance, method } => {
+                    let instance_id = self.instance_id(scope, instance).await?;
+                    let service_id = instances::Entity::find_by_id(instance_id)
+                        .one(&self.db)
+                        .await
+                        .map_err(db_err("endpoint::replace_aliases"))?
+                        .ok_or(StoreError::NotFound)?
+                        .service_id;
+                    let api_call_id = ApiCallStore::new(self.db.clone())
+                        .id_on_service(service_id, method)
+                        .await
+                        .map_err(|e| match e {
+                            StoreError::NotFound => StoreError::Conflict(format!(
+                                "alias {alias:?}: instance {:?} has no method {:?}",
+                                instance.as_str(),
+                                method.as_str()
+                            )),
+                            e => e,
+                        })?;
+                    row.target_kind = Set("method".to_owned());
+                    row.instance_id = Set(Some(instance_id));
+                    row.api_call_id = Set(Some(api_call_id));
+                }
+                AliasTarget::Script(slug) => {
+                    row.target_kind = Set("script".to_owned());
+                    row.script_id = Set(Some(self.script_id(scope, slug).await?));
+                }
             }
-            .insert(conn)
-            .await
-            .map_err(db_err("endpoint::replace_aliases"))?;
-        }
-        Ok(())
-    }
-
-    async fn replace_auth_providers<C: ConnectionTrait>(
-        &self,
-        conn: &C,
-        scope: Scope,
-        endpoint_id: Uuid,
-        wanted: &BTreeSet<Slug>,
-    ) -> Result<(), StoreError> {
-        endpoint_auth_providers::Entity::delete_many()
-            .filter(endpoint_auth_providers::Column::EndpointId.eq(endpoint_id))
-            .exec(conn)
-            .await
-            .map_err(db_err("endpoint::replace_auth_providers"))?;
-        for slug in wanted {
-            // Scoped to this endpoint's own owner: an endpoint's auth-provider scope must never
-            // reach into another owner's credential bindings.
-            let auth_provider_id = provider_id_in_scope(&self.db, scope, slug).await?;
-            endpoint_auth_providers::ActiveModel {
-                endpoint_id: Set(endpoint_id),
-                auth_provider_id: Set(auth_provider_id),
-            }
-            .insert(conn)
-            .await
-            .map_err(db_err("endpoint::replace_auth_providers"))?;
+            row.insert(conn)
+                .await
+                .map_err(db_err("endpoint::replace_aliases"))?;
         }
         Ok(())
     }
@@ -276,7 +367,6 @@ fn to_active_model(endpoint: &EndpointDef, id: Uuid) -> Result<endpoints::Active
         scope_kind: Set(endpoint.scope.kind().as_db().to_owned()),
         owner_id: Set(endpoint.scope.owner_id()),
         slug: Set(endpoint.slug.as_str().to_owned()),
-        tag_expr: Set(tag_expr::to_string(&endpoint.tag_expr)),
         write_ceiling: Set(access_to_str(endpoint.write_ceiling).to_owned()),
         budgets: Set(budgets_to_json(&endpoint.budgets)),
         instructions: Set(endpoint.instructions.clone()),
@@ -287,56 +377,17 @@ fn to_active_model(endpoint: &EndpointDef, id: Uuid) -> Result<endpoints::Active
 
 fn to_model(
     row: endpoints::Model,
-    aliases: BTreeMap<String, EndpointTarget>,
-    auth_providers: BTreeSet<Slug>,
+    items: Vec<EndpointItem>,
+    aliases: BTreeMap<String, AliasTarget>,
 ) -> Result<EndpointDef, StoreError> {
     Ok(EndpointDef {
         scope: Scope::from_owner(row.owner_id),
         slug: parse_slug(&row.slug)?,
-        tag_expr: tag_expr::parse(&row.tag_expr)
-            .map_err(|e| StoreError::Malformed(e.to_string()))?,
+        items,
         write_ceiling: str_to_access(&row.write_ceiling)?,
         budgets: json_to_budgets(&row.budgets)?,
         instructions: row.instructions,
         enabled: row.enabled,
         aliases,
-        auth_providers,
-    })
-}
-
-#[derive(Serialize, Deserialize, Default)]
-struct BudgetsJson {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_calls: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_bytes: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    wall_clock_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_pages: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_concurrency: Option<u32>,
-}
-
-fn budgets_to_json(budgets: &Budgets) -> serde_json::Value {
-    let json = BudgetsJson {
-        max_calls: budgets.max_calls,
-        max_bytes: budgets.max_bytes,
-        wall_clock_ms: budgets.wall_clock.map(|d| d.as_millis() as u64),
-        max_pages: budgets.max_pages,
-        max_concurrency: budgets.max_concurrency,
-    };
-    serde_json::to_value(json).expect("BudgetsJson serialization is infallible for this shape")
-}
-
-fn json_to_budgets(value: &serde_json::Value) -> Result<Budgets, StoreError> {
-    let parsed: BudgetsJson = serde_json::from_value(value.clone())
-        .map_err(|e| StoreError::Malformed(format!("endpoints.budgets: {e}")))?;
-    Ok(Budgets {
-        max_calls: parsed.max_calls,
-        max_bytes: parsed.max_bytes,
-        wall_clock: parsed.wall_clock_ms.map(std::time::Duration::from_millis),
-        max_pages: parsed.max_pages,
-        max_concurrency: parsed.max_concurrency,
     })
 }

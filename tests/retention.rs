@@ -40,6 +40,8 @@ fn sample_run(owner_id: Uuid) -> NewRun {
         target_slug: slug("thing"),
         caller_kind: RunCallerKind::Oauth,
         caller_id: owner_id.to_string(),
+        delegation: None,
+        delegation_subject: None,
         request_id: Uuid::new_v4().to_string(),
         execution_start: Utc::now(),
         definition_snapshot: json!({}),
@@ -58,6 +60,8 @@ fn sample_run(owner_id: Uuid) -> NewRun {
 
 fn sample_call() -> NewRunCall {
     NewRunCall {
+        instance_slug: None,
+        auth: None,
         seq: 0,
         api_call_slug: slug("thing"),
         service_slug: slug("svc"),

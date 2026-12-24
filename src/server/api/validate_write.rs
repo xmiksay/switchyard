@@ -1,23 +1,23 @@
-//! The pre-write gate every CRUD route in `server::api` funnels through, **except**
-//! `auth_providers.rs`: build a [`Pack`] snapshot of *every* definition currently in the
+//! The pre-write gate every definition CRUD route in `server::api` funnels through, **except**
+//! `authorizations.rs`, `instances.rs` and `external_apps.rs`: build a [`Pack`] snapshot of *every* definition currently in the
 //! database, apply the one pending change this request wants to make, and run
 //! [`crate::pack::validate`] over the result — the same function `switchyard import` runs, so a
 //! hand-authored YAML pack and a form submission are held to identical rules (URL templates
-//! compile, projections compile, tag expressions parse, a script's declared api_calls exist, a
+//! compile, projections compile, endpoint items and a script's `instances` manifest exist, a
 //! service's own origin is in its allowlist — see that module's own doc for the full list).
 //! Reporting *every* failure in one pass, not just the first, is the entire reason this
 //! revalidates the whole definition set instead of just the one item being written: someone
 //! fixing a form should see everything wrong with it at once.
 //!
-//! **Auth providers don't go through here** because a pack carries no auth providers at all (see
-//! `pack`'s own module doc) — there is no `Pack::auth_providers` field left for a
-//! `PendingChange` to edit or for [`crate::pack::validate`] to check. `auth_providers.rs` does
-//! its own direct, live check instead (bound_origin against the service's own row, fetched from
-//! the database, not reconstructed into a `Pack`).
+//! **Authorizations and instance bindings don't go through here** because a pack carries no
+//! authorization at all (see `pack`'s own module doc) — there is nothing in a `Pack` for a
+//! `PendingChange` to edit or for [`crate::pack::validate`] to check. Those routes check live
+//! instead (the stores' scope rules; `resolve::instance_bind` compares `bound_origin` against
+//! the service's own row).
 //!
 //! A useful side effect: because the snapshot always includes every *other* definition unchanged,
 //! removing an entity (a `Remove*` variant) and revalidating catches a now-dangling reference
-//! (a script whose declared api_call just disappeared, an endpoint alias pointing at nothing)
+//! (a script whose manifest instance just disappeared, an endpoint alias pointing at nothing)
 //! *before* the delete ever reaches the database, as a clean [`crate::server::error::ApiError::Validation`]
 //! rather than a raw foreign-key violation.
 //!
@@ -63,6 +63,7 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
     }
 
     let tagged_calls = stores.api_call().list_all(scope).await?;
+    let instances = stores.instance().list(scope).await?;
     let tagged_scripts = stores.script().list_all(scope).await?;
     let endpoints = stores.endpoint().list_all(scope).await?;
 
@@ -85,6 +86,36 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
         tags.extend(tags_to_pack(&t.tags));
     }
 
+    // A personal instance may run over a space service (identity §1); its service and methods
+    // join the snapshot so references to it validate, without being written anywhere.
+    let mut instances_map = BTreeMap::new();
+    for i in &instances {
+        instances_map.insert(
+            i.slug.as_str().to_owned(),
+            crate::pack::convert::instance_to_pack(i),
+        );
+        let service_key = i.service_slug.as_str().to_owned();
+        if services_map.contains_key(&service_key) {
+            continue;
+        }
+        if let Some(svc) = stores
+            .service()
+            .get_by_slug(Scope::Space, &i.service_slug)
+            .await?
+        {
+            services_map.insert(service_key, super::convert::service_to_pack(&svc));
+            for t in stores.api_call().list_all(Scope::Space).await? {
+                if t.api_call.service_slug == i.service_slug {
+                    api_calls.insert(
+                        t.api_call.slug.as_str().to_owned(),
+                        api_call_to_pack(&t.api_call, &t.tags),
+                    );
+                    tags.extend(tags_to_pack(&t.tags));
+                }
+            }
+        }
+    }
+
     let mut endpoints_map = BTreeMap::new();
     for e in &endpoints {
         endpoints_map.insert(e.slug.as_str().to_owned(), endpoint_to_pack(e));
@@ -94,6 +125,7 @@ pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, Stor
         version: crate::pack::PACK_VERSION,
         services: services_map,
         api_calls,
+        instances: instances_map,
         scripts,
         endpoints: endpoints_map,
         tags,

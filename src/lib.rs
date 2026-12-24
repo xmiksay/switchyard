@@ -1,9 +1,9 @@
 //! switchyard — MCP Tool Factory.
 //!
-//! Turns curated HTTP API calls into MCP tools. A human defines a [`model::Service`], an
-//! [`model::AuthProvider`], [`model::ApiCall`]s and [`model::ScriptDef`]s; an
-//! [`model::EndpointDef`] selects a subset of them by tag expression; an agent connects over
-//! MCP and sees only that subset.
+//! Turns curated HTTP API calls into MCP tools. A human defines a [`model::Service`] and its
+//! [`model::ApiCall`]s, binds the service to an [`model::Authorization`] as an
+//! [`model::Instance`], and writes [`model::ScriptDef`]s; an [`model::EndpointDef`] lists the
+//! instances and scripts it exposes; an agent connects over MCP and sees only those tools.
 //!
 //! # The shape of the crate
 //!
@@ -21,11 +21,11 @@
 //!
 //! | # | Invariant | Enforced in |
 //! |---|---|---|
-//! | I1 | A script never performs HTTP. It can reach only the api_calls it declared, intersected with what its endpoint exposes. | [`runtime::dispatch`] |
+//! | I1 | A script never performs HTTP. It can reach only the methods of the instances in its manifest, as planned under its endpoint's write ceiling. | [`runtime::dispatch`] |
 //! | I2 | The set of origins an endpoint can reach is computable statically, before execution. | [`resolve::origins`] |
 //! | I3 | A param value is always a leaf: it can never alter the request's origin, path structure (nor leave the service's `base_url` path prefix), method, or any header outside the parameterisable-header allowlist. | [`http::url_template`], [`http::bind`] |
 //! | I4 | A credential has no path to a `String` that reaches a model-visible surface. | [`secret::Secret`] (no `Display`/`Serialize`), [`http::redact`] |
-//! | I5 | The auth-provider-to-origin binding is set by a human. An agent can neither propose nor change it. | [`resolve::auth_bind`], `pub(crate)` writes in [`store`] |
+//! | I5 | The instance ↔ origin binding (which credential goes where) is set by a human. An agent can neither propose nor change it. | `resolve::instance_bind`, `pub(crate)` writes in [`store`] |
 //! | I6 | Budgets (calls, bytes, wall clock, pages) are enforced by the runtime, never by the script. | [`runtime::budget`] |
 //!
 //! I7 (deterministic execution) is **retired** (roadmap Fáze 1): Rune objects have no stable
@@ -35,20 +35,19 @@
 //! crate-wide `BTreeMap`/`BTreeSet` convention, so generated schemas, packs and digests stay
 //! byte-stable. Older comments that cite "I7" for an ordering property mean exactly this.
 //!
-//! I4 is about *leaking*, not about *persistence*. Two columns hold a usable secret, both sealed
-//! with AES-256-GCM (`secret::Keyring`, `SY_SECRET_KEYS`): `auth_providers.credential_value`
-//! ([`model::CredentialSource::Stored`], a personal provider's own credential) and
-//! `grants.refresh_token` (the login IdP's refresh token). The server's own tokens, sessions and
-//! passwords are stored only as hashes, and the OIDC client secret is environment-only. What I4
-//! guarantees is that a stored value is write-only from every surface: [`store`] hands it back
-//! only as a [`secret::Secret`] (no `Display`, `Serialize` or `Deref`; it leaves only into a
-//! sensitive outgoing header, into the IdP token-request form body via
-//! `Secret::expose_for_token_request`, or sealed back into its own column), the
-//! read/write API reports only `has_stored_credential`, no control-plane MCP tool can read,
-//! create or modify an auth provider or any credential (endpoint views expose only the slugs of
-//! the providers an endpoint is scoped to), a [`pack`] carries no auth providers at all, and a
-//! run's definition snapshot holds no auth provider either (no service, api_call or script has a
-//! credential field).
+//! I4 is about *leaking*, not about *persistence*. Three columns hold a usable secret, all sealed
+//! through the [`secret::SecretBackend`] (AES-256-GCM `secret::Keyring`, `SY_SECRET_KEYS`):
+//! `authorizations.credential` (a `token` authorization's value), `external_apps.client_secret`
+//! and `grants.refresh_token` (the login IdP's refresh token of a session or MCP grant). The
+//! server's own tokens, sessions and passwords are stored only as hashes, and the login IdP's
+//! client secret is environment-only. A stored value is write-only from every surface: [`store`]
+//! hands it back only as a [`secret::Secret`] (no `Display`, `Serialize` or `Deref`; it leaves only
+//! into a sensitive outgoing header, into a token-request form body via
+//! `Secret::expose_for_token_request`, or sealed back into its own column), the read/write API
+//! reports only `has_credential` / `has_client_secret`, the MCP control plane only lists
+//! instance and authorization metadata, a [`pack`] carries no authorization at all, and a run's
+//! definition snapshot records an instance only by its authorization's slug and kind. Minted
+//! tokens live in memory only (`credential::TokenCache`).
 //!
 //! Time enters a script through two deliberately separate doors: [`script::dates`]'s
 //! `execution_start()`, frozen for the run, and `now()`, the live wall clock. A script built only
@@ -65,6 +64,7 @@
 pub mod authz;
 pub mod cli;
 pub mod config;
+pub mod credential;
 pub mod db;
 pub mod entity;
 pub mod http;

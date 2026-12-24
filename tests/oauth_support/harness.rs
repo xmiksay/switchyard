@@ -82,7 +82,7 @@ pub async fn setup() -> Result<Option<Harness>> {
         Arc::new(cfg.clone()),
         Arc::new(loopback_pool()),
         Arc::new(PlanCache::new()),
-    );
+    )?;
     let router = Router::new()
         .merge(server::oauth::router())
         .merge(server::mcp::router())

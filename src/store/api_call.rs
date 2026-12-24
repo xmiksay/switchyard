@@ -2,8 +2,8 @@
 //! api_call row, its params (ordered by `position`, I7), its service slug, and its tags —
 //! because MCP, the CLI, the admin API and pack export all need exactly this shape; giving it
 //! one home here means the join is written once. An api_call names no auth provider of its
-//! own — a service has at most one (`ux_auth_providers_service`), and every api_call on that
-//! service uses it; see `resolve::auth_bind` and `runtime::dispatch::AuthProviders`.
+//! own — an instance binds a service to an authorization, and every api_call of the service is a
+//! method of that instance; see `resolve::instance_bind`.
 //!
 //! `projection`/`pagination` are JSONB; decoding them into
 //! [`crate::model::Projection`]/[`crate::model::Pagination`] (and reporting a malformed
@@ -32,8 +32,9 @@ use super::{
 };
 
 /// An api_call plus the tags it carries. Tags aren't a field of [`ApiCall`] itself (tag
-/// membership is a join, not part of an api_call's own definition) — this pairing exists so
-/// `resolve::build_plan`'s tag-expression matching can see both at once.
+/// membership is a join, not part of an api_call's own definition, and tags are only labels) —
+/// this pairing exists for the views that show both (the API's and the MCP control plane's
+/// api_call list/get) and for `server::api::validate_write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaggedApiCall {
     pub api_call: ApiCall,
@@ -98,6 +99,23 @@ impl ApiCallStore {
         for row in rows {
             let service_slug = self.services().slug_by_id(row.service_id).await?;
             out.push(self.assemble(row, service_slug).await?);
+        }
+        Ok(out)
+    }
+
+    /// Every api_call on the service with row id `service_id` — the methods of an instance over
+    /// it, whatever scope the caller resolves the instance in.
+    pub async fn list_for_service(&self, service_id: Uuid) -> Result<Vec<ApiCall>, StoreError> {
+        let rows = api_calls::Entity::find()
+            .filter(api_calls::Column::ServiceId.eq(service_id))
+            .order_by_asc(api_calls::Column::Slug)
+            .all(&self.db)
+            .await
+            .map_err(db_err("api_call::list_for_service"))?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let service_slug = self.services().slug_by_id(row.service_id).await?;
+            out.push(self.assemble(row, service_slug).await?.api_call);
         }
         Ok(out)
     }
@@ -186,30 +204,24 @@ impl ApiCallStore {
             .ok_or(StoreError::NotFound)
     }
 
-    /// Resolves a bare api_call slug to its primary key, scoped to `scope` but with no
-    /// service to scope by beyond that — needed by `script_api_calls` writes, since
-    /// `ScriptDef::callable` (a fixed part of the model) maps an alias to a bare [`Slug`], not a
-    /// `(service, slug)` pair. `api_calls.slug` is globally unique (`ux_api_calls_slug`);
-    /// scoping to `scope` here is what keeps a script's `api()` from reaching an api_call in
-    /// another scope.
-    pub(crate) async fn id_by_slug_for_owner(
+    /// The api_call `slug` on the service with row id `service_id` — a method of an instance
+    /// over that service (an endpoint alias names one this way).
+    pub(crate) async fn id_on_service(
         &self,
-        scope: Scope,
+        service_id: Uuid,
         slug: &Slug,
     ) -> Result<Uuid, StoreError> {
         api_calls::Entity::find()
-            .filter(in_scope(api_calls::Column::OwnerId, scope))
+            .filter(api_calls::Column::ServiceId.eq(service_id))
             .filter(api_calls::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
-            .map_err(db_err("api_call::id_by_slug_for_owner"))?
+            .map_err(db_err("api_call::id_on_service"))?
             .map(|r| r.id)
             .ok_or(StoreError::NotFound)
     }
 
-    /// Resolves an api_call's `(service_slug, slug)` pair from its primary key — used by
-    /// `store::script` to turn a `script_api_calls.api_call_id` foreign key into the bare
-    /// [`Slug`] `ScriptDef::callable` carries.
+    /// An api_call's slug from its primary key (an alias row's `api_call_id`).
     pub(crate) async fn slug_by_id(&self, id: Uuid) -> Result<Slug, StoreError> {
         let row = api_calls::Entity::find_by_id(id)
             .one(&self.db)

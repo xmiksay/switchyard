@@ -97,8 +97,21 @@ pub async fn authorize(
     let scope = q.scope.clone().unwrap_or_else(|| SCOPE_MCP.to_owned());
 
     // A prior approval of this exact (user, client, scope) triple skips the consent screen —
-    // this is what keeps re-auth a one-shot approval rather than nagging on every sign-in.
-    if store.has_consent(caller.id(), client_id, &scope).await? {
+    // this is what keeps re-auth a one-shot approval rather than nagging on every sign-in. An
+    // OIDC user's remembered consent reuses its live MCP grant (T7); with none left (revoked,
+    // expired) the consent screen runs again and starts a new grant round.
+    let delegates = super::consent::delegates(&state, &caller).await?;
+    let grant = match delegates {
+        true => {
+            state
+                .stores()
+                .grant()
+                .find_mcp(caller.id(), client_id)
+                .await?
+        }
+        false => None,
+    };
+    if store.has_consent(caller.id(), client_id, &scope).await? && (!delegates || grant.is_some()) {
         return issue_code_and_redirect(
             &state,
             client_id,
@@ -109,6 +122,7 @@ pub async fn authorize(
             &scope,
             q.resource.clone(),
             q.state.as_deref(),
+            grant,
         )
         .await;
     }
@@ -136,7 +150,7 @@ pub async fn authorize(
 /// the authorize-with-remembered-consent path and the consent-screen approve path (`consent`)
 /// — both end up here so the code-minting logic lives exactly once.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn issue_code_and_redirect(
+pub(crate) async fn issue_code_and_redirect(
     state: &AppState,
     client_id: Uuid,
     user_id: Uuid,
@@ -146,6 +160,7 @@ pub(super) async fn issue_code_and_redirect(
     scope: &str,
     resource: Option<String>,
     oauth_state: Option<&str>,
+    grant_id: Option<Uuid>,
 ) -> Result<Response, OAuthError> {
     let code = state
         .stores()
@@ -158,6 +173,7 @@ pub(super) async fn issue_code_and_redirect(
             code_challenge_method: code_challenge_method.to_owned(),
             resource,
             scope: Some(scope.to_owned()),
+            grant_id,
             expires_at: chrono::Utc::now() + chrono::Duration::seconds(CODE_TTL_SECS),
         })
         .await?;
