@@ -108,13 +108,11 @@ async fn up_down_up_round_trips() -> Result<()> {
     db.teardown().await
 }
 
-/// `api_calls.slug` is `UNIQUE` per owner (`ux_api_calls_owner_slug`), not per-service — a
-/// bare slug is what `script_api_calls`, `endpoint_aliases.target_slug` and pack import/
-/// export all reference, so two services *belonging to the same owner* defining the same
+/// `api_calls.slug` is unique per kind across every scope (`ux_api_calls_slug`), not
+/// per-service — a bare slug is what a script's `api(instance, method, ..)`, an endpoint
+/// alias's method target and pack import/export all name, so two services defining the same
 /// slug must be a constraint violation, not a runtime ambiguity `store::api_call` has to
-/// resolve after the fact. (Two different owners defining the same slug is fine — that is
-/// the whole point of per-owner uniqueness — so this test pins the narrower, still-true
-/// half of the old "globally unique" claim.)
+/// resolve after the fact. This test pins the same-owner half of that rule.
 #[tokio::test]
 async fn api_call_slug_is_unique_across_services_for_the_same_owner() -> Result<()> {
     let Some(db) = ScratchDb::create().await? else {

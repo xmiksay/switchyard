@@ -32,8 +32,9 @@ use super::{
 };
 
 /// An api_call plus the tags it carries. Tags aren't a field of [`ApiCall`] itself (tag
-/// membership is a join, not part of an api_call's own definition) — this pairing exists so
-/// `resolve::build_plan`'s tag-expression matching can see both at once.
+/// membership is a join, not part of an api_call's own definition, and tags are only labels) —
+/// this pairing exists for the views that show both (the API's and the MCP control plane's
+/// api_call list/get) and for `server::api::validate_write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaggedApiCall {
     pub api_call: ApiCall,
