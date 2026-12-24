@@ -198,7 +198,7 @@ pub struct ScriptTestResult {
     /// Every call the script made, in input order (`run_calls.seq`) — including ones refused
     /// before reaching the upstream, and kept when the script itself then failed.
     pub calls: Vec<ScriptCallView>,
-    /// Present on failure: kind, message, and — when the engine had a `source position` for it —
+    /// Present on failure: kind, message, and — when the engine could locate it in the source —
     /// line, column and a source snippet with a caret. See `script::errors::ScriptFailure`.
     pub failure: Option<ScriptFailure>,
 }
