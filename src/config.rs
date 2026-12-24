@@ -109,11 +109,7 @@ impl Config {
                 30,
                 "SY_RUN_RETENTION_DAYS",
             )?,
-            run_max_duration: Duration::from_secs(parse_or(
-                get("SY_RUN_MAX_DURATION"),
-                300,
-                "SY_RUN_MAX_DURATION",
-            )?),
+            run_max_duration: run_max_duration(get("SY_RUN_MAX_DURATION"))?,
             api_max_wait: Duration::from_secs(parse_or(
                 get("SY_API_MAX_WAIT"),
                 120,
@@ -346,6 +342,15 @@ where
         Some(s) => s
             .parse()
             .map_err(|e| anyhow::anyhow!("{key} must be a number: {e}")),
+    }
+}
+
+/// `0` would end every run `timed_out` the moment it starts — the whole data plane off, with no
+/// error anywhere — so it is refused rather than read as a limit.
+fn run_max_duration(v: Option<String>) -> Result<Duration> {
+    match parse_or::<u64>(v, 300, "SY_RUN_MAX_DURATION")? {
+        0 => bail!("SY_RUN_MAX_DURATION must be at least 1 second"),
+        secs => Ok(Duration::from_secs(secs)),
     }
 }
 

@@ -278,3 +278,19 @@ fn four_eyes_parses() {
     .unwrap();
     assert!(c.approval_four_eyes);
 }
+
+#[test]
+fn a_zero_run_max_duration_is_refused() {
+    let e = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_RUN_MAX_DURATION", "0"),
+    ]))
+    .unwrap_err();
+    assert!(e.to_string().contains("SY_RUN_MAX_DURATION"), "{e}");
+    let c = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_RUN_MAX_DURATION", "1"),
+    ]))
+    .unwrap();
+    assert_eq!(c.run_max_duration, Duration::from_secs(1));
+}
