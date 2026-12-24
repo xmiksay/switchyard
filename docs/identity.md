@@ -114,6 +114,27 @@ Práva čte přímo z claimu tokenu.
 Protected resource metadata (`/.well-known/oauth-protected-resource`) uvádí jako
 authorization server vlastní AS i login IdP.
 
+### Delegace přes vlastní OAuth server (návrh k potvrzení)
+
+Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je důvěrný klient.
+
+1. **Login do UI:** OIDC authorization code se scopes `openid profile email offline_access
+   api://switchyard/access`. Switchyard uloží šifrovaně refresh token jako **grant session**.
+   Z něj při OBO mintuje access token s `aud=switchyard` a ten vymění za downstream token.
+2. **MCP klient přes vlastní AS:** consent obrazovka vyžaduje přihlášení. Při udělení
+   souhlasu udělá switchyard **vlastní kolo OIDC** vůči IdP (s `prompt=none`, pokud má
+   uživatel v IdP session, jinak interaktivně) a získá **samostatný refresh token**, uložený
+   jako **grant MCP**. Nekopíruje refresh token session, protože IdP s rotací refresh tokenů
+   by kopie navzájem zneplatnil.
+3. **Volání toolu:** OAuth token vlastního AS → MCP grant → čerstvý T0 z jeho refresh tokenu →
+   OBO / token exchange pro delegovanou instanci.
+4. **Obnova claimu:** při každém obnovení refresh tokenu (session, MCP grant, trigger grant)
+   switchyard přečte aktuální role z IdP tokenu a aktualizuje snapshot práv. Běžný uživatel,
+   který používá jen MCP a do UI se nepřihlásí, tak práva neztratí.
+5. **Konec:** revoke MCP grantu v UI smaže jeho refresh token. Selhání obnovy v IdP (zrušení,
+   Conditional Access, expirace) ukončí delegaci (`delegation_expired`) a MCP klient dostane
+   401 s výzvou k novému přihlášení.
+
 ---
 
 ## 3. Externí aplikace a jejich instance
@@ -152,13 +173,19 @@ cílovém klientovi.
 
 | Druh | Obsah | Třída | Typické použití |
 |---|---|---|---|
+| `none` | nic | — | veřejné API bez přihlášení |
 | `delegated` | tok `obo` / `token_exchange`, bez tokenu | delegovaná | volání jako uživatel s jeho právy |
 | `oauth` | refresh token z `authorization_code` | osobní | uživatel jako on sám (GitHub, Google…) |
 | `token` | ručně zadaný token s expirací (PAT, API klíč) | osobní, nebo ve space aplikační | služba bez OAuth |
 | `app` | `client_credentials` / `app_installation` | aplikační | identita aplikace, webhooky |
+| `runner_login` | existující přihlášení Claude CLI na konkrétním runneru | aplikační | Claude účet agenta ([`agents.md`](agents.md)) |
 
 Osobní autorizace (`oauth`, osobní `token`) používá jen osobní prostor vlastníka.
 Space je nikdy nevolá a půjčovat je nejde. Zanikají s `user disable` vlastníka.
+
+**Uživatel nikdy nepoužije space aplikační autorizaci.** Osobní instance smí odkazovat jen na
+autorizace téhož vlastníka (nebo `none`). Space aplikační autorizace (`app`, space `token`) se
+používají výhradně přes schválené space instance. Validace to vynucuje při uložení.
 
 UI ukazuje expiraci a stav (`active` / `expired` / `revoked`) a upozorní před vypršením.
 Zrušení autorizace okamžitě zastaví všechny instance a běhy, které ji používají.
@@ -300,9 +327,9 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 - **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
   uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
   `cancel`.
-- Externí aplikaci jde přepnout na `delegated_use: restricted`, pokud cílové API kontroluje
-  jen scope a cílová app nemá Assignment required. `call` na delegované instance pak jen
-  výslovně.
+- Pokud cílové API kontroluje jen scope a cílová app nemá Assignment required, OBO dá
+  přístup každému. Endpointy s takovými delegovanými instancemi se pak udělují úzce stejně
+  jako aplikační.
 
 ### Schvalování (definer rights)
 
@@ -312,11 +339,14 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 - Manifest balíčku staticky vyjmenuje použité instance (API, MCP, repozitáře), commandy a
   jiné balíčky. Runtime nedovolí nic, co v manifestu není.
 - **Hash** pokrývá všechny členy, jejich konfiguraci a hashe odkazovaných instancí a balíčků.
-  Draft spouští jen **autor aktuální verze** a jen se svými právy. Schválení nese hash, který
+  Draft spouští jen **autor aktuální verze** a jen se svými právy. **Draft používá jen
+  schválené verze** instancí, definic a autorizací. Neschválenou instanci smí draft volat
+  jen s delegovanou nebo osobní autorizací autora, nikdy s aplikační (`app`, space `token`).
+  Tak editor nepošle token aplikace na origin, který sám změnil. Schválení nese hash, který
   UI zobrazilo, a server ho porovná s aktuálním.
 - **Schvaluje `approver`.** Čtyři oči (schvalovatel ≠ autor změny) jsou volitelné nastavení
   space, ve výchozím stavu vypnuté.
-- **Běh:** volajícímu stačí `call` na balíček. Aplikační instance jedou na schválení, delegované
+- **Běh:** volajícímu stačí právo na endpoint (nebo agenta), přes který balíček volá. Aplikační instance jedou na schválení, delegované
   na delegaci volajícího.
 - **Skládání:** balíček A volá schválený balíček B. Své instance si nese B sám.
 - Skills z volání (`agent(slug, #{skill})`) jen ty vyjmenované v manifestu agenta.
@@ -335,9 +365,15 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 
 - Každá space věc má **historii verzí**. Schválená verze je neměnná. Úprava vytvoří čekající
   verzi vedle ní a produkce (hooky, crony, MCP) dál běží na schválené.
-- Změna závislosti (např. služby) vytvoří čekající verze všech závislých instancí a balíčků
-  jako jednu **sadu změn**. `approver` ji schválí jedním krokem a celá sada se přepne
-  **atomicky**, takže nikdy neběží nová služba se starým balíčkem.
+- **Piny:** každá verze pinuje konkrétní verze svých závislostí. Schválená verze tak běží
+  vždy s tou kombinací, se kterou byla schválena.
+- **Nejvýš jedna čekající verze** na objekt. Další úpravy ji mění, nevzniká druhá.
+- Změna závislosti (např. služby) vytvoří, nebo u existujících čekajících verzí přepíše, pin
+  v závislých instancích a balíčcích. **Sada změn** je tranzitivní uzávěr čekajících verzí
+  spočtený při schválení. `approver` ji schválí jedním krokem a celá sada se přepne
+  **v jedné transakci**, takže nikdy neběží nová služba se starým balíčkem.
+- Sada se schvaluje nebo zamítá celá. Zamítnutí zahodí čekající verze sady, schválené dál
+  běží.
 - Schvalovací obrazovka vždy ukazuje **diff proti schválené verzi**, včetně změn
   v závislostech (path, origin, tools, prompt…).
 - Run si pamatuje id verzí, na kterých běžel. Návrat ke starší verzi je nová čekající verze

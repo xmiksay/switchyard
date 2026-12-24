@@ -8,10 +8,14 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Návrh je uzavřený (3 kola security review, rozhodnutí v sekci 1). Další krok je **Fáze 0**
+Fáze 0, 1 a 4 jsou připravené k implementaci (4 kola security review). Fáze 2 a 3 čekají na
+rozhodnutí v sekci **Otevřené otázky** (konec dokumentu). Další krok je **Fáze 0**
 (přejmenování) na vlastní větvi z `master` po merge tohoto plánu. Vědomě odložené: formát
 packu a pluginu, protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
+
+**Databáze se nemigruje.** Přechod na switchyard maže a zakládá DB znovu, žádná migrace dat
+z api2mcp.
 
 ---
 
@@ -48,8 +52,8 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Stav | Key-value DB pro skripty, oddělená per space a uživatel, klíč = namespace + klíč, volný přístup v rámci prostoru, TTL, režimy `value` a `hash` (write/compare), CAS přes verzi. UI: editor čte, approver a admin čtou a upravují. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
-| Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
-| Externí aplikace | `external_app` (IdP i forge), autorizace (`delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + autorizace + scope; schvalování každé space věci, `call` na schválené instance a balíčky (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace z tokenu v requestu (krátká), z grantu session/MCP, nebo pro osobní triggery z výslovně povoleného trigger grantu. Dlouhé běhy přes nedelegované autorizace a systémové tokeny. |
+| Definice × instance | Definice nese jen „co“, nikdy token. Autorizace nese „jak“. Instance = služba + autorizace. Běh nese identitu a mintuje krátkodobé tokeny až při použití. |
+| Externí aplikace | `external_app` (IdP i forge), autorizace (`none` / `delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + autorizace + scope; schvalování každé space věci, přístup přes endpointy (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace z tokenu v requestu (krátká), z grantu session/MCP, nebo pro osobní triggery z výslovně povoleného trigger grantu. Dlouhé běhy přes nedelegované autorizace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
 | Externí MCP | Definice nad externí app, připojuje se přímo k agentovi. I4 pro ně vědomě neplatí. |
 | Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace). |
@@ -67,47 +71,67 @@ Každá fáze je jeden issue, jedna větev a jedno PR. Musí projít `make verif
 aktualizovat `.claude/CLAUDE.md`, `docs/architecture.md`, `README` a `.env.example`.
 
 ### Fáze 0 — Přejmenování
-Repo, crate, binárka, prefix `SY_`, image, cookie `sy_session`, dokumentace.
-**Hotovo:** `make verify` zelené, `rg -i 'api2mcp|A2M_'` najde jen historii.
+Přejmenování **všude**: repo, crate, binárka, prefix env `SY_` (včetně `SY_SEED_*`), image,
+cookies (`sy_session`, `sy_oidc_flow`), DB role a databáze v `Makefile` (`make db-create`),
+`docs/`, `README`, `.env.example`, testy. Verze `0.2.0`.
+**Hotovo:** `make verify` zelené, `rg -i 'api2mcp|a2m_'` nenajde nic kromě sekce F13 v roadmapě
+(název starého image).
 
-### Fáze 1 — Rune místo Rhai
+### Fáze 1 — Rune místo Rhai a stav
 Modul `script` na Rune, port stdlib, golden test host API, přepis `examples/` a
-`docs/scripting.md`.
-Stavová DB (`state_*`, režimy `value` a `hash`, TTL, CAS).
+`docs/scripting.md`. Stavová DB (`state_*`, design §5). Do Fáze 2 se stav odděluje podle
+`owner_id` (space ještě neexistuje), Fáze 2 DB zakládá znovu se scope.
+I7 a test `tests/determinism.rs` se ruší (objekty v Rune nemají stabilní pořadí iterace).
 **Hotovo:** stávající skriptové testy projdou v Rune ekvivalentu, testy stavu (oddělení
-prostorů, TTL, CAS při souběhu, `hash` nejde přečíst), sandbox test (žádný fs,
-síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
+vlastníků, TTL, CAS při souběhu včetně založení, `hash` nejde přečíst, limity), sandbox test
+(žádný fs, síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 
 ### Fáze 2 — Oprávnění, autorizace, instance, schvalování
-Jen OIDC, claim (`member`, `endpoint.<slug>.call|review`, `editor`, `approver`, `admin`) se snapshotem a TTL,
-`authz`, `owner_id` → scope, slug unikátní per druh v celém systému. Externí aplikace, autorizace (OBO, token exchange,
-client credentials, token), instance = služba + autorizace, `auth_provider` se ruší.
-Endpointy s explicitním seznamem toolů, HTTP API
-(`/api/v1/{endpoint}/{tool}`, `wait` → `run_id`, OpenAPI). Balíčky, schvalování a hash, verze (schválená běží dál, čekající verze, sady změn s atomickým
-přepnutím, kaskáda, diff). Šifrování secrets. Systémové tokeny. Přepínač
-Space/Moje v SPA. Migrace: stávající data → osobní definice vlastníků, stávající auth
-providery → autorizace `token` a instance.
-**Hotovo:** integrační testy matice claimů × scope (exact match), schvalování
-a čekající verze po změně závislosti (produkce dál na schválené, atomické přepnutí sady), unikátnost slugů, OBO proti mock IdP, „space nikdy nevolá osobní
-objekty“, delegované instance na tokenu volajícího a `tools/list` bez neschválených a nepovolených toolů.
+Rozdělená do čtyř PR, každé s vlastním `make verify`:
+
+- **2a – Identita a práva:** jen OIDC (login s `offline_access` a scope switchyardu), claim
+  (`member`, `endpoint.<slug>.call|review`, `agent.<slug>.call|read|write`, `editor`,
+  `approver`, `admin`), snapshot obnovovaný z refresh tokenu grantu, `user disable`, `authz`,
+  scope (space / osobní), slugy unikátní per druh v celém systému, rezervované slugy.
+  **Hotovo:** matice claimů × scope (exact match), mock IdP v testech (nahradí heslové loginy
+  v integračních testech), obnova claimu bez UI loginu, `user disable`.
+- **2b – Autorizace a instance:** externí aplikace, autorizace (`none`, `delegated` OBO /
+  token exchange, `app` client credentials, `token`), instance = služba + autorizace,
+  `auth_provider` se ruší, šifrování secrets s AAD a `secrets rotate`, delegace přes vlastní
+  OAuth server (identity §2).
+  **Hotovo:** OBO a token exchange proti mock IdP, osobní instance nad space autorizací
+  odmítnuta, šifrování a rotace, „space nikdy nevolá osobní“.
+- **2c – Balíčky, schvalování, verze:** manifest, hash, draft (jen schválené závislosti),
+  čekající verze s piny, sady změn přepínané v jedné transakci, diff, `approver`.
+  **Hotovo:** produkce dál na schválené verzi, atomické přepnutí sady, draft nikdy nepoužije
+  neschválenou instanci s aplikační autorizací.
+- **2d – Endpointy, HTTP API, runy:** sjednocené `runs` (stavy `queued` / `running` /
+  terminální, `parent_run_id`, watchdog `max_duration`, endpoint, přes který run vznikl),
+  endpointy s explicitním seznamem, MCP, HTTP API (`wait` → `202` + `run_id`, SSE),
+  OpenAPI, systémové tokeny.
+  **Hotovo:** `tools/list` a OpenAPI bez neschválených a nepovolených toolů, strop a aliasy
+  endpointu i při volání ze skriptu, `wait` → `202`, `review` jen pro runy daného endpointu.
 
 ### Fáze 3 — Hooky, cron, pluginy
-Sjednocené `runs` (stavy `queued`/`running`/terminální, `parent_run_id`, watchdog
-`max_duration`). Entita `hook` (presety `hmac` s timestampem a `token`, dedupe, 202 +
-asynchronní balíček, retry jen před prvním zápisem, `event()`), entita `schedule` (cron,
-overlap, bez dohánění), pluginy z `plugins/` (GitHub, GitLab), registrace a správa v UI,
-přehrání doručení proti draftu.
+Entita `hook` (presety `hmac` s timestampem a `token`, dedupe, 202 + asynchronní balíček,
+retry jen před prvním zápisem, `event()`), entita `schedule` (cron, overlap, bez dohánění),
+trigger grant pro osobní triggery, pluginy z `plugins/` (GitHub, GitLab), registrace a správa
+v UI, přehrání doručení proti draftu. Před začátkem je potřeba uzavřít otevřené otázky
+k Fázi 3.
 **Hotovo:** platný i neplatný podpis pro každý preset, replay a duplicitní doručení, limit
-payloadu, cron přes restart (nic se neztratí ani nezdvojí), overlap a statická kontrola
-`requires: user`.
+payloadu, cron přes restart (nic se neztratí ani nezdvojí), overlap a statická kontrola, že
+trigger nevede k delegované instanci.
 
 ### Fáze 4 — Příkazy na serveru
 Entita `command`, backend `server` za traitem `Executor` (později přibude `runner`): argv bez
-shellu, typované parametry (hodnota nesmí začínat `-`), prázdné env kromě allowlistu a
-`env_from`, maskování `env_from` ve výstupu, procesní skupina a kill při `max_duration`.
-Na serveru běží jen **schválené space commandy**. Nástroje dodá odvozený image
-(`FROM switchyard`), základ budoucího image runneru. Osobní commandy přijdou s runnery.
-**Hotovo:** testy timeoutu (zabití celé skupiny), ořezu a maskování výstupu, prázdného env.
+shellu, `argv[0]` je absolutní cesta, typované parametry (hodnota nesmí začínat `-`). Env je
+prázdné: command dostane jen statické hodnoty ze své definice a `env_from`, nic z env serveru.
+`cwd` je dočasný adresář runu (`/tmp/sy/{run_id}`, po běhu smazaný). Strop souběžných commandů
+na serveru (`SY_MAX_COMMANDS`, výchozí 4). Maskování `env_from` ve výstupu, procesní skupina
+a kill při `max_duration`. Na serveru běží jen **schválené space commandy**. Nástroje dodá
+odvozený image (`FROM switchyard`), základ budoucího image runneru.
+**Hotovo:** testy timeoutu (zabití celé skupiny), ořezu a maskování výstupu, prázdného env,
+stropu souběhu.
 
 ### Fáze 5 — Runnery
 Entita `runner`, registrace (space jen `admin`, osobní kdokoli), WS protokol vázaný na lease,
@@ -183,8 +207,8 @@ efekty (retry jen před zápisem), únik konfigurace hostitele
 
 Security review (Fable, PR #20) — zapracované nápravy: vazba instance ↔ origin, jeden model
 credentialů (bez `auth_provider` a fallbacku), schvalování po balíčcích s hashem přes
-závislosti, hook bez vlastních práv, run token = manifest ∩ endpoint, session jen pro
-iniciátora, runnery podle autora a iniciátora, allowlist tools externího MCP.
+závislosti, hook bez vlastních práv, run token = manifest ∩ endpoint, práva agenta
+`read`/`write`, runnery podle autora a iniciátora, allowlist tools externího MCP.
 
 Přijato po review:
 
@@ -211,7 +235,16 @@ Přijato po review:
 - **Server je důvěryhodný celek.** Tagy jsou jen štítky pro hledání, obsah endpointu je
   explicitní seznam a je součástí schválení.
 
+- **Command na serveru** běží pod uid serveru. Volající může přes parametr poctivého
+  commandu (např. `curl {url}`) dosáhnout na `/proc` serveru. Známé a přijaté riziko do doby
+  runnerů. Zmírnění: prázdné env commandu.
+
 Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
+
+- **S6:** `agent.<slug>.call|write` agenta s Bashem na sdíleném space runneru je fakticky
+  role na úrovni approvera.
+- **S7:** přehrání uloženého doručení dává autorovi draftu cizí payloady.
+- **S8:** globálně unikátní slug prozradí existenci cizích osobních objektů a dovolí squatting.
 
 - **Webhooky:** dedupe klíč vždy se sha256 těla, `hmac` s podepsaným timestampem a oknem,
   retence dedupe ≥ okno, hlavičky do `event()` a úložiště jen přes allowlist (secret hooku
@@ -255,3 +288,25 @@ Otevřená a přijatá rizika:
    čas bez nové funkce.
 8. **Rozsah.** Fáze 0–8 jsou dohromady víc práce než celý dosavadní api2mcp. První nová
    hodnota (webhooky) přichází ve Fázi 3, po Rune a právech.
+
+---
+
+## Otevřené otázky
+
+K Fázi 2:
+1. **S3 – stav a draft:** draft space skriptu nesmí přepsat produkční stav. Odpověď „objekt má
+   id i jeho stav má id“ je potřeba upřesnit (stav vázaný na objekt? draft s vlastním stavem?).
+2. **S4 – „v rámci stejného space“:** smí osobní skript volat space endpoint, nebo jen instance
+   a endpointy svého prostoru?
+3. **Jména toolů v endpointu:** `endpoint("cyberscore", "tasklist")` předpokládá unikátní
+   jméno metody v endpointu. Kolize dvou instancí se stejnou metodou řeší povinný alias?
+4. **Osobní endpointy:** existují?
+5. **Kdo čte runy:** patří mezi čtenáře i `approver`?
+6. **Osud dnešních ploch:** MCP control plane (bare `/mcp`, `control_plane` tokeny), výchozí
+   endpoint na `/mcp`, pack import/export a `make seed`, testovací běhy
+   `POST /api/{api_calls,scripts}/{slug}/test`.
+
+K Fázi 3:
+7. **Formát pluginu a packu** (je odložený, ale Fáze 3 dodává pluginy GitHub a GitLab), nebo
+   pluginy z Fáze 3 vyjmout a nechat jen jádrové presety.
+8. **Filtr událostí** hooku (jazyk), `delivery_id` u obecného presetu, tvar `event()`.

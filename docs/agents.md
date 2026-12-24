@@ -37,7 +37,7 @@ setup:
 
 - Klonování, cache a tokeny repozitářů popisuje [`identity.md`](identity.md#repozitáře).
 - Setup `run` kroky dostávají credentialy z `env_from`. Agent je dostat nemá, ale soubory po
-  setupu (`.npmrc`, git config) čte. Výjimky z I4 viz sekce 10.
+  setupu (`.npmrc`, git config) čte. Výjimky z I4 viz [`design.md`](design.md) §11.
 - Selhání setupu → run `failed` s kindem `setup_failed`. Agent se nespustí a žádné tokeny se
   nespotřebují.
 
@@ -85,7 +85,7 @@ odkud zpráva přišla.
   (`/api/v1/agents/{agent}/instances/{id}/messages`) a vyžaduje `agent.<slug>.write`.
 - Později: plugin (Slack, Telegram…) jako další napojení. Systém zajistí, že externí
   identita (Slack user) je svázaná s uživatelem switchyardu, a uplatní stejná pravidla jako
-  u UI: session používá jen její iniciátor, do sdílené space session zasahují ti s `call`.
+  u UI (`agent.<slug>.read|write`).
 - Teď se neimplementuje víc než v1. Jde jen o to, aby UI chat nebyl jediný napevno
   zadrátovaný kanál.
 - **Nedořešené: otázky agenta a odpovědi.** Agent se může ptát strukturovaně (např.
