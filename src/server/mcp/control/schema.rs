@@ -164,8 +164,8 @@ pub(super) fn tags_schema() -> Value {
     json!({
         "type": "array",
         "items": {"type": "string"},
-        "description": "Tag names (each a slug: lowercase letters, digits, '_', '-'). An \
-            endpoint's tag_expr selects tools by matching against exactly these."
+        "description": "Tag names (each a slug: lowercase letters, digits, '_', '-'). Labels \
+            only: an endpoint lists its items explicitly, never by tag."
     })
 }
 

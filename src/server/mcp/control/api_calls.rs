@@ -1,11 +1,10 @@
 //! `api_call.list`/`get`/`create`/`update`/`delete`/`test` — one HTTP request template against a
-//! service; the definition that actually becomes an MCP tool once an endpoint's `tag_expr`
-//! selects it.
+//! service; a *method* of every instance over that service, and an MCP tool once an endpoint
+//! lists such an instance in its items.
 //!
-//! **No auth field appears here at all** — an api_call names no auth provider of its own in the
-//! first place (a service has at most one, and every api_call on it uses it — see
-//! `model::ApiCall`'s doc), so there is nothing this surface could expose, force or preserve.
-//! See `super`'s module doc for what this means for a freshly created api_call's first call.
+//! **No auth field appears here at all** — an api_call carries no credential: the instance it is
+//! called through decides that (its authorization, bound by a human), so there is nothing this
+//! surface could expose, force or preserve.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -99,17 +98,16 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "api_call.create",
             "description": "Define a new HTTP request template against a service. Has no \
-                credential attached and cannot get one through this tool — see this endpoint's \
-                own initialize instructions for why. Tag it, then reference it from an \
-                endpoint's tag_expr to make it callable; test it with api_call.test first.",
+                credential attached: the instance it is called through decides that. It is a \
+                method of every instance over its service, a tool once an endpoint lists such \
+                an instance in its items; test it with api_call.test first.",
             "inputSchema": create_schema.clone()
         }),
         json!({
             "name": "api_call.update",
             "description": "Replace an existing api_call's definition (cannot move it to a \
-                different service — delete and recreate instead). Any credential a human \
-                already attached is preserved untouched; this tool can neither see nor change \
-                it.",
+                different service — delete and recreate instead). Credentials live on \
+                instances, which this tool can neither see nor change.",
             "inputSchema": create_schema
         }),
         json!({
@@ -135,8 +133,8 @@ pub(super) fn descriptors() -> Vec<Value> {
                     "slug": slug_schema("api_call"),
                     "endpoint": {
                         "type": "string",
-                        "description": "Slug of an endpoint whose tag_expr already selects this \
-                            api_call."
+                        "description": "Slug of an endpoint whose items already list an \
+                            instance of this api_call's service."
                     },
                     "args": {
                         "type": "object",

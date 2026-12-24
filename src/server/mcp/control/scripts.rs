@@ -1,6 +1,6 @@
-//! `script.list`/`get`/`create`/`update`/`delete`/`test` — a small Rune program composing one or
-//! more api_calls (declared in `callable`) into a single tool, for logic a single HTTP call can't
-//! express.
+//! `script.list`/`get`/`create`/`update`/`delete`/`test` — a small Rune program calling the
+//! methods of the instances in its `instances` manifest, as a single tool, for logic a single
+//! HTTP call can't express.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,22 +21,24 @@ fn pack_script_schema() -> Value {
         "properties": {
             "source": {
                 "type": "string",
-                "description": "Rune source, compiled as a function body. Call another api_call \
-                    from inside it with `api(\"alias\", args).await?` (single call) or \
-                    `api_many(\"alias\", [args, ...]).await?` (a fan-out batch) — \"alias\" must \
-                    be a key of `callable`, below. Every declared param is a local variable; an \
+                "description": "Rune source, compiled as a function body. Call a method (an \
+                    api_call of the instance's service) with \
+                    `api(\"<instance>\", \"<method>\", #{..}).await?` (single call), \
+                    `api_many(\"<instance>\", \"<method>\", [#{..}, ...]).await?` (a fan-out \
+                    batch) or `api_try(..)` (failure inline) — the instance must be listed in \
+                    `instances`, below. Every declared param is a local variable; an \
                     optional one the caller omitted (with no default) is `()`, so test it with \
                     `match x { () => .., v => .. }`. Passing `()` for an api_call param that is \
                     optional or has a default omits it. `state_get`/`state_set`/`state_delete`/\
                     `state_compare`/`state_cas` keep values between runs."
             },
             "params": params_array_schema(),
-            "callable": {
-                "type": "object",
-                "additionalProperties": {"type": "string"},
-                "description": "alias (as used in the script's own api()/api_many() calls) -> \
-                    api_call slug. Only api_calls listed here, and also selected by the exposing \
-                    endpoint's tag_expr, are ever reachable from this script."
+            "instances": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Instances (see instance.list) the script may call with \
+                    api(\"<instance>\", \"<method>\", #{..}). Only these, and only methods \
+                    within the exposing endpoint's write ceiling, are reachable from this script."
             },
             "budgets": budgets_schema(),
             "description": {
@@ -78,10 +80,10 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "script.create",
-            "description": "Define a new Rune script composing one or more existing api_calls \
-                into a single tool. Every api_call it names in `callable` must already exist. \
-                Tag it, then reference it from an endpoint's tag_expr to make it callable; test \
-                it with script.test first.",
+            "description": "Define a new Rune script composing calls to existing instances \
+                into a single tool. Every instance it names in `instances` must already exist. \
+                List it in an endpoint's items to expose it as a tool; test it with script.test \
+                first.",
             "inputSchema": create_schema.clone()
         }),
         json!({
@@ -113,7 +115,7 @@ pub(super) fn descriptors() -> Vec<Value> {
                     "slug": slug_schema("script"),
                     "endpoint": {
                         "type": "string",
-                        "description": "Slug of an endpoint whose tag_expr already selects this \
+                        "description": "Slug of an endpoint whose items already list this \
                             script."
                     },
                     "args": {
@@ -179,6 +181,27 @@ async fn test(state: &AppState, caller: &Caller, a: TestArgs) -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_descriptor_mentions_a_pack_format_1_key() {
+        for d in super::super::registry::descriptors() {
+            let text = d.to_string();
+            for stale in ["callable", "tag_expr", "auth_provider"] {
+                assert!(
+                    !text.contains(stale),
+                    "tool {:?} mentions {stale:?}: {text}",
+                    d["name"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn script_schema_takes_an_instances_manifest() {
+        let schema = pack_script_schema();
+        assert_eq!(schema["properties"]["instances"]["type"], json!("array"));
+        assert!(schema["properties"]["callable"].is_null());
+    }
 
     #[test]
     fn every_descriptor_has_a_name_description_and_input_schema() {

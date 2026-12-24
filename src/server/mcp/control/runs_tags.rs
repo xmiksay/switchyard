@@ -1,5 +1,5 @@
 //! `run.list`/`run.get` — the audit trail, so an agent can see what its own tools actually did —
-//! and `tag.list`, the tag vocabulary a `tag_expr` (and an api_call's/script's own `tags`) draws
+//! and `tag.list`, the tag vocabulary an api_call's/script's own `tags` (labels only) draw
 //! from. Grouped into one file: both are small, read-only, and neither needs the definition
 //! CRUD/validation machinery the other resource files reuse from `server::api`.
 
@@ -68,7 +68,7 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "tag.list",
             "description": "List the tag names in use by the api_calls and scripts you can \
-                see — the vocabulary a tag_expr can reference and an api_call's/script's own `tags` can be drawn from.",
+                see — the labels an api_call's/script's own `tags` can be drawn from.",
             "inputSchema": {"type": "object", "properties": {}, "required": []}
         }),
     ]
