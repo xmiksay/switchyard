@@ -281,3 +281,21 @@ async fn a_service_token_cannot_reach_either_pack_route() -> Result<()> {
 
     h.db.teardown().await
 }
+
+/// "The space never calls anything personal" through a pack: importing into the space a pack
+/// whose instance (and endpoint, and service…) a personal space already holds is a conflict —
+/// slugs are global, so the space can never end up referencing the personal instance.
+#[tokio::test]
+async fn importing_into_the_space_a_pack_naming_a_personal_instance_is_a_conflict() -> Result<()> {
+    let Some(h) = setup().await? else {
+        return Ok(());
+    };
+    seed_service_and_call(&h, "to-space").await;
+    let (status, body, _) =
+        admin_raw(&h, Method::GET, "/api/endpoints/ep-pack-to-space/pack").await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let (status, report) = admin_yaml_import(&h, "/api/packs/import?scope=space", &body).await;
+    assert!(status.is_client_error(), "{status}: {report:?}");
+    assert!(report.to_string().contains("already taken"), "{report:?}");
+    h.db.teardown().await
+}
