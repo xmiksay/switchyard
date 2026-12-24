@@ -179,8 +179,9 @@ personal scopes.) All five are `async` and return a `Result`.
 - **`ttl`** — whole seconds, or a `Span` (`hours(1)`). An expired entry is invisible to every
   operation (and counts as absent for `state_cas(.., 0, ..)`) until the retention sweep deletes it.
 
-Every entry has a version that grows by one on each write, so two runs of the same trigger cannot
-silently overwrite each other:
+Every write gives the entry a new, larger version, so two runs of the same trigger cannot silently
+overwrite each other. Versions are not contiguous: always pass the `version` you read from
+`state_get` (or `0` to create), never compute one.
 
 ```rune
 let seen = state_get("github", "processed").await?;
