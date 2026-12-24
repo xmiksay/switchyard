@@ -104,8 +104,8 @@ odkud zpráva přišla.
 - Eventy s `parent_tool_use_id` se sbalí do jedné položky subagenta (`▸ Subagent "x" (14 tools)
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
-- Do instance píše a pokračuje v ní ten, kdo má `agent.<slug>.write`, **i její iniciátor**.
-  Číst ji smí iniciátor, `agent.<slug>.review` a `admin`. Instanci na delegaci jiného
-  uživatele smí psát jen ten uživatel. Každá zpráva nese autora a náklady se počítají
-  autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
+- Do instance píše a pokračuje v ní ten, kdo má `agent.<slug>.write`, číst ji smí
+  `agent.<slug>.read` a `admin`. Obojí platí **i pro iniciátora**. Agent jede jen na
+  systémových právech, takže zápis do instance nikdy nejedná za konkrétního uživatele.
+  Každá zpráva nese autora a náklady se počítají autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.

@@ -26,7 +26,7 @@ Autorizace                         f13-entra:obo          delegovaná, bez ulož
         ▼  použije se v
 Instance API / MCP / repozitáře    crm_obo  = crm + f13-entra:obo + scope api://crm/.default
                                    crm_app   = crm + f13-entra:app + scope api://crm/.default
-                                   graph_obo = graph + f13-entra:obo + scope Mail.Read
+                                   graph_app = graph + f13-entra:app + scope Mail.Read (pro agenty)
                                    app_repo_bot = repo + github-app:install
         ▼
 Běh                                volání s krátkodobým tokenem
@@ -205,8 +205,9 @@ na širší identitu aplikace.
 Definice: externí aplikace typu forge + `owner/name` + identita:
 
 - `app`: installation/project token aplikace, commity jako bot, funguje i z webhooku,
-- `user`: delegace (OBO / token exchange, pokud forge sedí na login IdP) nebo `oauth`
-  autorizace iniciátora, commity jako uživatel.
+- `user`: delegace (OBO / token exchange) nebo `oauth` autorizace iniciátora, commity jako
+  uživatel. **Agent ji použít nesmí** (agent má jen systémová práva), takže pro agenty je
+  repozitář vždy `app`.
 
 Repozitáře se připojují k agentovi (`agent.repositories[]` = instance repozitářů, s volitelným výchozím `ref` a
 `path`). Běh = checkout ve workspace runu.
@@ -231,8 +232,8 @@ Definice: URL (HTTP transport), auth přes externí aplikaci (autorizace + scope
 volitelný allowlist tools. Připojuje se **přímo k agentovi** (`agent.mcp_servers[]`) a v
 běhu se zapíše do `.mcp.json` runu.
 
-- Token v `.mcp.json` je krátkodobý, mintovaný pro běh (OBO z delegace nebo z
-  autorizace) a runner ho obnovuje před vypršením. **Obnova jde jen přes WebSocket runneru**
+- Externí MCP agenta používá jen systémovou (aplikační) autorizaci, nikdy OBO uživatele.
+- Token v `.mcp.json` je krátkodobý, mintovaný pro běh z autorizace a runner ho obnovuje před vypršením. **Obnova jde jen přes WebSocket runneru**
   (runner token + lease runu) a jen pro instance MCP a repozitářů z manifestu daného runu.
   Instance API se nikdy nemintují ven, jejich tokeny zůstávají v paměti serveru.
 - **I4 pro externí MCP neplatí:** token leží ve workspace a agent na něj dosáhne. Zmírnění
@@ -257,8 +258,8 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 | `endpoint.<slug>.call` | volat všechny tools endpointu (přes MCP, HTTP API i z osobních skriptů a rutin) |
 | `endpoint.<slug>.review` | číst všechny runy tools endpointu (vstupy, výstupy, chyby), i cizí, kvůli ladění |
 | `agent.<slug>.call` | spustit agenta |
+| `agent.<slug>.read` | číst instance a runy agenta (vždy, i iniciátor) |
 | `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |
-| `agent.<slug>.review` | číst runy agenta |
 | `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit cokoli ve space a volat cokoli |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
@@ -270,7 +271,8 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   Samostatná neveřejná sekce zatím není.
 - **Endpoint je kolekce deterministických věcí:** celé instance API (všechny jejich
   api_calls, např. `crm_obo`) a jednotlivé skripty a commandy. Agenti jsou
-  nedeterminističtí, a proto mají vlastní práva `agent.<slug>.call|write|review`. Jedna IdP role tak pokryje celou kolekci, ne
+  nedeterminističtí, a proto mají vlastní práva `agent.<slug>.call|read|write`. **Agent je
+  autonomní a nemá práva uživatele**, používá jen systémové (aplikační) instance. Jedna IdP role tak pokryje celou kolekci, ne
   jednotlivé api_calls.
 - Space tool smí uživatel zavolat odkudkoli (MCP, HTTP API, osobní skript, rutina, hook),
   pokud je v **některém endpointu, na který má `call`**. Jeden mechanismus pro všechny cesty.

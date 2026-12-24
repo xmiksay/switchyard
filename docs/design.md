@@ -59,8 +59,8 @@ fází.
   | `endpoint.<slug>.call` | volat všechny tools endpointu |
   | `endpoint.<slug>.review` | číst runy tools endpointu (ladění) |
   | `agent.<slug>.call` | spustit agenta |
+  | `agent.<slug>.read` | číst instance a runy agenta |
   | `agent.<slug>.write` | komunikovat s běžící instancí agenta |
-  | `agent.<slug>.review` | číst runy agenta |
   | `editor` | navrhovat a měnit drafty ve space |
   | `approver` | schválit a volat cokoli ve space |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
@@ -76,7 +76,7 @@ fází.
   kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
-- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.review` a `admin`.
+- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.read` a `admin`.
   Do běžící instance agenta píše jen držitel `agent.<slug>.write` (sekce 9, Agenti).
 - Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
@@ -89,7 +89,7 @@ fází.
 | `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam endpointů |
 | `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
 | `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery); delegace jen z trigger grantu U |
-| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; delegované instance na delegaci iniciátora |
+| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; jen systémové (aplikační) instance, žádná práva uživatele |
 | `Cli` | vše |
 
 ---
@@ -128,7 +128,7 @@ Každý run vždy skončí v terminálním stavu:
 | `endpoint(name, tool, args)` | volání toolu přes endpoint: platí jeho právo, limity a audit |
 | `command(slug, args)` | `#{exit_code, stdout, stderr, duration_ms}` |
 | `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space) a **nečeká**. Vrátí id instance (string, jde uložit a použít v jiném běhu). Právo `agent.<slug>.call` |
-| `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.review` nebo iniciátor |
+| `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.read` |
 | `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
 | `event()` | payload a hlavičky webhooku |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
@@ -267,24 +267,25 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
   jeho iniciátor, `review` a `admin`.
 - MCP volání dlouhých běhů používá standardní progress notifikace MCP.
 - Agent dostane přes `.mcp.json` endpoint ze své definice s run tokenem. Token platí jen po
-  dobu runu a jeho práva jsou manifest agenta ∩ endpoint. Delegované instance jedou na
-  delegaci iniciátora.
+  dobu runu a jeho práva jsou manifest agenta ∩ endpoint, jen systémové instance.
 
 ### Agenti
 
 | Akce | HTTP | Rune | Právo |
 |---|---|---|---|
 | spustit | `POST /api/v1/agents/{agent}` (`202` s id instance, volitelně `wait` jako u endpointu) | `agent(name, args)` | `agent.<slug>.call` |
-| stav | `GET /api/v1/agents/{agent}/instances/{id}` | `agent_status(id)` | iniciátor nebo `agent.<slug>.review` |
+| stav, přepis | `GET /api/v1/agents/{agent}/instances/{id}` | `agent_status(id)` | `agent.<slug>.read` |
 | komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
-| číst runy | `GET /api/v1/runs/{id}` | — | `agent.<slug>.review` |
 
-- `write` je potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často spustí
-  automaticky schválený skript a člověk do něj pak zasahuje.
+- **Agent je autonomní a nemá žádná práva uživatele.** Používá jen systémové (aplikační)
+  instance a autorizace space: žádné OBO, token exchange, trigger grant ani osobní
+  autorizace toho, kdo ho spustil. Validace odmítne agenta s delegovanou nebo osobní
+  instancí v manifestu (API, externí MCP, repozitáře, Claude účet). Kdo agenta spustí, mu
+  tedy své oprávnění nikdy nepůjčí.
+- `read` a `write` jsou potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často
+  spustí automaticky schválený skript a člověk do něj pak zasahuje.
 - Schválený skript, který agenta spustil, s ním komunikuje na své schválení (definer
   rights), `write` volajícího nepotřebuje.
-- Do instance, která jede na **delegaci jiného uživatele** (delegované instance), smí psát
-  jen ten uživatel. Jinak by ostatní jednali jeho jménem.
 - **Rune na agenta aktivně nečeká.** `agent()` jen spustí a vrátí id. Výsledek si skript
   zjistí pollováním přes `agent_status(id)`, typicky v pozdějším běhu (cron, další hook),
   protože id jde uložit. Skript tak nedrží běh otevřený po dobu práce agenta a nenarazí na
