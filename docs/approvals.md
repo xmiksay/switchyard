@@ -118,3 +118,33 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   propadá do ostrého stavu, zápisy a mazání (tombstone) zůstávají ve vrstvě napříč běhy
   téže verze; vrstva zanikne rozhodnutím o verzi. Limit klíčů platí zvlášť pro vrstvu.
 - Run nese `draft`, id verzí, na kterých běžel, a vrstvu stavu.
+
+## Rozhodnutí 2d
+
+Endpointy, HTTP API a runy (roadmap Fáze 2d, cílený návrh nad kódem); **O1–O3 rozhodl uživatel**:
+
+- **O1 – `endpoint()` ze schváleného space skriptu je definer rights.** Manifest `endpoints`
+  (`script_endpoints`, I1 rozšířená) je součást schválené verze skriptu s pinem na verzi B,
+  takže volající skriptu nepotřebuje `call` na B. Strop, aliasy a limity B platí vždy
+  (`unknown_tool` pro původní jméno aliasovaného toolu i pro metodu nad stropem B, nic neodejde).
+  Osobní skript nad space B ověří `call` vlastníka na B při každém volání (`endpoint_denied`);
+  draft podle B1 (`draft_call_denied`, B ve stejné sadě smí autor).
+- **O2 – vnoření ve schváleném space endpointu je definer rights.** Kdo smí volat A, volá i
+  tooly vnořeného B přes A, bez vlastního `call` na B; strop B se s A neporovnává (B si nese
+  svůj, žádná `422` kvůli stropu). `tools/list`, OpenAPI i `/api/v1` ukazují všechny schválené
+  tooly B každému, kdo smí volat A, i space tokenu s `[a]`. **Výjimka proti eskalaci:** osobní
+  endpoint vnořující space B ověří `call` vlastníka na B při každém `tools/list` i volání
+  (`PlannedTool::gate`, `EndpointPlan::visible_tools`); bez něj tooly B chybí. Draft: B1.
+- **O3 – run rodiče A + podřízený run B (strom).** Run rodiče nese vstup a výstup
+  (`target_kind = endpoint`), podřízený run (`parent_run_id`, `channel = nested | script`)
+  volání. Run čte, kdo má `review` na jeho endpoint **nebo na endpoint kteréhokoli předka**
+  (`runs.review_lineage`): log z B teče nahoru do A, reviewer B run rodiče A nevidí.
+- **Kaskáda a pořadí:** reference `endpoint → endpoint` a `skript → endpoint` jsou součást
+  obsahu verze, takže změna B dá čekající verzi všem endpointům, které ho vnořují, a skriptům,
+  které ho volají (a jejich endpointům); sada se přepne v jedné transakci. Kaskáda, zápis
+  verzí i materializace jdou v **pořadí závislostí** (`model::graph`), ne podle druhu; cyklus
+  (`a → b → a`, `a → skript → a`) odmítne návrh i pack (`422`), žádná verze nevznikne.
+- **Smazání vnořeného endpointu:** tombstone space B, který vnořuje nebo volá schválený space
+  objekt, skončí `422` (FK `NO ACTION`); osobní položky, aliasy a manifesty nad space B se při
+  smazání odpojí (osobní objekt se zúží, nikdy space neblokuje).
+- **Systémové tokeny nejsou definice:** space token vydává a odvolává `admin` hned, neverzuje se.

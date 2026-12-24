@@ -127,6 +127,17 @@ Každý run vždy skončí v terminálním stavu:
 - **Restart serveru** runy nepřeruší: runner se znovu připojí a pokračuje. Rune skripty běží
   na serveru, takže ty se při startu označí `interrupted`.
 
+**Stav ve 2d:** run vzniká při startu (`running`) a končí terminálním stavem; `status` je
+životní cyklus, `outcome` jemný výsledek (`ok | partial | error | denied | budget_exceeded |
+timeout`; `ok` / `partial` → `succeeded`, `error` / `denied` / `budget_exceeded` → `failed`,
+`timeout` → `timed_out`). `queued`, `dispatched`, `waiting_input` a `expired` přijdou s frontou
+commandů, runnery a agenty. Každý run běží v úloze registru serveru (přežije odpojení klienta);
+watchdog `max_duration` = `min(wall_clock, SY_RUN_MAX_DURATION)` (výchozí 300 s), podřízený run
+navíc nepřežije deadline rodiče. Povinné `max_duration` v definici přijde s commandy a agenty
+(F4 / F7), aby 2d nerozbila existující packy. Stop (`POST /api/runs/{id}/cancel`,
+`/api/v1/runs/{id}/cancel`) smí iniciátor a `admin`; supervisor serveru po 5 s ruší runy se
+žádostí o cancel z jiného procesu a runy zablokovaných iniciátorů (`user disable`).
+
 ---
 
 ## 5. Rune
@@ -309,18 +320,23 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 - Skills ze seznamu se přes MCP zveřejní jako `prompts`.
 - **Endpoint obsahuje jen deterministické věci** (API, skripty, commandy). Agent není
   deterministický, a proto má vlastní práva a vlastní API (sekce Agenti níže).
-- **Skládání endpointů:** endpoint může obsahovat jiný endpoint, celý jako kolekci. Volání
-  toolu z vnořeného endpointu jde pod jeho právem, limity a auditem, takže volající
-  potřebuje `call` i na vnořený endpoint. Cykly validace odmítne. Space endpoint nesmí
-  obsahovat osobní endpoint.
+- **Skládání endpointů:** endpoint může obsahovat jiný endpoint, celý jako kolekci (jeho tooly
+  pod jeho stropem a aliasy, alias rodiče je smí přejmenovat). Volání toolu z vnořeného
+  endpointu jde pod jeho limity a auditem: run rodiče předá volání podřízenému runu na
+  vnořeném endpointu. **Právo (rozhodnutí 2d, O2):** vnoření ve schváleném space endpointu je
+  definer rights, kdo smí volat A, volá i tooly B přes A bez vlastního `call` na B; strop B se
+  s A neporovnává. Osobní endpoint nad space endpointem ověří `call` vlastníka při každém
+  `tools/list` i volání. Cykly validace odmítne. Space endpoint nesmí obsahovat osobní endpoint.
 - **Volání ze skriptu:** skript volá buď instanci API (`api("cyberscore", "tasklist", args)`),
-  nebo endpoint (`endpoint("cyberscore", "tasklist", args)`). U endpointu platí jeho právo,
-  strop, aliasy, limity a audit.
+  nebo endpoint (`endpoint("cyberscore", "tasklist", args)`) z manifestu `endpoints`. U
+  endpointu platí jeho strop, aliasy, limity a audit (podřízený run); právo podle O1:
+  schválený space skript definer rights, osobní skript `call` vlastníka, draft B1.
 - **Jméno toolu** v endpointu je jméno metody (api_call), skriptu nebo commandu. Kolize mezi
   instancemi validace odmítne, dokud ji neřeší alias.
 - **Endpoint je jednotka přístupu.** `endpoint.<slug>.call` dovolí volat všechny jeho tools,
   `endpoint.<slug>.review` číst runy, které **vznikly přes tento endpoint** (run si endpoint
-  pamatuje). Volající bez práva dostane stejnou odpověď jako
+  pamatuje), i jejich podřízené runy na vnořených endpointech (O3: log teče nahoru; reviewer
+  vnořeného endpointu run rodiče nevidí). Volající bez práva dostane stejnou odpověď jako
   na neexistující endpoint. Obsah endpointu tvoří celé instance API (všechny jejich
   api_calls) a jednotlivé skripty a commandy.
 - **Autentizace** je u obou rozhraní stejná: session, OAuth token vlastního AS, access token
@@ -329,9 +345,12 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
   takže se nerozjedou.
 - **Dlouhé běhy přes HTTP:** volání čeká do `wait` (výchozí 30 s, max. omezený serverem).
   Pokud běh skončí, vrátí výsledek. Jinak vrátí `202` s `run_id` a výsledek jde přes
-  `GET /api/v1/runs/{id}` nebo SSE stream `GET /api/v1/runs/{id}/events`. Run čte jen
-  jeho iniciátor, `review` a `admin`.
-- MCP volání dlouhých běhů používá standardní progress notifikace MCP.
+  `GET /api/v1/runs/{id}` nebo SSE stream `GET /api/v1/runs/{id}/events` (`call`, `child`,
+  `done`; ve 2d z paměti serveru, hotový run pošle hned `done`). Run čte jen jeho iniciátor,
+  `review` a `admin`. Dokončený run vrací `200` s jakýmkoli výsledkem; `4xx` jen dřív, než run
+  vznikne (`400` argumenty nejsou objekt, `404` endpoint, tool nebo právo — vždy stejně).
+- MCP volání dlouhých běhů používá standardní progress notifikace MCP (odloženo za 2d: běhy na
+  serveru jsou krátké, smysl dají s agenty).
 - Agent dostane přes `.mcp.json` endpoint ze své definice s run tokenem. Token platí jen po
   dobu runu a jeho práva jsou manifest agenta ∩ endpoint, jen systémové instance.
 

@@ -30,15 +30,19 @@ rows (or an imported YAML pack)
         ▼
   EndpointPlan (immutable, cached, generation-guarded)
         │
-        ├──► server::mcp     tools/list, tools/call, invoke
-        ├──► script          Rune, api() / api_many() / api_try() / state_*()
+        ├──► server::mcp     tools/list, tools/call, invoke      ─┐ visible_tools(caller)
+        ├──► server::api::v1 POST /api/v1/{endpoint}/{tool}, OpenAPI ┘
+        ├──► script          Rune, api() / api_many() / api_try() / endpoint() / state_*()
         └──► cli             switchyard call / script run
                  │
                  ▼
-            runtime::Executor ──► credentials (mint once) ──► http:: bind → guard → auth → send → body → project
+            runtime::RunRegistry (a task per run: watchdog, cancel, events)
                  │
                  ▼
-            runs + run_calls (definition snapshot, redacted I/O, per-call timings)
+            runtime::Executor ──► credentials (mint once) ──► http:: bind → guard → auth → send → body → project
+                 │        └──► child run (a nested endpoint's tool, endpoint()) on the nested plan
+                 ▼
+            runs (started → terminal; parent_run_id tree) + run_calls (snapshot, redacted I/O)
 ```
 
 The executor re-checks the cheap invariants at send time as defence in depth, but it never
@@ -65,16 +69,16 @@ fast and the integration suite small, and it is worth defending against convenie
 | `http` | The upstream client. Where I2, I3 and I4 are physically enforced. |
 | `secret` | `Secret`: no `Debug`/`Display`/`Serialize`, `pub(crate)` exits only into a sensitive `HeaderValue` or a token-request form; `SecretBackend` (the crypto seam) seals every stored secret — `Keyring` (AES-256-GCM, AAD per row) is the only implementation. |
 | `credential` | Token acquisition without axum or the store: `TokenExchanger` (OAuth token endpoint: OBO, RFC 8693, client credentials), `SubjectTokens` (the caller's T0), `jwks::AccessTokenValidator` (raw login-IdP tokens), the in-memory single-flight `TokenCache`, `Delegation` and the typed `DelegationError`. |
-| `authz` | Pure authorization: the permission claim parser (`Perms`), `Principal`, `check(caller, endpoint, tool, verb)`, `can_read`/`can_write`/`can_test_run`/`can_read_run`, `scope_rules` (which scope may reference which), and `drafts` (2c: `Approver`, `can_approve`/`can_discard`/`can_write_credentials`/`can_run_draft`, `draft_call` (B1), `may_run_unapproved_application` (O2)). |
+| `authz` | Pure authorization: the permission claim parser (`Perms`), `Principal` (`Subject`: CLI, user, space token), `check(caller, endpoint, tool, verb)`, `owner_may_call` (a personal object reaching a space endpoint, 2d), `can_read`/`can_write`/`can_test_run`/`can_read_run`, `scope_rules` (which scope may reference which), and `drafts` (2c: `Approver`, `can_approve`/`can_discard`/`can_write_credentials`/`can_run_draft`, `draft_call` (B1), `may_run_unapproved_application` (O2)). |
 | `project` | Declarative JSONPath projection. |
-| `resolve` | Rows → validated `EndpointPlan` (generic over the connection, so a draft plans inside a rolled-back transaction). The invariant chokepoint. `resolve::draft` classifies a draft plan's instances (`DraftPlanInfo`) and records the version ids a plan was built from. |
-| `versioning` | Versions of space objects (2c): canonical `content` per kind, `hash`, change-set `graph`, `draft::propose` (pending versions + cascade), `materialize` (versions → live tables through the stores), `approve`/`reject`/`discard`, `preview::draft_plans`. |
-| `runtime` | Budgets, `credentials` (an instance's authorization → a ready header, minted per call; `Minter` holds the cache and token endpoints), dispatch, fan-out, partial failure, the tagged `{kind, message, status}` error object (`error_object`) every failed call is described by, the audit record. |
-| `script` | `ScriptEngine` (the engine seam; `RuneEngine` the only one). Rune: sandboxed engine (instruction budget, memory limit, wall-clock watchdog), the host API (`api`/`api_many`/`api_try(instance, method, args)`, `state_*`), the bridge from the VM's blocking thread to the run's task, the date/JSON/YAML/regex/text standard library. See [`docs/scripting.md`](scripting.md) for the full script-callable reference. |
+| `resolve` | Rows → validated `EndpointPlan` (generic over the connection, so a draft plans inside a rolled-back transaction). The invariant chokepoint. Plans nested endpoints and the endpoints scripts call recursively (`EndpointPlan::nested`, `script_endpoints`; a cycle fails the plan), names their tools (`ToolTarget::Nested`, aliases `endpoint_tool`) and gates a personal endpoint's space tools on its owner's `call` (`PlannedTool::gate`, `visible_tools`). `resolve::draft` classifies a draft plan's instances and endpoints (`DraftPlanInfo`) and records the version ids a plan was built from. |
+| `versioning` | Versions of space objects (2c): canonical `content` per kind, `hash`, change-set `graph`, `draft::propose` (pending versions + cascade), `materialize` (versions → live tables through the stores), `approve`/`reject`/`discard`, `preview::draft_plans`. Cascade, version writes and materialization follow dependency order (`model::graph`, 2d: endpoints nest endpoints, scripts call them); a cycle is refused. |
+| `runtime` | `run` (a run's start → body under the watchdog and a cancel → finish; `RunSpec`), `registry` (`RunRegistry`: the server's runs in flight, cancel, `RunEvents` for SSE), `child` (child runs: a nested tool, `endpoint()`), budgets, `credentials` (an instance's authorization → a ready header, minted per call; `Minter` holds the cache and token endpoints), dispatch, fan-out, partial failure, the tagged `{kind, message, status}` error object (`error_object`) every failed call is described by, the audit record (`recorder`). |
+| `script` | `ScriptEngine` (the engine seam; `RuneEngine` the only one). Rune: sandboxed engine (instruction budget, memory limit, wall-clock watchdog), the host API (`api`/`api_many`/`api_try(instance, method, args)`, `endpoint(name, tool, args)`, `state_*`), the bridge from the VM's blocking thread to the run's task, the date/JSON/YAML/regex/text standard library. See [`docs/scripting.md`](scripting.md) for the full script-callable reference. |
 | `store` | Per-aggregate façades over the database, including `StateStore` for the script state store (with draft layers), `VersionStore` (versions, pins, change sets) and `SealedStore` (the sealed-column registry behind `secrets status|rotate`). The definition stores and `Stores<C>` are generic over `Conn` (a pool or a `TxConn`) so an approval writes through them in one transaction. |
 | `entity`, `migration` | SeaORM entities and in-crate migrations. |
-| `pack` | Portable YAML export/import (format 2) — instances travel without an authorization, endpoints as item lists, scripts with their instance manifests; a pack carries no authorization, external app or credential. |
-| `server` | Login (OIDC, `server::grant` refresh and `GrantSubjectTokens`; dev password form), the MCP grant round at consent (`server::mcp_grant`), the account gate (`server::principal`), MCP data plane, OAuth 2.1 AS, the `/api/v1` bearer-only stub, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`, `/api/{external_apps,authorizations,instances,grants}`, `/api/changes[/{version}/{approve,reject,discard}]`, `/api/versions/{kind}/{slug}`), embedded SPA. |
+| `pack` | Portable YAML export/import (format 2) — instances travel without an authorization, endpoints as item lists (nested endpoints of the same scope travel with them, a space one stays a slug), scripts with their instance and endpoint manifests; a pack carries no authorization, external app or credential. Import writes scripts and endpoints in dependency order. |
+| `server` | Login (OIDC, `server::grant` refresh and `GrantSubjectTokens`; dev password form), the MCP grant round at consent (`server::mcp_grant`), the account gate (`server::principal`), MCP data plane, OAuth 2.1 AS, the endpoint HTTP API (`server::api::v1`: `POST /api/v1/{endpoint}/{tool}?wait=`, `GET /api/v1/runs/{id}[/events]`, `POST /api/v1/runs/{id}/cancel`, `GET /api/v1/{endpoint}/openapi.json`; bearer only), the runs supervisor (`server::runs_supervisor`: leftovers `interrupted` at start, DB cancel requests and disabled initiators swept every 5 s), the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`, `/api/{external_apps,authorizations,instances,grants}`, `/api/tokens[?scope=space]`, `/api/runs[/{id}[/cancel]]`, `/api/changes[/{version}/{approve,reject,discard}]`, `/api/versions/{kind}/{slug}`), embedded SPA. |
 | `cli` | Local-process entry points, including everything an agent must never be able to do (`secrets status|rotate` among them). |
 
 ## Auth model
@@ -109,20 +113,27 @@ through it on every request; the result is an `authz::Principal`.
 | read | every `member` | owner | `admin` only (metadata, never secrets) |
 | write | `editor`, `admin` — a draft only; external apps, authorizations, credentials: `admin` | owner | nobody |
 | approve / reject a change set | `approver`, `admin` — session (UI) only | — | — |
-| call an endpoint | `admin`, `approver`, `endpoint.<slug>.call` | owner | nobody |
-| review its runs | `admin`, `endpoint.<slug>.review` | owner | `admin` |
+| call an endpoint | `admin`, `approver`, `endpoint.<slug>.call`, a space token naming it | owner | nobody |
+| review its runs | `admin`, `endpoint.<slug>.review` (also the child runs under them, O3) | owner | `admin` |
+| cancel a run | its initiator (a user or a space token), `admin` | its initiator | `admin` |
+| mint a space token | `admin` (session) | — | — |
 | test-run | approved: `approver`, `admin`; a pending version: its author only (a draft run) | owner | nobody |
 
 Claims match exactly (`endpoint.<slug>.call`, no wildcards; a near miss grants nothing). A refusal
 on another user's object answers exactly like a missing one (`404`, MCP `-32001`); a space write by
 a member is `403`. Runs are visible to their initiator, the owner of a personal run, `admin`, and —
-for space runs — the holder of that endpoint's `review`.
+for space runs — the holder of `review` on its endpoint or on any ancestor run's endpoint
+(`runs.review_lineage`, O3); a space token sees only the runs it started. Nested endpoints (2d,
+O2): whoever may call A calls the tools of a space B nested in approved space A, without a `call`
+on B; a personal endpoint nesting a space one is gated on its owner's `call` (`PlannedTool::gate`),
+filtered in one place, `EndpointPlan::visible_tools`, for `tools/list`, `tools/call`, `/api/v1` and
+OpenAPI alike.
 
 | Kind | Resolved from | Can reach |
 |---|---|---|
 | `Session` | the `sy_session` cookie, via `Caller`'s `FromRequestParts` impl | `/api/*` (the SPA's admin API) only — refused on `/api/v1/*` |
 | `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_bearer`) | `/mcp*`, `/api/v1/*` — with the granting user's permissions; one bound by RFC 8707 `resource` to `/mcp/{slug}` reaches only that endpoint, never the control plane |
-| `ServiceToken` | a bearer minted by `switchyard token mint` or `POST /api/tokens` | `/mcp*`, `/api/v1/*` — the owner's current permissions ∩ the token's endpoint grants |
+| `ServiceToken` | a bearer minted by `switchyard token mint` or `POST /api/tokens` | `/mcp*`, `/api/v1/*` — the owner's current permissions ∩ the token's endpoint grants; a **space token** (`--space`, `scope: space`, admin only: no owner, mandatory expiry) exactly its space endpoints, never the control plane, no delegation |
 | `Cli` | running the `switchyard` binary directly | everything; a process that can run it already has full DB and key access |
 
 | `IdpToken` | a raw access token of the login IdP (a JWT), validated against its JWKS — only with `SY_OIDC_ALLOWED_CLIENTS` set | `/mcp/{slug}`, `/api/v1/*` — the token's own claim, per request; never the control plane |
@@ -141,8 +152,8 @@ entries dropped on the next insert); logout,
 revoke and `invalid_grant` purge them, and the grant is checked live before any lookup.
 
 The cookie/bearer split is structural (design §2): `Caller`'s extractor never inspects
-`Authorization`, and the bearer paths never read the cookie. `/api/v1/*` exists only as a
-bearer-authenticated stub until Fáze 2d. Tokens and session cookies are 256-bit CSPRNG output stored
+`Authorization`, and the bearer paths never read the cookie (`/api/v1/*` included). Tokens and
+session cookies are 256-bit CSPRNG output stored
 as sha256; passwords get argon2id.
 
 The MCP control plane (bare `/mcp`) writes the caller's personal space by default; `scope: space`
@@ -176,8 +187,8 @@ Definitions, each in one scope, plus identity, grants, tokens and audit.
 | `external_app` | An OIDC client registration (issuer, `client_id`, client auth `secret` or `federated` — space only; `client_secret` sealed). `login` is reserved: the built-in app synthesised from `SY_OIDC_*`. Forge kinds and `private_key_jwt` are reserved values. |
 | `authorization` | How a token is obtained: `delegated` (`obo` / `token_exchange` over `login`, holds nothing), `app` (`client_credentials` of an external app), `token` (a sealed value with expiry and `revoked_at`). `oauth` and `runner_login` are reserved. Header name and `{token}` template. |
 | `instance` | A service + an authorization (`NULL` = `none`) + requested scopes/audience + the human-set `bound_origin` (I5). Its *methods* are its service's api_calls. |
-| `script` | A Rune composition, its `instances` manifest (`script_instances`), its budgets. |
-| `endpoint` | What an agent sees: an explicit list of `endpoint_items` (whole instances, scripts; `endpoint`/`command` reserved), aliases (a method or a script), budgets, a read/write ceiling that filters methods. |
+| `script` | A Rune composition, its `instances` manifest (`script_instances`), its `endpoints` manifest (`script_endpoints`, 2d), its budgets. |
+| `endpoint` | What an agent sees: an explicit list of `endpoint_items` (whole instances, scripts, nested endpoints — 2d, `nested_endpoint_id`; `command` reserved), aliases (a method, a script, or a nested endpoint's tool), budgets, a read/write ceiling that filters methods. |
 | `plugin` | Schema only (2b): a plugin's YAML; `source_plugin_id` on every definition marks what it created. |
 
 Tags are labels for finding things; they select nothing. Deleting an instance or script an
@@ -229,7 +240,8 @@ write-only from every surface: the store reads it back only as a `secret::Secret
 column), the API reports `has_credential` / `has_client_secret`, the MCP control plane only lists
 instance and authorization metadata (`instance.list`, `authorization.list`) and cannot create or
 change either, a pack carries no authorization, and a run's definition snapshot records an instance
-only by its authorization's slug and kind. `script_instances` is I1's declarative half.
+only by its authorization's slug and kind. `script_instances` (and, for `endpoint()`,
+`script_endpoints`) is I1's declarative half.
 
 List-valued columns (`origin_allowlist`, `scopes`, `redirect_uris`) are **`JSONB`, not `TEXT[]`**.
 SeaORM's Postgres array support sits behind a feature flag, and the schema is already JSONB-heavy
@@ -238,7 +250,15 @@ one representation for every structured column is the simpler thing to hold in y
 lists are always read whole and never queried by element, so the GIN-indexability of a real array
 buys nothing here. Switching later needs a migration — the two are wire-incompatible.
 
-`runs` stores a full `definition_snapshot` of what actually executed plus a `definition_digest`,
+`runs` (2d) is written when a run **starts**: `status` is its lifecycle (`running` →
+`succeeded | failed | timed_out | cancelled | interrupted`; `queued`/`expired` reserved for the
+command queue), `outcome` the finer result (`ok | partial | error | denied | budget_exceeded |
+timeout`), `parent_run_id` the tree (a nested endpoint's tool: a parent run with `target_kind =
+endpoint` and a child run with `channel = nested`; `endpoint()`: a child with `channel = script`),
+`channel` (`mcp | http | test | cli | nested | script`), `initiator_token_id` (a space token),
+`review_lineage` (the ancestors' space endpoints), `deadline_at` (the watchdog,
+`SY_RUN_MAX_DURATION`) and `cancel_requested_at`; only terminal runs are swept by retention.
+It stores a full `definition_snapshot` of what actually executed plus a `definition_digest`,
 and (2c) `draft`, the `versions` (`"<kind>:<slug>"` → version id) of the space objects it ran on
 and a draft run's `state_layer`. A personal definition is mutable, so the snapshot stays the
 complete record; it carries the api_call/script, its params, its projection, the
@@ -278,13 +298,13 @@ in the rest behind the same interface, never by widening it.
 |---|---|---|---|
 | execution | `Executor` | `runtime::Executor`, in-process on the server | runner daemon → k8s Job |
 | agent | `AgentRuntime` | — (not built yet) | Claude Code first, other CLIs later |
-| scripts | `script::ScriptEngine` + host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` behind `script::bindings` (`api` / `api_many` / `api_try(instance, method, args)`, `state_*`); the golden probe pins the surface | any other engine |
+| scripts | `script::ScriptEngine` + host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` behind `script::bindings` (`api` / `api_many` / `api_try(instance, method, args)`, `endpoint(name, tool, args)`, `state_*`); the golden probe pins the surface | any other engine |
 | crypto | `secret::SecretBackend` | the local keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (optional, later) |
 | token acquisition | `credential::TokenExchanger` | the OAuth token endpoint (OBO, RFC 8693, client credentials) | GitHub App installation tokens, more flows |
 | the caller's token | `credential::SubjectTokens` | session and MCP grants (`server::grant::GrantSubjectTokens`) | trigger grants (Fáze 3) |
 | IdP token validation | `credential::jwks::AccessTokenValidator` | the login IdP's JWKS (`JwksValidator`) | other IdPs |
 | authorization | authorization kind | `delegated`, `app`, `token` (`runtime::credentials`) | `oauth`, `runner_login`, `app_installation` |
-| inputs | hook, cron, MCP, HTTP API, message channels | MCP (`server::mcp`) and the session-only admin API (`server::api`) | more channels and plugins |
+| inputs | hook, cron, MCP, HTTP API, message channels | MCP (`server::mcp`), the endpoint HTTP API (`server::api::v1`) and the session-only admin API (`server::api`) | more channels and plugins |
 
 The principle (design §11): a critical part sits behind one trait per real seam, with one
 implementation today — no speculative generic layers.

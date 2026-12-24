@@ -8,10 +8,8 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0 (přejmenování), Fáze 1 (Rune a stav), **Fáze 2a** (identita a práva), **Fáze 2b**
-(autorizace, instance, delegace) a **Fáze 2c** (balíčky, schvalování, verze) jsou hotové. Další
-krok je **Fáze 2d** (endpointy, HTTP API, runy). Fáze 2–4 jsou připravené k implementaci (4 kola
-security review).
+Fáze 0, Fáze 1 (Rune a stav) a celá **Fáze 2** (2a identita a práva, 2b autorizace a instance,
+2c schvalování a verze, 2d endpointy, HTTP API a runy) jsou hotové. Další krok je **Fáze 3**.
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
 pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
@@ -185,6 +183,8 @@ s 2c): dokud nebylo schvalování, zapisoval do space jen `admin`. Podfáze se n
   OpenAPI, systémové tokeny.
   **Hotovo:** `tools/list` a OpenAPI bez neschválených a nepovolených toolů, strop a aliasy
   endpointu i při volání ze skriptu, `wait` → `202`, `review` jen pro runy daného endpointu.
+  **Rozhodnutí 2d:** [`approvals.md`](approvals.md#rozhodnutí-2d) (O1 `endpoint()`, O2 vnoření
+  = definer rights, osobní nad space ověří `call` vlastníka; O3 strom runů, log teče nahoru).
 
 ### Fáze 3 — Hooky a cron
 Entita `hook` (presety `hmac` s timestampem a `token`, dedupe, 202 + asynchronní balíček,

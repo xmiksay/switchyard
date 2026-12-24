@@ -106,6 +106,24 @@ scripts:
       max_calls: 5
     tags:
       - demo
+  item-title:
+    description: >-
+      The title of one item, through the `demo` endpoint's own `get-item` tool — a script calling
+      a whole endpoint (roadmap 2d): a child run under that endpoint's ceiling and aliases, and
+      only an endpoint its `endpoints` manifest names.
+    source: |
+      let item = endpoint("demo", "get-item", #{ "id": id }).await?;
+      item["title"]
+    params:
+      - name: id
+        location: local
+        type: string
+        required: true
+        position: 0
+    endpoints:
+      - demo
+    tags:
+      - demo
 
 endpoints:
   demo:
@@ -116,6 +134,21 @@ endpoints:
     instructions: >-
       Demo endpoint for the switchyard skeleton — backed by a local fixture, no credentials
       required.
+    enabled: true
+  demo-hub:
+    # Nests `demo` whole (its tools under its own ceiling and aliases; whoever may call
+    # demo-hub calls them too, O2) and adds a script that calls `demo` itself.
+    items:
+      - endpoint: demo
+      - script: item-title
+    aliases:
+      demo-item:
+        endpoint_tool:
+          endpoint: demo
+          tool: get-item
+    write_ceiling: read
+    instructions: >-
+      The demo endpoint nested in another one, plus a script calling it with endpoint().
     enabled: true
 
 tags:

@@ -15,8 +15,9 @@ for the module-level map.
 **Direction:** this is **switchyard** (renamed from its predecessor in roadmap Phase 0), growing
 towards webhooks, runners for commands and Claude Code agents, and IdP permissions. Roadmap Fáze 1
 (Rune scripts and the script state store), Fáze 2a (identity, permissions, scopes, encrypted
-secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`) and
-Fáze 2c (versions, drafts, change sets and approval) have landed.
+secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
+Fáze 2c (versions, drafts, change sets and approval) and Fáze 2d (runs as a lifecycle, nested
+endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens) have landed.
 Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); phases and
@@ -90,9 +91,13 @@ back to an app identity. An OAuth token issued for `{base}/mcp/{slug}` reaches o
 (RFC 8707).
 
 **The session cookie works only on `/api/*` (the SPA's admin API).** `Caller`'s extractor reads
-only the cookie and refuses `/api/v1/*`; `/mcp*` and the `/api/v1/*` stub (2d) authenticate bearer
-only (`server::auth::authenticate_bearer`) and never read the cookie. A service token carries its
-owner's current permissions ∩ its endpoint grants (`EndpointGrants`, empty = nothing).
+only the cookie and refuses `/api/v1/*`; `/mcp*` and `/api/v1/*` authenticate bearer only
+(`server::auth::authenticate_bearer`) and never read the cookie. A service token carries its
+owner's current permissions ∩ its endpoint grants (`EndpointGrants`, empty = nothing). A **space
+system token** (`service_tokens.owner_id NULL`, 2d) has no person: `authz::Subject::SpaceToken`,
+exactly its space endpoints, mandatory expiry, never the control plane or a delegation, reads only
+the runs it started; an `admin` mints it (`POST /api/tokens {scope: "space"}`, `token mint
+--space`) and revokes it at once — it is not versioned.
 
 **Every definition has a scope** — the shared space or one user's personal space (`model::Scope`;
 `scope_kind` + nullable `owner_id` on `services`, `external_apps`, `authorizations`, `instances`,
@@ -101,8 +106,9 @@ every scope**; endpoint slugs `agents`, `runs`, `openapi` and the external-app s
 reserved. **`authz::scope_rules` decides cross-scope references**, enforced by the stores on write
 and again by `resolve`: the space never uses anything personal; a personal instance uses only its
 owner's authorization (a space service is fine); an authorization uses an external app of its own
-scope; endpoint items and script manifests stay in their own scope. A reference into another
-user's space answers "not found". Create defaults to `personal` (`scope` in the body; `?scope=` on
+scope; endpoint items and script instance manifests stay in their own scope, but a nested endpoint
+or a script's `endpoints` entry may go personal → space (`Reference::Endpoint`), never space →
+personal. A reference into another user's space answers "not found". Create defaults to `personal` (`scope` in the body; `?scope=` on
 lists).
 
 **Instance = service + authorization** (identity §1, §3). An api_call is a *method* of every
@@ -120,11 +126,33 @@ turns the authorization into a ready header once per call, before `http::send` (
 re-checks the origin); minted tokens live in the in-memory `credential::TokenCache` (single-flight,
 until `exp − 60 s`, purged on logout/revoke/`invalid_grant`).
 
-**Endpoints are explicit item lists** (`endpoint_items`: whole instances and scripts; tag
-expressions are gone, tags are labels). A method above the write ceiling is not a tool, and a
-script under that endpoint cannot call it either. Two listed instances offering a method of the
-same name collide unless one is aliased (`AliasTarget::Method{instance, method}`). Deleting an
-instance or script an endpoint lists is refused (`RESTRICT`), naming the endpoint.
+**Endpoints are explicit item lists** (`endpoint_items`: whole instances, scripts and nested
+endpoints; tag expressions are gone, tags are labels). A method above the write ceiling is not a
+tool, and a script under that endpoint cannot call it either. Two items offering a tool of the
+same name collide unless one is aliased (`AliasTarget::Method{instance, method}`, `Script`,
+`EndpointTool{endpoint, tool}`). Deleting an instance or script an endpoint lists is refused
+(`RESTRICT`), naming the endpoint; deleting an endpoint still nested or called in the space too
+(`NO ACTION`), while personal referrers of a space endpoint are detached first.
+
+**Nested endpoints and `endpoint()` (roadmap 2d, [`approvals.md`](../docs/approvals.md#rozhodnutí-2d)).**
+`resolve::build_plan` plans nested endpoints and the endpoints scripts call recursively
+(`EndpointPlan::nested`, `script_endpoints`; a cycle fails). O2: whoever may call A calls the tools
+of space B nested in approved space A (definer rights); a personal endpoint nesting a space one is
+gated on its owner's `call` (`PlannedTool::gate`) — `EndpointPlan::visible_tools(who)` is the one
+filter for `tools/list`, `tools/call`, `/api/v1` and OpenAPI. A nested tool runs as a parent run
+(`target_kind = endpoint`) plus a child run on B (`channel = nested`); O1: an approved space script's
+`endpoint()` follows its manifest, a personal script needs its owner's `call`, a draft B1. O3:
+`review` on any ancestor's endpoint reads a child run (`runs.review_lineage`).
+
+**Runs (2d).** A run is written when it starts (`status` lifecycle + `outcome`, `parent_run_id`,
+`channel`, `deadline_at`) and always ends terminal. The server runs each in a task of
+`runtime::RunRegistry` (`AppState::runs`, `AppState::executor()`): watchdog
+`SY_RUN_MAX_DURATION`, cancel (`POST /api/runs/{id}/cancel`, `/api/v1/runs/{id}/cancel`: the
+initiator or `admin`), SSE events; `server::runs_supervisor` interrupts leftovers at start and
+cancels runs with a DB cancel request or a disabled initiator every 5 s. MCP `tools/call`, the
+HTTP API, test runs (`channel = test`) and `switchyard script run` all go through
+`Executor::start` + `drive` (`Executor::run` inline). Test runs: missing `args` = `{}`, raw bodies
+only with `include_raw` (the UI asks), `status_code`/`response_bytes` always.
 
 **The space changes only by approval** (roadmap 2c, `versioning`, [`approvals.md`](../docs/approvals.md)).
 Live tables hold the approved state; a space write (admin API, MCP control plane, `import --space`,
@@ -175,7 +203,10 @@ granted endpoint cascades its grant rows away, and inferring "restricted" from "
 silently *widen* a token to unrestricted the moment its one granted endpoint was deleted.
 
 The read-write admin JSON API and its test-run routes (`POST /api/api_calls/{slug}/test`,
-`POST /api/scripts/{slug}/test`) live under `server::api`; see
+`POST /api/scripts/{slug}/test`) live under `server::api`, the endpoint HTTP API under
+`server::api::v1` (`POST /api/v1/{endpoint}/{tool}?wait=` → `200` or `202` + `Location`,
+`GET /api/v1/runs/{id}[/events]`, `/cancel`, `GET /api/v1/{endpoint}/openapi.json`; every refusal
+the same `404 {"error":"not_found"}`); see
 [`docs/architecture.md`](../docs/architecture.md) for the full route table.
 
 **Releases** are a container image, `ghcr.io/xmiksay/switchyard:X.Y.Z`, pushed by
@@ -208,9 +239,10 @@ deployment-specific lives here.
   the script-visible names (host API, stdlib, and the `std::fs`/`std::env`/`std::process`/
   `std::net`/`timestamp()` names that must stay absent) catches an accidental addition. Never add
   the `rune-modules` crate.
-- **The host API is `api` / `api_many` / `api_try` (`(instance, method, args)`, roadmap 2b) and
-  `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all `async`, all
-  returning a Rune `Result` (`api("crm", "get-item", #{..}).await?`). It is a contract
+- **The host API is `api` / `api_many` / `api_try` (`(instance, method, args)`, roadmap 2b),
+  `endpoint(name, tool, args)` (2d: a child run, only endpoints of the script's `endpoints`
+  manifest) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
+  `async`, all returning a Rune `Result` (`api("crm", "get-item", #{..}).await?`). It is a contract
   (architecture: replaceable layers); `bindings::BINDING_NAMES` lists it. The engine itself sits
   behind `script::ScriptEngine` (`RuneEngine`). See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
 - **The VM runs on a blocking thread** (`spawn_blocking` + `Handle::block_on`) and reaches the run
@@ -241,6 +273,13 @@ deployment-specific lives here.
 - **A space row cannot be written through a store directly** — it needs the version it came from
   (`Writes::stamp`). Tests create space objects with `tests/common/versions` (`put` = propose +
   approve) or through the API plus `api_support::approve_all`.
+- **A run's body is dropped on cancel or the watchdog** (`runtime::run::drive`): what it already
+  did is in the audit sink (`RunLink::audit`) and still recorded; children it left running are
+  ended with the parent's state (`RunStore::finish_descendants`). A nested plan is an
+  `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
+- **2d tests share `tests/nested_support`** (a space with endpoints `a` nesting `b`, script `via-b`
+  calling `endpoint("b", ..)`, a slow upstream) — `world(&[("SY_RUN_MAX_DURATION", "1")])` overrides
+  config.
 - **Tests:** `Config::for_tests()` (with `password_login: true`, unlike production),
   `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
   list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`

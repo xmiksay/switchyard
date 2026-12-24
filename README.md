@@ -72,6 +72,19 @@ Add `--endpoint demo` (repeatable) to restrict the minted token to specific endp
 carries its owner's current permissions (calling the space `demo` endpoint takes `admin`,
 `approver` or `endpoint.demo.call`) and stops working while the owner is disabled.
 
+The same tool over the HTTP API (bearer only; `200` when the run ends within `wait`, else `202`
+with its `run_id` and `Location`, then `GET /api/v1/runs/{id}` or the SSE stream
+`/api/v1/runs/{id}/events`; `GET /api/v1/demo/openapi.json` describes every tool you may call):
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8080/api/v1/demo/get-item?wait=30' \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"id":"3"}'
+```
+
+For a machine with no person behind it, an admin mints a **space token** — exactly the listed
+space endpoints, always expiring: `switchyard token mint --space --label ci --endpoint demo
+--expires-in-days 90` (or the Access Tokens screen).
+
 The upstream returns an item with `owner`, `secret_internal_id` and a `_links` block; the tool
 returns `{"id":"3","title":"Item 3"}`. That difference is the product. Ask for id `999` and you
 get `isError: true` carrying the upstream's own 404 message rather than its error body dressed up
@@ -98,6 +111,7 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 | `switchyard user disable\|enable <email\|id>` | block a user everywhere at once / undo it |
 | `switchyard call <slug> --arg k=v --raw [--endpoint <slug>]` | run one api_call, raw and projected side by side |
 | `switchyard token mint --label <l> [--endpoint <slug>] [--owner <email\|id>]` | mint a bearer token, optionally restricted to specific endpoints |
+| `switchyard token mint --space --label <l> --endpoint <slug> --expires-in-days <n>` | mint a space system token (no owner, exactly those space endpoints); `token list --space` lists them |
 | `switchyard import --space\|--user <email\|id> <pack>` | propose a pack as space drafts, or import it into a personal space |
 | `switchyard export --endpoint <slug>` | write a portable YAML pack |
 | `switchyard secrets status` / `switchyard secrets rotate [--dry-run]` | count sealed values per key / rewrap them onto the active key |
@@ -135,6 +149,7 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_FEDERATED_TOKEN_FILE` | workload-identity token file for `federated` external apps (default `AZURE_FEDERATED_TOKEN_FILE`) |
 | `SY_PASSWORD_LOGIN` | dev/test only: the local password form, off by default |
 | `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per scope / 10 compares per run) |
+| `SY_RUN_MAX_DURATION` / `SY_API_MAX_WAIT` | the run watchdog in seconds (300) / the cap of `?wait=` on `/api/v1` in seconds (120) |
 | `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
 
 **Releasing:** bump `version` in `Cargo.toml`, merge, then push a tag `vX.Y.Z` matching it.

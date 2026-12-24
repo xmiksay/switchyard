@@ -115,7 +115,10 @@ osobní rutina uživatele (skript nad cyberscore_obo) ──► stejně, na jeho
 uživateli nebo space. Má životnost, popis a omezení na endpointy. Uživatelský token má
 práva ⊆ snapshot vydavatele (průnik při každém použití). **Space token** vydává `admin`
 s výslovným seznamem endpointů, bez snapshotu. Slouží automatizacím a dlouhým běhům, kde IdP token nestačí. V DB je jen
-sha256, hodnota se ukáže jednou.
+sha256, hodnota se ukáže jednou. **Ve 2d** (tabulka `service_tokens` zůstala, „systémový token“
+je jméno v docs a UI): space token má povinnou expiraci, aspoň jeden space endpoint, nikdy
+control plane a žádnou delegaci (delegovaná instance skončí `no_user_assertion`); nečte nic
+kromě runů, které sám spustil, a odvolání platí hned (není to definice, neverzuje se).
 
 Pokud přijde token login IdP přímo, switchyard je resource server: ověří podpis (JWKS),
 `iss`, `tid`, `aud`, `exp`, že jde o access token (ne ID token) a že klient (`azp`/`appid`)
@@ -326,13 +329,14 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
 - Runy čte jejich iniciátor, držitel `endpoint.<slug>.review` (runy, které vznikly přes
-  daný endpoint) a `admin`. `approver` runy nečte, pokud nemá výslovné `review`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
+  daný endpoint, a podřízené runy pod nimi — rozhodnutí 2d, O3) a `admin`. `approver` runy nečte, pokud nemá výslovné `review`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
   právo. `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
 - **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
   uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
   `cancel`. Je **vratný** (rozhodnutí 2a/O5): `disable` smaže sessions, granty a OAuth tokeny,
   systémové tokeny jen blokuje; `user enable` vrátí login a systémové tokeny znovu fungují.
-  (`cancel` běžících runů přijde se sjednocenými runy ve 2d.)
+  `cancel` běžících runů (2d) jde přes DB: supervisor serveru do 5 s zruší běžící runy
+  zablokovaného iniciátora (a odvolaného space tokenu).
 - **MCP control plane** (holé `/mcp`) zapisuje do osobního prostoru volajícího; `editor` a
   `admin` smí parametrem `scope` i do space, ale jen jako draft (2c; přechod 2a/O6 skončil).
   Schválit přes něj nejde nic.

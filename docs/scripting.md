@@ -44,6 +44,10 @@ declares:
   exposes it — a method above that endpoint's write ceiling is not reachable either
   (`EndpointPlan::script_instances`, `PlannedInstance::methods`). Manifest instances need not be
   tools of the endpoint (definer rights), but they are in the script's own scope.
+- **`endpoints`** — the second manifest (roadmap 2d): the endpoints `endpoint(name, tool, ...)`
+  may name (`EndpointPlan::script_endpoints`). A space script names space endpoints; a personal
+  one also its owner's, or space ones (checked on the owner's `call` each time). See
+  [`scripting_endpoint.md`](scripting_endpoint.md).
 - **`budgets`** — a script's own `max_calls`/`max_bytes`/`wall_clock`/`max_pages`/
   `max_concurrency`, folded with its endpoint's via `Budgets::fold` (element-wise `min`), so a
   script can only *narrow* what its endpoint allows (I6).
@@ -166,6 +170,12 @@ Every element `api_many` returns, and everything `api_try` returns:
   | `response_not_json` | The body did not parse as JSON. |
   | `projection` | The declared projection failed against the actual response. |
   | `budget_exceeded` | Never attempted (the batch's call reservation was refused) or excluded by the post-hoc bytes/pages commit. Carries `axis` (`calls`, `bytes`, `wall_clock`, `pages`). |
+
+## Calling endpoints: `endpoint(name, tool, args)`
+
+`endpoint("crm", "fetch-item", #{ id: id }).await?` calls one tool of a whole endpoint from the
+script's `endpoints` manifest, as a child run under that endpoint's ceiling, aliases and limits —
+see [`scripting_endpoint.md`](scripting_endpoint.md) for the rules and its error kinds.
 
 ## State: `state_get`, `state_set`, `state_delete`, `state_compare`, `state_cas`
 
@@ -344,7 +354,7 @@ A termination is kind `terminated`; no script code runs after it.
 | `mod foo;` loading a file | Compilation uses a no-op source loader. |
 | `eval` | Rune has none. |
 | `timestamp()` | Time enters only through `execution_start()`/`now()`, visibly. |
-| HTTP beyond `api`/`api_many`/`api_try` | I1: those are the only path to `runtime::dispatch`, and only to the methods of the manifest's instances under this endpoint's write ceiling. A credential never enters the VM: the instance's authorization is applied after the call leaves it. |
+| HTTP beyond `api`/`api_many`/`api_try`/`endpoint` | I1: those are the only path to `runtime::dispatch` (`endpoint` through a child run on an endpoint of the manifest), and only to the methods of the manifest's instances under this endpoint's write ceiling. A credential never enters the VM: the instance's authorization is applied after the call leaves it. |
 | Database access beyond `state_*` | Only its scope's `state_entries`, through the bridge. |
 
 ## A complete example
