@@ -241,9 +241,8 @@ async fn update(
 ) -> Result<Json<AuthorizationView>, ApiError> {
     let scope = access::writable(&state, &caller, Kind::Authorization, &slug).await?;
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let mut auth = from_body(scope, parsed.clone(), body)?;
-    // A revocation is final: an edit never silently revives it.
-    auth.revoked_at = load(&state, scope, &slug).await?.revoked_at;
+    // A revocation is final: the store's update never writes `revoked_at`.
+    let auth = from_body(scope, parsed.clone(), body)?;
     state
         .stores()
         .authorization()

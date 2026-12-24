@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, NotSet, QueryFilter,
+    QueryOrder, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -131,6 +131,9 @@ impl AuthorizationStore {
     pub(crate) async fn update(&self, auth: &Authorization) -> Result<(), StoreError> {
         let id = self.id_by_slug(auth.scope, &auth.slug).await?;
         let mut active = self.to_active_model(auth, id).await?;
+        // A revocation is final and only `revoke` writes it: copying the caller's view here
+        // would race a concurrent revoke and silently un-revoke the authorization.
+        active.revoked_at = NotSet;
         if auth.credential.is_some() {
             active.credential = Set(self.seal(id, auth.credential.as_ref()).await?);
         } else if !matches!(auth.kind, AuthorizationKind::Token) {

@@ -97,6 +97,15 @@ async fn a_token_credential_is_write_only_and_session_only() -> Result<()> {
     let (status, revoked) = admin(&h, Method::POST, "/api/authorizations/tok-a/revoke", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(revoked["status"], json!("revoked"));
+    let (status, edited) = admin(
+        &h,
+        Method::PUT,
+        "/api/authorizations/tok-a",
+        Some(json!({"kind": "token", "header_name": "X-Key", "value_template": "{token}"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited:?}");
+    assert_eq!(edited["status"], json!("revoked"), "an edit never revives");
 
     h.db.teardown().await
 }
