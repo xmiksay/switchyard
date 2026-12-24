@@ -10,7 +10,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, NotSet, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, Set,
 };
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ use crate::entity::{authorizations, external_apps};
 use crate::model::{Authorization, AuthorizationKind, DelegatedFlow, Scope, Slug};
 use crate::secret::{Aad, Sealed, Secret, SecretBackend};
 
-use super::meta::MetaStore;
+use super::conn::{Conn, Writes};
 use super::{
     ExternalAppStore, StoreError, check_reference, db_err, in_scope, in_use_err, parse_slug,
     slug_taken,
@@ -43,14 +43,24 @@ pub struct StoredAuthorization {
 }
 
 #[derive(Clone)]
-pub struct AuthorizationStore {
-    db: DatabaseConnection,
+pub struct AuthorizationStore<C = DatabaseConnection> {
+    db: C,
+    w: Writes,
     secrets: Arc<dyn SecretBackend>,
 }
 
-impl AuthorizationStore {
-    pub fn new(db: DatabaseConnection, secrets: Arc<dyn SecretBackend>) -> Self {
-        Self { db, secrets }
+impl<C: Conn> AuthorizationStore<C> {
+    pub fn new(db: C, secrets: Arc<dyn SecretBackend>) -> Self {
+        Self {
+            db,
+            secrets,
+            w: Writes::default(),
+        }
+    }
+
+    pub(crate) fn with_writes(mut self, w: Writes) -> Self {
+        self.w = w;
+        self
     }
 
     pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
@@ -124,7 +134,7 @@ impl AuthorizationStore {
             .insert(&txn)
             .await
             .map_err(db_err("authorization::create"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("authorization::create"))
     }
 
@@ -149,7 +159,7 @@ impl AuthorizationStore {
             .update(&txn)
             .await
             .map_err(db_err("authorization::update"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("authorization::update"))
     }
 
@@ -169,7 +179,7 @@ impl AuthorizationStore {
         .update(&txn)
         .await
         .map_err(db_err("authorization::revoke"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit()
             .await
             .map_err(db_err("authorization::revoke"))?;
@@ -190,7 +200,7 @@ impl AuthorizationStore {
                 "authorization::delete",
                 format!("authorization {:?}", slug.as_str()),
             ))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit()
             .await
             .map_err(db_err("authorization::delete"))?;

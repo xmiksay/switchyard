@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use crate::authz::scope_rules::{self, Reference};
 use crate::model::{Access, AuthorizationKind, Origin, Scope, Slug};
-use crate::store::Stores;
+use crate::store::{Conn, Stores};
 
 use super::ResolveError;
 use super::compile::compile_api_call;
@@ -31,8 +31,8 @@ fn rule(instance: &Slug, e: scope_rules::ScopeRuleError) -> ResolveError {
 
 /// Plans instance `slug` as seen from an object in `referrer` (the endpoint or a script — always
 /// the same scope as the instance itself). `None`: the instance is broken.
-pub(super) async fn plan_instance(
-    stores: &Stores,
+pub(super) async fn plan_instance<C: Conn>(
+    stores: &Stores<C>,
     referrer: Scope,
     referrer_kind: &'static str,
     slug: &Slug,

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, Set,
 };
 use uuid::Uuid;
 
@@ -22,7 +22,7 @@ use crate::model::{Param, ParamLocation, Scope, ScriptDef, Slug, Tag};
 
 use super::InstanceStore;
 use super::api_call_params::{data_type_to_str, str_to_data_type};
-use super::meta::MetaStore;
+use super::conn::{Conn, Writes};
 use super::{
     StoreError, TagStore, check_reference, db_err, enum_values_to_json, in_scope,
     json_to_enum_values, parse_slug, slug_taken,
@@ -37,14 +37,24 @@ pub struct TaggedScript {
 }
 
 #[derive(Clone)]
-pub struct ScriptStore {
-    db: DatabaseConnection,
-    instances: InstanceStore,
+pub struct ScriptStore<C = DatabaseConnection> {
+    db: C,
+    w: Writes,
+    instances: InstanceStore<C>,
 }
 
-impl ScriptStore {
-    pub fn new(db: DatabaseConnection, instances: InstanceStore) -> Self {
-        Self { db, instances }
+impl<C: Conn> ScriptStore<C> {
+    pub fn new(db: C, instances: InstanceStore<C>) -> Self {
+        Self {
+            db,
+            instances,
+            w: Writes::default(),
+        }
+    }
+
+    pub(crate) fn with_writes(mut self, w: Writes) -> Self {
+        self.w = w;
+        self
     }
 
     /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
@@ -107,7 +117,7 @@ impl ScriptStore {
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
             .await?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("script::create"))
     }
 
@@ -124,7 +134,7 @@ impl ScriptStore {
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
             .await?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("script::update"))
     }
 
@@ -138,7 +148,7 @@ impl ScriptStore {
                 "script::delete",
                 format!("script {:?}", slug.as_str()),
             ))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("script::delete"))
     }
 
@@ -184,9 +194,9 @@ impl ScriptStore {
         Ok(out)
     }
 
-    async fn replace_instances<C: ConnectionTrait>(
+    async fn replace_instances<K: ConnectionTrait>(
         &self,
-        conn: &C,
+        conn: &K,
         scope: Scope,
         script_id: Uuid,
         manifest: &BTreeSet<Slug>,

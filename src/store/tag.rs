@@ -16,15 +16,16 @@ use uuid::Uuid;
 use crate::entity::{api_call_tags, api_calls, script_tags, scripts, tags};
 use crate::model::{Scope, Tag};
 
+use super::conn::Conn;
 use super::{StoreError, db_err, in_scope, parse_slug};
 
 #[derive(Clone)]
-pub struct TagStore {
-    db: DatabaseConnection,
+pub struct TagStore<C = DatabaseConnection> {
+    db: C,
 }
 
-impl TagStore {
-    pub fn new(db: DatabaseConnection) -> Self {
+impl<C: Conn> TagStore<C> {
+    pub fn new(db: C) -> Self {
         Self { db }
     }
 
@@ -109,9 +110,9 @@ impl TagStore {
     /// key. Composing into the caller's transaction is what makes the api_call row and its
     /// tags commit — or fail — atomically, and is also what lets a reader never observe a
     /// half-updated tag set.
-    pub(crate) async fn set_api_call_tags<C: ConnectionTrait>(
+    pub(crate) async fn set_api_call_tags<K: ConnectionTrait>(
         &self,
-        conn: &C,
+        conn: &K,
         api_call_id: Uuid,
         wanted: &BTreeSet<Tag>,
     ) -> Result<(), StoreError> {
@@ -135,9 +136,9 @@ impl TagStore {
 
     /// See [`Self::set_api_call_tags`] for why this takes the caller's connection instead of
     /// opening its own transaction.
-    pub(crate) async fn set_script_tags<C: ConnectionTrait>(
+    pub(crate) async fn set_script_tags<K: ConnectionTrait>(
         &self,
-        conn: &C,
+        conn: &K,
         script_id: Uuid,
         wanted: &BTreeSet<Tag>,
     ) -> Result<(), StoreError> {
@@ -175,7 +176,7 @@ impl TagStore {
 
     /// Gets-or-creates a tag row for `tag.0`'s name, returning its primary key. Takes a
     /// generic connection so it can run inside the caller's transaction.
-    async fn ensure<C: ConnectionTrait>(&self, conn: &C, tag: &Tag) -> Result<Uuid, StoreError> {
+    async fn ensure<K: ConnectionTrait>(&self, conn: &K, tag: &Tag) -> Result<Uuid, StoreError> {
         if let Some(row) = tags::Entity::find()
             .filter(tags::Column::Name.eq(tag.0.as_str()))
             .one(conn)

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, Set,
 };
 use uuid::Uuid;
 
@@ -17,25 +17,35 @@ use crate::authz::scope_rules::Reference;
 use crate::entity::{endpoint_aliases, endpoint_items, endpoints, instances};
 use crate::model::{AliasTarget, EndpointDef, EndpointItem, Scope, Slug};
 
+use super::conn::{Conn, Writes};
 use super::endpoint_budgets::{budgets_to_json, json_to_budgets};
-use super::meta::MetaStore;
 use super::{
     ApiCallStore, InstanceStore, ScriptStore, StoreError, access_to_str, check_reference, db_err,
     in_scope, parse_slug, slug_taken, str_to_access,
 };
 
 #[derive(Clone)]
-pub struct EndpointStore {
-    db: DatabaseConnection,
-    instances: InstanceStore,
+pub struct EndpointStore<C = DatabaseConnection> {
+    db: C,
+    w: Writes,
+    instances: InstanceStore<C>,
 }
 
-impl EndpointStore {
-    pub fn new(db: DatabaseConnection, instances: InstanceStore) -> Self {
-        Self { db, instances }
+impl<C: Conn> EndpointStore<C> {
+    pub fn new(db: C, instances: InstanceStore<C>) -> Self {
+        Self {
+            db,
+            instances,
+            w: Writes::default(),
+        }
     }
 
-    fn scripts(&self) -> ScriptStore {
+    pub(crate) fn with_writes(mut self, w: Writes) -> Self {
+        self.w = w;
+        self
+    }
+
+    fn scripts(&self) -> ScriptStore<C> {
         ScriptStore::new(self.db.clone(), self.instances.clone())
     }
 
@@ -97,7 +107,7 @@ impl EndpointStore {
             .await?;
         self.replace_aliases(&txn, endpoint.scope, id, &endpoint.aliases)
             .await?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("endpoint::create"))
     }
 
@@ -112,7 +122,7 @@ impl EndpointStore {
             .await?;
         self.replace_aliases(&txn, endpoint.scope, id, &endpoint.aliases)
             .await?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("endpoint::update"))
     }
 
@@ -123,7 +133,7 @@ impl EndpointStore {
             .exec(&txn)
             .await
             .map_err(db_err("endpoint::delete"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("endpoint::delete"))
     }
 
@@ -136,40 +146,6 @@ impl EndpointStore {
             .map_err(db_err("endpoint::id_by_slug"))?
             .map(|r| r.id)
             .ok_or(StoreError::NotFound)
-    }
-
-    /// An endpoint `user_id` can see by scope alone (the space, or their own personal space) —
-    /// what a service token's grant list may name. Another user's personal endpoint is
-    /// `NotFound`, so minting does not reveal it exists.
-    pub(crate) async fn id_visible_to(
-        db: &DatabaseConnection,
-        user_id: Uuid,
-        slug: &Slug,
-    ) -> Result<Uuid, StoreError> {
-        endpoints::Entity::find()
-            .filter(endpoints::Column::Slug.eq(slug.as_str()))
-            .filter(
-                sea_orm::Condition::any()
-                    .add(endpoints::Column::OwnerId.is_null())
-                    .add(endpoints::Column::OwnerId.eq(user_id)),
-            )
-            .one(db)
-            .await
-            .map_err(db_err("endpoint::id_visible_to"))?
-            .map(|r| r.id)
-            .ok_or(StoreError::NotFound)
-    }
-
-    /// The inverse of [`Self::id_by_slug`] — used by `store::service_token` to turn a service
-    /// token's `service_token_endpoints` rows back into the `Slug`s its grant list is expressed
-    /// in everywhere else in the crate.
-    pub(crate) async fn slug_by_id(db: &DatabaseConnection, id: Uuid) -> Result<Slug, StoreError> {
-        endpoints::Entity::find_by_id(id)
-            .one(db)
-            .await
-            .map_err(db_err("endpoint::slug_by_id"))?
-            .ok_or(StoreError::NotFound)
-            .and_then(|row| parse_slug(&row.slug))
     }
 
     async fn assemble(&self, row: endpoints::Model) -> Result<EndpointDef, StoreError> {
@@ -260,9 +236,9 @@ impl EndpointStore {
         scripts.id_by_slug(target, slug).await
     }
 
-    async fn replace_items<C: ConnectionTrait>(
+    async fn replace_items<K: ConnectionTrait>(
         &self,
-        conn: &C,
+        conn: &K,
         scope: Scope,
         endpoint_id: Uuid,
         items: &[EndpointItem],
@@ -302,9 +278,9 @@ impl EndpointStore {
         Ok(())
     }
 
-    async fn replace_aliases<C: ConnectionTrait>(
+    async fn replace_aliases<K: ConnectionTrait>(
         &self,
-        conn: &C,
+        conn: &K,
         scope: Scope,
         endpoint_id: Uuid,
         aliases: &BTreeMap<String, AliasTarget>,

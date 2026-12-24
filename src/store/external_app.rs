@@ -9,7 +9,6 @@ use std::sync::Arc;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -18,7 +17,7 @@ use crate::entity::external_apps;
 use crate::model::{ClientAuth, ExternalApp, LOGIN_APP, Scope, Slug};
 use crate::secret::{Aad, Sealed, Secret, SecretBackend};
 
-use super::meta::MetaStore;
+use super::conn::{Conn, Writes};
 use super::{StoreError, db_err, in_scope, in_use_err, parse_slug, parse_url, slug_taken};
 
 fn aad(id: Uuid) -> Aad<'static> {
@@ -30,14 +29,24 @@ fn aad(id: Uuid) -> Aad<'static> {
 }
 
 #[derive(Clone)]
-pub struct ExternalAppStore {
-    db: DatabaseConnection,
+pub struct ExternalAppStore<C = DatabaseConnection> {
+    db: C,
+    w: Writes,
     secrets: Arc<dyn SecretBackend>,
 }
 
-impl ExternalAppStore {
-    pub fn new(db: DatabaseConnection, secrets: Arc<dyn SecretBackend>) -> Self {
-        Self { db, secrets }
+impl<C: Conn> ExternalAppStore<C> {
+    pub fn new(db: C, secrets: Arc<dyn SecretBackend>) -> Self {
+        Self {
+            db,
+            secrets,
+            w: Writes::default(),
+        }
+    }
+
+    pub(crate) fn with_writes(mut self, w: Writes) -> Self {
+        self.w = w;
+        self
     }
 
     pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
@@ -97,7 +106,7 @@ impl ExternalAppStore {
             .insert(&txn)
             .await
             .map_err(db_err("external_app::create"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("external_app::create"))
     }
 
@@ -118,7 +127,7 @@ impl ExternalAppStore {
             .update(&txn)
             .await
             .map_err(db_err("external_app::update"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("external_app::update"))
     }
 
@@ -136,7 +145,7 @@ impl ExternalAppStore {
                 "external_app::delete",
                 format!("external app {:?}", slug.as_str()),
             ))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("external_app::delete"))
     }
 

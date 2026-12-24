@@ -14,7 +14,6 @@ use std::str::FromStr;
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -25,7 +24,7 @@ use super::api_call_params::{load_params, replace_params};
 use super::api_call_projection::{
     json_to_pagination, json_to_projection, pagination_to_json, projection_to_json,
 };
-use super::meta::MetaStore;
+use super::conn::{Conn, Writes};
 use super::{
     ServiceStore, StoreError, TagStore, access_to_str, db_err, in_scope, json_string_map,
     parse_slug, slug_taken, str_to_access, string_map_to_json,
@@ -42,13 +41,22 @@ pub struct TaggedApiCall {
 }
 
 #[derive(Clone)]
-pub struct ApiCallStore {
-    db: DatabaseConnection,
+pub struct ApiCallStore<C = DatabaseConnection> {
+    db: C,
+    w: Writes,
 }
 
-impl ApiCallStore {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+impl<C: Conn> ApiCallStore<C> {
+    pub fn new(db: C) -> Self {
+        Self {
+            db,
+            w: Writes::default(),
+        }
+    }
+
+    pub(crate) fn with_writes(mut self, w: Writes) -> Self {
+        self.w = w;
+        self
     }
 
     /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
@@ -145,7 +153,7 @@ impl ApiCallStore {
         TagStore::new(self.db.clone())
             .set_api_call_tags(&txn, id, tags)
             .await?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("api_call::create"))
     }
 
@@ -166,7 +174,7 @@ impl ApiCallStore {
         TagStore::new(self.db.clone())
             .set_api_call_tags(&txn, id, tags)
             .await?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("api_call::update"))
     }
 
@@ -182,7 +190,7 @@ impl ApiCallStore {
             .exec(&txn)
             .await
             .map_err(db_err("api_call::delete"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("api_call::delete"))
     }
 
@@ -243,7 +251,7 @@ impl ApiCallStore {
         Ok(TaggedApiCall { api_call, tags })
     }
 
-    fn services(&self) -> ServiceStore {
+    fn services(&self) -> ServiceStore<C> {
         ServiceStore::new(self.db.clone())
     }
 }

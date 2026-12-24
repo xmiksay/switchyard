@@ -12,7 +12,7 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, Set,
 };
 use uuid::Uuid;
 
@@ -22,7 +22,7 @@ use crate::entity::{
 };
 use crate::model::{Instance, Scope, Slug};
 
-use super::meta::MetaStore;
+use super::conn::{Conn, Writes};
 use super::{
     AuthorizationStore, ServiceStore, StoreError, check_reference, db_err, in_scope,
     json_string_array, parse_origin, parse_slug, slug_taken, strings_to_json,
@@ -45,14 +45,24 @@ pub struct InstanceRow {
 }
 
 #[derive(Clone)]
-pub struct InstanceStore {
-    db: DatabaseConnection,
-    authorizations: AuthorizationStore,
+pub struct InstanceStore<C = DatabaseConnection> {
+    db: C,
+    w: Writes,
+    authorizations: AuthorizationStore<C>,
 }
 
-impl InstanceStore {
-    pub fn new(db: DatabaseConnection, authorizations: AuthorizationStore) -> Self {
-        Self { db, authorizations }
+impl<C: Conn> InstanceStore<C> {
+    pub fn new(db: C, authorizations: AuthorizationStore<C>) -> Self {
+        Self {
+            db,
+            authorizations,
+            w: Writes::default(),
+        }
+    }
+
+    pub(crate) fn with_writes(mut self, w: Writes) -> Self {
+        self.w = w;
+        self
     }
 
     pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
@@ -143,7 +153,7 @@ impl InstanceStore {
             .insert(&txn)
             .await
             .map_err(db_err("instance::create"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("instance::create"))
     }
 
@@ -156,7 +166,7 @@ impl InstanceStore {
             .update(&txn)
             .await
             .map_err(db_err("instance::update"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("instance::update"))
     }
 
@@ -204,7 +214,7 @@ impl InstanceStore {
                 "instance::delete",
                 format!("instance {:?}", slug.as_str()),
             ))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("instance::delete"))
     }
 

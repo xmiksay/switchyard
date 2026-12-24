@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
 use crate::secret::{Keyring, SecretBackend};
 
@@ -11,16 +11,37 @@ use super::*;
 /// Bundles every aggregate's façade behind one on-demand handle, built from a live
 /// connection the same way `AppState::stores()` will in `server/state.rs` (owned by
 /// another chunk).
+///
+/// Generic over the connection only for the definition stores: approving a change set writes
+/// them all through one transaction ([`Stores::in_txn`]).
 #[derive(Clone)]
-pub struct Stores {
-    db: DatabaseConnection,
+pub struct Stores<C = DatabaseConnection> {
+    db: C,
     secrets: Arc<dyn SecretBackend>,
+    w: Writes,
 }
 
 impl Stores {
     /// `secrets` seals and opens every secret column (`sealed::SEALED_COLUMNS`).
     pub fn new(db: DatabaseConnection, secrets: Arc<dyn SecretBackend>) -> Self {
-        Self { db, secrets }
+        Self {
+            db,
+            secrets,
+            w: Writes::default(),
+        }
+    }
+
+    /// The same stores over an open transaction.
+    pub fn in_txn<'a>(&self, txn: &'a DatabaseTransaction) -> Stores<TxConn<'a>> {
+        Stores {
+            db: TxConn(txn),
+            secrets: self.secrets.clone(),
+            w: self.w,
+        }
+    }
+
+    pub fn db(&self) -> &DatabaseConnection {
+        &self.db
     }
 
     /// Stores with the public test keyring — for tests only.
@@ -29,48 +50,12 @@ impl Stores {
         Self::new(db, Arc::new(Keyring::for_tests()))
     }
 
-    pub fn secrets(&self) -> &Arc<dyn SecretBackend> {
-        &self.secrets
-    }
-
-    pub fn service(&self) -> ServiceStore {
-        ServiceStore::new(self.db.clone())
-    }
-
-    pub fn external_app(&self) -> ExternalAppStore {
-        ExternalAppStore::new(self.db.clone(), self.secrets.clone())
-    }
-
-    pub fn authorization(&self) -> AuthorizationStore {
-        AuthorizationStore::new(self.db.clone(), self.secrets.clone())
-    }
-
-    pub fn instance(&self) -> InstanceStore {
-        InstanceStore::new(self.db.clone(), self.authorization())
-    }
-
     pub fn sealed(&self) -> SealedStore {
         SealedStore::new(self.db.clone(), self.secrets.clone())
     }
 
-    pub fn api_call(&self) -> ApiCallStore {
-        ApiCallStore::new(self.db.clone())
-    }
-
-    pub fn script(&self) -> ScriptStore {
-        ScriptStore::new(self.db.clone(), self.instance())
-    }
-
     pub fn state(&self) -> StateStore {
         StateStore::new(self.db.clone())
-    }
-
-    pub fn tag(&self) -> TagStore {
-        TagStore::new(self.db.clone())
-    }
-
-    pub fn endpoint(&self) -> EndpointStore {
-        EndpointStore::new(self.db.clone(), self.instance())
     }
 
     pub fn run(&self) -> RunStore {
@@ -99,5 +84,52 @@ impl Stores {
 
     pub fn meta(&self) -> MetaStore {
         MetaStore::new(self.db.clone())
+    }
+}
+
+impl<C: Conn> Stores<C> {
+    /// The same stores with their writes stamped by `w`.
+    pub(crate) fn with_writes(&self, w: Writes) -> Self {
+        Self {
+            db: self.db.clone(),
+            secrets: self.secrets.clone(),
+            w,
+        }
+    }
+
+    pub fn secrets(&self) -> &Arc<dyn SecretBackend> {
+        &self.secrets
+    }
+
+    pub fn service(&self) -> ServiceStore<C> {
+        ServiceStore::new(self.db.clone()).with_writes(self.w)
+    }
+
+    pub fn external_app(&self) -> ExternalAppStore<C> {
+        ExternalAppStore::new(self.db.clone(), self.secrets.clone()).with_writes(self.w)
+    }
+
+    pub fn authorization(&self) -> AuthorizationStore<C> {
+        AuthorizationStore::new(self.db.clone(), self.secrets.clone()).with_writes(self.w)
+    }
+
+    pub fn instance(&self) -> InstanceStore<C> {
+        InstanceStore::new(self.db.clone(), self.authorization()).with_writes(self.w)
+    }
+
+    pub fn api_call(&self) -> ApiCallStore<C> {
+        ApiCallStore::new(self.db.clone()).with_writes(self.w)
+    }
+
+    pub fn script(&self) -> ScriptStore<C> {
+        ScriptStore::new(self.db.clone(), self.instance()).with_writes(self.w)
+    }
+
+    pub fn tag(&self) -> TagStore<C> {
+        TagStore::new(self.db.clone())
+    }
+
+    pub fn endpoint(&self) -> EndpointStore<C> {
+        EndpointStore::new(self.db.clone(), self.instance()).with_writes(self.w)
     }
 }

@@ -28,7 +28,7 @@ use thiserror::Error;
 
 use crate::http::TemplateError;
 use crate::model::{EndpointItem, ScriptDef, Slug};
-use crate::store::Stores;
+use crate::store::{Conn, Stores};
 
 /// Everything that can make [`build_plan`] fail, each naming the definition responsible.
 /// `Serialize` so this can reach `GET /api/endpoints/{slug}/plan` (a later chunk) verbatim
@@ -113,8 +113,8 @@ pub enum ResolveError {
 
 /// Loads endpoint `slug`'s definitions, validates every static invariant, and returns the
 /// resulting immutable plan — or the first violation found, naming what failed.
-pub async fn build_plan(
-    stores: &Stores,
+pub async fn build_plan<C: Conn>(
+    stores: &Stores<C>,
     scope: Scope,
     slug: &Slug,
 ) -> Result<EndpointPlan, ResolveError> {
@@ -220,8 +220,8 @@ pub async fn build_plan(
     })
 }
 
-async fn load_script(
-    stores: &Stores,
+async fn load_script<C: Conn>(
+    stores: &Stores<C>,
     scope: Scope,
     slug: &Slug,
 ) -> Result<ScriptDef, ResolveError> {

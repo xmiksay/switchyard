@@ -11,27 +11,35 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
 };
 use uuid::Uuid;
 
 use crate::entity::{instances, services};
 use crate::model::{Scope, Service, Slug};
 
-use super::meta::MetaStore;
+use super::conn::{Conn, Writes};
 use super::{
     StoreError, db_err, in_scope, json_origin_set, json_string_map, origins_to_json, parse_slug,
     parse_url, slug_taken, string_map_to_json,
 };
 
 #[derive(Clone)]
-pub struct ServiceStore {
-    db: DatabaseConnection,
+pub struct ServiceStore<C = DatabaseConnection> {
+    db: C,
+    w: Writes,
 }
 
-impl ServiceStore {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+impl<C: Conn> ServiceStore<C> {
+    pub fn new(db: C) -> Self {
+        Self {
+            db,
+            w: Writes::default(),
+        }
+    }
+
+    pub(crate) fn with_writes(mut self, w: Writes) -> Self {
+        self.w = w;
+        self
     }
 
     /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
@@ -63,7 +71,7 @@ impl ServiceStore {
             .insert(&txn)
             .await
             .map_err(db_err("service::create"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("service::create"))
     }
 
@@ -77,7 +85,7 @@ impl ServiceStore {
             .update(&txn)
             .await
             .map_err(db_err("service::update"))?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("service::update"))
     }
 
@@ -123,7 +131,7 @@ impl ServiceStore {
             .exec(&txn)
             .await
             .map_err(&in_use)?;
-        MetaStore::bump_generation_in(&txn).await?;
+        self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("service::delete"))
     }
 
