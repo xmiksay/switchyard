@@ -91,7 +91,7 @@ migrate: ## Apply pending migrations
 migrate-status: ## Show migration status
 	$(NOUI) cargo run -- migrate status
 
-seed: ## Import the bundled demo pack into the shared space
+seed: ## Propose the bundled demo pack as space drafts (approve them in the UI: Changes)
 	$(NOUI) cargo run -- import --space examples/demo.pack.yaml
 
 # Development only: a local password admin for SY_PASSWORD_LOGIN=true (roadmap O1). Production

@@ -90,6 +90,37 @@ impl<C: Conn> VersionStore<C> {
         self.assemble(rows).await
     }
 
+    /// The `version_id` the live space row of `kind`/`slug` was materialized from.
+    pub async fn live_version_id(
+        &self,
+        kind: ObjectKind,
+        slug: &Slug,
+    ) -> Result<Option<Uuid>, StoreError> {
+        let table = match kind {
+            ObjectKind::ExternalApp => "external_apps",
+            ObjectKind::Authorization => "authorizations",
+            ObjectKind::Service => "services",
+            ObjectKind::Instance => "instances",
+            ObjectKind::Script => "scripts",
+            ObjectKind::Endpoint => "endpoints",
+        };
+        let row = self
+            .db
+            .query_one(Statement::from_sql_and_values(
+                self.db.get_database_backend(),
+                format!("SELECT version_id FROM {table} WHERE slug = $1 AND owner_id IS NULL"),
+                [slug.as_str().into()],
+            ))
+            .await
+            .map_err(db_err("version::live_version_id"))?;
+        match row {
+            None => Ok(None),
+            Some(r) => r
+                .try_get::<Option<Uuid>>("", "version_id")
+                .map_err(db_err("version::live_version_id")),
+        }
+    }
+
     pub async fn get(&self, id: Uuid) -> Result<Option<VersionRecord>, StoreError> {
         let Some(row) = versions::Entity::find_by_id(id)
             .one(&self.db)

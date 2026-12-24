@@ -4,7 +4,8 @@
 //!
 //! **Every route here is session-only** — the SPA's — and authorization is per route through
 //! [`access`] (`crate::authz`): space objects are readable by every `member` and writable only
-//! by `admin` until 2c; personal objects belong to their owner (an `admin` may read them). The
+//! by `editor` and `admin` — as drafts only (`drafts`, roadmap 2c), approved through
+//! `changes`; personal objects belong to their owner (an `admin` may read them). The
 //! [`Caller`] extractor (`server::identity`) resolves only from the session cookie and never
 //! inspects `Authorization`, so a bearer token cannot reach a handler here at all. The one
 //! exception is `/api/v1/*` ([`v1`]), the 2d endpoint API: bearer only, never the cookie.
@@ -22,8 +23,11 @@
 pub(crate) mod access;
 pub(crate) mod api_calls;
 pub(crate) mod authorizations;
+mod changes;
 pub(crate) mod convert;
 pub(crate) mod convert_items;
+mod draft_run;
+pub(crate) mod drafts;
 pub(crate) mod dto;
 pub(crate) mod endpoints;
 pub(crate) mod external_apps;
@@ -36,8 +40,11 @@ mod packs;
 pub(crate) mod runs;
 pub(crate) mod scripts;
 pub(crate) mod services;
+mod space;
+mod space_bindings;
 pub(crate) mod tags;
 pub(crate) mod test_run;
+mod test_run_views;
 mod tokens;
 mod v1;
 pub(crate) mod validate_write;
@@ -65,5 +72,6 @@ pub fn router() -> Router<AppState> {
         .merge(runs::router())
         .merge(tokens::router())
         .merge(packs::router())
+        .merge(changes::router())
         .merge(v1::router())
 }

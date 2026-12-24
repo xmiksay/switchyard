@@ -213,6 +213,7 @@ impl Executor {
                     state: Some(StateAccess {
                         store: self.stores.state(),
                         scope: plan.scope,
+                        layer: plan.draft.as_ref().map(|d| d.layer),
                         limits: self.state_limits,
                     }),
                 };

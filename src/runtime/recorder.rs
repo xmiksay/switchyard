@@ -72,6 +72,9 @@ pub async fn record(stores: &Stores, run: RunRecord<'_>) -> Result<Uuid, StoreEr
         timings: run
             .elapsed
             .map(|d| json!({"elapsed_ms": d.as_millis() as u64})),
+        draft: run.plan.draft.is_some(),
+        versions: json!(run.plan.versions),
+        state_layer: run.plan.draft.as_ref().map(|d| d.layer),
     };
 
     let calls: Vec<NewRunCall> = run.entries.iter().filter_map(new_run_call).collect();

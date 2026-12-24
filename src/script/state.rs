@@ -4,7 +4,8 @@
 //! [`StateStore`].
 //!
 //! - **Partitioning:** every operation is scoped to [`StateAccess::scope`] — the owner of the
-//!   endpoint plan the script runs on. A script has no way to name another owner.
+//!   endpoint plan the script runs on — and, in a draft run, to its layer. A script has no way to
+//!   name another owner or layer.
 //! - **Budgets (I6):** every operation reserves one call from the run's call budget, exactly as
 //!   one upstream request does; every argon2id operation — a `state_compare`, or a `hash`-mode
 //!   `state_set` / `state_cas` — additionally counts against `SY_STATE_MAX_COMPARES` per run,
@@ -39,6 +40,9 @@ pub const MAX_TTL_MS: i64 = 100 * 365 * 24 * 60 * 60 * 1000;
 pub struct StateAccess {
     pub store: StateStore,
     pub scope: Scope,
+    /// A draft run's state layer (roadmap 2c): reads fall through to `scope`'s state, writes and
+    /// deletions stay in the layer.
+    pub layer: Option<uuid::Uuid>,
     pub limits: StateLimits,
 }
 
@@ -136,7 +140,10 @@ impl<'a> StateHost<'a> {
         }
 
         let store = &access.store;
-        let owner = access.scope;
+        let owner = crate::model::StatePartition {
+            scope: access.scope,
+            layer: access.layer,
+        };
         let max_keys = access.limits.max_keys;
         match op {
             StateOp::Get { ns, key } => {

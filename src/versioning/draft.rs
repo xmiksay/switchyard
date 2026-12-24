@@ -21,7 +21,7 @@ use super::heads::{Head, Heads, Op, new_pending};
 pub enum DraftChange {
     Upsert {
         slug: Slug,
-        content: Content,
+        content: Box<Content>,
         /// A credential / client secret for an object with no approved version yet (T7).
         secret: Option<Secret>,
         /// A new token authorization's expiry.
@@ -37,7 +37,7 @@ impl DraftChange {
     pub fn upsert(slug: Slug, content: Content) -> Self {
         DraftChange::Upsert {
             slug,
-            content,
+            content: Box::new(content),
             secret: None,
             expires_at: None,
         }
@@ -99,7 +99,7 @@ pub async fn propose(
                 secret,
                 expires_at,
             } => {
-                upsert(&tx, &mut heads, author, slug.clone(), content).await?;
+                upsert(&tx, &mut heads, author, slug.clone(), *content).await?;
                 if secret.is_some() || expires_at.is_some() {
                     sidecars.push((key, secret, expires_at));
                 }
@@ -240,15 +240,16 @@ async fn taken_by_personal<C: Conn>(
     }
 }
 
-/// A tombstone for an approved object, or the withdrawal of a never-approved draft. Deleting a
-/// service takes its space instances with it (roadmap 2b). Returns every key it changed.
+/// A tombstone for an approved object, or the withdrawal of a never-approved draft. A service
+/// that a space instance still uses is refused (roadmap 2b: space instances never detach; delete
+/// them first). Returns every key it changed.
 fn delete(
     heads: &mut Heads,
     author: Option<Uuid>,
     kind: ObjectKind,
     slug: Slug,
 ) -> Result<Vec<ObjectKey>, DraftError> {
-    let mut changed = vec![(kind, slug.clone())];
+    let changed = vec![(kind, slug.clone())];
     if kind == ObjectKind::Service {
         for (key, head) in &heads.0 {
             let over = head.current().is_some_and(|v| {
@@ -257,7 +258,11 @@ fn delete(
                         .is_ok_and(|i| i.service == slug.as_str())
             });
             if key.0 == ObjectKind::Instance && over {
-                changed.push(key.clone());
+                return Err(DraftError::Conflict(format!(
+                    "service {:?} is used by space instance {:?}; delete the instance first",
+                    slug.as_str(),
+                    key.1.as_str()
+                )));
             }
         }
     }

@@ -76,6 +76,12 @@ pub struct NewRun {
     pub pages_fetched: u32,
     pub budget_snapshot: Option<Value>,
     pub timings: Option<Value>,
+    /// The run executed a draft (roadmap 2c).
+    pub draft: bool,
+    /// `"<kind>:<slug>"` -> version id of every space object the run ran on.
+    pub versions: Value,
+    /// The draft state layer it read through and wrote to.
+    pub state_layer: Option<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -134,6 +140,9 @@ pub struct RunDetail {
     pub errors: Option<Value>,
     pub budget_snapshot: Option<Value>,
     pub timings: Option<Value>,
+    pub draft: bool,
+    pub versions: Value,
+    pub state_layer: Option<Uuid>,
 }
 
 #[derive(Debug, Clone)]

@@ -188,3 +188,49 @@ fn http_status_detail_truncates_on_a_char_boundary() {
         other => panic!("expected HttpStatus, got {other:?}"),
     }
 }
+
+/// Roadmap 2c: a draft plan's refusals happen in name resolution — before any credential is
+/// minted or any request sent.
+#[test]
+fn a_draft_refuses_unapproved_and_out_of_reach_instances() {
+    use crate::resolve::draft::{DraftInstance, DraftPlanInfo, DraftRefusal};
+    let mut write_call = api_call("call-w");
+    write_call.access = Access::Write;
+    let instance = PlannedInstance::for_tests(
+        "crm",
+        vec![
+            planned(api_call("call-a"), service()),
+            planned(write_call, service()),
+        ],
+    );
+    let mut plan = EndpointPlan::for_tests("ep", vec![instance], vec![]);
+    let crm: Slug = "crm".parse().unwrap();
+    let mut with = |d: DraftInstance| {
+        plan.draft = Some(DraftPlanInfo {
+            layer: uuid::Uuid::nil(),
+            instances: BTreeMap::from([(crm.clone(), d)]),
+        });
+        (
+            resolve(&plan, None, &tool("call-a")).map(|_| ()),
+            resolve(&plan, None, &tool("call-w")).map(|_| ()),
+        )
+    };
+    let (read, write) = with(DraftInstance::Refused(DraftRefusal::UnapprovedApplication));
+    assert!(matches!(
+        read,
+        Err(DispatchError::UnapprovedInstance { .. })
+    ));
+    assert!(matches!(
+        write,
+        Err(DispatchError::UnapprovedInstance { .. })
+    ));
+    let (read, write) = with(DraftInstance::Approved {
+        max_access: Some(Access::Read),
+    });
+    assert!(read.is_ok());
+    assert!(matches!(write, Err(DispatchError::DraftCallDenied { .. })));
+    let (read, _) = with(DraftInstance::Approved { max_access: None });
+    assert!(matches!(read, Err(DispatchError::DraftCallDenied { .. })));
+    let (read, write) = with(DraftInstance::Unapproved);
+    assert!(read.is_ok() && write.is_ok());
+}

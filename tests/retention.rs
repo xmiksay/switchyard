@@ -55,6 +55,9 @@ fn sample_run(owner_id: Uuid) -> NewRun {
         pages_fetched: 0,
         budget_snapshot: None,
         timings: None,
+        draft: false,
+        versions: serde_json::json!({}),
+        state_layer: None,
     }
 }
 

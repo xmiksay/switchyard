@@ -131,6 +131,27 @@ impl<C: Conn> ExternalAppStore<C> {
         txn.commit().await.map_err(db_err("external_app::update"))
     }
 
+    /// Replaces the client secret of an existing app — data of the live row, not of its version
+    /// (roadmap 2c, T7).
+    pub(crate) async fn set_client_secret(
+        &self,
+        scope: Scope,
+        slug: &Slug,
+        secret: &Secret,
+    ) -> Result<(), StoreError> {
+        let id = self.id_by_slug(scope, slug).await?;
+        external_apps::ActiveModel {
+            id: Set(id),
+            client_secret: Set(self.seal(id, Some(secret)).await?),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        }
+        .update(&self.db)
+        .await
+        .map_err(db_err("external_app::set_client_secret"))?;
+        Ok(())
+    }
+
     pub(crate) async fn delete(&self, scope: Scope, slug: &Slug) -> Result<(), StoreError> {
         let id = self.id_by_slug(scope, slug).await?;
         let txn = self

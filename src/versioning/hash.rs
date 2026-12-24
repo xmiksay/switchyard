@@ -81,6 +81,9 @@ mod tests {
         let a = (Uuid::from_u128(1), "x".to_owned());
         let b = (Uuid::from_u128(2), "y".to_owned());
         assert_eq!(set_hash(&[a.clone(), b.clone()]), set_hash(&[b, a.clone()]));
-        assert_ne!(set_hash(&[a.clone()]), set_hash(&[(a.0, "z".into())]));
+        assert_ne!(
+            set_hash(std::slice::from_ref(&a)),
+            set_hash(&[(a.0, "z".into())])
+        );
     }
 }

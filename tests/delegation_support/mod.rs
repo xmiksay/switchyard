@@ -76,7 +76,26 @@ pub async fn created(router: &Router, cookie: &str, uri: &str, body: Value) {
 }
 
 impl D {
-    /// A space service over the fixture with one `whoami` read call.
+    /// Approves every open change set as `cookie` (an approver or admin) through the approval
+    /// screen's routes — the space changes only that way (roadmap 2c).
+    pub async fn approve_all(&self, cookie: &str) {
+        let (status, sets) = call(&self.router, cookie, Method::GET, "/api/changes", None).await;
+        assert_eq!(status, StatusCode::OK, "{sets:?}");
+        for set in sets.as_array().cloned().unwrap_or_default() {
+            let version = set["entries"][0]["version_id"].as_str().expect("version");
+            let (status, resp) = call(
+                &self.router,
+                cookie,
+                Method::POST,
+                &format!("/api/changes/{version}/approve"),
+                Some(json!({"set_hash": set["set_hash"]})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "approving: {resp:?}");
+        }
+    }
+
+    /// A space service over the fixture with one `whoami` read call, approved.
     pub async fn space_service(&self, admin: &str) {
         let base = self.fixture.base_url().to_string();
         let origin = base.trim_end_matches('/').to_owned();
@@ -96,9 +115,11 @@ impl D {
                    "path_template": "/whoami", "access": "read"}),
         )
         .await;
+        self.approve_all(admin).await;
     }
 
-    /// An instance over `crm` with `authorization` and `scopes`, and an endpoint listing it.
+    /// An instance over `crm` with `authorization` and `scopes`, and an endpoint listing it — in
+    /// the space, approved by `cookie` (who must be an approver or admin there).
     pub async fn instance_and_endpoint(
         &self,
         cookie: &str,
@@ -124,6 +145,9 @@ impl D {
                    "aliases": {format!("whoami-{instance}"): {"method": {"instance": instance, "method": "whoami"}}}}),
         )
         .await;
+        if scope == "space" {
+            self.approve_all(cookie).await;
+        }
     }
 
     /// Test-runs `whoami` through `endpoint`; the run's status and the header the upstream got.

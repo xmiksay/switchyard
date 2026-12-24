@@ -53,6 +53,17 @@ pub enum DispatchError {
     /// Names only the instance — nothing about the deleted service leaks.
     #[error("instance {instance:?} is broken: its service was deleted")]
     ServiceDeleted { instance: String },
+    /// A draft run (roadmap 2c) may not use this instance: it is unapproved and acts as an
+    /// application, or its authorization was never approved. Nothing was minted or sent.
+    #[error("instance {instance:?} is not approved; a draft may not use it ({reason:?})")]
+    UnapprovedInstance {
+        instance: String,
+        reason: crate::resolve::draft::DraftRefusal,
+    },
+    /// A draft calls an approved space instance as its author (B1): the author may not call
+    /// this method — no approver/admin role, no `call` on an endpoint offering it.
+    #[error("the draft's author may not call {method:?} of instance {instance:?}")]
+    DraftCallDenied { instance: String, method: String },
     /// The instance's authorization could not produce a credential. Its own `kind`
     /// (`no_user_assertion`, `delegation_expired`, …) replaces `delegation` in the error object
     /// (`runtime::error_object`).

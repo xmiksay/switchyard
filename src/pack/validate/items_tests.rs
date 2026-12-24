@@ -187,3 +187,16 @@ fn a_header_param_using_an_allowed_name_passes() {
     );
     assert!(crate::pack::validate(&pack).is_ok());
 }
+
+/// Roadmap 2c: a package has a `kind`; only `rune` exists today.
+#[test]
+fn a_script_kind_other_than_rune_is_refused() {
+    let mut pack = empty_pack();
+    let mut script: PackScript =
+        serde_norway::from_str("source: '1'\n").expect("a minimal script parses");
+    assert_eq!(script.kind, "rune", "kind defaults to rune");
+    script.kind = "yaml".to_owned();
+    pack.scripts.insert("s".to_owned(), script);
+    let errors = crate::pack::validate(&pack).unwrap_err();
+    assert!(format!("{errors:?}").contains("kind"), "{errors:?}");
+}

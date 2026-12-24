@@ -60,8 +60,8 @@ pub enum Command {
         #[arg(long)]
         endpoint: String,
     },
-    /// Import a YAML pack into the space or one user's personal space. Last write wins;
-    /// definitions are not versioned.
+    /// Import a YAML pack into the space (as drafts an approver approves in the UI) or into one
+    /// user's personal space (last write wins; personal objects have no versions).
     #[command(group = clap::ArgGroup::new("target").required(true).args(["space", "user"]))]
     Import {
         path: std::path::PathBuf,

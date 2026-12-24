@@ -98,7 +98,8 @@ change to its params, projection or the service it targets.
 ## Scope
 
 A definition lives in your personal space (the default) or in the shared space. `*.create` \
-takes `scope` (`personal` | `space`); only an `admin` may write the space. `*.list`/`*.get` \
+takes `scope` (`personal` | `space`); an `editor` or `admin` may write the space, and that write \
+is only a draft (a pending version) — an approver approves it in the UI; nothing here approves. `*.list`/`*.get` \
 show the space plus your own personal definitions. Slugs are unique across every scope, so a \
 slug someone else already uses is refused. A definition references only definitions in its own \
 scope.

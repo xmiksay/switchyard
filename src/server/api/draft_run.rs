@@ -1,0 +1,168 @@
+//! Draft runs (roadmap 2c, approvals.md): a test run through a space endpoint that has — or whose
+//! tested api_call or script has — a pending version runs that draft, never production.
+//!
+//! - Only the **author of the current pending version** runs it, with their own rights.
+//! - The plan is built over the change set(s) involved, materialized into a rolled-back
+//!   transaction (`versioning::draft_plans`); nothing of the draft is ever committed.
+//! - Every instance of the plan is classified ([`DraftInstance`]) and `runtime::dispatch`
+//!   enforces it before minting anything: an instance that differs from the approved state (it or
+//!   its service) runs only on `delegated` / `none` — or on an application authorization when the
+//!   author is an `approver` / `admin` (O2); a never-approved authorization is never used; an
+//!   approved space instance is called as the author would call it (B1).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use uuid::Uuid;
+
+use crate::authz;
+use crate::model::{Access, ObjectKey, ObjectKind, Scope, Slug, VersionRecord};
+use crate::resolve::EndpointPlan;
+use crate::resolve::draft::{DraftInstance, DraftPlanInfo, DraftRefusal};
+use crate::resolve::plan::PlannedAuth;
+use crate::server::state::AppState;
+use crate::versioning::{self, ChangeKind, ObjectVersions};
+
+use super::drafts;
+use super::{ApiError, Caller};
+
+/// What a test run names.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Target<'a> {
+    ApiCall(&'a Slug),
+    Script(&'a Slug),
+}
+
+async fn target_versions(state: &AppState, target: Target<'_>) -> Result<ObjectVersions, ApiError> {
+    match target {
+        Target::Script(s) => drafts::object(state, ObjectKind::Script, s).await,
+        Target::ApiCall(c) => Ok(drafts::service_of_api_call(state, c.as_str())
+            .await?
+            .map(|(_, o, _)| o)
+            .unwrap_or_default()),
+    }
+}
+
+/// The draft plan for testing `target` through space endpoint `endpoint`, or `None` when
+/// nothing involved is pending (a production test run).
+pub(crate) async fn draft_plan(
+    state: &AppState,
+    caller: &Caller,
+    endpoint: &Slug,
+    target: Target<'_>,
+) -> Result<Option<EndpointPlan>, ApiError> {
+    let ep = drafts::object(state, ObjectKind::Endpoint, endpoint).await?;
+    let tgt = target_versions(state, target).await?;
+    let Some(current) = tgt.pending.as_ref().or(ep.pending.as_ref()) else {
+        return Ok(None);
+    };
+    authz::can_run_draft(&caller.principal, current.author).map_err(|_| {
+        ApiError::Forbidden(
+            "a draft runs only for the author of its current pending version".into(),
+        )
+    })?;
+    let layer = current.id;
+
+    let stores = state.stores();
+    let mut entries: BTreeMap<Uuid, (VersionRecord, ChangeKind)> = BTreeMap::new();
+    for pending in [&tgt.pending, &ep.pending].into_iter().flatten() {
+        if let Some(set) = versioning::load_set(&stores, pending.id)
+            .await
+            .map_err(ApiError::from_store)?
+        {
+            for e in set.entries {
+                entries.insert(e.pending.id, (e.pending, e.change));
+            }
+        }
+    }
+    let versions: Vec<VersionRecord> = entries.values().map(|(v, _)| v.clone()).collect();
+    let changes: BTreeMap<ObjectKey, ChangeKind> =
+        entries.values().map(|(v, c)| (v.key(), *c)).collect();
+
+    let mut plans = versioning::draft_plans(&stores, &versions, std::slice::from_ref(endpoint))
+        .await
+        .map_err(ApiError::from_store)?
+        .map_err(|e| ApiError::Validation(vec![e]))?;
+    let mut plan = plans
+        .remove(endpoint)
+        .ok_or_else(|| ApiError::NotFound(format!("endpoint {:?} not found", endpoint.as_str())))?
+        .map_err(ApiError::BadRequest)?;
+
+    let containing = approved_containers(state).await?;
+    let mut instances = BTreeMap::new();
+    for (slug, planned) in &plan.instances {
+        let decision = classify(caller, &changes, &containing, slug, planned);
+        instances.insert(slug.clone(), decision);
+    }
+    plan.draft = Some(DraftPlanInfo { layer, instances });
+    Ok(Some(plan))
+}
+
+fn differs(changes: &BTreeMap<ObjectKey, ChangeKind>, kind: ObjectKind, slug: &Slug) -> bool {
+    matches!(
+        changes.get(&(kind, slug.clone())),
+        Some(ChangeKind::Created | ChangeKind::Modified | ChangeKind::Deleted)
+    )
+}
+
+fn classify(
+    caller: &Caller,
+    changes: &BTreeMap<ObjectKey, ChangeKind>,
+    containing: &[(Slug, Access, BTreeSet<Slug>)],
+    slug: &Slug,
+    planned: &crate::resolve::plan::PlannedInstance,
+) -> DraftInstance {
+    let p = &caller.principal;
+    if let Some(a) = planned.auth.authorization()
+        && changes.get(&(ObjectKind::Authorization, a.clone())) == Some(&ChangeKind::Created)
+    {
+        return DraftInstance::Refused(DraftRefusal::UnapprovedAuthorization);
+    }
+    let unapproved = differs(changes, ObjectKind::Instance, slug)
+        || differs(changes, ObjectKind::Service, &planned.service.slug);
+    if unapproved {
+        let application = matches!(
+            planned.auth,
+            PlannedAuth::App { .. } | PlannedAuth::Token { .. }
+        );
+        if application && !authz::may_run_unapproved_application(p) {
+            return DraftInstance::Refused(DraftRefusal::UnapprovedApplication);
+        }
+        return DraftInstance::Unapproved;
+    }
+    let listed: Vec<(Slug, Access)> = containing
+        .iter()
+        .filter(|(_, _, instances)| instances.contains(slug))
+        .map(|(ep, ceiling, _)| (ep.clone(), *ceiling))
+        .collect();
+    DraftInstance::Approved {
+        max_access: authz::draft_call(p, &listed),
+    }
+}
+
+/// Every approved space endpoint with its write ceiling and the instances its plan reaches.
+async fn approved_containers(
+    state: &AppState,
+) -> Result<Vec<(Slug, Access, BTreeSet<Slug>)>, ApiError> {
+    let stores = state.stores();
+    let mut out = Vec::new();
+    for ep in stores
+        .endpoint()
+        .list_all(Scope::Space)
+        .await
+        .map_err(ApiError::from_store)?
+    {
+        // An endpoint that does not plan offers nothing to call through.
+        if let Ok(plan) = state
+            .plans
+            .get_or_build(&stores, Scope::Space, &ep.slug)
+            .await
+        {
+            out.push((
+                ep.slug.clone(),
+                plan.write_ceiling,
+                plan.instances.keys().cloned().collect(),
+            ));
+        }
+    }
+    Ok(out)
+}

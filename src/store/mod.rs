@@ -36,6 +36,7 @@ mod service;
 mod service_token;
 mod session;
 mod state;
+mod state_sql;
 mod stores;
 mod tag;
 #[cfg(test)]

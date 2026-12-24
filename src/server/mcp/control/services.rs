@@ -115,7 +115,9 @@ pub(super) async fn dispatch(
             Ok(a) => outcome_of(
                 services::delete_as(state, caller, a.slug)
                     .await
-                    .map(|()| json!({"deleted": true})),
+                    .map(|status| {
+                        json!({"deleted": true, "pending": status == axum::http::StatusCode::ACCEPTED})
+                    }),
             ),
             Err(o) => o,
         },

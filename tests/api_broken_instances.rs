@@ -12,7 +12,7 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use api_support::{Harness, admin, setup};
+use api_support::{Harness, admin, approve_all, setup};
 
 async fn as_user(
     h: &Harness,
@@ -36,6 +36,7 @@ async fn space_service(h: &Harness, slug: &str) {
     });
     let (status, resp) = admin(h, Method::POST, "/api/services", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "seeding service: {resp:?}");
+    approve_all(h).await;
 }
 
 #[tokio::test]
@@ -67,9 +68,10 @@ async fn deleting_a_space_service_leaves_a_members_instance_broken() -> Result<(
         assert_eq!(status, StatusCode::CREATED, "{path}: {resp:?}");
     }
 
-    // Alice's endpoint lists the instance, yet the admin's delete goes through.
+    // Alice's endpoint lists the instance, yet the admin's delete goes through — once approved.
     let (status, resp) = admin(&h, Method::DELETE, "/api/services/svc-gone", None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{resp:?}");
+    assert_eq!(status, StatusCode::ACCEPTED, "{resp:?}");
+    approve_all(&h).await;
 
     let (status, inst) = as_user(&h, &alice, Method::GET, "/api/instances/gone-inst", None).await;
     assert_eq!(status, StatusCode::OK, "{inst:?}");
@@ -134,7 +136,8 @@ async fn a_broken_instance_is_repaired_by_naming_a_service() -> Result<()> {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let (status, _) = admin(&h, Method::DELETE, "/api/services/svc-old", None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::ACCEPTED);
+    approve_all(&h).await;
 
     let (status, resp) = as_user(
         &h,

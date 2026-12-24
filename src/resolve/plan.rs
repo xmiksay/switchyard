@@ -165,6 +165,13 @@ pub struct EndpointPlan {
 
     /// sha256 (hex) over the canonical JSON of every definition this plan was built from.
     pub digest: String,
+
+    /// `"<kind>:<slug>"` -> the version each space object of the plan came from (2c; empty for
+    /// a personal plan). A run records it.
+    pub versions: BTreeMap<String, Uuid>,
+
+    /// `Some` for a draft run's plan: what it may do with each instance.
+    pub draft: Option<super::draft::DraftPlanInfo>,
 }
 
 impl EndpointPlan {
@@ -263,6 +270,8 @@ impl EndpointPlan {
             origins,
             budgets: Budgets::default(),
             digest: "test".to_owned(),
+            versions: BTreeMap::new(),
+            draft: None,
         }
     }
 }

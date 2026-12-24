@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use api_support::{Harness, admin, as_cookie, setup};
+use api_support::{Harness, admin, approve_all, as_cookie, setup};
 use switchyard::model::Scope;
 
 async fn raw(
@@ -104,6 +104,7 @@ async fn space_endpoint_call_matrix() -> Result<()> {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
+    approve_all(&h).await;
     let cases: &[(&[&str], bool)] = &[
         (&["member"], false),
         (&["member", "editor"], false),
@@ -198,10 +199,10 @@ async fn the_session_cookie_is_refused_on_mcp_and_api_v1() -> Result<()> {
     h.db.teardown().await
 }
 
-/// roadmap O6: the control plane writes the caller's personal space; `scope: space` only for an
-/// admin.
+/// The control plane writes the caller's personal space; `scope: space` for an editor or admin,
+/// and then only as a draft (roadmap 2c; the 2a/O6 admin-only transition is over).
 #[tokio::test]
-async fn the_control_plane_writes_the_space_only_for_an_admin() -> Result<()> {
+async fn the_control_plane_drafts_the_space_for_an_editor_or_admin() -> Result<()> {
     let Some(h) = setup().await? else {
         return Ok(());
     };
@@ -233,17 +234,26 @@ async fn the_control_plane_writes_the_space_only_for_an_admin() -> Result<()> {
     .await;
     assert!(resp["result"]["isError"].is_null(), "{resp}");
 
-    let (_, admin_token) = token_for(&h, &["member", "admin"], true).await?;
-    let (_, _, resp) = raw(
-        &h,
-        Method::POST,
-        "/mcp",
-        None,
-        Some(&admin_token),
-        Some(create("a-ep", "space")),
-    )
-    .await;
-    assert!(resp["result"]["isError"].is_null(), "{resp}");
+    for (perms, slug) in [
+        (&["member", "editor"][..], "e-ep"),
+        (&["member", "admin"], "a-ep"),
+    ] {
+        let (_, token) = token_for(&h, perms, true).await?;
+        let (_, _, resp) = raw(
+            &h,
+            Method::POST,
+            "/mcp",
+            None,
+            Some(&token),
+            Some(create(slug, "space")),
+        )
+        .await;
+        assert!(resp["result"]["isError"].is_null(), "{resp}");
+        assert!(resp.to_string().contains("pending"), "a draft: {resp}");
+        let live = h.stores.endpoint().scope_of(&slug.parse()?).await?;
+        assert_eq!(live, None, "nothing live before approval");
+    }
+    approve_all(&h).await;
     let scope = h.stores.endpoint().scope_of(&"a-ep".parse()?).await?;
     assert_eq!(scope, Some(Scope::Space));
     h.db.teardown().await

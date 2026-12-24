@@ -57,9 +57,11 @@
 //! I1 extends to the script state store: a script reaches its scope's `state_entries` only
 //! through the `state_*` host functions ([`script::state`]), never the database itself.
 //!
-//! `plan.md`'s I8 (versioned, immutable definitions) is deliberately **not** implemented.
-//! Definitions are mutable and last-write-wins; the history lives in the run log, where each
-//! run stores a complete snapshot of the definition that actually executed.
+//! `plan.md`'s I8 (versioned, immutable definitions) holds for the **shared space** (roadmap 2c,
+//! [`versioning`]): live tables hold only approved versions, a change is a pending version pinned
+//! to its dependencies' versions, a change set switches in one transaction, and a run records the
+//! version ids it ran on. Personal definitions stay mutable and last-write-wins; each run's
+//! complete definition snapshot is their history.
 
 pub mod authz;
 pub mod cli;

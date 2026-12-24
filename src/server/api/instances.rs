@@ -134,6 +134,10 @@ async fn list(
 ) -> Result<Json<Vec<InstanceView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+        if scope.is_space() {
+            out.extend(super::space_bindings::list_instances(&state).await?);
+            continue;
+        }
         let items = state
             .stores()
             .instance()
@@ -151,6 +155,11 @@ async fn get_one(
     Path(slug): Path<String>,
 ) -> Result<Json<InstanceView>, ApiError> {
     let scope = access::readable(&state, &caller, Kind::Instance, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(
+            super::space_bindings::get_instance(&state, &slug).await?,
+        ));
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     let instance = state
         .stores()
@@ -168,6 +177,11 @@ async fn create(
     Json(body): Json<InstanceCreate>,
 ) -> Result<(StatusCode, Json<InstanceView>), ApiError> {
     let scope = access::create_scope(&caller, Kind::Instance, body.scope)?;
+    if scope.is_space() {
+        let view = super::space_bindings::put_instance(&state, &caller, &body.slug, body.def, true)
+            .await?;
+        return Ok((StatusCode::CREATED, Json(view)));
+    }
     let slug = parse_slug(&body.slug).map_err(ApiError::BadRequest)?;
     let instance = from_body(
         &state,
@@ -193,6 +207,11 @@ async fn update(
     Json(body): Json<InstanceBody>,
 ) -> Result<Json<InstanceView>, ApiError> {
     let scope = access::writable(&state, &caller, Kind::Instance, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(
+            super::space_bindings::put_instance(&state, &caller, &slug, body, false).await?,
+        ));
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     let instance = from_body(
         &state,
@@ -217,6 +236,15 @@ async fn remove(
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let scope = access::writable(&state, &caller, Kind::Instance, &slug).await?;
+    if scope.is_space() {
+        return super::space_bindings::delete(
+            &state,
+            &caller,
+            crate::model::ObjectKind::Instance,
+            &slug,
+        )
+        .await;
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     state
         .stores()

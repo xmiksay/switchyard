@@ -132,7 +132,11 @@ pub(crate) async fn list_visible(
 ) -> Result<Vec<ScriptView>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(state, caller, filter).await? {
-        out.extend(list_for_owner(state, scope).await?);
+        if scope.is_space() {
+            out.extend(super::space::list_scripts(state).await?);
+        } else {
+            out.extend(list_for_owner(state, scope).await?);
+        }
     }
     Ok(out)
 }
@@ -143,6 +147,9 @@ pub(crate) async fn get_visible(
     slug: &str,
 ) -> Result<ScriptView, ApiError> {
     let scope = access::readable(state, caller, Kind::Script, slug).await?;
+    if scope.is_space() {
+        return super::space::get_script(state, slug).await;
+    }
     get_by_owner(state, scope, slug).await
 }
 
@@ -154,6 +161,9 @@ pub(crate) async fn create_as(
     def: PackScript,
 ) -> Result<ScriptView, ApiError> {
     let scope = access::create_scope(caller, Kind::Script, scope)?;
+    if scope.is_space() {
+        return super::space::put_script(state, caller, &slug, def, true).await;
+    }
     create_for_owner(state, scope, slug, def).await
 }
 
@@ -164,6 +174,9 @@ pub(crate) async fn update_as(
     def: PackScript,
 ) -> Result<ScriptView, ApiError> {
     let scope = access::writable(state, caller, Kind::Script, &slug).await?;
+    if scope.is_space() {
+        return super::space::put_script(state, caller, &slug, def, false).await;
+    }
     update_for_owner(state, scope, slug, def).await
 }
 
@@ -171,9 +184,13 @@ pub(crate) async fn delete_as(
     state: &AppState,
     caller: &Caller,
     slug: String,
-) -> Result<(), ApiError> {
+) -> Result<StatusCode, ApiError> {
     let scope = access::writable(state, caller, Kind::Script, &slug).await?;
-    delete_for_owner(state, scope, slug).await
+    if scope.is_space() {
+        return super::space::delete(state, caller, crate::model::ObjectKind::Script, &slug).await;
+    }
+    delete_for_owner(state, scope, slug).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list(
@@ -215,8 +232,7 @@ async fn remove(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    delete_as(&state, &caller, slug).await?;
-    Ok(StatusCode::NO_CONTENT)
+    delete_as(&state, &caller, slug).await
 }
 
 #[derive(Debug, Deserialize)]

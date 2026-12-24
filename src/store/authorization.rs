@@ -163,6 +163,41 @@ impl<C: Conn> AuthorizationStore<C> {
         txn.commit().await.map_err(db_err("authorization::update"))
     }
 
+    /// Sets the stored credential (`None` keeps it) and the expiry of an existing authorization
+    /// — data of the live row, not of its version (roadmap 2c, T7).
+    pub(crate) async fn set_credential(
+        &self,
+        scope: Scope,
+        slug: &Slug,
+        credential: Option<&Secret>,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<Uuid, StoreError> {
+        let id = self.id_by_slug(scope, slug).await?;
+        let mut active = authorizations::ActiveModel {
+            id: Set(id),
+            expires_at: Set(expires_at.map(Into::into)),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
+        if credential.is_some() {
+            active.credential = Set(self.seal(id, credential).await?);
+        }
+        let txn = self
+            .db
+            .begin()
+            .await
+            .map_err(db_err("authorization::set_credential"))?;
+        active
+            .update(&txn)
+            .await
+            .map_err(db_err("authorization::set_credential"))?;
+        self.w.bump(&txn).await?;
+        txn.commit()
+            .await
+            .map_err(db_err("authorization::set_credential"))?;
+        Ok(id)
+    }
+
     /// Marks the authorization revoked (`revoked_at`); a revoked one is never used again.
     pub(crate) async fn revoke(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
         let id = self.id_by_slug(scope, slug).await?;

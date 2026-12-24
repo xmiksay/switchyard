@@ -64,6 +64,9 @@ pub struct Config {
     /// `SY_PASSWORD_LOGIN`: the local password form, for development and tests only (roadmap
     /// O1). Off by default; OIDC is the production login.
     pub password_login: bool,
+    /// `SY_APPROVAL_FOUR_EYES` (default off): no author of a change set may approve it
+    /// (approvals.md "čtyři oči").
+    pub approval_four_eyes: bool,
     pub max_request_bytes: usize,
     /// `None` when no provider is configured. `switchyard serve` refuses to start with neither
     /// this nor `password_login`; the router itself builds either way, for tests.
@@ -110,6 +113,7 @@ impl Config {
                 60 * 60 * parse_or::<u64>(get("SY_PERMS_TTL_HOURS"), 168, "SY_PERMS_TTL_HOURS")?,
             ),
             password_login: parse_bool(get("SY_PASSWORD_LOGIN"))?,
+            approval_four_eyes: parse_bool(get("SY_APPROVAL_FOUR_EYES"))?,
             max_request_bytes: parse_or(
                 get("SY_MAX_REQUEST_BYTES"),
                 1024 * 1024,
@@ -157,6 +161,7 @@ impl Config {
             session_ttl: Duration::from_secs(3600),
             perms_ttl: Duration::from_secs(7 * 24 * 3600),
             password_login: true,
+            approval_four_eyes: false,
             max_request_bytes: 1024 * 1024,
             oidc: None,
             state: StateLimits::default(),

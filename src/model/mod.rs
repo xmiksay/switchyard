@@ -37,7 +37,8 @@ pub use script::ScriptDef;
 pub use service::Service;
 pub use slug::{Slug, SlugError};
 pub use state::{
-    StateCompareOutcome, StateEntry, StateLimits, StateMode, StateWrite, StateWriteOutcome,
+    StateCompareOutcome, StateEntry, StateLimits, StateMode, StatePartition, StateWrite,
+    StateWriteOutcome,
 };
 pub use tag::Tag;
 pub use version::{Decision, ObjectKey, ObjectKind, VersionRecord, VersionStatus};

@@ -172,7 +172,15 @@ fn next_dispatch(e: &DispatchError) -> Option<DispatchError> {
     match e {
         NotDeclared { .. } => Some(NotAnApiCall { name: s("a") }),
         NotAnApiCall { .. } => Some(ServiceDeleted { instance: s("i") }),
-        ServiceDeleted { .. } => Some(Delegation {
+        ServiceDeleted { .. } => Some(UnapprovedInstance {
+            instance: s("i"),
+            reason: crate::resolve::draft::DraftRefusal::UnapprovedApplication,
+        }),
+        UnapprovedInstance { .. } => Some(DraftCallDenied {
+            instance: s("i"),
+            method: s("m"),
+        }),
+        DraftCallDenied { .. } => Some(Delegation {
             error: DelegationError::NoUserAssertion,
         }),
         Delegation { .. } => Some(Args(ValidationError::NotAnObject)),
@@ -207,6 +215,8 @@ pub fn expected_kind(e: &DispatchError) -> &'static str {
         NotDeclared { .. } => "not_declared",
         NotAnApiCall { .. } => "not_an_api_call",
         ServiceDeleted { .. } => "service_deleted",
+        UnapprovedInstance { .. } => "unapproved_instance",
+        DraftCallDenied { .. } => "draft_call_denied",
         // Its own kind replaces `delegation` in the error object (`error_object`).
         Delegation { error } => delegation_kind(error),
         Args(_) => "args",

@@ -3,7 +3,7 @@
 //! can neither create nor change one (I4, I5). The client secret is write-only: a view reports
 //! `has_client_secret`, and an update without `client_secret` keeps the stored one.
 //!
-//! Space apps are admin-only (the space write rule, and identity §7 beyond 2c); `federated`
+//! Space apps are admin-only (identity §7) and change as drafts (`space_bindings`); `federated`
 //! client auth is a space-only setting.
 
 use axum::extract::{Path, Query, State};
@@ -70,7 +70,7 @@ pub struct ExternalAppView {
     pub has_client_secret: bool,
 }
 
-fn to_view(app: &ExternalApp) -> ExternalAppView {
+pub(crate) fn to_view(app: &ExternalApp) -> ExternalAppView {
     ExternalAppView {
         slug: app.slug.as_str().to_owned(),
         scope: app.scope.into(),
@@ -85,7 +85,11 @@ fn to_view(app: &ExternalApp) -> ExternalAppView {
     }
 }
 
-fn from_body(scope: Scope, slug: Slug, body: ExternalAppBody) -> Result<ExternalApp, ApiError> {
+pub(crate) fn from_body(
+    scope: Scope,
+    slug: Slug,
+    body: ExternalAppBody,
+) -> Result<ExternalApp, ApiError> {
     Ok(ExternalApp {
         scope,
         slug,
@@ -109,6 +113,10 @@ async fn list(
 ) -> Result<Json<Vec<ExternalAppView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+        if scope.is_space() {
+            out.extend(super::space_bindings::list_external_apps(&state).await?);
+            continue;
+        }
         let apps = state
             .stores()
             .external_app()
@@ -126,6 +134,11 @@ async fn get_one(
     Path(slug): Path<String>,
 ) -> Result<Json<ExternalAppView>, ApiError> {
     let scope = access::readable(&state, &caller, Kind::ExternalApp, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(
+            super::space_bindings::get_external_app(&state, &slug).await?,
+        ));
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     let app = state
         .stores()
@@ -143,6 +156,12 @@ async fn create(
     Json(body): Json<ExternalAppCreate>,
 ) -> Result<(StatusCode, Json<ExternalAppView>), ApiError> {
     let scope = access::create_scope(&caller, Kind::ExternalApp, body.scope)?;
+    if scope.is_space() {
+        let view =
+            super::space_bindings::put_external_app(&state, &caller, &body.slug, body.def, true)
+                .await?;
+        return Ok((StatusCode::CREATED, Json(view)));
+    }
     let slug = parse_slug(&body.slug).map_err(ApiError::BadRequest)?;
     let app = from_body(scope, slug, body.def)?;
     state
@@ -161,6 +180,11 @@ async fn update(
     Json(body): Json<ExternalAppBody>,
 ) -> Result<Json<ExternalAppView>, ApiError> {
     let scope = access::writable(&state, &caller, Kind::ExternalApp, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(
+            super::space_bindings::put_external_app(&state, &caller, &slug, body, false).await?,
+        ));
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     let app = from_body(scope, parsed.clone(), body)?;
     let stores = state.stores();
@@ -186,6 +210,15 @@ async fn remove(
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let scope = access::writable(&state, &caller, Kind::ExternalApp, &slug).await?;
+    if scope.is_space() {
+        return super::space_bindings::delete(
+            &state,
+            &caller,
+            crate::model::ObjectKind::ExternalApp,
+            &slug,
+        )
+        .await;
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     state
         .stores()

@@ -5,7 +5,8 @@
 //!
 //! The `token` credential is write-only: a view reports `has_credential`, `status` and
 //! `expires_at`. `oauth` and `runner_login` are reserved kinds (roadmap 2b O4) and refused.
-//! Space authorizations are admin-only. Any change purges the tokens minted for it.
+//! Space authorizations are admin-only and change as drafts (`space_bindings`; the credential and
+//! expiry of an approved one change at once). Any change purges the tokens minted for it.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -148,7 +149,11 @@ fn kind_from_body(body: &AuthorizationBody) -> Result<AuthorizationKind, ApiErro
     }
 }
 
-fn from_body(scope: Scope, slug: Slug, body: AuthorizationBody) -> Result<Authorization, ApiError> {
+pub(crate) fn from_body(
+    scope: Scope,
+    slug: Slug,
+    body: AuthorizationBody,
+) -> Result<Authorization, ApiError> {
     let kind = kind_from_body(&body)?;
     if matches!(kind, AuthorizationKind::Delegated(_))
         && body.app.as_deref().is_some_and(|a| a != LOGIN_APP)
@@ -179,6 +184,10 @@ async fn list(
 ) -> Result<Json<Vec<AuthorizationView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+        if scope.is_space() {
+            out.extend(super::space_bindings::list_authorizations(&state).await?);
+            continue;
+        }
         let items = state
             .stores()
             .authorization()
@@ -207,6 +216,11 @@ async fn get_one(
     Path(slug): Path<String>,
 ) -> Result<Json<AuthorizationView>, ApiError> {
     let scope = access::readable(&state, &caller, Kind::Authorization, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(
+            super::space_bindings::get_authorization(&state, &slug).await?,
+        ));
+    }
     Ok(Json(to_view(&load(&state, scope, &slug).await?)))
 }
 
@@ -216,6 +230,12 @@ async fn create(
     Json(body): Json<AuthorizationCreate>,
 ) -> Result<(StatusCode, Json<AuthorizationView>), ApiError> {
     let scope = access::create_scope(&caller, Kind::Authorization, body.scope)?;
+    if scope.is_space() {
+        let view =
+            super::space_bindings::put_authorization(&state, &caller, &body.slug, body.def, true)
+                .await?;
+        return Ok((StatusCode::CREATED, Json(view)));
+    }
     let slug = parse_slug(&body.slug).map_err(ApiError::BadRequest)?;
     let auth = from_body(scope, slug, body.def)?;
     state
@@ -240,6 +260,11 @@ async fn update(
     Json(body): Json<AuthorizationBody>,
 ) -> Result<Json<AuthorizationView>, ApiError> {
     let scope = access::writable(&state, &caller, Kind::Authorization, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(
+            super::space_bindings::put_authorization(&state, &caller, &slug, body, false).await?,
+        ));
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     // A revocation is final: the store's update never writes `revoked_at`.
     let auth = from_body(scope, parsed.clone(), body)?;
@@ -276,6 +301,15 @@ async fn remove(
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let scope = access::writable(&state, &caller, Kind::Authorization, &slug).await?;
+    if scope.is_space() {
+        return super::space_bindings::delete(
+            &state,
+            &caller,
+            crate::model::ObjectKind::Authorization,
+            &slug,
+        )
+        .await;
+    }
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     let id = state
         .stores()

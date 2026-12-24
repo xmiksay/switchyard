@@ -224,3 +224,24 @@ pub async fn with_cookie(
 ) -> (StatusCode, Value) {
     request(&h.router, method, path, Some(cookie), None, body.as_ref()).await
 }
+
+/// Approves every open change set through the approval screen's own routes, as the admin — the
+/// space changes only through drafts an approver approves in the UI (roadmap 2c).
+pub async fn approve_all(h: &Harness) {
+    let (status, sets) = admin(h, Method::GET, "/api/changes", None).await;
+    assert_eq!(status, StatusCode::OK, "listing changes: {sets:?}");
+    for set in sets.as_array().cloned().unwrap_or_default() {
+        let version = set["entries"][0]["version_id"]
+            .as_str()
+            .expect("a change set has a version")
+            .to_owned();
+        let (status, resp) = admin(
+            h,
+            Method::POST,
+            &format!("/api/changes/{version}/approve"),
+            Some(serde_json::json!({"set_hash": set["set_hash"]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "approving: {resp:?}");
+    }
+}

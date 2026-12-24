@@ -11,6 +11,7 @@
 mod cache;
 mod compile;
 mod digest;
+pub mod draft;
 mod instance_bind;
 mod origins;
 pub mod plan;
@@ -204,7 +205,7 @@ pub async fn build_plan<C: Conn>(
         &tools,
     );
 
-    Ok(EndpointPlan {
+    let mut plan = EndpointPlan {
         scope,
         slug: endpoint.slug,
         write_ceiling: endpoint.write_ceiling,
@@ -217,7 +218,13 @@ pub async fn build_plan<C: Conn>(
         origins,
         budgets: endpoint.budgets,
         digest,
-    })
+        versions: BTreeMap::new(),
+        draft: None,
+    };
+    plan.versions = draft::plan_versions(stores, &plan)
+        .await
+        .map_err(|e| ResolveError::Store(e.to_string()))?;
+    Ok(plan)
 }
 
 async fn load_script<C: Conn>(

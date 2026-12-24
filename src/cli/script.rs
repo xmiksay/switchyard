@@ -104,6 +104,7 @@ pub async fn execute(
         state: Some(crate::script::StateAccess {
             store: stores.state(),
             scope: plan.scope,
+            layer: plan.draft.as_ref().map(|d| d.layer),
             limits: state_limits,
         }),
     };

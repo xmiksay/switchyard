@@ -63,6 +63,9 @@ impl RunStore {
             pages_fetched: Set(run.pages_fetched as i32),
             budget_snapshot: Set(run.budget_snapshot.clone()),
             timings: Set(run.timings.clone()),
+            draft: Set(run.draft),
+            versions: Set(run.versions.clone()),
+            state_layer: Set(run.state_layer),
             ..Default::default()
         }
         .insert(&txn)
@@ -286,6 +289,7 @@ fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError> {
     let errors = row.errors.clone();
     let budget_snapshot = row.budget_snapshot.clone();
     let timings = row.timings.clone();
+    let (draft, versions, state_layer) = (row.draft, row.versions.clone(), row.state_layer);
     Ok(RunDetail {
         summary: summary_to_model(row)?,
         caller_kind,
@@ -301,6 +305,9 @@ fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError> {
         errors,
         budget_snapshot,
         timings,
+        draft,
+        versions,
+        state_layer,
     })
 }
 

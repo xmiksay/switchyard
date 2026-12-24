@@ -23,7 +23,7 @@ macro_rules! slugged_dto {
         #[derive(Debug, Clone, Deserialize)]
         pub struct $create {
             pub slug: String,
-            /// `personal` (default) or `space` (admin only until 2c).
+            /// `personal` (default) or `space` (editor or admin; proposes a draft).
             #[serde(default)]
             pub scope: ScopeKind,
             #[serde(flatten)]

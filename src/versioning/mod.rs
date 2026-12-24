@@ -20,6 +20,7 @@ pub mod graph;
 pub mod hash;
 mod heads;
 pub mod materialize;
+pub mod preview;
 pub mod read;
 
 pub use approve::{
@@ -28,6 +29,7 @@ pub use approve::{
 };
 pub use draft::{DraftChange, DraftError, propose};
 pub use materialize::{MaterializeError, materialize};
+pub use preview::draft_plans;
 pub use read::{ObjectVersions, object, objects};
 
 use crate::model::{Scope, VersionRecord};

@@ -81,21 +81,20 @@ async fn reserved_endpoint_slugs_are_refused() -> Result<()> {
     h.db.teardown().await
 }
 
-/// roadmap §2: until 2c only `admin` writes the space; every member reads it.
+/// roadmap 2c: `editor` and `admin` write the space (as drafts), every member reads it.
 #[tokio::test]
-async fn only_admin_writes_the_space() -> Result<()> {
+async fn editor_and_admin_write_the_space() -> Result<()> {
     let Some(h) = setup().await? else {
         return Ok(());
     };
-    for perms in [
-        &["member"][..],
-        &["member", "editor"],
-        &["member", "approver"],
-    ] {
+    for perms in [&["member"][..], &["member", "approver"]] {
         let (_, cookie) = h.cookie_for(perms).await?;
         let (status, _) = post(&h, &cookie, "/api/services", service("nope", "space")).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{perms:?}");
     }
+    let (_, editor) = h.cookie_for(&["member", "editor"]).await?;
+    let (status, _) = post(&h, &editor, "/api/services", service("drafted", "space")).await;
+    assert_eq!(status, StatusCode::CREATED, "an editor proposes a draft");
     let (status, _) = admin(
         &h,
         Method::POST,

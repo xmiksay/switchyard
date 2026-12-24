@@ -4,6 +4,24 @@
 //! hash that can only be written and compared, never read back).
 
 use serde_json::Value;
+use uuid::Uuid;
+
+use super::Scope;
+
+/// Where a state operation lands: a scope's state, or — for a draft run (roadmap 2c, design §5)
+/// — the draft layer of a pending version over the space's state. A layer reads through to the
+/// scope's live entries and keeps its own writes and deletions (tombstones) to itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatePartition {
+    pub scope: Scope,
+    pub layer: Option<Uuid>,
+}
+
+impl From<Scope> for StatePartition {
+    fn from(scope: Scope) -> Self {
+        Self { scope, layer: None }
+    }
+}
 
 /// How an entry is stored. Serialized as the `state_entries.mode` column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

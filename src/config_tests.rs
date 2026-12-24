@@ -80,6 +80,7 @@ fn base_url_must_carry_a_scheme() {
 fn password_login_is_off_by_default_and_perms_ttl_defaults_to_a_week() {
     let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
     assert!(!c.password_login);
+    assert!(!c.approval_four_eyes, "four eyes is off by default");
     assert_eq!(c.perms_ttl, Duration::from_secs(7 * 24 * 3600));
     let c = Config::from_lookup(lookup(&[
         ("DATABASE_URL", "postgres://x/y"),
@@ -265,4 +266,15 @@ fn tls_or_loopback_classifies_urls() {
     assert!(!is_tls_or_loopback("http://localhost.evil.com/token"));
     assert!(!is_tls_or_loopback("ftp://idp.example.com"));
     assert!(!is_tls_or_loopback("not a url"));
+}
+
+#[test]
+fn four_eyes_parses() {
+    let c = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_SECRET_KEYS", crate::secret::TEST_SECRET_KEYS),
+        ("SY_APPROVAL_FOUR_EYES", "true"),
+    ]))
+    .unwrap();
+    assert!(c.approval_four_eyes);
 }

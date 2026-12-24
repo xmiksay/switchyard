@@ -27,6 +27,7 @@ async fn eval(
     let access = StateAccess {
         store: StateStore::new(db.conn.clone()),
         scope: Scope::User(owner),
+        layer: None,
         limits,
     };
     run_with_state(

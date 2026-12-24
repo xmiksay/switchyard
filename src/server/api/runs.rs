@@ -218,6 +218,10 @@ pub(crate) struct RunDetailView {
     errors: Option<Value>,
     budget_snapshot: Option<Value>,
     timings: Option<Value>,
+    /// Ran a draft (roadmap 2c), on these versions, with this state layer.
+    draft: bool,
+    versions: Value,
+    state_layer: Option<Uuid>,
     calls: Vec<RunCallView>,
 }
 
@@ -248,6 +252,9 @@ pub(crate) async fn get_visible(
         errors: detail.errors,
         budget_snapshot: detail.budget_snapshot,
         timings: detail.timings,
+        draft: detail.draft,
+        versions: detail.versions,
+        state_layer: detail.state_layer,
         calls: calls.iter().map(call_view).collect(),
     })
 }

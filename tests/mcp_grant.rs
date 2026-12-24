@@ -210,6 +210,7 @@ async fn a_refresh_rereads_the_claim_and_invalid_grant_ends_access() -> Result<(
         json!({"slug": "ep-space", "scope": "space", "items": []}),
     )
     .await;
+    d.approve_all(&alice).await;
     let token = oauth_token(&d.router, &d.idp.base_url, &alice, None).await;
     let list = |t: String| {
         let router = d.router.clone();

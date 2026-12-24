@@ -12,51 +12,28 @@
 //! increasing per address but not contiguous.
 //!
 //! `hash` entries are argon2id PHC strings, hashed and verified on the blocking pool.
+//!
+//! **A draft layer** (roadmap 2c, design §5): a [`StatePartition`] with a `layer` (a pending
+//! version id) reads through to its scope's entries, writes only rows of its layer and deletes by
+//! writing a `tombstone` there — so unapproved code never overwrites state approved runs read.
+//! The key limit counts the layer's own keys; the per-scope lock covers its writes too. The layer
+//! dies with its version's decision (`VersionStore::close`).
 
-use argon2::Argon2;
-use argon2::password_hash::phc::PasswordHash;
-use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
-    TransactionTrait,
-};
-use serde_json::Value;
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 
 use crate::model::{
-    Scope, StateCompareOutcome, StateEntry, StateMode, StateWrite, StateWriteOutcome,
+    StateCompareOutcome, StateEntry, StateMode, StatePartition, StateWrite, StateWriteOutcome,
 };
 
+use super::state_sql::{
+    EFFECTIVE, Guard, LIVE, TOMBSTONE, address, entry_from_row, hash_secret, lock_owner,
+    parse_mode, stmt, verify, version_of,
+};
 use super::{StoreError, db_err};
-
-/// First key of the two-key advisory lock — keeps state locks apart from any other advisory lock
-/// in the database (`db::run_migrations_locked` uses the single-key form).
-const LOCK_CLASS: i32 = 0x5359_5354; // "SYST"
-
-const LIVE: &str = "(expires_at IS NULL OR expires_at > now())";
 
 #[derive(Clone)]
 pub struct StateStore {
     db: DatabaseConnection,
-}
-
-/// How a write decides whether it may proceed.
-#[derive(Debug, Clone, Copy)]
-enum Guard {
-    /// `state_set`: unconditional.
-    Always,
-    /// `state_cas`: the live entry's version must equal this; `0` means "no live entry".
-    Expect(i64),
-}
-
-impl Guard {
-    /// Whether a write may proceed over an entry at `old_version` (`live` false: absent/expired).
-    fn allows(self, old_version: i64, live: bool) -> bool {
-        match self {
-            Guard::Always => true,
-            Guard::Expect(0) => !live,
-            Guard::Expect(v) => live && old_version == v,
-        }
-    }
 }
 
 impl StateStore {
@@ -67,29 +44,26 @@ impl StateStore {
     /// The live entry, if any. A `hash` entry comes back with `value: None`.
     pub async fn get(
         &self,
-        owner: Scope,
+        part: impl Into<StatePartition>,
         namespace: &str,
         key: &str,
     ) -> Result<Option<StateEntry>, StoreError> {
         let row = self
             .db
             .query_one(stmt(
-                &format!(
-                    "SELECT mode, value, version FROM state_entries \
-                     WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3 AND {LIVE}"
-                ),
-                vec![owner.owner_id().into(), namespace.into(), key.into()],
+                &format!("SELECT mode, value, version {EFFECTIVE}"),
+                address(part.into(), namespace, key),
             ))
             .await
             .map_err(db_err("state::get"))?;
-        row.map(|r| entry_from_row(&r)).transpose()
+        Ok(row.map(|r| entry_from_row(&r)).transpose()?.flatten())
     }
 
     /// `state_set`: writes unconditionally and returns the new version, unless creating the key
     /// would exceed `max_keys` live keys for `owner`.
     pub async fn set(
         &self,
-        owner: Scope,
+        owner: impl Into<StatePartition>,
         namespace: &str,
         key: &str,
         write: StateWrite,
@@ -97,7 +71,7 @@ impl StateStore {
         max_keys: u64,
     ) -> Result<StateWriteOutcome, StoreError> {
         self.write(
-            owner,
+            owner.into(),
             namespace,
             key,
             write,
@@ -113,7 +87,7 @@ impl StateStore {
     #[allow(clippy::too_many_arguments)]
     pub async fn cas(
         &self,
-        owner: Scope,
+        owner: impl Into<StatePartition>,
         namespace: &str,
         key: &str,
         expected_version: i64,
@@ -122,28 +96,51 @@ impl StateStore {
         max_keys: u64,
     ) -> Result<StateWriteOutcome, StoreError> {
         let guard = Guard::Expect(expected_version);
-        self.write(owner, namespace, key, write, ttl_ms, max_keys, guard)
+        self.write(owner.into(), namespace, key, write, ttl_ms, max_keys, guard)
             .await
     }
 
-    /// Removes the entry (live or expired). `true` when a live entry was removed.
+    /// Removes the entry (live or expired) — in a layer, hides it with a tombstone. `true` when
+    /// a live entry was removed (or hidden).
     pub async fn delete(
         &self,
-        owner: Scope,
+        part: impl Into<StatePartition>,
         namespace: &str,
         key: &str,
     ) -> Result<bool, StoreError> {
+        let part = part.into();
         let ctx = "state::delete";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
-        lock_owner(&txn, owner, ctx).await?;
+        lock_owner(&txn, part.scope, ctx).await?;
+        if part.layer.is_some() {
+            let (_, live) = version_of(&txn, part, namespace, key).await?;
+            txn.execute(stmt(
+                "INSERT INTO state_entries \
+                    (scope_kind, owner_id, namespace, key, mode, version, layer) \
+                 VALUES ($5, $1, $2, $3, 'tombstone', nextval('state_entry_version'), $4) \
+                 ON CONFLICT ON CONSTRAINT ux_state_entries_address DO UPDATE SET \
+                    mode = 'tombstone', value = NULL, hash = NULL, version = EXCLUDED.version, \
+                    expires_at = NULL, updated_at = now()",
+                {
+                    let mut v = address(part, namespace, key);
+                    v.push(part.scope.kind().as_db().into());
+                    v
+                },
+            ))
+            .await
+            .map_err(db_err(ctx))?;
+            txn.commit().await.map_err(db_err(ctx))?;
+            return Ok(live);
+        }
         let row = txn
             .query_one(stmt(
                 &format!(
                     "WITH gone AS (DELETE FROM state_entries \
-                     WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3 RETURNING expires_at) \
+                     WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3 \
+                       AND layer IS NULL RETURNING expires_at) \
                      SELECT count(*) FILTER (WHERE {LIVE}) AS live FROM gone"
                 ),
-                vec![owner.owner_id().into(), namespace.into(), key.into()],
+                vec![part.scope.owner_id().into(), namespace.into(), key.into()],
             ))
             .await
             .map_err(db_err(ctx))?;
@@ -158,7 +155,7 @@ impl StateStore {
     /// `state_compare`: verifies `candidate` against a live `hash` entry.
     pub async fn compare(
         &self,
-        owner: Scope,
+        part: impl Into<StatePartition>,
         namespace: &str,
         key: &str,
         candidate: &str,
@@ -166,11 +163,8 @@ impl StateStore {
         let row = self
             .db
             .query_one(stmt(
-                &format!(
-                    "SELECT mode, hash FROM state_entries \
-                     WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3 AND {LIVE}"
-                ),
-                vec![owner.owner_id().into(), namespace.into(), key.into()],
+                &format!("SELECT mode, hash {EFFECTIVE}"),
+                address(part.into(), namespace, key),
             ))
             .await
             .map_err(db_err("state::compare"))?;
@@ -178,6 +172,9 @@ impl StateStore {
             return Ok(StateCompareOutcome::Missing);
         };
         let mode: String = row.try_get("", "mode").map_err(db_err("state::compare"))?;
+        if mode == TOMBSTONE {
+            return Ok(StateCompareOutcome::Missing);
+        }
         if parse_mode(&mode)? != StateMode::Hash {
             return Ok(StateCompareOutcome::NotHash);
         }
@@ -211,7 +208,7 @@ impl StateStore {
     #[allow(clippy::too_many_arguments)]
     async fn write(
         &self,
-        owner: Scope,
+        owner: StatePartition,
         namespace: &str,
         key: &str,
         write: StateWrite,
@@ -240,7 +237,7 @@ impl StateStore {
 
         let ctx = "state::write";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
-        lock_owner(&txn, owner, ctx).await?;
+        lock_owner(&txn, owner.scope, ctx).await?;
 
         let (old_version, live) = version_of(&txn, owner, namespace, key).await?;
 
@@ -252,9 +249,10 @@ impl StateStore {
             let count = txn
                 .query_one(stmt(
                     &format!(
-                        "SELECT count(*) AS n FROM state_entries WHERE owner_id IS NOT DISTINCT FROM $1 AND {LIVE}"
+                        "SELECT count(*) AS n FROM state_entries WHERE owner_id IS NOT DISTINCT FROM $1 \
+                         AND layer IS NOT DISTINCT FROM $2 AND mode <> 'tombstone' AND {LIVE}"
                     ),
-                    vec![owner.owner_id().into()],
+                    vec![owner.scope.owner_id().into(), owner.layer.into()],
                 ))
                 .await
                 .map_err(db_err(ctx))?;
@@ -270,23 +268,25 @@ impl StateStore {
         let row = txn
             .query_one(stmt(
                 "INSERT INTO state_entries \
-                    (scope_kind, owner_id, namespace, key, mode, value, hash, version, expires_at) \
+                    (scope_kind, owner_id, namespace, key, mode, value, hash, version, expires_at, \
+                     layer) \
                  VALUES ($8, $1, $2, $3, $4, $5, $6, nextval('state_entry_version'), \
                          CASE WHEN $7::bigint IS NULL THEN NULL \
-                              ELSE now() + ($7::bigint * interval '1 millisecond') END) \
+                              ELSE now() + ($7::bigint * interval '1 millisecond') END, $9) \
                  ON CONFLICT ON CONSTRAINT ux_state_entries_address DO UPDATE SET \
                     mode = EXCLUDED.mode, value = EXCLUDED.value, hash = EXCLUDED.hash, \
                     version = EXCLUDED.version, expires_at = EXCLUDED.expires_at, updated_at = now() \
                  RETURNING version",
                 vec![
-                    owner.owner_id().into(),
+                    owner.scope.owner_id().into(),
                     namespace.into(),
                     key.into(),
                     mode.as_str().into(),
                     value.into(),
                     hash.into(),
                     ttl_ms.into(),
-                    owner.kind().as_db().into(),
+                    owner.scope.kind().as_db().into(),
+                    owner.layer.into(),
                 ],
             ))
             .await
@@ -295,103 +295,5 @@ impl StateStore {
         let new_version: i64 = row.try_get("", "version").map_err(db_err(ctx))?;
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(StateWriteOutcome::Written(new_version))
-    }
-}
-
-fn stmt(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
-    Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
-}
-
-fn parse_mode(s: &str) -> Result<StateMode, StoreError> {
-    StateMode::parse(s).ok_or_else(|| StoreError::Malformed(format!("state mode {s:?}")))
-}
-
-fn entry_from_row(row: &QueryResult) -> Result<StateEntry, StoreError> {
-    let ctx = "state::get";
-    let mode: String = row.try_get("", "mode").map_err(db_err(ctx))?;
-    let mode = parse_mode(&mode)?;
-    let value: Option<Value> = row.try_get("", "value").map_err(db_err(ctx))?;
-    let version: i64 = row.try_get("", "version").map_err(db_err(ctx))?;
-    Ok(StateEntry {
-        mode,
-        // Never hand a hash entry's (null) value column up as if it were readable data.
-        value: if mode == StateMode::Hash { None } else { value },
-        version,
-    })
-}
-
-/// Takes the per-scope write lock until `txn` ends. Every write — `delete` included — must call
-/// this first: a lock-free write can interleave with a locked `cas` between its version read and
-/// its upsert, so both report success with no serial order to explain the result.
-async fn lock_owner(
-    txn: &DatabaseTransaction,
-    owner: Scope,
-    ctx: &'static str,
-) -> Result<(), StoreError> {
-    txn.execute(stmt(
-        "SELECT pg_advisory_xact_lock($1, hashtext($2))",
-        // The space locks on the nil uuid; no user has it.
-        vec![
-            LOCK_CLASS.into(),
-            owner.owner_id().unwrap_or_default().to_string().into(),
-        ],
-    ))
-    .await
-    .map_err(db_err(ctx))?;
-    Ok(())
-}
-
-/// The entry's version and whether it is live; `(0, false)` when there is no row.
-async fn version_of<C: ConnectionTrait>(
-    conn: &C,
-    owner: Scope,
-    namespace: &str,
-    key: &str,
-) -> Result<(i64, bool), StoreError> {
-    let ctx = "state::version_of";
-    let row = conn
-        .query_one(stmt(
-            &format!(
-                "SELECT version, {LIVE} AS live FROM state_entries \
-                 WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3"
-            ),
-            vec![owner.owner_id().into(), namespace.into(), key.into()],
-        ))
-        .await
-        .map_err(db_err(ctx))?;
-    match row {
-        Some(r) => Ok((
-            r.try_get::<i64>("", "version").map_err(db_err(ctx))?,
-            r.try_get::<bool>("", "live").map_err(db_err(ctx))?,
-        )),
-        None => Ok((0, false)),
-    }
-}
-
-fn hash_secret(plain: &str) -> Result<String, StoreError> {
-    Argon2::default()
-        .hash_password(plain.as_bytes())
-        .map(|h| h.to_string())
-        .map_err(|e| StoreError::Internal(format!("hashing state value: {e}")))
-}
-
-fn verify(stored: &str, candidate: &str) -> Result<bool, StoreError> {
-    let parsed = PasswordHash::new(stored)
-        .map_err(|e| StoreError::Malformed(format!("stored state hash is unparsable: {e}")))?;
-    Ok(Argon2::default()
-        .verify_password(candidate.as_bytes(), &parsed)
-        .is_ok())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hash_then_verify_round_trips_and_rejects_a_wrong_candidate() {
-        let hashed = hash_secret("1234").unwrap();
-        assert!(hashed.starts_with("$argon2id$"));
-        assert!(verify(&hashed, "1234").unwrap());
-        assert!(!verify(&hashed, "4321").unwrap());
     }
 }

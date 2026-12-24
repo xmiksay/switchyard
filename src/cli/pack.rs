@@ -63,9 +63,15 @@ pub async fn import(path: &Path, dry_run: bool, user: Option<&str>) -> Result<()
 
     if dry_run {
         println!("dry run — nothing written");
+    } else if report.drafts {
+        println!(
+            "proposed as drafts — an approver approves them in the UI (Changes); the CLI never \
+             approves"
+        );
     }
     print_rows("services", &report.services);
     print_rows("api_calls", &report.api_calls);
+    print_rows("instances", &report.instances);
     print_rows("scripts", &report.scripts);
     print_rows("endpoints", &report.endpoints);
     Ok(())

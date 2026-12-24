@@ -26,6 +26,20 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The versioned kind (an api_call is a member of its service's version).
+    pub fn object_kind(self) -> Option<crate::model::ObjectKind> {
+        use crate::model::ObjectKind as O;
+        Some(match self {
+            Kind::Service => O::Service,
+            Kind::ExternalApp => O::ExternalApp,
+            Kind::Authorization => O::Authorization,
+            Kind::Instance => O::Instance,
+            Kind::ApiCall => return None,
+            Kind::Script => O::Script,
+            Kind::Endpoint => O::Endpoint,
+        })
+    }
+
     fn noun(self) -> &'static str {
         match self {
             Kind::Service => "service",
@@ -47,11 +61,14 @@ pub struct ScopeQuery {
 }
 
 /// The scope half of every definition view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScopeView {
     pub scope: ScopeKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<Uuid>,
+    /// A space object's draft: what the view shows is its pending version (roadmap 2c).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<super::drafts::DraftView>,
 }
 
 impl From<Scope> for ScopeView {
@@ -59,6 +76,17 @@ impl From<Scope> for ScopeView {
         Self {
             scope: scope.kind(),
             owner_id: scope.owner_id(),
+            pending: None,
+        }
+    }
+}
+
+impl ScopeView {
+    /// A space view, with its draft.
+    pub fn space(o: &crate::versioning::ObjectVersions) -> Self {
+        Self {
+            pending: super::drafts::draft_view(o),
+            ..Scope::Space.into()
         }
     }
 }
@@ -70,10 +98,12 @@ fn not_found(kind: Kind, slug: &str) -> ApiError {
 fn denied(denied: Denied, kind: Kind, slug: &str) -> ApiError {
     match denied {
         Denied::NotFound => not_found(kind, slug),
-        Denied::Forbidden => ApiError::Forbidden(format!(
-            "only an admin may change space {}s until approvals land",
-            kind.noun()
-        )),
+        Denied::Forbidden => ApiError::Forbidden(match kind {
+            Kind::ExternalApp | Kind::Authorization => {
+                format!("only an admin may change space {}s", kind.noun())
+            }
+            _ => format!("changing space {}s takes editor or admin", kind.noun()),
+        }),
     }
 }
 
@@ -91,7 +121,19 @@ async fn scope_of(state: &AppState, kind: Kind, slug: &str) -> Result<Option<Sco
         Kind::Script => stores.script().scope_of(&parsed).await,
         Kind::Endpoint => stores.endpoint().scope_of(&parsed).await,
     };
-    found.map_err(ApiError::from_store)
+    match found.map_err(ApiError::from_store)? {
+        Some(scope) => Ok(Some(scope)),
+        // A space object that so far exists only as a draft.
+        None => {
+            let drafted = match kind.object_kind() {
+                Some(k) => super::drafts::drafted(state, k, &parsed).await?,
+                None => super::drafts::service_of_api_call(state, slug)
+                    .await?
+                    .is_some(),
+            };
+            Ok(drafted.then_some(Scope::Space))
+        }
+    }
 }
 
 /// The scope of `slug`, if `caller` may read it.
@@ -107,7 +149,8 @@ pub async fn readable(
     }
 }
 
-/// The scope of `slug`, if `caller` may change or delete it.
+/// The scope of `slug`, if `caller` may change or delete it (external apps and authorizations:
+/// [`authz::can_write_credentials`]).
 pub async fn writable(
     state: &AppState,
     caller: &Caller,
@@ -115,8 +158,17 @@ pub async fn writable(
     slug: &str,
 ) -> Result<Scope, ApiError> {
     let scope = readable(state, caller, kind, slug).await?;
-    authz::can_write(&caller.principal, &scope).map_err(|d| denied(d, kind, slug))?;
+    write_check(caller, kind, &scope).map_err(|d| denied(d, kind, slug))?;
     Ok(scope)
+}
+
+fn write_check(caller: &Caller, kind: Kind, scope: &Scope) -> Result<(), Denied> {
+    match kind {
+        Kind::ExternalApp | Kind::Authorization => {
+            authz::can_write_credentials(&caller.principal, scope)
+        }
+        _ => authz::can_write(&caller.principal, scope),
+    }
 }
 
 /// The scope of `slug`, if `caller` may test-run it.
@@ -143,7 +195,7 @@ pub fn create_scope(caller: &Caller, kind: Kind, wanted: ScopeKind) -> Result<Sc
         ScopeKind::Personal => caller.personal_scope(),
         ScopeKind::Space => Scope::Space,
     };
-    authz::can_write(&caller.principal, &scope).map_err(|d| match d {
+    write_check(caller, kind, &scope).map_err(|d| match d {
         Denied::NotFound => ApiError::BadRequest("the CLI has no personal space".into()),
         Denied::Forbidden => denied(d, kind, ""),
     })?;

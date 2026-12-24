@@ -89,6 +89,28 @@ async fn seeded(stores: &Stores, scope: Scope, name: &str, allow_self: bool) -> 
     common::instance_for(stores, &svc).await
 }
 
+/// The space changes only through an approved draft (roadmap 2c).
+async fn seeded_space(stores: &Stores, user: uuid::Uuid, name: &str) -> Result<Slug> {
+    let svc = service(Scope::Space, name, true);
+    let inst = common::versions::instance_over(&svc)?;
+    common::versions::put(
+        stores,
+        user,
+        vec![
+            common::versions::service(
+                &svc,
+                &[(
+                    call(Scope::Space, &svc.slug, &format!("{name}-call")),
+                    BTreeSet::new(),
+                )],
+            ),
+            common::versions::instance(&inst),
+        ],
+    )
+    .await?;
+    Ok(inst.slug)
+}
+
 async fn sql(db: &ScratchDb, statement: &str) -> Result<()> {
     db.conn
         .execute(Statement::from_string(
@@ -173,14 +195,18 @@ async fn a_personal_instance_over_a_space_service_resolves() -> Result<()> {
         return Ok(());
     };
     let svc = service(Scope::Space, "svc-shared", true);
-    stores.service().create(&svc).await?;
-    stores
-        .api_call()
-        .create(
-            &call(Scope::Space, &svc.slug, "shared-call"),
-            &BTreeSet::new(),
-        )
-        .await?;
+    common::versions::put(
+        &stores,
+        owner,
+        vec![common::versions::service(
+            &svc,
+            &[(
+                call(Scope::Space, &svc.slug, "shared-call"),
+                BTreeSet::new(),
+            )],
+        )],
+    )
+    .await?;
     stores
         .instance()
         .create_without_authorization(&Instance {
@@ -213,7 +239,7 @@ async fn a_forged_space_item_naming_a_personal_instance_fails_the_plan() -> Resu
     };
     let personal = seeded(&stores, Scope::User(owner), "svc-personal", true).await?;
     let ep = endpoint(Scope::Space, "ep-space", vec![]);
-    stores.endpoint().create(&ep).await?;
+    common::versions::put(&stores, owner, vec![common::versions::endpoint(&ep)]).await?;
     sql(
         &db,
         &format!(
@@ -238,8 +264,14 @@ async fn a_forged_authorization_binding_fails_the_plan() -> Result<()> {
         return Ok(());
     };
     let other = db.create_user().await?;
-    let space_inst = seeded(&stores, Scope::Space, "svc-space-x", true).await?;
+    let space_inst = seeded_space(&stores, owner, "svc-space-x").await?;
     let mine = seeded(&stores, Scope::User(owner), "svc-mine-x", true).await?;
+    let space_ep = endpoint(
+        Scope::Space,
+        "ep-forged-space",
+        vec![EndpointItem::Instance(space_inst.clone())],
+    );
+    common::versions::put(&stores, owner, vec![common::versions::endpoint(&space_ep)]).await?;
     for (id, scope) in [("personal-tok", Some(owner)), ("others-tok", Some(other))] {
         let owner_sql = scope.map_or("NULL".to_owned(), |u| format!("'{u}'"));
         sql(
@@ -254,12 +286,6 @@ async fn a_forged_authorization_binding_fails_the_plan() -> Result<()> {
     sql(&db, &format!("UPDATE instances SET authorization_id = (SELECT id FROM authorizations WHERE slug = 'personal-tok') WHERE slug = '{space_inst}'")).await?;
     sql(&db, &format!("UPDATE instances SET authorization_id = (SELECT id FROM authorizations WHERE slug = 'others-tok') WHERE slug = '{mine}'")).await?;
 
-    let space_ep = endpoint(
-        Scope::Space,
-        "ep-forged-space",
-        vec![EndpointItem::Instance(space_inst)],
-    );
-    stores.endpoint().create(&space_ep).await?;
     let err = build_plan(&stores, Scope::Space, &space_ep.slug)
         .await
         .unwrap_err();
@@ -286,10 +312,19 @@ async fn a_forged_authorization_over_a_foreign_scope_app_fails_the_plan() -> Res
         return Ok(());
     };
     let mine = seeded(&stores, Scope::User(owner), "svc-app-x", true).await?;
-    sql(
-        &db,
-        "INSERT INTO external_apps (id, scope_kind, owner_id, slug, kind, issuer, client_id, client_auth) \
-         VALUES (gen_random_uuid(), 'space', NULL, 'space-app', 'oidc', 'https://idp.example.com', 'c', 'secret')",
+    common::versions::put(
+        &stores,
+        owner,
+        vec![common::versions::external_app(
+            &switchyard::model::ExternalApp {
+                scope: Scope::Space,
+                slug: slug("space-app"),
+                issuer: "https://idp.example.com".parse()?,
+                client_id: "c".into(),
+                client_auth: switchyard::model::ClientAuth::Secret,
+                client_secret: None,
+            },
+        )],
     )
     .await?;
     sql(

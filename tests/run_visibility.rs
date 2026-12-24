@@ -50,6 +50,9 @@ async fn run(h: &Harness, scope: Scope, initiator: Uuid, endpoint: &str) -> Resu
         pages_fetched: 0,
         budget_snapshot: None,
         timings: None,
+        draft: false,
+        versions: serde_json::json!({}),
+        state_layer: None,
     };
     Ok(h.stores.run().create(&new, &[]).await?)
 }

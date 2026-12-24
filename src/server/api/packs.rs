@@ -59,7 +59,7 @@ async fn export_pack(
 struct ImportQuery {
     #[serde(default)]
     dry_run: bool,
-    /// `personal` (default) or `space` (admin only until 2c).
+    /// `personal` (default) or `space` (editor or admin; the space import proposes drafts).
     #[serde(default)]
     scope: ScopeKind,
 }
@@ -73,6 +73,8 @@ struct ImportRowView {
 #[derive(Debug, Serialize)]
 struct ImportReportView {
     dry_run: bool,
+    /// The import proposed pending versions (the space) — approved in Changes.
+    drafts: bool,
     services: Vec<ImportRowView>,
     api_calls: Vec<ImportRowView>,
     instances: Vec<ImportRowView>,
@@ -96,6 +98,7 @@ fn view_rows(rows: &[(String, ImportChange)]) -> Vec<ImportRowView> {
 fn view_report(dry_run: bool, r: &ImportReport) -> ImportReportView {
     ImportReportView {
         dry_run,
+        drafts: r.drafts,
         services: view_rows(&r.services),
         api_calls: view_rows(&r.api_calls),
         instances: view_rows(&r.instances),

@@ -24,6 +24,10 @@ pub enum ApiError {
     NotFound(String),
     BadRequest(String),
     Forbidden(String),
+    /// `409`: the request raced a change (a change set that moved since the UI showed it).
+    Conflict(String),
+    /// `422`: a change set that would not validate once switched; nothing was written.
+    Unprocessable(Vec<String>),
     /// Every failure `pack::validate` found against the definitions as they would look *after*
     /// a pending write — plural because the whole point of validating before persisting is
     /// reporting every problem in one pass, not stopping at the first one found (see
@@ -57,6 +61,15 @@ impl IntoResponse for ApiError {
             ApiError::NotFound(m) => return single(StatusCode::NOT_FOUND, &m),
             ApiError::BadRequest(m) => return single(StatusCode::BAD_REQUEST, &m),
             ApiError::Forbidden(m) => return single(StatusCode::FORBIDDEN, &m),
+            ApiError::Conflict(m) => return single(StatusCode::CONFLICT, &m),
+            ApiError::Unprocessable(errors) => {
+                let redacted: Vec<String> = errors.iter().map(|e| redact_message(e)).collect();
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "errors": redacted })),
+                )
+                    .into_response();
+            }
             ApiError::Internal => {
                 return single(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
             }

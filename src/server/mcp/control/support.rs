@@ -26,13 +26,15 @@ pub(super) fn parse_args<T: DeserializeOwned>(args: Value) -> Result<T, ToolOutc
 /// are rejected with the full validation error list, exactly as `/api` does" requirement).
 pub(super) fn api_error_outcome(err: ApiError) -> ToolOutcome {
     let body = match err {
-        ApiError::Validation(errors) => {
+        ApiError::Validation(errors) | ApiError::Unprocessable(errors) => {
             let redacted: Vec<String> = errors.iter().map(|e| redact_message(e)).collect();
             serde_json::json!({ "errors": redacted })
         }
         ApiError::NotFound(m) => serde_json::json!({ "error": redact_message(&m) }),
         ApiError::BadRequest(m) => serde_json::json!({ "error": redact_message(&m) }),
-        ApiError::Forbidden(m) => serde_json::json!({ "error": redact_message(&m) }),
+        ApiError::Forbidden(m) | ApiError::Conflict(m) => {
+            serde_json::json!({ "error": redact_message(&m) })
+        }
         ApiError::Internal => serde_json::json!({ "error": "internal error" }),
     };
     ToolOutcome::error(body.to_string())

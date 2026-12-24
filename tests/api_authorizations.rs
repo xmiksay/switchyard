@@ -12,7 +12,7 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use api_support::{Harness, admin, bearer, setup};
+use api_support::{Harness, admin, approve_all, bearer, setup};
 
 async fn as_cookie(
     h: &Harness,
@@ -36,6 +36,9 @@ async fn service(h: &Harness, slug: &str, scope: &str) {
     });
     let (status, resp) = admin(h, Method::POST, "/api/services", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "seeding service: {resp:?}");
+    if scope == "space" {
+        approve_all(h).await;
+    }
 }
 
 #[tokio::test]
@@ -201,6 +204,7 @@ async fn a_personal_instance_never_uses_a_space_or_foreign_authorization() -> Re
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{resp:?}");
+    approve_all(&h).await;
 
     let (alice, alice_cookie) = h.cookie_for(&["member"]).await?;
     let (_bob, bob_cookie) = h.cookie_for(&["member"]).await?;

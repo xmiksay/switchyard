@@ -106,8 +106,55 @@ impl DispatchOutcome {
     }
 }
 
-/// Resolves `name` to the instance and method it names, per the module docs. Pure (no I/O).
+/// Resolves `name` to the instance and method it names, per the module docs, and — in a draft
+/// run — refuses what the draft may not call (roadmap 2c). Pure (no I/O).
 pub fn resolve<'a>(
+    plan: &'a EndpointPlan,
+    caller_script: Option<&Slug>,
+    name: &CallName,
+) -> Result<(&'a PlannedInstance, &'a PlannedApiCall), DispatchError> {
+    let (instance, planned) = resolve_name(plan, caller_script, name)?;
+    check_draft(plan, instance, planned)?;
+    Ok((instance, planned))
+}
+
+/// A draft never uses an unapproved instance on an application authorization (unless its author
+/// may approve), never a pending authorization, and calls an approved space instance only as
+/// its author could (B1) — all decided before any token is minted.
+fn check_draft(
+    plan: &EndpointPlan,
+    instance: &PlannedInstance,
+    planned: &PlannedApiCall,
+) -> Result<(), DispatchError> {
+    use crate::resolve::draft::DraftInstance;
+    let Some(draft) = &plan.draft else {
+        return Ok(());
+    };
+    match draft.instances.get(&instance.slug) {
+        Some(DraftInstance::Refused(reason)) => Err(DispatchError::UnapprovedInstance {
+            instance: instance.slug.as_str().to_owned(),
+            reason: *reason,
+        }),
+        Some(DraftInstance::Approved { max_access }) => {
+            if max_access.is_some_and(|max| planned.api_call.access <= max) {
+                Ok(())
+            } else {
+                Err(DispatchError::DraftCallDenied {
+                    instance: instance.slug.as_str().to_owned(),
+                    method: planned.api_call.slug.as_str().to_owned(),
+                })
+            }
+        }
+        Some(DraftInstance::Unapproved) => Ok(()),
+        // Every planned instance is classified; an unclassified one is refused, not trusted.
+        None => Err(DispatchError::UnapprovedInstance {
+            instance: instance.slug.as_str().to_owned(),
+            reason: crate::resolve::draft::DraftRefusal::UnapprovedAuthorization,
+        }),
+    }
+}
+
+fn resolve_name<'a>(
     plan: &'a EndpointPlan,
     caller_script: Option<&Slug>,
     name: &CallName,

@@ -1,8 +1,8 @@
 //! Builds `runs.definition_snapshot`: the complete compiled slice a tool ran from — the api_call
 //! or script, its params, its projection, the service minus credentials, and the folded budgets.
-//! With I8 (versioned definitions) deliberately not implemented, this blob is the *only* answer
-//! to "what did this tool look like when it ran", so an incomplete one silently destroys the
-//! audit story — see the module's own tests for what's asserted present.
+//! A space run also records the version ids it ran on (2c, `runs.versions`), but a personal
+//! definition has no versions: for it this blob is the *only* answer to "what did this tool look
+//! like when it ran", so an incomplete one silently destroys the audit story — see the module's own tests for what's asserted present.
 //!
 //! Deliberately its own, self-contained set of JSON builders rather than reusing
 //! `resolve::digest`'s (which build near-identical shapes): that module is private to `resolve/`
