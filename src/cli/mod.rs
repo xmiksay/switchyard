@@ -2,8 +2,8 @@
 //!
 //! Subcommands are the local-process entry points for everything an agent must never be able to
 //! do: importing definitions, minting and revoking tokens, managing users, running migrations.
-//! Auth providers (the I5 origin binding) are deliberately absent: they are created and changed
-//! only through a signed-in session, `server::api::auth_providers`.
+//! Authorizations and instances (the I5 credential-to-origin binding) are deliberately absent:
+//! they are created and changed only through a signed-in session (`server::api`).
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -12,6 +12,7 @@ pub mod call;
 pub mod migrate;
 pub mod pack;
 pub mod script;
+pub mod secrets;
 pub mod serve;
 pub mod token;
 pub mod user;
@@ -83,6 +84,26 @@ pub enum Command {
     User {
         #[command(subcommand)]
         action: UserAction,
+    },
+    /// Inspect and rotate the keys sealing every secret column.
+    Secrets {
+        #[command(subcommand)]
+        action: SecretsAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SecretsAction {
+    /// Count sealed values per column and key id.
+    Status,
+    /// Re-seal every value not under the active key (the first in `SY_SECRET_KEYS`).
+    Rotate {
+        /// Report what would change without writing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Rows per batch.
+        #[arg(long, default_value_t = 500)]
+        batch: u64,
     },
 }
 
@@ -214,10 +235,11 @@ pub async fn run(cli: Cli) -> Result<()> {
         } => pack::import(&path, dry_run, user.as_deref()).await,
         Command::Token { action } => token::run(action).await,
         Command::User { action } => user::run(action).await,
+        Command::Secrets { action } => secrets::run(action).await,
     }
 }
 
-/// Connects with the process configuration: the database and the secret keyring.
+/// Connects with the process configuration: the database and the secret backend (the keyring).
 pub(crate) async fn connect_stores(cfg: &crate::config::Config) -> Result<crate::store::Stores> {
     let conn = crate::db::connect(&cfg.database_url).await?;
     Ok(crate::store::Stores::new(
