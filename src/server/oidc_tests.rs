@@ -113,3 +113,30 @@ fn nonce_is_only_checked_when_expected_and_perms_tolerate_shapes() {
             .is_empty()
     );
 }
+
+#[test]
+fn discovery_with_plain_http_endpoints_is_refused() {
+    let d = |auth: &str, token: &str| Discovery {
+        authorization_endpoint: auth.into(),
+        token_endpoint: token.into(),
+    };
+    assert!(
+        d("https://idp.example.com/a", "https://idp.example.com/t")
+            .ensure_tls()
+            .is_ok()
+    );
+    assert!(
+        d("http://127.0.0.1:9/a", "http://127.0.0.1:9/t")
+            .ensure_tls()
+            .is_ok()
+    );
+    let e = d("https://idp.example.com/a", "http://idp.example.com/t")
+        .ensure_tls()
+        .unwrap_err();
+    assert!(e.to_string().contains("token_endpoint"), "{e}");
+    assert!(
+        d("http://idp.example.com/a", "https://idp.example.com/t")
+            .ensure_tls()
+            .is_err()
+    );
+}

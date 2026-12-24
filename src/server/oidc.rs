@@ -5,7 +5,9 @@
 //! **Permissions come from the ID token** (roadmap O2), read from the claim named by
 //! `SY_OIDC_PERMS_CLAIM`. The token is not signature-checked: OIDC Core §3.1.3.7 permits that when
 //! it arrives straight from the token endpoint over TLS, which is the only way this module ever
-//! obtains one. Everything else is validated — `iss`, `aud`/`azp`, `exp` and, on login, `nonce`.
+//! obtains one — `SY_OIDC_ISSUER` and the discovered endpoints must be https (plain http
+//! only to a loopback host). Everything else is validated — `iss`, `aud`/`azp`, `exp` and, on
+//! login, `nonce`.
 //! A refresh response without an `id_token` (OIDC Core §12.2 makes it optional) leaves the
 //! snapshot untouched, so `SY_PERMS_TTL_HOURS` keeps running.
 
@@ -16,7 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::config::OidcConfig;
+use crate::config::{OidcConfig, is_tls_or_loopback};
 use crate::secret::Secret;
 
 /// The scopes every login asks for; `offline_access` is what yields the grant's refresh token.
@@ -31,7 +33,7 @@ pub struct Discovery {
 
 pub async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Discovery> {
     let url = format!("{issuer}/.well-known/openid-configuration");
-    client
+    let discovery = client
         .get(&url)
         .send()
         .await
@@ -40,7 +42,25 @@ pub async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Discover
         .with_context(|| format!("{url} returned an error status"))?
         .json::<Discovery>()
         .await
-        .with_context(|| format!("parsing {url} as OIDC discovery metadata"))
+        .with_context(|| format!("parsing {url} as OIDC discovery metadata"))?;
+    discovery.ensure_tls()?;
+    Ok(discovery)
+}
+
+impl Discovery {
+    /// The unsigned ID token is only trustworthy over TLS (see the module doc), so a discovery
+    /// document pointing the token exchange at plain http is refused, loopback excepted.
+    pub fn ensure_tls(&self) -> Result<()> {
+        for (name, value) in [
+            ("authorization_endpoint", &self.authorization_endpoint),
+            ("token_endpoint", &self.token_endpoint),
+        ] {
+            if !is_tls_or_loopback(value) {
+                bail!("provider's {name} must be https (or loopback http), got {value:?}");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A PKCE verifier/challenge pair (RFC 7636, `S256`).

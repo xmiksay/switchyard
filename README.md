@@ -113,7 +113,7 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_SECRET_KEYS` | required — `kid:base64(32 bytes)`, comma-separated, first active; seals every stored secret |
 | `SY_HOST` / `SY_PORT` | preset to `0.0.0.0` / `8080` in the image |
 | `SY_BASE_URL` | the public origin — the OAuth issuer; set it, the default is the bind address |
-| `SY_OIDC_ISSUER` / `SY_OIDC_CLIENT_ID` / `SY_OIDC_CLIENT_SECRET` | the login IdP, all three or none |
+| `SY_OIDC_ISSUER` / `SY_OIDC_CLIENT_ID` / `SY_OIDC_CLIENT_SECRET` | the login IdP, all three or none; the issuer must be https (http only to loopback) |
 | `SY_OIDC_EXTRA_SCOPES` / `SY_OIDC_PERMS_CLAIM` / `SY_PERMS_TTL_HOURS` | extra login scopes / permission claim name (`perms`) / snapshot TTL (168 h) |
 | `SY_PASSWORD_LOGIN` | dev/test only: the local password form, off by default |
 | `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per scope / 10 compares per run) |

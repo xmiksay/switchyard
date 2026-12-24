@@ -205,8 +205,13 @@ fn build_oidc_config(
     match (issuer, client_id, client_secret) {
         (None, None, None) => Ok(None),
         (Some(issuer), Some(client_id), Some(client_secret)) => {
-            if !issuer.starts_with("http://") && !issuer.starts_with("https://") {
-                bail!("SY_OIDC_ISSUER must start with http:// or https://, got {issuer:?}");
+            // The ID token is trusted without a signature check (OIDC Core §3.1.3.7), which
+            // is only sound over TLS: its claims are the user's permissions.
+            if !is_tls_or_loopback(&issuer) {
+                bail!(
+                    "SY_OIDC_ISSUER must be an https:// URL (plain http only for a loopback \
+                     host), got {issuer:?}"
+                );
             }
             Ok(Some(OidcConfig {
                 issuer: issuer.trim_end_matches('/').to_string(),
@@ -223,6 +228,24 @@ fn build_oidc_config(
             "SY_OIDC_ISSUER, SY_OIDC_CLIENT_ID and SY_OIDC_CLIENT_SECRET must be set \
              together or not at all"
         ),
+    }
+}
+
+/// True for an `https` URL, or a plain `http` one to a loopback host (`localhost`,
+/// `127.0.0.0/8`, `::1`) — the test IdP and local development.
+pub fn is_tls_or_loopback(raw: &str) -> bool {
+    let Ok(u) = url::Url::parse(raw) else {
+        return false;
+    };
+    match u.scheme() {
+        "https" => true,
+        "http" => match u.host() {
+            Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        },
+        _ => false,
     }
 }
 

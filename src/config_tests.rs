@@ -208,3 +208,35 @@ fn state_limits_default_parse_and_reject_garbage() {
         assert!(bad.unwrap_err().to_string().contains(key), "{key}");
     }
 }
+
+#[test]
+fn oidc_issuer_must_be_https_unless_loopback() {
+    let with_issuer = |issuer: &str| {
+        Config::from_lookup(lookup(&[
+            ("DATABASE_URL", "postgres://x/y"),
+            ("SY_OIDC_ISSUER", issuer),
+            ("SY_OIDC_CLIENT_ID", "abc"),
+            ("SY_OIDC_CLIENT_SECRET", "shh"),
+        ]))
+    };
+    let e = with_issuer("http://idp.example.com").unwrap_err();
+    assert!(e.to_string().contains("https"), "{e}");
+    for ok in [
+        "https://idp.example.com",
+        "http://127.0.0.1:9000",
+        "http://localhost:9000",
+        "http://[::1]:9000",
+    ] {
+        assert!(with_issuer(ok).is_ok(), "{ok} should be accepted");
+    }
+}
+
+#[test]
+fn tls_or_loopback_classifies_urls() {
+    assert!(is_tls_or_loopback("https://idp.example.com/token"));
+    assert!(is_tls_or_loopback("http://127.0.0.2/token"));
+    assert!(!is_tls_or_loopback("http://idp.example.com/token"));
+    assert!(!is_tls_or_loopback("http://localhost.evil.com/token"));
+    assert!(!is_tls_or_loopback("ftp://idp.example.com"));
+    assert!(!is_tls_or_loopback("not a url"));
+}
