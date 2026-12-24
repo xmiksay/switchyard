@@ -192,6 +192,7 @@ fn param(url: &str, name: &str) -> Option<String> {
 }
 
 /// Where an OAuth authorization ended for the client: a code, or an error.
+#[derive(Debug)]
 pub enum Outcome {
     Code(String),
     Error(String),
@@ -206,6 +207,23 @@ pub async fn authorize(
     client_id: &str,
     challenge: &str,
     resource: Option<&str>,
+) -> Outcome {
+    authorize_with(
+        router, idp_url, cookie, client_id, challenge, resource, None,
+    )
+    .await
+}
+
+/// [`authorize`], running `before_round` (if any) after the consent is approved and before the
+/// browser comes back from the IdP — e.g. to expire the consent request mid-round.
+pub async fn authorize_with(
+    router: &Router,
+    idp_url: &str,
+    cookie: &str,
+    client_id: &str,
+    challenge: &str,
+    resource: Option<&str>,
+    before_round: Option<&ScratchDb>,
 ) -> Outcome {
     let mut pairs = vec![
         ("response_type", "code"),
@@ -231,6 +249,9 @@ pub async fn authorize(
         let (_, headers, _) = wire::post_form(router, "/oauth/consent", &form, Some(cookie)).await;
         next = wire::location(&headers);
         let mut flow = flow::set_cookie_value(&headers, flow::FLOW_COOKIE);
+        if let Some(db) = before_round {
+            expire_consent_requests(db).await;
+        }
         // The grant round: IdP -> /login/oidc/callback, possibly twice (prompt=none, then
         // interactive).
         while next.starts_with(idp_url) {
@@ -321,4 +342,15 @@ pub async fn mcp_call(
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+async fn expire_consent_requests(db: &ScratchDb) {
+    use sea_orm::{ConnectionTrait, Statement};
+    db.conn
+        .execute(Statement::from_string(
+            db.conn.get_database_backend(),
+            "UPDATE oauth_consent_requests SET expires_at = now() - interval '1 minute'".to_owned(),
+        ))
+        .await
+        .expect("expire consent requests");
 }

@@ -120,6 +120,12 @@ pub(super) async fn callback(
         tracing::warn!("mcp grant: consent request gone");
         return with_cleared_flow(state, Redirect::to("/").into_response());
     };
+    // Same liveness rule as the consent screen: the flow cookie carries no server-side age, so a
+    // round returning (or replayed) after the request expired must not mint a grant.
+    if req.expires_at <= Utc::now() {
+        tracing::warn!("mcp grant: consent request expired before the round returned");
+        return finish_denied(state, &req).await;
+    }
     if let Some(err) = query.error.as_deref() {
         let retryable = matches!(
             err,
