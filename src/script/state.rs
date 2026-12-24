@@ -27,6 +27,9 @@ use super::bridge::BridgeReply;
 
 /// Longest namespace or key, in bytes.
 pub const MAX_NAME_BYTES: usize = 256;
+/// Longest accepted `ttl`, 100 years. Postgres' `interval` overflows well before `i64::MAX` ms, so
+/// an unbounded TTL would surface as an internal DB error instead of a script input error.
+pub const MAX_TTL_MS: i64 = 100 * 365 * 24 * 60 * 60 * 1000;
 
 /// What a run needs to reach its owner's state. `None` on a [`super::ScriptHost`] means the run
 /// has no database behind it (unit tests); every `state_*` call then fails with
@@ -261,9 +264,12 @@ pub fn validate(op: &StateOp, limits: &StateLimits) -> Result<(), Value> {
     if let Some(WriteOpts {
         ttl_ms: Some(ttl), ..
     }) = opts
-        && *ttl <= 0
+        && !(1..=MAX_TTL_MS).contains(ttl)
     {
-        return Err(invalid("ttl must be positive".to_owned()));
+        return Err(invalid(format!(
+            "ttl must be positive and at most {} seconds",
+            MAX_TTL_MS / 1000
+        )));
     }
     if let StateOp::Cas { expected, .. } = op
         && *expected < 0
@@ -281,106 +287,5 @@ fn encoded_len(value: &Value) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn opts() -> WriteOpts {
-        WriteOpts {
-            ttl_ms: None,
-            mode: StateMode::Value,
-        }
-    }
-
-    fn set(ns: &str, key: &str, value: Value) -> StateOp {
-        StateOp::Set {
-            ns: ns.into(),
-            key: key.into(),
-            value,
-            opts: opts(),
-        }
-    }
-
-    fn kind(err: Value) -> String {
-        err["kind"].as_str().unwrap_or_default().to_owned()
-    }
-
-    #[test]
-    fn names_must_be_non_empty_and_bounded() {
-        let limits = StateLimits::default();
-        assert!(validate(&set("ns", "k", json!(1)), &limits).is_ok());
-        assert_eq!(
-            kind(validate(&set("", "k", json!(1)), &limits).unwrap_err()),
-            "invalid_argument"
-        );
-        let long = "k".repeat(MAX_NAME_BYTES + 1);
-        assert_eq!(
-            kind(validate(&set("ns", &long, json!(1)), &limits).unwrap_err()),
-            "invalid_argument"
-        );
-    }
-
-    #[test]
-    fn values_over_the_limit_are_refused() {
-        let limits = StateLimits {
-            max_value_bytes: 10,
-            ..StateLimits::default()
-        };
-        assert!(validate(&set("ns", "k", json!("short")), &limits).is_ok());
-        let err = validate(&set("ns", "k", json!("x".repeat(9))), &limits).unwrap_err();
-        assert_eq!(kind(err), "value_too_large");
-    }
-
-    #[test]
-    fn ttl_and_expected_version_must_be_sane() {
-        let limits = StateLimits::default();
-        let op = StateOp::Set {
-            ns: "ns".into(),
-            key: "k".into(),
-            value: json!(1),
-            opts: WriteOpts {
-                ttl_ms: Some(0),
-                mode: StateMode::Value,
-            },
-        };
-        assert_eq!(
-            kind(validate(&op, &limits).unwrap_err()),
-            "invalid_argument"
-        );
-        let op = StateOp::Cas {
-            ns: "ns".into(),
-            key: "k".into(),
-            expected: -1,
-            value: json!(1),
-            opts: opts(),
-        };
-        assert_eq!(
-            kind(validate(&op, &limits).unwrap_err()),
-            "invalid_argument"
-        );
-    }
-
-    #[test]
-    fn hash_mode_needs_a_string() {
-        assert!(to_write(json!("pin"), StateMode::Hash).is_ok());
-        assert_eq!(
-            kind(to_write(json!(1234), StateMode::Hash).unwrap_err()),
-            "invalid_argument"
-        );
-    }
-
-    #[tokio::test]
-    async fn without_a_store_every_operation_is_unavailable() {
-        let meter = BudgetMeter::new(crate::model::Budgets::default());
-        let host = StateHost::new(None, &meter);
-        match host
-            .service(StateOp::Get {
-                ns: "a".into(),
-                key: "b".into(),
-            })
-            .await
-        {
-            BridgeReply::Refused(e) => assert_eq!(kind(e), "state_unavailable"),
-            _ => panic!("expected a refusal"),
-        }
-    }
-}
+#[path = "state_tests.rs"]
+mod tests;
