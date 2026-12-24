@@ -8,9 +8,9 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0 (přejmenování), Fáze 1 (Rune a stav), **Fáze 2a** (identita a práva) a **Fáze 2b**
-(autorizace, instance, delegace) jsou hotové. Další krok je **Fáze 2c** (balíčky, schvalování,
-verze). Fáze 2–4 jsou připravené k implementaci (4 kola
+Fáze 0 (přejmenování), Fáze 1 (Rune a stav), **Fáze 2a** (identita a práva), **Fáze 2b**
+(autorizace, instance, delegace) a **Fáze 2c** (balíčky, schvalování, verze) jsou hotové. Další
+krok je **Fáze 2d** (endpointy, HTTP API, runy). Fáze 2–4 jsou připravené k implementaci (4 kola
 security review).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
 pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
@@ -95,8 +95,8 @@ paměťový limit skript ukončí.
 ### Fáze 2 — Oprávnění, autorizace, instance, schvalování
 Rozdělená do čtyř PR, každé s vlastním `make verify`. **Před každou podfází se udělá krátký
 cílený návrh nad skutečným kódem** a teprve pak se staví. Detaily (zrnitost verzí, mazání,
-mapování control plane na role, vrstva stavu draftu) se rozhodnou tam. **Přechod:** dokud
-není 2c (schvalování), zapisuje do space jen `admin`. Podfáze se nevydávají samostatně.
+mapování control plane na role, vrstva stavu draftu) se rozhodnou tam. **Přechod** (skončil
+s 2c): dokud nebylo schvalování, zapisoval do space jen `admin`. Podfáze se nevydávají samostatně.
 
 - **2a – Identita a práva:** jen OIDC (login s `offline_access` a scope switchyardu), claim
   (`member`, `endpoint.<slug>.call|review`, `agent.<slug>.call|read|write`, `editor`,
@@ -163,9 +163,15 @@ není 2c (schvalování), zapisuje do space jen `admin`. Podfáze se nevydávaj�
   jako volání autora (editor bez práva nezavolá schválenou aplikační instanci).
   **Balíček má sloupec `kind`** (např. `language`, `CHECK IN ('rune')`), aby šla později přidat
   deklarativní YAML pravidla bez změny schématu a API (viz Později).
-  **Otevřené:** testovací běh skriptu (`/api/scripts/{slug}/test`, MCP `script.test`) do 2c
-  zapisuje do ostrého stavu vlastníka (přijato jako přechod). Ve 2c rozhodnout, zda test
-  píše do vrstvy draftu, nebo do zahazované vrstvy.
+  **Rozhodnutí 2c** (cílený návrh nad kódem; podrobně [`approvals.md`](approvals.md#rozhodnutí-2c)):
+  živé tabulky drží jen schválený stav a draft je obsah čekající verze s piny; kaskáda do
+  instancí, skriptů i endpointů; sada změn = souvislá komponenta čekajících verzí, schválená
+  v jedné transakci (hash z UI, `409` / `422`); `editor` navrhuje drafty, `approver` schvaluje
+  jen v UI, čtyři oči `SY_APPROVAL_FOUR_EYES` (výchozí vypnuto); credentialy mimo verzi.
+  Draft běh smí jen autor; neschválená instance jen s `delegated` / `none`, aplikační
+  autorizace jen pro autora `approver` / `admin` (**O2**); volání schválených space věcí
+  jako autor (B1). **O1:** testovací běh píše do vrstvy draftu klíčované id verze (čtení
+  propadá do ostrého stavu, vrstva zaniká rozhodnutím o verzi).
 - **2d – Endpointy, HTTP API, runy:** sjednocené `runs` (stavy `queued` / `running` /
   terminální, `parent_run_id`, watchdog `max_duration`, endpoint, přes který run vznikl),
   vnořené endpointy, MCP, HTTP API (`wait` → `202` + `run_id`, SSE),
@@ -315,6 +321,8 @@ Přijato po review:
 
 - **Drafty sdílí editoři.** Dokud čekající verze není schválená, mohou ji upravovat všichni
   editoři a kaskáda může měnit piny v cizím draftu (B3). Editoři jsou pro drafty důvěryhodní.
+  Autorem verze je její poslední editor; kaskádou vzniklá verze má autora změny, která ji
+  vyvolala, a pro čtyři oči se počítá jako autor.
 - **Odebrání role v IdP** se projeví při příští obnově grantu nebo po `SY_PERMS_TTL`. Okamžité
   zablokování řeší `user disable` (B4).
 - **Hypotetické nálezy B6–B8** (`/proc` serveru, replay bez timestampu, hádání

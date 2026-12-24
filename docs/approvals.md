@@ -14,7 +14,8 @@ věci a jak se verzují. Odkaz „identity §7, Verze“ míří sem.
 - **Hash** pokrývá všechny členy, jejich konfiguraci a hashe odkazovaných instancí a balíčků.
   Draft spouští jen **autor aktuální verze** a jen se svými právy. **Draft používá jen
   schválené verze** instancí, definic a autorizací. Neschválenou instanci smí draft volat
-  jen s delegovanou nebo osobní autorizací autora, nikdy s aplikační (`app`, space `token`).
+  jen s delegovanou nebo osobní autorizací autora, nikdy s aplikační (`app`, space `token`) —
+  s výjimkou O2 níže.
   Tak editor nepošle token aplikace na origin, který sám změnil. **Volání space věcí v draftu
   se autorizuje jako volání autora:** autor musí být `approver`/`admin`, nebo mít `call` na
   endpoint, který danou věc pod svým stropem obsahuje. Schválení nese hash, který
@@ -47,7 +48,8 @@ věci a jak se verzují. Odkaz „identity §7, Verze“ míří sem.
   vždy s tou kombinací, se kterou byla schválena.
 - **Nejvýš jedna čekající verze** na objekt. Další úpravy ji mění, nevzniká druhá.
 - Změna závislosti (např. služby) vytvoří, nebo u existujících čekajících verzí přepíše, pin
-  v závislých instancích a balíčcích. **Sada změn** je tranzitivní uzávěr čekajících verzí
+  v závislých instancích, balíčcích **a endpointech** (2c: nový tool v endpointu tak vždy
+  projde schválením). **Sada změn** je tranzitivní uzávěr čekajících verzí
   spočtený při schválení. `approver` ji schválí jedním krokem a celá sada se přepne
   **v jedné transakci**, takže nikdy neběží nová služba se starým balíčkem.
 - Sada se schvaluje nebo zamítá celá. Zamítnutí zahodí čekající verze sady, schválené dál
@@ -57,3 +59,49 @@ věci a jak se verzují. Odkaz „identity §7, Verze“ míří sem.
 - Run si pamatuje id verzí, na kterých běžel. Návrat ke starší verzi je nová čekající verze
   se starým obsahem.
 - Osobní prostor verze nemá a změna platí hned.
+- **Smazání** space věci je čekající verze (tombstone), platí až schválením (2c).
+- **Credential, client secret a expirace** nejsou součást verze ani hashe (2c): u schválené
+  autorizace / aplikace je `admin` mění hned, u dosud neschválené jedou s draftem a při
+  schválení se zapečetí do živého řádku. Revokace autorizace je okamžitá.
+- **Výjimka pro autora s právem schvalovat (2c, O2):** neschválenou instanci s aplikační
+  autorizací smí draft volat, je-li autor `approver` nebo `admin` (sadu by si stejně mohl
+  schválit). Nikdy neschválená autorizace se nepoužije nikdy.
+
+## Rozhodnutí 2c
+
+Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kódem):
+
+- **Živé tabulky drží jen schválený stav** (T1). Draft je obsah čekající verze (`versions`,
+  kanonický JSON bez secrets) s piny (`version_pins`) na verze závislostí; rozhodnutí sad
+  audituje `change_sets`. Space řádek vzniká jen schválením (`CHECK` space ⇒ `version_id`),
+  osobní prostor verze nemá. Verzují se služba (s api_cally), externí aplikace, autorizace,
+  instance, skript (balíček `kind = rune`) a endpoint.
+- **Kaskáda:** změna závislosti dá závislým objektům (instance → skript → endpoint) novou
+  čekající verzi s novým pinem, takže přidání toolu do endpointu je vždy jeho nová verze ke
+  schválení. **Sada změn** = souvislá komponenta čekajících verzí propojených referencemi
+  (ze schváleného i čekajícího obsahu), počítá se při čtení a schválení.
+- **Smazání** je čekající tombstone. Space službu se space instancí smazat nejde (2b), osobní
+  instance se odpojí až při schválení.
+- **Schválení** jen session v UI (`approver` / `admin`), nese hash sady, který UI ukázalo
+  (jiný → `409`). Sada se materializuje přes běžné store v **jedné transakci**, ověří
+  (pack pravidla + plán každého space endpointu; chyba → `422`, nic se nezapíše) a generace
+  se zvedne jednou. Zamítnutí a zahození (editor) uzavřou celou sadu.
+- **Čtyři oči:** `SY_APPROVAL_FOUR_EYES`, výchozí vypnuto; zapnuté = autor žádné verze sady ji
+  nesmí schválit.
+- **Zápis:** `editor` a `admin` navrhují space drafty (API, MCP control plane, `import
+  --space`, `make seed`); autorizace, externí aplikace a credentialy dál jen `admin`.
+  Credential, client secret a expirace nejsou součást verze (T7): u schváleného objektu se
+  zapíší hned do živého řádku, u neschváleného jedou s draftem zapečetěné
+  (`versions.sealed`) a při schválení se přepečetí. Revokace je okamžitá. CLI nikdy
+  neschvaluje; v testech schvaluje pomocník přes `authz::Approver::for_tests`.
+- **Draft běh** (test-run nad čekající verzí cíle nebo endpointu) smí jen autor aktuální
+  verze. Plán vzniká nad sadou zmaterializovanou do vrácené transakce. Instance, která (nebo
+  jejíž služba) se liší od schválené, jede jen s `delegated` / `none`, jinak
+  `unapproved_instance`; **výjimka O2:** autor s rolí `approver` / `admin` smí i aplikační
+  autorizaci (`app`, space `token`). Nikdy neschválená autorizace se nepoužije. Schválená
+  space instance se volá jako volání autora (B1): `approver` / `admin`, nebo `call` na
+  schválený endpoint, který ji pod svým stropem obsahuje, jinak `draft_call_denied`.
+- **Stav draft běhu (O1):** vrstva draftu klíčovaná id čekající verze (design §5). Čtení
+  propadá do ostrého stavu, zápisy a mazání (tombstone) zůstávají ve vrstvě napříč běhy
+  téže verze; vrstva zanikne rozhodnutím o verzi. Limit klíčů platí zvlášť pro vrstvu.
+- Run nese `draft`, id verzí, na kterých běžel, a vrstvu stavu.

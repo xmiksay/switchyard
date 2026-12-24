@@ -65,15 +65,16 @@ fast and the integration suite small, and it is worth defending against convenie
 | `http` | The upstream client. Where I2, I3 and I4 are physically enforced. |
 | `secret` | `Secret`: no `Debug`/`Display`/`Serialize`, `pub(crate)` exits only into a sensitive `HeaderValue` or a token-request form; `SecretBackend` (the crypto seam) seals every stored secret — `Keyring` (AES-256-GCM, AAD per row) is the only implementation. |
 | `credential` | Token acquisition without axum or the store: `TokenExchanger` (OAuth token endpoint: OBO, RFC 8693, client credentials), `SubjectTokens` (the caller's T0), `jwks::AccessTokenValidator` (raw login-IdP tokens), the in-memory single-flight `TokenCache`, `Delegation` and the typed `DelegationError`. |
-| `authz` | Pure authorization: the permission claim parser (`Perms`), `Principal`, `check(caller, endpoint, tool, verb)`, `can_read`/`can_write`/`can_test_run`/`can_read_run`, and `scope_rules` (which scope may reference which). |
+| `authz` | Pure authorization: the permission claim parser (`Perms`), `Principal`, `check(caller, endpoint, tool, verb)`, `can_read`/`can_write`/`can_test_run`/`can_read_run`, `scope_rules` (which scope may reference which), and `drafts` (2c: `Approver`, `can_approve`/`can_discard`/`can_write_credentials`/`can_run_draft`, `draft_call` (B1), `may_run_unapproved_application` (O2)). |
 | `project` | Declarative JSONPath projection. |
-| `resolve` | Rows → validated `EndpointPlan`. The invariant chokepoint. |
+| `resolve` | Rows → validated `EndpointPlan` (generic over the connection, so a draft plans inside a rolled-back transaction). The invariant chokepoint. `resolve::draft` classifies a draft plan's instances (`DraftPlanInfo`) and records the version ids a plan was built from. |
+| `versioning` | Versions of space objects (2c): canonical `content` per kind, `hash`, change-set `graph`, `draft::propose` (pending versions + cascade), `materialize` (versions → live tables through the stores), `approve`/`reject`/`discard`, `preview::draft_plans`. |
 | `runtime` | Budgets, `credentials` (an instance's authorization → a ready header, minted per call; `Minter` holds the cache and token endpoints), dispatch, fan-out, partial failure, the tagged `{kind, message, status}` error object (`error_object`) every failed call is described by, the audit record. |
 | `script` | `ScriptEngine` (the engine seam; `RuneEngine` the only one). Rune: sandboxed engine (instruction budget, memory limit, wall-clock watchdog), the host API (`api`/`api_many`/`api_try(instance, method, args)`, `state_*`), the bridge from the VM's blocking thread to the run's task, the date/JSON/YAML/regex/text standard library. See [`docs/scripting.md`](scripting.md) for the full script-callable reference. |
-| `store` | Per-aggregate façades over the database, including `StateStore` for the script state store and `SealedStore` (the sealed-column registry behind `secrets status|rotate`). |
+| `store` | Per-aggregate façades over the database, including `StateStore` for the script state store (with draft layers), `VersionStore` (versions, pins, change sets) and `SealedStore` (the sealed-column registry behind `secrets status|rotate`). The definition stores and `Stores<C>` are generic over `Conn` (a pool or a `TxConn`) so an approval writes through them in one transaction. |
 | `entity`, `migration` | SeaORM entities and in-crate migrations. |
 | `pack` | Portable YAML export/import (format 2) — instances travel without an authorization, endpoints as item lists, scripts with their instance manifests; a pack carries no authorization, external app or credential. |
-| `server` | Login (OIDC, `server::grant` refresh and `GrantSubjectTokens`; dev password form), the MCP grant round at consent (`server::mcp_grant`), the account gate (`server::principal`), MCP data plane, OAuth 2.1 AS, the `/api/v1` bearer-only stub, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`, `/api/{external_apps,authorizations,instances,grants}`), embedded SPA. |
+| `server` | Login (OIDC, `server::grant` refresh and `GrantSubjectTokens`; dev password form), the MCP grant round at consent (`server::mcp_grant`), the account gate (`server::principal`), MCP data plane, OAuth 2.1 AS, the `/api/v1` bearer-only stub, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`, `/api/{external_apps,authorizations,instances,grants}`, `/api/changes[/{version}/{approve,reject,discard}]`, `/api/versions/{kind}/{slug}`), embedded SPA. |
 | `cli` | Local-process entry points, including everything an agent must never be able to do (`secrets status|rotate` among them). |
 
 ## Auth model
@@ -106,10 +107,11 @@ through it on every request; the result is an `authz::Principal`.
 | | space object | own personal object | another user's personal object |
 |---|---|---|---|
 | read | every `member` | owner | `admin` only (metadata, never secrets) |
-| write | `admin` only (until 2c) | owner | nobody |
+| write | `editor`, `admin` — a draft only; external apps, authorizations, credentials: `admin` | owner | nobody |
+| approve / reject a change set | `approver`, `admin` — session (UI) only | — | — |
 | call an endpoint | `admin`, `approver`, `endpoint.<slug>.call` | owner | nobody |
 | review its runs | `admin`, `endpoint.<slug>.review` | owner | `admin` |
-| test-run | `approver`, `admin` | owner | nobody |
+| test-run | approved: `approver`, `admin`; a pending version: its author only (a draft run) | owner | nobody |
 
 Claims match exactly (`endpoint.<slug>.call`, no wildcards; a near miss grants nothing). A refusal
 on another user's object answers exactly like a missing one (`404`, MCP `-32001`); a space write by
@@ -144,7 +146,22 @@ bearer-authenticated stub until Fáze 2d. Tokens and session cookies are 256-bit
 as sha256; passwords get argon2id.
 
 The MCP control plane (bare `/mcp`) writes the caller's personal space by default; `scope: space`
-works for an `admin` only (roadmap O6).
+works for an `editor` or `admin` and proposes a draft (2c; the 2a/O6 transition rule is gone). No
+MCP tool, token or CLI command decides a change set.
+
+**Versions and approval** (roadmap 2c, [`approvals.md`](approvals.md)). Live tables hold only the
+approved state; a space change is a pending version (`versioning::propose`, at most one per
+object, edited in place) that cascades re-pinned versions up to dependent instances, scripts and
+endpoints. Connected pending versions form a change set, approved or rejected as a whole by the
+hash the UI showed (`409` when it moved); approval materializes the set through the ordinary
+stores in one transaction, validates the space (pack rules + a plan per space endpoint; `422`,
+nothing written), and bumps the generation once. `SY_APPROVAL_FOUR_EYES` keeps a set's authors
+from approving it. A test run over a pending version is a **draft run**: only the current
+version's author, a plan built over the set inside a rolled-back transaction, and
+`runtime::dispatch` refuses an unapproved instance on an application authorization
+(`unapproved_instance`; an approver/admin author may, O2), a never-approved authorization, and an
+approved space instance the author could not call through an approved endpoint
+(`draft_call_denied`, B1) — before anything is minted or sent.
 
 ## Data model
 
@@ -177,7 +194,11 @@ are reserved. `authz::scope_rules` decides references, enforced by the stores on
 `resolve` over the rows it loads: the space never uses anything personal; a personal instance uses
 only its owner's authorization (a space service is fine); an authorization uses an external app of
 its own scope; endpoint items and script manifests stay in their own scope. A reference into another
-user's personal space answers "not found". Writes to the space are `admin`-only until 2c.
+user's personal space answers "not found". A space row is written only by approving its version:
+every live definition row carries `version_id` and `CHECK ((scope_kind = 'user') = (version_id IS
+NULL))`. `versions` (content, hash, status `pending|approved|superseded|rejected|discarded`,
+tombstone, author, a sealed secret of a not-yet-approved object), `version_pins` and the audit
+`change_sets` come from `m0005_versions`.
 
 Identity: `users` (an OIDC identity *or* a dev password — `ck_users_one_login` —, the permission
 snapshot, `disabled_at`), `grants` (sealed IdP refresh tokens: `session`, `mcp` — one per OAuth
@@ -186,14 +207,14 @@ sweep deletes an expired session together with its grant, `session` grants left 
 after an hour, and an `mcp` grant an hour after its last OAuth token), `service_tokens` +
 `service_token_endpoints`, and the OAuth AS's `oauth_*` tables (codes, tokens and remembered
 consents point at their MCP grant). The schema is a squashed baseline (`m0001_identity`,
-`m0002_definitions`, `m0003_endpoints`, `m0004_runs_state`); Fáze 2 recreates the database, and
+`m0002_definitions`, `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`); Fáze 2 recreates the database, and
 the sub-phases may edit the baseline until the first switchyard release.
 
 **Secrets are sealed** (identity §8) through the `secret::SecretBackend` seam — today the local
 `Keyring`: AES-256-GCM with keys from `SY_SECRET_KEYS` (`kid:base64,…`, the first active), stored
 as `{kid, nonce, ct}` JSONB with AAD `(table, column, row id)` so a ciphertext cannot be moved to
 another row. The sealed columns — `authorizations.credential`, `external_apps.client_secret`,
-`grants.refresh_token` — are `COMMENT … 'sealed'` and listed in `store::sealed::SEALED_COLUMNS`
+`grants.refresh_token`, `versions.sealed` — are `COMMENT … 'sealed'` and listed in `store::sealed::SEALED_COLUMNS`
 (a test keeps the two equal); `switchyard secrets status|rotate` counts and rewraps them. There is
 no credential from the environment any more (`SY_CRED_*` is gone, 2b O3); the login IdP's client
 secret is the one environment-only credential. A Vault/OpenBao Transit backend is an optional later
@@ -214,9 +235,10 @@ one representation for every structured column is the simpler thing to hold in y
 lists are always read whole and never queried by element, so the GIN-indexability of a real array
 buys nothing here. Switching later needs a migration — the two are wire-incompatible.
 
-`runs` stores a full `definition_snapshot` of what actually executed plus a `definition_digest`.
-Because definitions are mutable (see below), that snapshot is the *only* answer to "what did this
-tool look like when it ran", so it carries the api_call/script, its params, its projection, the
+`runs` stores a full `definition_snapshot` of what actually executed plus a `definition_digest`,
+and (2c) `draft`, the `versions` (`"<kind>:<slug>"` → version id) of the space objects it ran on
+and a draft run's `state_layer`. A personal definition is mutable, so the snapshot stays the
+complete record; it carries the api_call/script, its params, its projection, the
 service minus credentials, the instance (its authorization's slug and kind), and the folded
 budgets. `runs.delegation`/`delegation_subject` record whose identity a delegated call used (the
 subject, never a token), and each `run_calls` row its instance and authorization kind
@@ -239,7 +261,9 @@ absent" (`expected_version = 0`) race-free. Expired rows are invisible to reads 
 retention sweep (`server::retention`). Limits: `SY_STATE_MAX_VALUE_BYTES` (64 KiB),
 `SY_STATE_MAX_KEYS` (10 000 per scope), `SY_STATE_MAX_COMPARES` (10 argon2id operations per run: `state_compare` and hash-mode writes); every `state_*` call
 also counts against the run's `max_calls`. State is data, not a definition — not versioned, not in
-a pack, and not yet visible in the UI (that waits for Fáze 2's roles).
+a pack, and not yet visible in the UI. A **draft layer** (`layer`, a pending version id, 2c) lets a
+draft run read through to the space's state while its writes and deletions (`tombstone` rows) stay
+in the layer, across runs of the same version, until the version is decided.
 
 ## Replaceable layers and contracts
 
@@ -295,9 +319,10 @@ that keeps schemas, packs and digests byte-stable. Time still enters through two
 `execution_start()`, frozen for the run and recorded on it, and `now()`, the live wall clock; a
 script built only on the former (and no state) replays from its run record.
 
-`plan.md`'s **I8 — versioned, immutable definitions — is deliberately not implemented.** Definitions
-are mutable and last-write-wins. This trades the ability to pin a tool version for a much smaller
-write path, and pushes the entire audit burden onto the run log.
+`plan.md`'s **I8 — versioned, immutable definitions — holds for the shared space** (roadmap 2c):
+an approved version never changes, a change is a pending version pinned to its dependencies'
+versions, and a run records the versions it ran on. A personal space has no versions — its
+definitions are mutable and last-write-wins, and the run's snapshot is their record.
 
 ## Deliberate non-obvious choices
 

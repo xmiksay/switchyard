@@ -15,8 +15,8 @@ for the module-level map.
 **Direction:** this is **switchyard** (renamed from its predecessor in roadmap Phase 0), growing
 towards webhooks, runners for commands and Claude Code agents, and IdP permissions. Roadmap Fáze 1
 (Rune scripts and the script state store), Fáze 2a (identity, permissions, scopes, encrypted
-secrets) and Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`) have
-landed.
+secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`) and
+Fáze 2c (versions, drafts, change sets and approval) have landed.
 Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); phases and
@@ -35,7 +35,7 @@ make run          # server on :8080
 make dev          # vite on :5173 proxying /api, /mcp, /oauth, /login to :8080
 make db-create    # create the role and database (idempotent)
 make migrate      # apply migrations
-make seed         # import examples/demo.pack.yaml into the shared space
+make seed         # propose examples/demo.pack.yaml as space drafts (approve in the UI: Changes)
 make dev-user     # local password admin for SY_PASSWORD_LOGIN=true (dev only)
 make image        # container image switchyard:dev (same Dockerfile the release workflow pushes)
 ```
@@ -71,12 +71,14 @@ blocks service tokens; `enable` reverses the block.
 
 **Authorization lives in `src/authz` and nowhere else** — pure, unit-tested as a claim × scope
 matrix. Claims (`member`, `editor`, `approver`, `admin`, `endpoint.<slug>.call|review`,
-`agent.<slug>.call|read|write`) match **exactly**. Space objects: every `member` reads, only
-`admin` writes (until 2c), calling a space endpoint takes `admin`, `approver` or
-`endpoint.<slug>.call`. Personal objects: the owner only; claims never apply; an `admin` may *read*
+`agent.<slug>.call|read|write`) match **exactly**. Space objects: every `member` reads (drafts
+too), `editor` and `admin` write — as drafts only — while external apps, authorizations and
+credentials stay `admin`'s; `approver`/`admin` decide change sets; calling a space endpoint takes
+`admin`, `approver` or `endpoint.<slug>.call`. Personal objects: the owner only; claims never apply; an `admin` may *read*
 another user's metadata and runs, nothing else. A refusal on someone else's object looks exactly
 like a missing one (`404` / MCP `-32001`). `server::api::access` applies it to every API route and
-the MCP control plane (which writes personal by default, `scope: space` for admin only).
+the MCP control plane (which writes personal by default, `scope: space` for editor/admin — a
+draft).
 
 **Delegation runs on the caller's own token** (`credential::Delegation` on `Caller`): the
 session's grant (UI test runs), the **MCP grant** an OAuth token was issued on, or the raw IdP
@@ -124,8 +126,27 @@ script under that endpoint cannot call it either. Two listed instances offering 
 same name collide unless one is aliased (`AliasTarget::Method{instance, method}`). Deleting an
 instance or script an endpoint lists is refused (`RESTRICT`), naming the endpoint.
 
+**The space changes only by approval** (roadmap 2c, `versioning`, [`approvals.md`](../docs/approvals.md)).
+Live tables hold the approved state; a space write (admin API, MCP control plane, `import --space`,
+`make seed`) proposes a **pending version** (`versioning::propose`: one per object, edited in place,
+author = last editor) and cascades re-pinned versions up to dependent instances, scripts and
+endpoints. Pending versions connected by references form a **change set**, decided whole through
+`/api/changes` (session only; `approver`/`admin` approve or reject by the set hash the UI showed,
+`409` if it moved; an `editor` discards). Approval materializes the set through the ordinary stores
+in **one transaction** (`Stores::in_txn`, every space row stamped with its `version_id`; `CHECK`
+space ⇒ `version_id`), validates (pack + every space endpoint's plan, `422`) and bumps the generation
+once. `SY_APPROVAL_FOUR_EYES` (default off) bars a set's authors. Credentials, client secrets and
+expiry are not versioned: approved objects change at once (admin), new ones carry a sealed secret on
+the draft (`versions.sealed`). Space views show the pending version with a `pending` block. A test
+run over a pending version is a **draft run** (`server::api::draft_run`): author only, plan built
+over the set in a rolled-back transaction, dispatch refuses `unapproved_instance` (application
+authorization unless the author is approver/admin — O2; never-approved authorization) and
+`draft_call_denied` (B1), state goes to the version's draft layer. The CLI never approves; tests
+approve with `tests/common/versions::approve_all` (`authz::Approver::for_tests`) or
+`api_support::approve_all` (the HTTP route).
+
 **Every secret is sealed in the database** (`SY_CRED_*` is gone, O3): `authorizations.credential`,
-`external_apps.client_secret`, `grants.refresh_token` — all through `secret::SecretBackend`
+`external_apps.client_secret`, `grants.refresh_token`, `versions.sealed` — all through `secret::SecretBackend`
 (AES-256-GCM `Keyring`, `SY_SECRET_KEYS` = `kid:base64,…`, first active) as `{kid, nonce, ct}` with
 AAD `(table, column, row id)`. A sealed column is `COMMENT … 'sealed'` and listed in
 `store::sealed::SEALED_COLUMNS` (tested equal). I4: the API returns only `has_credential` /
@@ -197,8 +218,9 @@ deployment-specific lives here.
   `ScriptFailure` crosses back. A CPU loop is stopped by the instruction budget, not the
   wall-clock watchdog (which only fires at an `.await`).
 - **Script state is partitioned by the plan's scope** (`state_entries`, `store::StateStore`; the
-  space is `owner_id IS NULL`). Every write takes a per-scope advisory lock; keep it that way, or
-  the key limit and `state_cas(.., 0, ..)` stop being race-free.
+  space is `owner_id IS NULL`), and a draft run by its version's layer (`StatePartition`). Every
+  write takes a per-scope advisory lock; keep it that way, or the key limit and
+  `state_cas(.., 0, ..)` stop being race-free.
 - **`serde_json` must never enable `preserve_order`.** Output JSON objects are key-sorted
   everywhere (packs, digests, schemas) — the surviving half of the retired I7.
 - **Never run `vue-tsc --noEmit` directly against `web/`.** The project is `composite: true`
@@ -208,13 +230,16 @@ deployment-specific lives here.
   `Store::scope_of(slug)`; every other lookup still filters by scope (`store::in_scope`) so a
   reference can never cross scopes.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
-  `m0003_endpoints`, `m0004_runs_state`) that the Fáze 2 sub-phases may still edit (an existing dev
+  `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`) that the Fáze 2 sub-phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the
   public `InstanceStore::create_without_authorization` (`tests/common::instance_for`) or binds an
   authorization through the session API.
+- **A space row cannot be written through a store directly** — it needs the version it came from
+  (`Writes::stamp`). Tests create space objects with `tests/common/versions` (`put` = propose +
+  approve) or through the API plus `api_support::approve_all`.
 - **Tests:** `Config::for_tests()` (with `password_login: true`, unlike production),
   `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
   list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`

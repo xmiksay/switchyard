@@ -161,7 +161,9 @@ agentů pro polling, hesla k ověření…).
   [`approvals.md`](approvals.md#verze)). Draft běh space skriptu čte
   produkční stav, ale **zapisuje do vrstvy svého draftu** (klíčované id verze). Vrstva
   zaniká se schválením nebo zahozením verze. Neschválený kód tak nikdy nepřepíše stav, ze
-  kterého čtou schválené běhy.
+  kterého čtou schválené běhy. **Rozhodnuto ve 2c (O1):** vrstva přežívá mezi test-runy téže
+  čekající verze; mazání ve vrstvě je tombstone, limit klíčů platí pro vrstvu zvlášť a osobní
+  test-run (osobní prostor verze nemá) píše do ostrého osobního stavu.
 - **Režimy:**
   - `value`: JSON hodnota, čtení i zápis,
   - `hash`: uloží se jen hash (argon2id), jde jen zapsat a porovnat (`state_compare` → bool),

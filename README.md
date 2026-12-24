@@ -30,18 +30,27 @@ generator, and not a host for anyone else's credentials.
 cp .env.example .env          # set DATABASE_URL and SY_SECRET_KEYS (echo "k1:$(openssl rand -base64 32)")
 make db-create                # role + database on your local Postgres
 make migrate                  # apply the schema
-make seed                     # import examples/demo.pack.yaml into the shared space
+make seed                     # propose examples/demo.pack.yaml as space drafts
 make dev-user                 # a local password admin (dev only, needs SY_PASSWORD_LOGIN=true)
 make demo-upstream            # terminal 2: the fake API the demo pack curates
 make run                      # terminal 3: server on :8080
 ```
 
+`make seed` (like every change to the shared space) only proposes **drafts**: sign in as the admin
+and approve the change set in the UI (**Changes**) before the `demo` endpoint exists. The CLI
+never approves.
+
 **Login is OIDC in production** (`SY_OIDC_*`): the account is created by the first sign-in and its
 permissions come from the ID token's permission claim (`member`, `admin`, `endpoint.<slug>.call`,
 …). For local development without an IdP, set `SY_PASSWORD_LOGIN=true` and create password users
 with `switchyard user add <email> --perms member,admin` (`make dev-user`). `serve` refuses to start
-with neither. Definitions live in the **shared space** (readable by every `member`, writable only
-by `admin` until approvals land) or in each user's **personal space**; slugs are unique across both.
+with neither. Definitions live in the **shared space** or in each user's **personal space**; slugs
+are unique across both. Every `member` reads the space; an `editor` or `admin` changes it only by
+proposing a **pending version** (credentials, authorizations and external apps stay `admin`'s),
+and an `approver` (or `admin`) approves or rejects a whole change set in the UI, by the hash the
+screen showed. Production keeps running the approved versions; a draft runs only for its author,
+in test runs. `SY_APPROVAL_FOUR_EYES=true` keeps the authors of a set from approving it. A personal
+space has no versions — a change applies at once.
 The demo pack's `demo` instance has no authorization (a pack never carries one); bind one in the
 UI (Instances, Authorizations) when an upstream needs a credential.
 
@@ -89,7 +98,7 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 | `switchyard user disable\|enable <email\|id>` | block a user everywhere at once / undo it |
 | `switchyard call <slug> --arg k=v --raw [--endpoint <slug>]` | run one api_call, raw and projected side by side |
 | `switchyard token mint --label <l> [--endpoint <slug>] [--owner <email\|id>]` | mint a bearer token, optionally restricted to specific endpoints |
-| `switchyard import --space\|--user <email\|id> <pack>` | import a pack into the space or a personal space |
+| `switchyard import --space\|--user <email\|id> <pack>` | propose a pack as space drafts, or import it into a personal space |
 | `switchyard export --endpoint <slug>` | write a portable YAML pack |
 | `switchyard secrets status` / `switchyard secrets rotate [--dry-run]` | count sealed values per key / rewrap them onto the active key |
 

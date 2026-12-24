@@ -311,8 +311,8 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 - Formát je **exact match** bez wildcardů (`endpoint.cyberscore.call`). Slug neobsahuje
   tečku. Hodnoty odpovídají běžným app roles v Entra (`Task.Read`).
 - `admin` a `approver` smí volat všechno ve space i bez `endpoint.*.call`.
-- Drafty ve space navrhuje a mění jen `editor`. Draft spouští jen jeho autor se svými právy
-  a do produkce se dostane až po schválení `approver`em.
+- Drafty ve space navrhuje a mění `editor` (a `admin`). Draft spouští jen autor jeho aktuální
+  verze se svými právy a do produkce se dostane až po schválení `approver`em (v UI, 2c).
 - Autorizace (OBO, client credentials, space token…) zakládá `admin`, protože nese secrets.
   Instanci nad ní (služba + autorizace) navrhne `editor`, platí ale až po schválení.
   Zlovolnou instanci (jiný origin) tak nikdo nezavolá, dokud ji neschválí `approver`.
@@ -332,8 +332,9 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   `cancel`. Je **vratný** (rozhodnutí 2a/O5): `disable` smaže sessions, granty a OAuth tokeny,
   systémové tokeny jen blokuje; `user enable` vrátí login a systémové tokeny znovu fungují.
   (`cancel` běžících runů přijde se sjednocenými runy ve 2d.)
-- **MCP control plane** (holé `/mcp`) zapisuje do osobního prostoru volajícího; `admin` smí
-  parametrem `scope` i do space (rozhodnutí 2a/O6).
+- **MCP control plane** (holé `/mcp`) zapisuje do osobního prostoru volajícího; `editor` a
+  `admin` smí parametrem `scope` i do space, ale jen jako draft (2c; přechod 2a/O6 skončil).
+  Schválit přes něj nejde nic.
 - Pokud cílové API kontroluje jen scope a cílová app nemá Assignment required, OBO dá
   přístup každému. Endpointy s takovými delegovanými instancemi se pak udělují úzce stejně
   jako aplikační.
