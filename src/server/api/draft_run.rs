@@ -19,7 +19,7 @@ use crate::authz;
 use crate::model::{Access, ObjectKey, ObjectKind, Scope, Slug, VersionRecord};
 use crate::resolve::EndpointPlan;
 use crate::resolve::draft::{DraftInstance, DraftPlanInfo, DraftRefusal};
-use crate::resolve::plan::PlannedAuth;
+use crate::resolve::plan::{PlannedAuth, ToolTarget};
 use crate::server::state::AppState;
 use crate::versioning::{self, ChangeKind, ObjectVersions};
 
@@ -150,7 +150,11 @@ fn classify(
     }
 }
 
-/// Every approved space endpoint with its write ceiling and the instances its plan reaches.
+/// Every approved space endpoint with its write ceiling and the instances it exposes as tools.
+///
+/// Not `plan.instances`: that also holds instances reachable only through a listed script's
+/// manifest (definer rights, design §9). Through production the caller runs only that script's
+/// fixed logic, so counting them would let a draft call such an instance directly (B1).
 async fn approved_containers(
     state: &AppState,
 ) -> Result<Vec<(Slug, Access, BTreeSet<Slug>)>, ApiError> {
@@ -171,7 +175,13 @@ async fn approved_containers(
             out.push((
                 ep.slug.clone(),
                 plan.write_ceiling,
-                plan.instances.keys().cloned().collect(),
+                plan.tools
+                    .iter()
+                    .filter_map(|t| match &t.target {
+                        ToolTarget::Method { instance, .. } => Some(instance.clone()),
+                        ToolTarget::Script(_) => None,
+                    })
+                    .collect(),
             ));
         }
     }

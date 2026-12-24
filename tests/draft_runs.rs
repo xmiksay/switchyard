@@ -193,3 +193,49 @@ async fn a_draft_calls_approved_space_things_as_its_author() -> Result<()> {
     assert_eq!(run["value"], json!({"poked": true}), "{run:?}");
     d.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_scripts_manifest_instance_is_not_callable_from_a_draft() -> Result<()> {
+    let Some(d) = setup().await? else {
+        return Ok(());
+    };
+    let alice = world(&d).await;
+    // ep-wrap lists only a script whose manifest reaches an app instance; it exposes no tool on
+    // that instance, so `call` on ep-wrap runs only the script's fixed logic (definer rights).
+    created(
+        &d.router,
+        &alice,
+        "/api/instances",
+        json!({"slug": "crm-hidden", "scope": "space", "service": "crm",
+               "authorization": "crm-cc", "scopes": ["crm/.default"]}),
+    )
+    .await;
+    let mut wrapper = draft_support::probe_on("crm-hidden", "whoami");
+    wrapper["slug"] = json!("wrapper");
+    wrapper["scope"] = json!("space");
+    created(&d.router, &alice, "/api/scripts", wrapper).await;
+    created(
+        &d.router,
+        &alice,
+        "/api/endpoints",
+        json!({"slug": "ep-wrap", "scope": "space", "write_ceiling": "write",
+               "items": [{"script": "wrapper"}]}),
+    )
+    .await;
+    d.approve_all(&alice).await;
+
+    let ed = login_as(
+        &d.router,
+        &d.idp,
+        "ed",
+        &["member", "editor", "endpoint.ep-wrap.call"],
+    )
+    .await
+    .expect("login");
+    draft_probe(&d, &ed, "crm-hidden", "whoami").await;
+    let (status, run) = run_probe(&d, &ed).await;
+    assert_eq!(status, StatusCode::OK, "{run:?}");
+    assert_eq!(run["value"]["kind"], json!("draft_call_denied"), "{run:?}");
+    assert_eq!(d.idp.grant_calls("client_credentials"), 0, "nothing minted");
+    d.db.teardown().await
+}
