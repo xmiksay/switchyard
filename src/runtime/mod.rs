@@ -83,6 +83,8 @@ pub struct RunResult {
     pub error: Option<String>,
     pub failure: Option<ScriptFailure>,
     pub calls: Vec<BatchEntry>,
+    /// What the run's meter counted — a child charges it to its `endpoint()` caller.
+    pub usage: budget::Usage,
 }
 
 impl RunResult {

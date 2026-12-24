@@ -140,8 +140,11 @@ pub(crate) fn draft_refusal(plan: &EndpointPlan, endpoint: &Slug) -> Option<Stri
 /// manifest (I1), the rights (O1: an approved space script's manifest is definer rights; a
 /// personal script reaching a space endpoint needs its owner's `call`; a draft follows B1), the
 /// tool as the endpoint exposes it (its ceiling and aliases — an aliased tool is not reachable
-/// under its original name), then a child run. One call and the value's bytes count against the
-/// calling run's budget. `Err` is the error object the script sees.
+/// under its original name), then a child run. The budget is shared (roadmap "Rozhodnutí 2d"):
+/// `endpoint()` itself takes one call of the calling run, the child runs within the tighter of
+/// what is left of it and the tool's own budgets, and its calls, bytes and pages are charged back
+/// when it ends — the whole tree stays inside the caller's limits. `Err` is the error object the
+/// script sees.
 pub(crate) async fn script_endpoint(
     link: &RunLink<'_>,
     plan: &EndpointPlan,
@@ -206,22 +209,23 @@ pub(crate) async fn script_endpoint(
         tool: tool.to_owned(),
         args,
         channel: RunChannel::Script,
-        budgets: Budgets::default(),
+        budgets: meter.remaining(),
     };
     let result = match exec.run_child(spec, started, link, child).await {
         Ok(r) => r,
         Err(e) => return Err(refusal("internal", &e.to_string())),
     };
+    if let Some(axis) = meter.charge(result.usage) {
+        return Err(refusal(
+            "budget_exceeded",
+            &format!(
+                "endpoint(): the child run overran the run's {} budget",
+                axis.as_str()
+            ),
+        ));
+    }
     if result.succeeded() {
-        let value = result.value.unwrap_or(Value::Null);
-        let bytes = serde_json::to_vec(&value).map_or(0, |b| b.len() as u64);
-        if meter.commit_bytes_in_order(&[(0, bytes)]).is_some() {
-            return Err(refusal(
-                "budget_exceeded",
-                "endpoint(): the value exceeds the run's byte budget",
-            ));
-        }
-        return Ok(value);
+        return Ok(result.value.unwrap_or(Value::Null));
     }
     Err(serde_json::json!({
         "kind": "run_failed",

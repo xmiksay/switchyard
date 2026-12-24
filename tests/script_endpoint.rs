@@ -7,11 +7,13 @@ mod common;
 mod fixture;
 mod nested_support;
 
+use std::collections::BTreeSet;
+
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use switchyard::model::{EndpointItem, Scope};
+use switchyard::model::{Budgets, EndpointItem, Param, ParamLocation, ParamType, Scope, ScriptDef};
 use switchyard::store::RunChannel;
 
 use nested_support::{World, endpoint, endpoint_script, slug, tool_value, world};
@@ -169,5 +171,93 @@ async fn a_draft_calls_an_approved_endpoint_only_as_its_author_could() -> Result
             assert_eq!(value["err"]["kind"], json!("draft_call_denied"), "{run:?}");
         }
     }
+    w.db.teardown().await
+}
+
+/// Endpoint `bm` exposing script `three` (three upstream calls), and endpoint `am-<max>` exposing
+/// script `via-bm-<max>` — `endpoint("bm", "three", ..)` under `max_calls = max`.
+async fn shared_budget_world(w: &World, maxes: &[u32]) -> Result<()> {
+    let three = ScriptDef {
+        scope: Scope::Space,
+        slug: slug("three"),
+        source: "api(\"svc-inst\", \"get-item\", #{ id: id }).await?;\n\
+                 api(\"svc-inst\", \"get-item\", #{ id: id }).await?;\n\
+                 api(\"svc-inst\", \"get-item\", #{ id: id }).await?;\n\
+                 #{ n: 3 }"
+            .to_owned(),
+        params: vec![Param {
+            name: "id".to_owned(),
+            location: ParamLocation::Local,
+            ty: ParamType::String,
+            required: true,
+            default: None,
+            fixed: None,
+            enum_values: None,
+            description: None,
+            position: 0,
+        }],
+        instances: BTreeSet::from([slug("svc-inst")]),
+        endpoints: BTreeSet::new(),
+        budgets: Budgets::default(),
+        description: None,
+    };
+    let bm = endpoint(
+        Scope::Space,
+        "bm",
+        vec![EndpointItem::Script(slug("three"))],
+    );
+    let mut defs = vec![
+        common::versions::script(&three),
+        common::versions::endpoint(&bm),
+    ];
+    for max in maxes {
+        let mut via = endpoint_script(Scope::Space, &format!("via-bm-{max}"), "bm");
+        via.budgets.max_calls = Some(*max);
+        let am = endpoint(
+            Scope::Space,
+            &format!("am-{max}"),
+            vec![EndpointItem::Script(via.slug.clone())],
+        );
+        defs.push(common::versions::script(&via));
+        defs.push(common::versions::endpoint(&am));
+    }
+    common::versions::put(&w.stores, w.admin_id, defs).await
+}
+
+#[tokio::test]
+async fn an_endpoint_call_shares_the_callers_budget() -> Result<()> {
+    let Some(w) = world(&[]).await? else {
+        return Ok(());
+    };
+    shared_budget_world(&w, &[2, 4]).await?;
+    let (_, token) = w.user_token(&["member", "admin"]).await?;
+
+    // max_calls 2: endpoint() takes one, the child is left one and trips on its second call.
+    let before = w.fixture.seen().len();
+    let tight = via(&w, &token, "am-2", "via-bm-2", "three").await;
+    assert_eq!(tight["err"]["kind"], json!("run_failed"), "{tight:?}");
+    // The child script's `?` turned its refused call into a script failure naming the budget.
+    let message = tight["err"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("budget exceeded (calls)"), "{tight:?}");
+    assert_eq!(
+        w.fixture.seen().len(),
+        before + 1,
+        "one upstream call went out"
+    );
+    let parent = &w.runs_of("am-2").await?[0];
+    assert_eq!(parent.calls_made, 2, "endpoint() plus the child's one call");
+
+    // max_calls 4: endpoint() plus the child's three calls fit exactly, and all land on the parent.
+    let roomy = via(&w, &token, "am-4", "via-bm-4", "three").await;
+    assert_eq!(roomy["ok"], json!({"n": 3}), "{roomy:?}");
+    let parent = &w.runs_of("am-4").await?[0];
+    assert_eq!(parent.calls_made, 4);
+    assert!(
+        parent.bytes_in > 0,
+        "the child's response bytes are charged too"
+    );
+    let child = &w.runs_of("bm").await?[0];
+    assert_eq!(child.parent_run_id, Some(parent.id));
+    assert_eq!(child.calls_made, 3);
     w.db.teardown().await
 }

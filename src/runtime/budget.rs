@@ -270,115 +270,58 @@ impl BudgetMeter {
     pub fn pages_fetched(&self) -> u32 {
         self.pages_used.load(Ordering::SeqCst)
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    /// What this meter has counted so far.
+    pub fn usage(&self) -> Usage {
+        Usage {
+            calls: self.calls_made(),
+            bytes: self.bytes_in(),
+            pages: self.pages_fetched(),
+        }
+    }
 
-    fn budgets(max_calls: Option<u32>, max_bytes: Option<u64>, max_pages: Option<u32>) -> Budgets {
+    /// What is left of the calls, bytes and pages, as budgets a child run folds into its own
+    /// (`endpoint()`). Wall clock is not here: a child's deadline is already its parent's.
+    pub fn remaining(&self) -> Budgets {
         Budgets {
-            max_calls,
-            max_bytes,
+            max_calls: self.max_calls.map(|m| m.saturating_sub(self.calls_made())),
+            max_bytes: self.max_bytes.map(|m| m.saturating_sub(self.bytes_in())),
+            max_pages: self
+                .max_pages
+                .map(|m| m.saturating_sub(self.pages_fetched())),
             wall_clock: None,
-            max_pages,
             max_concurrency: None,
         }
     }
 
-    #[test]
-    fn call_reservation_is_all_or_nothing() {
-        let meter = BudgetMeter::new(budgets(Some(5), None, None));
-        assert!(meter.reserve_calls(3).is_ok());
-        // Only 2 remain; a batch of 3 must be refused *entirely*, not admit 2 of them.
-        let err = meter.reserve_calls(3).unwrap_err();
-        assert_eq!(err.axis, BudgetAxis::Calls);
-        assert_eq!(
-            meter.calls_made(),
-            3,
-            "the failed reservation must not partially commit"
-        );
-    }
-
-    #[test]
-    fn call_reservation_exactly_at_the_ceiling_succeeds() {
-        let meter = BudgetMeter::new(budgets(Some(5), None, None));
-        assert!(meter.reserve_calls(5).is_ok());
-        assert!(meter.reserve_calls(1).is_err());
-    }
-
-    #[test]
-    fn unbounded_calls_never_trip() {
-        let meter = BudgetMeter::new(budgets(None, None, None));
-        assert!(meter.reserve_calls(1_000_000).is_ok());
-    }
-
-    #[test]
-    fn byte_commit_is_deterministic_regardless_of_input_order_passed_in() {
-        // The whole point of committing "in index order": build the (index, bytes) pairs sorted
-        // by index however completion happened to land, and the trip point never depends on that.
-        let meter_a = BudgetMeter::new(budgets(None, Some(1000), None));
-        let ordered_by_index = [(0, 700u64), (1, 500)];
-        assert_eq!(meter_a.commit_bytes_in_order(&ordered_by_index), Some(1));
-
-        let meter_b = BudgetMeter::new(budgets(None, Some(1000), None));
-        // Same logical batch, fed in the same index order (as the caller must always do) even
-        // though item 1 "finished" first in some hypothetical completion race — the point is the
-        // caller never gets to pass completion order in here at all.
-        assert_eq!(meter_b.commit_bytes_in_order(&ordered_by_index), Some(1));
-    }
-
-    #[test]
-    fn byte_commit_charges_everything_before_the_trip_point() {
-        let meter = BudgetMeter::new(budgets(None, Some(1000), None));
-        assert_eq!(
-            meter.commit_bytes_in_order(&[(0, 300), (1, 300), (2, 500)]),
-            Some(2)
-        );
-        assert_eq!(
-            meter.bytes_in(),
-            600,
-            "only the pre-trip items were committed"
-        );
-    }
-
-    #[test]
-    fn byte_commit_within_budget_trips_nothing() {
-        let meter = BudgetMeter::new(budgets(None, Some(1000), None));
-        assert_eq!(meter.commit_bytes_in_order(&[(0, 400), (1, 400)]), None);
-        assert_eq!(meter.bytes_in(), 800);
-    }
-
-    #[test]
-    fn batch_byte_cap_is_floored_by_remaining_budget() {
-        let meter = BudgetMeter::new(budgets(None, Some(1000), None));
-        assert_eq!(meter.commit_bytes_in_order(&[(0, 900)]), None);
-        assert_eq!(meter.batch_byte_cap(10_000), 100);
-    }
-
-    #[test]
-    fn wall_clock_trips_once_the_deadline_has_passed() {
-        let meter = BudgetMeter::new(Budgets {
-            wall_clock: Some(Duration::from_millis(1)),
-            ..budgets(None, None, None)
-        });
-        std::thread::sleep(Duration::from_millis(20));
-        let err = meter.remaining_time().unwrap_err();
-        assert_eq!(err.axis, BudgetAxis::WallClock);
-        assert!(meter.reserve_calls(1).is_err());
-    }
-
-    #[test]
-    fn no_wall_clock_budget_never_trips() {
-        let meter = BudgetMeter::new(budgets(None, None, None));
-        assert_eq!(meter.remaining_time().unwrap(), None);
-    }
-
-    #[test]
-    fn page_commit_mirrors_byte_commit_semantics() {
-        let meter = BudgetMeter::new(budgets(None, None, Some(3)));
-        assert_eq!(meter.batch_page_cap(), 3);
-        assert_eq!(meter.commit_pages_in_order(&[(0, 2), (1, 2)]), Some(1));
-        assert_eq!(meter.pages_fetched(), 2);
+    /// Charges a finished child run's usage. Unlike a reservation it always commits — the calls
+    /// already happened and the meter must show them — and names the first axis now over its
+    /// ceiling. A child bounded by [`Self::remaining`] trips only when something else ran
+    /// concurrently on this meter.
+    pub fn charge(&self, usage: Usage) -> Option<BudgetAxis> {
+        let calls = self.calls_used.fetch_add(usage.calls, Ordering::SeqCst) + usage.calls;
+        let bytes = self.bytes_used.fetch_add(usage.bytes, Ordering::SeqCst) + usage.bytes;
+        let pages = self.pages_used.fetch_add(usage.pages, Ordering::SeqCst) + usage.pages;
+        if self.max_calls.is_some_and(|m| calls > m) {
+            Some(BudgetAxis::Calls)
+        } else if self.max_bytes.is_some_and(|m| bytes > m) {
+            Some(BudgetAxis::Bytes)
+        } else if self.max_pages.is_some_and(|m| pages > m) {
+            Some(BudgetAxis::Pages)
+        } else {
+            None
+        }
     }
 }
+
+/// A run's counted calls, response bytes and pages — what a child run charges its parent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub calls: u32,
+    pub bytes: u64,
+    pub pages: u32,
+}
+
+#[cfg(test)]
+#[path = "budget_tests.rs"]
+mod tests;

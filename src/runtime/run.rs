@@ -257,6 +257,7 @@ impl Executor {
             error,
             failure,
             calls,
+            usage: started.meter.usage(),
         }
     }
 

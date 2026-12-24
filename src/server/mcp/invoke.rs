@@ -167,6 +167,7 @@ mod tests {
             error: None,
             failure: None,
             calls: Vec::new(),
+            usage: Default::default(),
         };
         let outcome = run_result_outcome(result);
         assert!(!outcome.is_error);
@@ -183,6 +184,7 @@ mod tests {
             error: Some("upstream failed".to_owned()),
             failure: None,
             calls: Vec::new(),
+            usage: Default::default(),
         };
         let outcome = run_result_outcome(result);
         assert!(outcome.is_error);
