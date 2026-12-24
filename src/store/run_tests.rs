@@ -26,6 +26,7 @@ fn review_visibility_reaches_the_lineage_with_one_bound_value_per_slug() {
     let vis = RunVisibility::For {
         user_id: uuid::Uuid::nil(),
         review_slugs: vec!["a".to_owned(), "b".to_owned()],
+        endpoints: None,
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -33,6 +34,26 @@ fn review_visibility_reaches_the_lineage_with_one_bound_value_per_slug() {
         .to_string();
     assert!(
         sql.contains(r#"jsonb_exists("runs"."review_lineage", 'a') OR jsonb_exists("runs"."review_lineage", 'b')"#),
+        "{sql}"
+    );
+}
+
+#[test]
+fn an_endpoint_restriction_narrows_every_run_the_user_sees() {
+    use sea_orm::QueryTrait;
+    let vis = RunVisibility::For {
+        user_id: uuid::Uuid::nil(),
+        review_slugs: Vec::new(),
+        endpoints: Some(vec!["a".to_owned()]),
+    };
+    let sql = runs::Entity::find()
+        .filter(visibility_cond(&vis))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(
+        sql.contains(
+            r#"AND ("runs"."endpoint_slug" IN ('a') OR jsonb_exists("runs"."review_lineage", 'a'))"#
+        ),
         "{sql}"
     );
 }

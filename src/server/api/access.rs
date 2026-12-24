@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::authz::{self, Denied, Role};
+use crate::authz::{self, Denied, EndpointGrants, Role};
 use crate::model::{Scope, ScopeKind, Slug};
 use crate::server::error::ApiError;
 use crate::server::identity::Caller;
@@ -229,20 +229,41 @@ pub async fn visible_scopes(
     Ok(scopes)
 }
 
-/// `authz::can_read_run` as a store filter.
+/// `authz::can_read_run` as a store filter, narrowed to the credential's endpoint grants: a
+/// restricted token reads only runs through (or under a run through) its endpoints — `admin`
+/// included, or the restriction would not restrict it at all.
 pub fn run_visibility(caller: &Caller) -> RunVisibility {
     let p = &caller.principal;
-    match p.subject {
-        authz::Subject::User(user_id) if !p.perms.has(Role::Admin) => RunVisibility::For {
-            user_id,
-            review_slugs: p
-                .perms
-                .reviewable_endpoints()
-                .iter()
-                .map(|s| s.as_str().to_owned())
-                .collect(),
-        },
-        authz::Subject::SpaceToken(token_id) => RunVisibility::Token(token_id),
-        authz::Subject::User(_) | authz::Subject::Cli => RunVisibility::All,
+    match (p.subject, &p.endpoint_grants) {
+        (authz::Subject::SpaceToken(token_id), _) => RunVisibility::Token(token_id),
+        (authz::Subject::Cli, _) => RunVisibility::All,
+        (authz::Subject::User(_), EndpointGrants::All) if p.perms.has(Role::Admin) => {
+            RunVisibility::All
+        }
+        (authz::Subject::User(user_id), grants) => {
+            let endpoints = match grants {
+                EndpointGrants::All => None,
+                EndpointGrants::Only(set) => Some(
+                    set.iter()
+                        .map(|s| s.as_str().to_owned())
+                        .collect::<Vec<_>>(),
+                ),
+            };
+            let review_slugs = match &endpoints {
+                // An admin reviews every endpoint, so every one it is still granted.
+                Some(set) if p.perms.has(Role::Admin) => set.clone(),
+                _ => p
+                    .perms
+                    .reviewable_endpoints()
+                    .iter()
+                    .map(|s| s.as_str().to_owned())
+                    .collect(),
+            };
+            RunVisibility::For {
+                user_id,
+                review_slugs,
+                endpoints,
+            }
+        }
     }
 }

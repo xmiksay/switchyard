@@ -271,10 +271,13 @@ pub enum RunVisibility {
     /// `admin` and the CLI.
     All,
     /// Runs this user initiated or owns, plus space runs through an endpoint in `review_slugs` —
-    /// or under an ancestor run through one (O3).
+    /// or under an ancestor run through one (O3). `endpoints` is the credential's endpoint
+    /// restriction (identity §2, RFC 8707): `Some` keeps only runs through one of them or under
+    /// an ancestor run through one.
     For {
         user_id: Uuid,
         review_slugs: Vec<String>,
+        endpoints: Option<Vec<String>>,
     },
     /// A space token: only the runs it started.
     Token(Uuid),

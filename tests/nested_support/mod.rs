@@ -241,6 +241,16 @@ async fn seed_space(stores: &Stores, admin: Uuid, fixture: &Fixture) -> Result<(
 impl World {
     /// A user holding exactly `perms`, and a token of theirs reaching every endpoint.
     pub async fn user_token(&self, perms: &[&str]) -> Result<(Uuid, String)> {
+        self.restricted_token(perms, &[]).await
+    }
+
+    /// A user holding exactly `perms`, and a token of theirs restricted to `endpoints` (none:
+    /// every endpoint).
+    pub async fn restricted_token(
+        &self,
+        perms: &[&str],
+        endpoints: &[&str],
+    ) -> Result<(Uuid, String)> {
         let user = self
             .stores
             .user()
@@ -253,7 +263,13 @@ impl World {
         let minted = self
             .stores
             .service_token()
-            .mint(user.id, "t".to_owned(), None, BTreeSet::new(), false)
+            .mint(
+                user.id,
+                "t".to_owned(),
+                None,
+                endpoints.iter().map(|e| slug(e)).collect(),
+                false,
+            )
             .await?;
         Ok((user.id, minted.plaintext))
     }

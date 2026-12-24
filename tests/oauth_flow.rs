@@ -315,6 +315,7 @@ async fn an_issued_access_token_authenticates_on_mcp() -> Result<()> {
             &switchyard::store::RunVisibility::For {
                 user_id: user.id,
                 review_slugs: Vec::new(),
+                endpoints: None,
             },
             &"demo".parse().unwrap(),
             10,

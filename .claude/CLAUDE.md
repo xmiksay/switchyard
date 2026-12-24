@@ -148,7 +148,8 @@ filter for `tools/list`, `tools/call`, `/api/v1` and OpenAPI. A nested tool runs
 `channel`, `deadline_at`) and always ends terminal. The server runs each in a task of
 `runtime::RunRegistry` (`AppState::runs`, `AppState::executor()`): watchdog
 `SY_RUN_MAX_DURATION`, cancel (`POST /api/runs/{id}/cancel`, `/api/v1/runs/{id}/cancel`: the
-initiator or `admin`), SSE events; `server::runs_supervisor` interrupts leftovers at start and
+initiator or `admin`; a token restricted to some endpoints reads and cancels only runs
+through them, or under a run through them — `admin`'s too), SSE events; `server::runs_supervisor` interrupts leftovers at start and
 cancels runs with a DB cancel request, a disabled initiator or a revoked space token every 5 s. MCP `tools/call`, the
 HTTP API, test runs (`channel = test`) and `switchyard script run` all go through
 `Executor::start` + `drive` (`Executor::run` inline). Test runs: missing `args` = `{}`, raw bodies

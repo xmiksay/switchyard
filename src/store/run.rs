@@ -275,30 +275,37 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
         RunVisibility::For {
             user_id,
             review_slugs,
+            endpoints,
         } => {
             let mut any = Condition::any()
                 .add(runs::Column::OwnerId.eq(*user_id))
                 .add(runs::Column::InitiatorUserId.eq(*user_id));
             if !review_slugs.is_empty() {
-                // `jsonb_exists` is the `?` operator, which a placeholder scheme would misread.
-                let mut lineage = Condition::any();
-                for review in review_slugs {
-                    let exists = Func::cust(Alias::new("jsonb_exists"))
-                        .arg(Expr::col((runs::Entity, runs::Column::ReviewLineage)))
-                        .arg(review.clone());
-                    lineage = lineage.add(SimpleExpr::FunctionCall(exists));
-                }
                 any = any.add(
-                    Condition::all().add(runs::Column::OwnerId.is_null()).add(
-                        Condition::any()
-                            .add(runs::Column::EndpointSlug.is_in(review_slugs.iter().cloned()))
-                            .add(lineage),
-                    ),
+                    Condition::all()
+                        .add(runs::Column::OwnerId.is_null())
+                        .add(through_any(review_slugs)),
                 );
             }
-            any
+            match endpoints {
+                Some(endpoints) => Condition::all().add(any).add(through_any(endpoints)),
+                None => any,
+            }
         }
     }
+}
+
+/// A run through one of `slugs`, or under an ancestor run through one (O3). Empty matches nothing.
+fn through_any(slugs: &[String]) -> Condition {
+    let mut through = Condition::any().add(runs::Column::EndpointSlug.is_in(slugs.iter().cloned()));
+    for slug in slugs {
+        // `jsonb_exists` is the `?` operator, which a placeholder scheme would misread.
+        let exists = Func::cust(Alias::new("jsonb_exists"))
+            .arg(Expr::col((runs::Entity, runs::Column::ReviewLineage)))
+            .arg(slug.clone());
+        through = through.add(SimpleExpr::FunctionCall(exists));
+    }
+    through
 }
 
 /// `retention_days == 0` means "keep forever", not "delete everything" — a config typo (or an
