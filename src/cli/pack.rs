@@ -8,21 +8,22 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::config::Config;
-use crate::db;
-use crate::model::Slug;
+use crate::model::{Scope, Slug};
 use crate::pack::ImportChange;
-use crate::store::Stores;
 
-pub async fn export(endpoint: &str, user: Option<&str>) -> Result<()> {
+pub async fn export(endpoint: &str) -> Result<()> {
     let slug: Slug = endpoint
         .parse()
         .with_context(|| format!("{endpoint:?} is not a valid slug"))?;
     let cfg = Config::from_env()?;
-    let conn = db::connect(&cfg.database_url).await?;
-    let stores = Stores::new(conn);
-    let owner = crate::cli::resolve_user(&stores, user).await?;
+    let stores = crate::cli::connect_stores(&cfg).await?;
+    let scope = stores
+        .endpoint()
+        .scope_of(&slug)
+        .await?
+        .with_context(|| format!("endpoint {endpoint:?} does not exist"))?;
 
-    let pack = crate::pack::export_endpoint(&stores, owner.id, &slug)
+    let pack = crate::pack::export_endpoint(&stores, scope, &slug)
         .await
         .with_context(|| format!("exporting endpoint {endpoint:?}"))?;
     let yaml = serde_norway::to_string(&pack).context("serializing pack as YAML")?;
@@ -30,6 +31,7 @@ pub async fn export(endpoint: &str, user: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// `user` is `None` for `--space` (clap requires exactly one of the two).
 pub async fn import(path: &Path, dry_run: bool, user: Option<&str>) -> Result<()> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -49,11 +51,13 @@ pub async fn import(path: &Path, dry_run: bool, user: Option<&str>) -> Result<()
     }
 
     let cfg = Config::from_env()?;
-    let conn = db::connect(&cfg.database_url).await?;
-    let stores = Stores::new(conn);
-    let owner = crate::cli::resolve_user(&stores, user).await?;
+    let stores = crate::cli::connect_stores(&cfg).await?;
+    let scope = match user {
+        Some(user) => Scope::User(crate::cli::resolve_user(&stores, user).await?.id),
+        None => Scope::Space,
+    };
 
-    let report = crate::pack::import(&stores, &parsed, dry_run, owner.id)
+    let report = crate::pack::import(&stores, &parsed, dry_run, scope)
         .await
         .with_context(|| format!("importing {}", path.display()))?;
 

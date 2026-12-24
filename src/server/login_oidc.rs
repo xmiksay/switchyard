@@ -1,38 +1,38 @@
-//! `GET /login/oidc/start` and `GET /login/oidc/callback` — the browser-facing half of Decision
-//! 2's OIDC login. [`super::oidc`] talks to the provider; this module owns the `state`/PKCE
-//! flow cookie and turns a successful callback into the same session cookie
-//! [`super::login::post_login`] already issues (via [`super::login::set_cookie_header`]) —
-//! everything downstream of that point is unchanged.
+//! `GET /login/oidc/start` and `GET /login/oidc/callback` — the production login (identity §2).
+//! [`super::oidc`] talks to the provider; this module owns the flow cookie and turns a successful
+//! callback into a permission snapshot, a session grant and the session cookie.
 //!
-//! **The flow cookie (`sy_oidc_flow`) is the CSRF/PKCE anchor.** `start` picks a random
-//! `state` and a PKCE verifier, sends the provider only their public halves (`state` itself,
-//! and the S256 `code_challenge`), and stashes both privately in an `HttpOnly` cookie scoped to
-//! `/login/oidc`. `callback` requires the query string's `state` to equal the cookie's — an
-//! attacker who can make a victim's browser hit the callback URL (no `HttpOnly` cookie access
-//! needed for that; it's just a link) cannot forge the cookie itself, so cannot complete the
-//! exchange as the victim. The cookie is single-use: every path out of `callback` clears it,
-//! successful or not, via [`clear_flow_cookie`].
+//! **The flow cookie (`sy_oidc_flow`) is the CSRF/PKCE/replay anchor.** `start` picks a random
+//! `state`, `nonce` and PKCE verifier, sends the provider only their public halves, and keeps
+//! them in an `HttpOnly` cookie scoped to `/login/oidc`. `callback` requires the returned `state`
+//! to match, and the ID token's `nonce` to match. The cookie is single-use: every path out of
+//! `callback` clears it.
 //!
-//! On any failure, the callback never explains *why* to the browser (proxying userinfo/token
-//! errors into a redirect target would let a malicious provider or network error inject text
-//! into a page this crate serves) — it always redirects to the same generic
-//! `/login?error=oidc`, and every reason is logged server-side instead.
+//! **The gate runs before a user row exists:** a disabled account or a claim without `member` is
+//! refused and nothing is written (design §3).
+//!
+//! On any failure the callback redirects to the same generic `/login?error=oidc`; the reason is
+//! only logged — provider text never reaches a page this crate serves.
 
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use sea_orm::DatabaseConnection;
+use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::authz::{Perms, Role};
 use crate::config::{Config, OidcConfig};
-use crate::store::UserStore;
+use crate::store::{NewGrant, OidcLogin};
 
 use super::login::{set_cookie_header, validate_next};
+use super::state::AppState;
 use super::{auth, oidc};
 
 const OIDC_FLOW_COOKIE_NAME: &str = "sy_oidc_flow";
 const FLOW_TTL_SECS: u64 = 600;
+/// When the IdP does not say how long the access token lives.
+const DEFAULT_EXPIRES_IN_SECS: i64 = 300;
 
 #[derive(Debug, Deserialize)]
 pub struct OidcCallbackQuery {
@@ -50,15 +50,19 @@ pub struct OidcCallbackQuery {
 struct FlowState {
     state: String,
     verifier: String,
+    nonce: String,
     next: String,
 }
 
-/// `GET /login/oidc/start` — discovers the provider, mints `state`/PKCE, stashes them in the
-/// flow cookie, and redirects to the provider's authorization endpoint.
-pub async fn get_oidc_start(cfg: &Config, oidc_cfg: &OidcConfig, next: Option<&str>) -> Response {
+/// `GET /login/oidc/start` — discovers the provider, mints `state`/`nonce`/PKCE, stashes them
+/// in the flow cookie, and redirects to the provider's authorization endpoint.
+pub async fn get_oidc_start(
+    state: &AppState,
+    oidc_cfg: &OidcConfig,
+    next: Option<&str>,
+) -> Response {
     let next = validate_next(next).unwrap_or("/").to_owned();
-    let client = reqwest::Client::new();
-    let discovery = match oidc::discover(&client, &oidc_cfg.issuer).await {
+    let discovery = match oidc::discover(&state.http, &oidc_cfg.issuer).await {
         Ok(d) => d,
         Err(e) => {
             tracing::error!(error = %e, "oidc start: discovery failed");
@@ -66,38 +70,43 @@ pub async fn get_oidc_start(cfg: &Config, oidc_cfg: &OidcConfig, next: Option<&s
         }
     };
     let pkce = oidc::generate_pkce();
-    let state = auth::new_token();
-    let authorize_url = match oidc::authorize_url(&discovery, oidc_cfg, &state, &pkce.challenge) {
+    let flow = FlowState {
+        state: auth::new_token(),
+        verifier: pkce.verifier,
+        nonce: auth::new_token(),
+        next,
+    };
+    let authorize_url = match oidc::authorize_url(
+        &discovery,
+        oidc_cfg,
+        &flow.state,
+        &pkce.challenge,
+        &flow.nonce,
+    ) {
         Ok(u) => u,
         Err(e) => {
             tracing::error!(error = %e, "oidc start: building the authorize url failed");
-            return login_failed_redirect(&next);
+            return login_failed_redirect(&flow.next);
         }
-    };
-
-    let flow = FlowState {
-        state,
-        verifier: pkce.verifier,
-        next,
     };
     let mut response = Redirect::to(authorize_url.as_str()).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        flow_cookie_header(cfg, &encode_flow(&flow), FLOW_TTL_SECS),
+        flow_cookie_header(&state.cfg, &encode_flow(&flow), FLOW_TTL_SECS),
     );
     response
 }
 
-/// `GET /login/oidc/callback` — verifies `state`, exchanges the code (checking the PKCE
-/// verifier), resolves the identity via userinfo, and issues the same session cookie the
-/// password path does. See this module's own doc for the failure-handling shape.
+/// `GET /login/oidc/callback` — verifies `state`, exchanges the code (PKCE), validates the ID
+/// token (`nonce` included), applies the account gate *before* any user row is written, then
+/// stores the permission snapshot, the session grant and the session.
 pub async fn get_oidc_callback(
-    db: &DatabaseConnection,
-    cfg: &Config,
+    state: &AppState,
     oidc_cfg: &OidcConfig,
     query: OidcCallbackQuery,
     cookie_header: Option<&str>,
 ) -> Response {
+    let cfg = &state.cfg;
     let Some(flow) = cookie_header
         .and_then(|h| auth::cookie_value(h, OIDC_FLOW_COOKIE_NAME))
         .and_then(decode_flow)
@@ -105,7 +114,6 @@ pub async fn get_oidc_callback(
         tracing::warn!("oidc callback: missing or unreadable flow cookie");
         return clear_flow_and_fail(cfg, "/");
     };
-
     if let Some(err) = query.error {
         tracing::warn!(provider_error = %err, "oidc callback: provider returned an error");
         return clear_flow_and_fail(cfg, &flow.next);
@@ -114,68 +122,95 @@ pub async fn get_oidc_callback(
         tracing::warn!("oidc callback: missing code or state");
         return clear_flow_and_fail(cfg, &flow.next);
     };
-    // `state` is a single-use, unguessable, server-issued token bound to this one cookie, not a
-    // secret checked against high-volume attacker input the way a password is — a plain `!=` is
-    // the right tool here, not a constant-time comparison.
+    // A single-use, server-issued token bound to this cookie — a plain comparison is enough.
     if returned_state != flow.state {
         tracing::warn!("oidc callback: state parameter did not match the flow cookie");
         return clear_flow_and_fail(cfg, &flow.next);
     }
+    match complete_login(state, oidc_cfg, &code, &flow).await {
+        Ok(cookie_value) => {
+            let mut response = Redirect::to(&flow.next).into_response();
+            let headers = response.headers_mut();
+            headers.append(
+                header::SET_COOKIE,
+                set_cookie_header(cfg, &cookie_value, cfg.session_ttl.as_secs()),
+            );
+            headers.append(header::SET_COOKIE, clear_flow_cookie(cfg));
+            response
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "oidc callback: login refused");
+            clear_flow_and_fail(cfg, &flow.next)
+        }
+    }
+}
 
-    let client = reqwest::Client::new();
-    let discovery = match oidc::discover(&client, &oidc_cfg.issuer).await {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::error!(error = %e, "oidc callback: discovery failed");
-            return clear_flow_and_fail(cfg, &flow.next);
-        }
-    };
-    let access_token =
-        match oidc::exchange_code(&client, &discovery, oidc_cfg, &code, &flow.verifier).await {
-            Ok(t) => t,
-            Err(e) => {
-                tracing::error!(error = %e, "oidc callback: code exchange failed");
-                return clear_flow_and_fail(cfg, &flow.next);
-            }
-        };
-    let identity = match oidc::fetch_identity(&client, &discovery, &access_token).await {
-        Ok(i) => i,
-        Err(e) => {
-            tracing::error!(error = %e, "oidc callback: fetching the identity failed");
-            return clear_flow_and_fail(cfg, &flow.next);
-        }
-    };
-    let user = match UserStore::new(db.clone())
-        .find_or_create_by_oidc(
-            &oidc_cfg.issuer,
-            &identity.subject,
-            &identity.email,
-            identity.email_verified,
-        )
-        .await
+/// Everything after `state` checks out; returns the new session's cookie value.
+async fn complete_login(
+    state: &AppState,
+    oidc_cfg: &OidcConfig,
+    code: &str,
+    flow: &FlowState,
+) -> anyhow::Result<String> {
+    use anyhow::{Context, bail};
+
+    let discovery = oidc::discover(&state.http, &oidc_cfg.issuer).await?;
+    let tokens =
+        oidc::exchange_code(&state.http, &discovery, oidc_cfg, code, &flow.verifier).await?;
+    let raw = tokens
+        .id_token
+        .as_deref()
+        .context("token response carried no id_token")?;
+    let claims = oidc::decode_id_token(raw, oidc_cfg, Some(&flow.nonce))?;
+
+    let stores = state.stores();
+    let users = stores.user();
+    if let Some(existing) = users
+        .get_by_oidc_identity(&oidc_cfg.issuer, &claims.subject)
+        .await?
+        && existing.disabled_at.is_some()
     {
-        Ok(u) => u,
-        Err(e) => {
-            tracing::error!(error = %e, "oidc callback: resolving the user failed");
-            return clear_flow_and_fail(cfg, &flow.next);
+        bail!("account {} is disabled", existing.id);
+    }
+    if !Perms::parse(&claims.perms).has(Role::Member) {
+        bail!("the permission claim carries no `member`");
+    }
+    let user = users
+        .upsert_oidc_login(OidcLogin {
+            issuer: &oidc_cfg.issuer,
+            subject: &claims.subject,
+            email: claims.email.as_deref(),
+            display_name: claims.name.as_deref(),
+            perms: &claims.perms,
+        })
+        .await?;
+    let grant_id = match tokens.refresh_token {
+        Some(refresh_token) => {
+            let expires_in = tokens
+                .expires_in
+                .and_then(|s| i64::try_from(s).ok())
+                .unwrap_or(DEFAULT_EXPIRES_IN_SECS);
+            Some(
+                stores
+                    .grant()
+                    .create(NewGrant {
+                        user_id: user.id,
+                        kind: "session",
+                        refresh_token,
+                        access_expires_at: Utc::now() + Duration::seconds(expires_in),
+                    })
+                    .await?,
+            )
+        }
+        None => {
+            tracing::warn!(
+                "oidc login: no refresh token (offline_access refused?); the session \
+                            will not refresh its permissions"
+            );
+            None
         }
     };
-    let cookie_value = match auth::create_session(db, user.id, cfg.session_ttl).await {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::error!(error = %e, "oidc callback: session creation failed");
-            return clear_flow_and_fail(cfg, &flow.next);
-        }
-    };
-
-    let mut response = Redirect::to(&flow.next).into_response();
-    let headers = response.headers_mut();
-    headers.append(
-        header::SET_COOKIE,
-        set_cookie_header(cfg, &cookie_value, cfg.session_ttl.as_secs()),
-    );
-    headers.append(header::SET_COOKIE, clear_flow_cookie(cfg));
-    response
+    auth::create_session(&state.db, user.id, grant_id, state.cfg.session_ttl).await
 }
 
 fn login_failed_redirect(next: &str) -> Response {
@@ -246,12 +281,14 @@ mod tests {
         let flow = FlowState {
             state: "s1".into(),
             verifier: "v1".into(),
+            nonce: "n1".into(),
             next: "/runs".into(),
         };
         let encoded = encode_flow(&flow);
         let decoded = decode_flow(&encoded).expect("round trips");
         assert_eq!(decoded.state, "s1");
         assert_eq!(decoded.verifier, "v1");
+        assert_eq!(decoded.nonce, "n1");
         assert_eq!(decoded.next, "/runs");
     }
 

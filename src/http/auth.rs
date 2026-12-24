@@ -74,7 +74,7 @@ mod tests {
 
     fn with_credential(bound_origin: &str, credential: CredentialSource) -> AuthProvider {
         AuthProvider {
-            owner_id: uuid::Uuid::nil(),
+            scope: crate::model::Scope::Space,
             slug: Slug::from_str("demo-auth").expect("valid slug"),
             service_slug: Slug::from_str("demo").expect("valid slug"),
             kind: AuthKind::StaticHeader,

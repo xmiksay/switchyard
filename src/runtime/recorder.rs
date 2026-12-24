@@ -16,7 +16,7 @@ use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::PlannedTool;
 use crate::store::StoreError;
-use crate::store::{NewRun, NewRunCall, RunCallerKind, RunStatus, RunTargetKind, Stores};
+use crate::store::{NewRun, NewRunCall, RunCaller, RunStatus, RunTargetKind, Stores};
 
 use super::budget::{BudgetMeter, snapshot_json};
 use super::partial::{BatchEntry, ItemOutcome};
@@ -27,8 +27,7 @@ use super::snapshot::build_snapshot;
 pub struct RunRecord<'a> {
     pub plan: &'a EndpointPlan,
     pub tool: &'a PlannedTool,
-    pub caller_kind: RunCallerKind,
-    pub caller_id: String,
+    pub caller: RunCaller,
     pub request_id: String,
     pub args: Value,
     pub output_redacted: Option<Value>,
@@ -43,13 +42,14 @@ pub async fn record(stores: &Stores, run: RunRecord<'_>) -> Result<Uuid, StoreEr
     let (target_kind, target_slug) = target_of(run.tool);
 
     let new_run = NewRun {
-        owner_id: run.plan.owner_id,
+        scope: run.plan.scope,
         endpoint_slug: run.plan.slug.clone(),
         tool_name: run.tool.name.clone(),
         target_kind,
         target_slug,
-        caller_kind: run.caller_kind,
-        caller_id: run.caller_id,
+        initiator_user_id: run.caller.user_id,
+        caller_kind: run.caller.kind,
+        caller_id: run.caller.id,
         request_id: run.request_id,
         definition_snapshot: build_snapshot(run.plan, run.tool),
         definition_digest: run.plan.digest.clone(),

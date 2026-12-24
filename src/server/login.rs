@@ -1,40 +1,26 @@
-//! Server-rendered login: `GET /login`, `POST /login`, `GET /logout`. The OIDC half of the
-//! flow — `GET /login/oidc/start` and `GET /login/oidc/callback` (Decision 2) — lives in
-//! [`super::login_oidc`], a separate module purely to keep this file under the workspace's
-//! 400-line cap; conceptually it's the same "server-rendered login" surface, and `GET /login`
-//! below is what decides whether to offer it at all.
+//! Server-rendered login: `GET /login`, `POST /login`, `GET /logout`. The OIDC flow — the
+//! production login — is [`super::login_oidc`]; `GET /login` offers it as a button.
 //!
-//! **This is deliberately not an SPA view**, and there is no `LoginView.vue`. Two
-//! independent reasons, either one would be enough on its own:
+//! **The password form is a dev/test option** (roadmap O1): it is rendered and `POST /login` is
+//! served only when `SY_PASSWORD_LOGIN` is on; otherwise `POST /login` is a `404`. Password users
+//! are created with `switchyard user add` and pass the same account gate as everyone else
+//! (`super::principal::gate`: `member`, `disabled_at`).
 //!
-//! 1. `/oauth/authorize` (`server::oauth`'s authorization endpoint) bounces an
-//!    unauthenticated user here mid-flow. If
-//!    login were an SPA route, the *entire* auth path — including the OAuth AS, which has
-//!    nothing to do with the admin UI — would depend on `web/dist` holding a real build.
-//!    `web/dist` is a `build.rs` placeholder on a fresh clone and in CI (`SKIP_UI_BUILD=1`,
-//!    see `docs/architecture.md`), so an SPA login would make the whole auth flow depend on
-//!    a bundle that often simply isn't there.
-//! 2. Server-rendering keeps the session token out of reach of JavaScript entirely: it
-//!    only ever exists as an `HttpOnly` `Set-Cookie` header and a form POST body, never as
-//!    a value any client-side script could read, log, or send somewhere it shouldn't.
+//! **Not an SPA view.** `/oauth/authorize` bounces an unauthenticated user here mid-flow, and
+//! the auth path must not depend on `web/dist` holding a real build; server-rendering also keeps
+//! the session token out of reach of JavaScript (an `HttpOnly` cookie only).
 //!
-//! Two small pages don't earn a template engine — the HTML is one `format!` away.
-//!
-//! Handlers here take plain arguments (`&DatabaseConnection`, `&Config`, request data
-//! already extracted into plain structs) rather than axum's `State`/`Form`/`Query`
-//! extractors bound to `AppState` directly, so the functions below stay testable with plain
-//! values and no axum test harness. `server::router` wraps each one in a one-line real handler
-//! that does the axum-specific extraction and calls straight through.
+//! Handlers take plain arguments so they stay testable without an axum harness;
+//! `server::router` wraps each in a one-line extractor shim.
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use sea_orm::DatabaseConnection;
 use serde::Deserialize;
 
 use crate::config::Config;
-use crate::store::UserStore;
 
-use super::auth;
+use super::state::AppState;
+use super::{auth, principal};
 
 #[derive(Debug, Deserialize)]
 pub struct LoginQuery {
@@ -55,9 +41,7 @@ pub struct LoginForm {
     pub next: Option<String>,
 }
 
-/// `GET /login` — renders the password form, plus a link to the OIDC provider when one is
-/// configured (`cfg.oidc.is_some()`) — the fallback Decision 2 requires: a deployment with no
-/// provider configured still has a way in via the password form alone.
+/// `GET /login` — the provider button, plus the password form when `SY_PASSWORD_LOGIN` is on.
 pub fn get_login(cfg: &Config, next: Option<&str>, oidc_failed: bool) -> Response {
     let next = validate_next(next).unwrap_or("/");
     let error = oidc_failed.then_some("sign-in with the identity provider failed, try again");
@@ -72,7 +56,7 @@ fn render_login_page(cfg: &Config, next: &str, error: Option<&str>) -> String {
         .oidc
         .as_ref()
         .map(|o| (provider_label(&o.issuer), oidc_start_url(next)));
-    render_page(next, error, oidc_link.as_ref())
+    render_page(next, error, oidc_link.as_ref(), cfg.password_login)
 }
 
 /// A short, human-readable label for the provider link — the issuer's own hostname, since
@@ -93,21 +77,26 @@ fn oidc_start_url(next: &str) -> String {
     )
 }
 
-/// `POST /login` — argon2 verify, set the session cookie, redirect to `next` (or `/`).
-/// Failure re-renders the same form with one generic message: this method must not let a
-/// caller distinguish "no such user" from "wrong password" any more than
-/// [`crate::store::UserStore::verify_password`] already refuses to.
-pub async fn post_login(db: &DatabaseConnection, cfg: &Config, form: LoginForm) -> Response {
+/// `POST /login` — only with `SY_PASSWORD_LOGIN`. argon2 verify, the account gate, then the
+/// session cookie and a redirect to `next`. Every refusal — unknown user, wrong password,
+/// disabled, no `member` — re-renders the form with the same generic message.
+pub async fn post_login(state: &AppState, form: LoginForm) -> Response {
+    let cfg = &state.cfg;
+    if !cfg.password_login {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let next = validate_next(form.next.as_deref())
         .unwrap_or("/")
         .to_owned();
 
-    let user = match UserStore::new(db.clone())
+    let user = match state
+        .stores()
+        .user()
         .verify_password(&form.email, &form.password)
         .await
     {
-        Ok(Some(user)) => user,
-        Ok(None) => {
+        Ok(Some(user)) if principal::gate(&user, cfg.perms_ttl).is_some() => user,
+        Ok(_) => {
             return (
                 StatusCode::UNAUTHORIZED,
                 Html(render_login_page(
@@ -132,7 +121,7 @@ pub async fn post_login(db: &DatabaseConnection, cfg: &Config, form: LoginForm) 
         }
     };
 
-    let cookie_value = match auth::create_session(db, user.id, cfg.session_ttl).await {
+    let cookie_value = match auth::create_session(&state.db, user.id, None, cfg.session_ttl).await {
         Ok(v) => v,
         Err(e) => {
             tracing::error!(error = %e, "login: session creation failed");
@@ -156,16 +145,13 @@ pub async fn post_login(db: &DatabaseConnection, cfg: &Config, form: LoginForm) 
     response
 }
 
-/// `GET /logout` — best-effort session delete, clears the cookie, redirects to `/login`.
-/// Idempotent: calling it with no session cookie, or a stale one, still redirects cleanly.
-pub async fn get_logout(
-    db: &DatabaseConnection,
-    cfg: &Config,
-    cookie_header: Option<&str>,
-) -> Response {
+/// `GET /logout` — best-effort delete of the session and its grant, clears the cookie,
+/// redirects to `/login`. Idempotent.
+pub async fn get_logout(state: &AppState, cookie_header: Option<&str>) -> Response {
+    let cfg = &state.cfg;
     if let Some(token) =
         cookie_header.and_then(|h| auth::cookie_value(h, auth::SESSION_COOKIE_NAME))
-        && let Err(e) = auth::delete_session(db, token).await
+        && let Err(e) = auth::delete_session(&state.stores(), token).await
     {
         tracing::warn!(error = %e, "logout: failed to delete session row");
     }
@@ -220,20 +206,45 @@ fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// `oidc_link` is `Some((provider_label, start_url))` when a provider is configured — rendered
-/// above the password form with a divider, never in its place (Decision 2's fallback).
-fn render_page(next: &str, error: Option<&str>, oidc_link: Option<&(String, String)>) -> String {
+/// `oidc_link` is `Some((provider_label, start_url))` when a provider is configured; the
+/// password form follows only when `password_form` (`SY_PASSWORD_LOGIN`) is on.
+fn render_page(
+    next: &str,
+    error: Option<&str>,
+    oidc_link: Option<&(String, String)>,
+    password_form: bool,
+) -> String {
     let error_html = match error {
         Some(e) => format!(r#"<p class="error">{}</p>"#, html_escape(e)),
         None => String::new(),
     };
     let oidc_html = match oidc_link {
         Some((label, url)) => format!(
-            r#"<a class="oidc-btn" href="{}">Sign in with {}</a><p class="divider">or</p>"#,
+            r#"<a class="oidc-btn" href="{}">Sign in with {}</a>"#,
             html_escape(url),
             html_escape(label)
         ),
         None => String::new(),
+    };
+    let form_html = if password_form {
+        let divider = if oidc_link.is_some() {
+            r#"<p class="divider">or (development login)</p>"#
+        } else {
+            ""
+        };
+        format!(
+            r#"{divider}<form method="post" action="/login">
+  <input type="hidden" name="next" value="{next}">
+  <label>Email<input type="email" name="email" required autofocus></label>
+  <label>Password<input type="password" name="password" required></label>
+  <button type="submit">Sign in</button>
+</form>"#,
+            next = html_escape(next),
+        )
+    } else if oidc_link.is_none() {
+        r#"<p class="error">No login is configured on this server.</p>"#.to_owned()
+    } else {
+        String::new()
     };
     format!(
         r#"<!doctype html>
@@ -250,17 +261,11 @@ fn render_page(next: &str, error: Option<&str>, oidc_link: Option<&(String, Stri
 <p class="sub">Sign in to manage your endpoints</p>
 {error_html}
 {oidc_html}
-<form method="post" action="/login">
-  <input type="hidden" name="next" value="{next}">
-  <label>Email<input type="email" name="email" required autofocus></label>
-  <label>Password<input type="password" name="password" required></label>
-  <button type="submit">Sign in</button>
-</form>
+{form_html}
 </main>
 </body>
 </html>
-"#,
-        next = html_escape(next),
+"#
     )
 }
 
@@ -284,6 +289,8 @@ mod tests {
                 client_id: "client-1".into(),
                 client_secret: Secret::from_raw("shh".into()),
                 redirect_uri: "http://test.local:8080/login/oidc/callback".into(),
+                perms_claim: "perms".into(),
+                extra_scopes: Vec::new(),
             }),
             ..cfg()
         }
@@ -322,6 +329,7 @@ mod tests {
             "/a\"onmouseover=alert(1)",
             Some("<script>steal()</script>"),
             None,
+            true,
         );
         assert!(!html.contains("<script>steal()"));
         assert!(!html.contains(r#""onmouseover"#));
@@ -330,7 +338,7 @@ mod tests {
 
     #[test]
     fn render_page_omits_the_oidc_link_when_none() {
-        let html = render_page("/runs", None, None);
+        let html = render_page("/runs", None, None, true);
         // The `.oidc-btn` rule lives in the linked stylesheet regardless; what must be absent
         // here is an element actually using it.
         assert!(!html.contains(r#"class="oidc-btn""#));
@@ -342,6 +350,11 @@ mod tests {
             "/runs",
             None,
             Some(&("idp.example.com".to_owned(), "/login/oidc/start".to_owned())),
+            false,
+        );
+        assert!(
+            !html.contains("<form"),
+            "no password form unless SY_PASSWORD_LOGIN"
         );
         assert!(html.contains(r#"class="oidc-btn""#));
         assert!(html.contains("idp.example.com"));

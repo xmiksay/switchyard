@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use switchyard::http::{SsrfPolicy, UrlTemplate};
 use switchyard::model::{
-    Access, ApiCall, Budgets, Origin, Pagination, Param, ParamLocation, ParamType, ScriptDef, Slug,
+    Access, ApiCall, Budgets, Origin, Pagination, Param, ParamLocation, ParamType, Scope,
+    ScriptDef, Slug,
 };
 use switchyard::resolve::EndpointPlan;
 use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
@@ -29,7 +30,7 @@ use crate::fixture::harness::{service_for, slug};
 pub fn plan_with_script(fixture: &Fixture, script_slug: &Slug) -> EndpointPlan {
     let service = service_for(fixture);
     let call = ApiCall {
-        owner_id: uuid::Uuid::nil(),
+        scope: Scope::Space,
         slug: slug("item"),
         service_slug: service.slug.clone(),
         method: ::http::Method::GET,
@@ -96,7 +97,7 @@ pub fn plan_with_script(fixture: &Fixture, script_slug: &Slug) -> EndpointPlan {
     callable_by.insert(script_slug.clone(), callable);
 
     EndpointPlan {
-        owner_id: uuid::Uuid::nil(),
+        scope: Scope::Space,
         slug: slug("ep-script"),
         write_ceiling: Access::Read,
         instructions: None,
@@ -117,7 +118,7 @@ pub fn plan_with_script(fixture: &Fixture, script_slug: &Slug) -> EndpointPlan {
 
 pub fn script_def(source: &str) -> ScriptDef {
     ScriptDef {
-        owner_id: uuid::Uuid::nil(),
+        scope: Scope::Space,
         slug: slug("demo-script"),
         source: source.to_owned(),
         params: vec![],

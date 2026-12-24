@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use uuid::Uuid;
 
+use super::Scope;
 use super::param::Param;
 use super::projection::Projection;
 use super::slug::Slug;
@@ -39,9 +39,8 @@ pub enum Pagination {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiCall {
-    /// The user who created this api_call — always the same owner as `service_slug`'s service
-    /// (enforced at write time). See `model::Service::owner_id`.
-    pub owner_id: Uuid,
+    /// Always the scope of `service_slug`'s service (enforced at write time).
+    pub scope: Scope,
     pub slug: Slug,
     /// Which service this call targets — and, transitively, which auth provider (if any) it
     /// uses: a service has at most one ([`crate::model::AuthProvider::service_slug`] is

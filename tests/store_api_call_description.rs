@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use common::ScratchDb;
 
-use switchyard::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
+use switchyard::model::{Access, ApiCall, Origin, Pagination, Scope, Service, Slug};
 use switchyard::store::Stores;
 
 fn slug(s: &str) -> Slug {
@@ -22,7 +22,7 @@ fn slug(s: &str) -> Slug {
 fn sample_service(owner_id: uuid::Uuid, name: &str) -> Service {
     let base_url: url::Url = format!("https://{name}.example.com/").parse().unwrap();
     Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -36,7 +36,7 @@ fn sample_service(owner_id: uuid::Uuid, name: &str) -> Service {
 
 fn sample_api_call(owner_id: uuid::Uuid, service_slug: &Slug, name: &str) -> ApiCall {
     ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         service_slug: service_slug.clone(),
         method: http::Method::GET,
@@ -61,7 +61,7 @@ async fn api_call_description_round_trips() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let service = sample_service(owner_id, "call-desc-svc");
@@ -76,7 +76,7 @@ async fn api_call_description_round_trips() -> Result<()> {
 
     let fetched = stores
         .api_call()
-        .get(owner_id, &service.slug, &api_call.slug)
+        .get(Scope::User(owner_id), &service.slug, &api_call.slug)
         .await?
         .expect("api_call exists");
     assert_eq!(
@@ -94,7 +94,7 @@ async fn absent_api_call_description_comes_back_as_none_not_empty_string() -> Re
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let service = sample_service(owner_id, "call-nodesc-svc");
@@ -111,7 +111,7 @@ async fn absent_api_call_description_comes_back_as_none_not_empty_string() -> Re
 
     let fetched = stores
         .api_call()
-        .get(owner_id, &service.slug, &undocumented.slug)
+        .get(Scope::User(owner_id), &service.slug, &undocumented.slug)
         .await?
         .expect("api_call exists");
     assert_eq!(fetched.api_call.description, None);

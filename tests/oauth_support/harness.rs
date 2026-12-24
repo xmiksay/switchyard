@@ -23,6 +23,7 @@ use switchyard::store::{NewUser, Stores};
 use crate::common::ScratchDb;
 use crate::fixture::harness::loopback_pool;
 use crate::fixture::{Behavior, Fixture};
+use switchyard::model::Scope;
 
 pub const REDIRECT_URI: &str = "http://client.example/callback";
 
@@ -47,7 +48,7 @@ pub async fn setup() -> Result<Option<Harness>> {
         return Ok(None);
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let fixture = Fixture::start().await;
     fixture.set(
@@ -105,12 +106,14 @@ pub async fn login_cookie(h: &Harness, email: &str) -> Result<String> {
         .create(NewUser {
             email: email.to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
-    pack::import(&h.stores, &h.demo, false, user.id).await?;
+    pack::import(&h.stores, &h.demo, false, Scope::User(user.id)).await?;
     let token = switchyard::server::auth::create_session(
         &h.db.conn,
         user.id,
+        None,
         std::time::Duration::from_secs(3600),
     )
     .await?;

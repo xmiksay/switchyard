@@ -8,7 +8,6 @@ use crate::http::redact_message;
 use crate::resolve::EndpointPlan;
 use crate::runtime::Executor;
 use crate::server::identity::Caller;
-use crate::store::RunCallerKind;
 
 use super::invoke::{self, DispatchError, ToolCallOutcome};
 use super::registry;
@@ -43,10 +42,7 @@ pub(super) async fn tools_call(
     // service token, and `caller.kind` (`CallerKind::Oauth`/`CallerKind::ServiceToken`) already
     // says which — `From<CallerKind> for RunCallerKind` (`server::identity`) is the one place
     // that mapping is written down.
-    let caller_kind = RunCallerKind::from(caller.kind);
-    let caller_id = caller.id.to_string();
-
-    match invoke::dispatch(executor, plan, name, arguments, caller_kind, caller_id).await {
+    match invoke::dispatch(executor, plan, name, arguments, caller.run_caller()).await {
         Ok(outcome) => JsonRpcResponse::success(id, tool_envelope(outcome)),
         Err(DispatchError::UnknownTool(name)) => {
             JsonRpcResponse::error(id, -32602, format!("Unknown tool: {name}"))

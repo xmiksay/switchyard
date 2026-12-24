@@ -16,12 +16,12 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::services;
-use crate::model::{Service, Slug};
+use crate::model::{Scope, Service, Slug};
 
 use super::meta::MetaStore;
 use super::{
-    StoreError, db_err, json_origin_set, json_string_map, origins_to_json, parse_slug, parse_url,
-    string_map_to_json,
+    StoreError, db_err, in_scope, json_origin_set, json_string_map, origins_to_json, parse_slug,
+    parse_url, slug_taken, string_map_to_json,
 };
 
 #[derive(Clone)]
@@ -34,15 +34,25 @@ impl ServiceStore {
         Self { db }
     }
 
-    /// Inserts a new service row. [`StoreError::Conflict`] if `service.owner_id`/`service.slug`
+    /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
+    /// is the one lookup that needs no scope. Authorization starts here.
+    pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
+        Ok(services::Entity::find()
+            .filter(services::Column::Slug.eq(slug.as_str()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("services::scope_of"))?
+            .map(|row| Scope::from_owner(row.owner_id)))
+    }
+
+    /// Inserts a new service row. [`StoreError::Conflict`] if `service.scope`/`service.slug`
     /// already has a row — surfacing the unique-index violation as a typed error instead of a
     /// bare [`StoreError::Db`].
     pub async fn create(&self, service: &Service) -> Result<(), StoreError> {
-        if self
-            .get_by_slug(service.owner_id, &service.slug)
-            .await?
-            .is_some()
-        {
+        if let Some(existing) = self.scope_of(&service.slug).await? {
+            if existing != service.scope {
+                return Err(slug_taken("service", &service.slug));
+            }
             return Err(StoreError::Conflict(format!(
                 "service {:?} already exists",
                 service.slug.as_str()
@@ -57,9 +67,9 @@ impl ServiceStore {
         txn.commit().await.map_err(db_err("service::create"))
     }
 
-    /// Replaces every field of the service identified by `(service.owner_id, service.slug)`.
+    /// Replaces every field of the service identified by `(service.scope, service.slug)`.
     pub async fn update(&self, service: &Service) -> Result<(), StoreError> {
-        let id = self.id_by_slug(service.owner_id, &service.slug).await?;
+        let id = self.id_by_slug(service.scope, &service.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("service::update"))?;
         let mut active = to_active_model(service, id);
         active.updated_at = Set(Utc::now().into());
@@ -73,11 +83,11 @@ impl ServiceStore {
 
     pub async fn get_by_slug(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         slug: &Slug,
     ) -> Result<Option<Service>, StoreError> {
         let row = services::Entity::find()
-            .filter(services::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(services::Column::OwnerId, scope))
             .filter(services::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
@@ -85,9 +95,9 @@ impl ServiceStore {
         row.map(to_model).transpose()
     }
 
-    pub async fn list(&self, owner_id: Uuid) -> Result<Vec<Service>, StoreError> {
+    pub async fn list(&self, scope: Scope) -> Result<Vec<Service>, StoreError> {
         let rows = services::Entity::find()
-            .filter(services::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(services::Column::OwnerId, scope))
             .order_by_asc(services::Column::Slug)
             .all(&self.db)
             .await
@@ -95,8 +105,8 @@ impl ServiceStore {
         rows.into_iter().map(to_model).collect()
     }
 
-    pub async fn delete(&self, owner_id: Uuid, slug: &Slug) -> Result<(), StoreError> {
-        let id = self.id_by_slug(owner_id, slug).await?;
+    pub async fn delete(&self, scope: Scope, slug: &Slug) -> Result<(), StoreError> {
+        let id = self.id_by_slug(scope, slug).await?;
         let txn = self.db.begin().await.map_err(db_err("service::delete"))?;
         services::Entity::delete_by_id(id)
             .exec(&txn)
@@ -106,12 +116,12 @@ impl ServiceStore {
         txn.commit().await.map_err(db_err("service::delete"))
     }
 
-    /// Resolves a service's primary key from `(owner_id, slug)` — an internal join helper for
+    /// Resolves a service's primary key from `(scope, slug)` — an internal join helper for
     /// sibling stores (`api_call`, `auth_provider`); a `Uuid` is a plain scalar, never an
     /// `entity::Model`.
-    pub(crate) async fn id_by_slug(&self, owner_id: Uuid, slug: &Slug) -> Result<Uuid, StoreError> {
+    pub(crate) async fn id_by_slug(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
         services::Entity::find()
-            .filter(services::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(services::Column::OwnerId, scope))
             .filter(services::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
@@ -136,7 +146,8 @@ impl ServiceStore {
 fn to_active_model(service: &Service, id: Uuid) -> services::ActiveModel {
     services::ActiveModel {
         id: Set(id),
-        owner_id: Set(service.owner_id),
+        scope_kind: Set(service.scope.kind().as_db().to_owned()),
+        owner_id: Set(service.scope.owner_id()),
         slug: Set(service.slug.as_str().to_owned()),
         base_url: Set(service.base_url.to_string()),
         origin_allowlist: Set(origins_to_json(&service.origin_allowlist)),
@@ -151,7 +162,7 @@ fn to_active_model(service: &Service, id: Uuid) -> services::ActiveModel {
 
 fn to_model(row: services::Model) -> Result<Service, StoreError> {
     Ok(Service {
-        owner_id: row.owner_id,
+        scope: Scope::from_owner(row.owner_id),
         slug: parse_slug(&row.slug)?,
         base_url: parse_url(&row.base_url)?,
         origin_allowlist: json_origin_set(&row.origin_allowlist, "services.origin_allowlist")?,

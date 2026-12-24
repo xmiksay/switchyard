@@ -22,9 +22,8 @@ pub(crate) use items::{
     script_to_pack,
 };
 
+use crate::model::Scope;
 use std::collections::BTreeSet;
-
-use uuid::Uuid;
 
 use crate::model::{
     Access, Budgets, Cardinality, Origin, Pagination, Param, ParamLocation, ParamType, Projection,
@@ -256,7 +255,7 @@ pub(crate) fn service_to_pack(s: &Service) -> PackService {
 }
 
 pub(crate) fn service_from_pack(
-    owner_id: Uuid,
+    scope: Scope,
     slug: Slug,
     s: &PackService,
 ) -> Result<Service, ConvertError> {
@@ -267,7 +266,7 @@ pub(crate) fn service_from_pack(
         .map(|o| parse_origin(o))
         .collect::<Result<BTreeSet<_>, _>>()?;
     Ok(Service {
-        owner_id,
+        scope,
         slug,
         base_url,
         origin_allowlist,

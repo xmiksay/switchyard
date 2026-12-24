@@ -13,8 +13,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Pagination, Param, ParamLocation, ParamType, Slug, Tag,
-    TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, Pagination, Param, ParamLocation, ParamType, Scope,
+    Slug, Tag, TagExpr,
 };
 
 use api_support::{admin, setup};
@@ -37,7 +37,7 @@ fn service_body(slug: &str, base_url: &str, origin: &str) -> serde_json::Value {
 
 fn get_item_call(owner_id: uuid::Uuid, service_slug: &Slug) -> ApiCall {
     ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("get-prefixed-item"),
         service_slug: service_slug.clone(),
         method: http::Method::GET,
@@ -90,7 +90,7 @@ async fn an_api_call_on_a_base_url_with_a_path_requests_the_prefixed_path() -> R
     h.stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id: h.admin_id,
+            scope: h.admin_scope(),
             slug: slug("ep-prefixed"),
             tag_expr: TagExpr::Has(tag),
             write_ceiling: Access::Read,

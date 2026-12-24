@@ -5,17 +5,17 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use uuid::Uuid;
 
-use crate::model::{Budgets, EndpointDef};
+use crate::model::{Budgets, EndpointDef, Scope, ScopeKind};
 use crate::pack::PackEndpoint;
 use crate::resolve::plan::ToolTarget;
 use crate::server::state::AppState;
 
+use super::access::{self, Kind, ScopeQuery};
 use super::convert::{access_to_str, parse_slug};
 use super::convert_items::{endpoint_from_pack, endpoint_to_pack};
 use super::dto::{EndpointCreate, EndpointView};
@@ -33,6 +33,7 @@ pub fn router() -> Router<AppState> {
 fn to_view(e: &EndpointDef) -> EndpointView {
     EndpointView {
         slug: e.slug.as_str().to_owned(),
+        scope: e.scope.into(),
         def: endpoint_to_pack(e),
     }
 }
@@ -40,50 +41,47 @@ fn to_view(e: &EndpointDef) -> EndpointView {
 // See `services.rs`'s own comment: the `_for_owner` functions below are the real logic, reused
 // as-is by `server::mcp::control::endpoints`; the axum handlers are thin shims.
 
-pub(crate) async fn list_for_owner(
-    state: &AppState,
-    owner_id: Uuid,
-) -> Result<Vec<EndpointView>, ApiError> {
+async fn list_for_owner(state: &AppState, scope: Scope) -> Result<Vec<EndpointView>, ApiError> {
     let all = state
         .stores()
         .endpoint()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(ApiError::from_store)?;
     Ok(all.iter().map(to_view).collect())
 }
 
-pub(crate) async fn get_by_owner(
+async fn get_by_owner(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: &str,
 ) -> Result<EndpointView, ApiError> {
     let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
     let endpoint = state
         .stores()
         .endpoint()
-        .get(owner_id, &parsed)
+        .get(scope, &parsed)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("endpoint {slug:?} not found")))?;
     Ok(to_view(&endpoint))
 }
 
-pub(crate) async fn create_for_owner(
+async fn create_for_owner(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: String,
     def: PackEndpoint,
 ) -> Result<EndpointView, ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
-        owner_id,
+        scope,
         PendingChange::UpsertEndpoint(slug, def.clone()),
     )
     .await
     .map_err(ApiError::Validation)?;
-    let endpoint = endpoint_from_pack(owner_id, parsed, &def).map_err(ApiError::BadRequest)?;
+    let endpoint = endpoint_from_pack(scope, parsed, &def).map_err(ApiError::BadRequest)?;
     state
         .stores()
         .endpoint()
@@ -93,21 +91,21 @@ pub(crate) async fn create_for_owner(
     Ok(to_view(&endpoint))
 }
 
-pub(crate) async fn update_for_owner(
+async fn update_for_owner(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: String,
     def: PackEndpoint,
 ) -> Result<EndpointView, ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
-        owner_id,
+        scope,
         PendingChange::UpsertEndpoint(slug, def.clone()),
     )
     .await
     .map_err(ApiError::Validation)?;
-    let endpoint = endpoint_from_pack(owner_id, parsed, &def).map_err(ApiError::BadRequest)?;
+    let endpoint = endpoint_from_pack(scope, parsed, &def).map_err(ApiError::BadRequest)?;
     state
         .stores()
         .endpoint()
@@ -117,33 +115,77 @@ pub(crate) async fn update_for_owner(
     Ok(to_view(&endpoint))
 }
 
-pub(crate) async fn delete_for_owner(
-    state: &AppState,
-    owner_id: Uuid,
-    slug: String,
-) -> Result<(), ApiError> {
+async fn delete_for_owner(state: &AppState, scope: Scope, slug: String) -> Result<(), ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    validate_change(
-        &state.stores(),
-        owner_id,
-        PendingChange::RemoveEndpoint(slug),
-    )
-    .await
-    .map_err(ApiError::Validation)?;
+    validate_change(&state.stores(), scope, PendingChange::RemoveEndpoint(slug))
+        .await
+        .map_err(ApiError::Validation)?;
     state
         .stores()
         .endpoint()
-        .delete(owner_id, &parsed)
+        .delete(scope, &parsed)
         .await
         .map_err(ApiError::from_store)?;
     Ok(())
 }
 
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    filter: Option<ScopeKind>,
+) -> Result<Vec<EndpointView>, ApiError> {
+    let mut out = Vec::new();
+    for scope in access::visible_scopes(state, caller, filter).await? {
+        out.extend(list_for_owner(state, scope).await?);
+    }
+    Ok(out)
+}
+
+pub(crate) async fn get_visible(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<EndpointView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Endpoint, slug).await?;
+    get_by_owner(state, scope, slug).await
+}
+
+pub(crate) async fn create_as(
+    state: &AppState,
+    caller: &Caller,
+    scope: ScopeKind,
+    slug: String,
+    def: PackEndpoint,
+) -> Result<EndpointView, ApiError> {
+    let scope = access::create_scope(caller, Kind::Endpoint, scope)?;
+    create_for_owner(state, scope, slug, def).await
+}
+
+pub(crate) async fn update_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: String,
+    def: PackEndpoint,
+) -> Result<EndpointView, ApiError> {
+    let scope = access::writable(state, caller, Kind::Endpoint, &slug).await?;
+    update_for_owner(state, scope, slug, def).await
+}
+
+pub(crate) async fn delete_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: String,
+) -> Result<(), ApiError> {
+    let scope = access::writable(state, caller, Kind::Endpoint, &slug).await?;
+    delete_for_owner(state, scope, slug).await
+}
+
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
+    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<EndpointView>>, ApiError> {
-    Ok(Json(list_for_owner(&state, caller.id).await?))
+    Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
 async fn get_one(
@@ -151,7 +193,7 @@ async fn get_one(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Json<EndpointView>, ApiError> {
-    Ok(Json(get_by_owner(&state, caller.id, &slug).await?))
+    Ok(Json(get_visible(&state, &caller, &slug).await?))
 }
 
 async fn create(
@@ -159,7 +201,7 @@ async fn create(
     caller: Caller,
     Json(body): Json<EndpointCreate>,
 ) -> Result<(StatusCode, Json<EndpointView>), ApiError> {
-    let view = create_for_owner(&state, caller.id, body.slug, body.def).await?;
+    let view = create_as(&state, &caller, body.scope, body.slug, body.def).await?;
     Ok((StatusCode::CREATED, Json(view)))
 }
 
@@ -169,7 +211,7 @@ async fn update(
     Path(slug): Path<String>,
     Json(body): Json<PackEndpoint>,
 ) -> Result<Json<EndpointView>, ApiError> {
-    Ok(Json(update_for_owner(&state, caller.id, slug, body).await?))
+    Ok(Json(update_as(&state, &caller, slug, body).await?))
 }
 
 async fn remove(
@@ -177,7 +219,7 @@ async fn remove(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    delete_for_owner(&state, caller.id, slug).await?;
+    delete_as(&state, &caller, slug).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -223,14 +265,15 @@ pub(crate) struct PlanView {
 }
 
 /// The real logic behind `plan`, reused by `server::mcp::control::endpoints`'s `endpoint.plan`
-/// tool — see `services.rs`'s own comment.
-pub(crate) async fn plan_for_owner(
+/// tool. Reading a plan only needs read access to the endpoint.
+pub(crate) async fn plan_visible(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     slug: &str,
 ) -> Result<PlanView, ApiError> {
+    let scope: Scope = access::readable(state, caller, Kind::Endpoint, slug).await?;
     let endpoint_slug = parse_slug(slug).map_err(ApiError::BadRequest)?;
-    let plan = resolve_plan(state, owner_id, &endpoint_slug).await?;
+    let plan = resolve_plan(state, scope, &endpoint_slug).await?;
 
     let tools = plan
         .tools
@@ -266,5 +309,5 @@ async fn plan(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Json<PlanView>, ApiError> {
-    Ok(Json(plan_for_owner(&state, caller.id, &slug).await?))
+    Ok(Json(plan_visible(&state, &caller, &slug).await?))
 }

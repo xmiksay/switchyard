@@ -21,7 +21,7 @@ NOUI := SKIP_UI_BUILD=1
 
 .DEFAULT_GOAL := help
 .PHONY: help deps ui build run dev check fmt lint test test-unit test-int test-ui \
-        coverage db-create db-reset migrate migrate-status seed demo-upstream verify image clean
+        coverage db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
@@ -91,8 +91,16 @@ migrate: ## Apply pending migrations
 migrate-status: ## Show migration status
 	$(NOUI) cargo run -- migrate status
 
-seed: ## Import the bundled demo pack
-	$(NOUI) cargo run -- import examples/demo.pack.yaml
+seed: ## Import the bundled demo pack into the shared space
+	$(NOUI) cargo run -- import --space examples/demo.pack.yaml
+
+# Development only: a local password admin for SY_PASSWORD_LOGIN=true (roadmap O1). Production
+# signs in through OIDC; accounts and permissions then come from the IdP.
+DEV_EMAIL ?= dev@example.com
+DEV_PASSWORD ?= development
+DEV_PERMS ?= member,admin
+dev-user: ## Create a local password user (DEV_EMAIL/DEV_PASSWORD/DEV_PERMS) for SY_PASSWORD_LOGIN
+	$(NOUI) cargo run -- user add $(DEV_EMAIL) --password $(DEV_PASSWORD) --perms $(DEV_PERMS)
 
 demo-upstream: ## Run the fake upstream the demo pack curates (port 8089)
 	$(NOUI) cargo run --example demo_upstream

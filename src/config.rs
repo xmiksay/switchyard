@@ -11,8 +11,8 @@ use crate::model::StateLimits;
 use crate::secret::{Keyring, Secret};
 
 /// Prefix for upstream credential env vars. An `auth_provider` row either names one of these
-/// (`credential_env_key`) or stores its own value instead (`credential_value`, the per-owner
-/// case); see [`crate::model::CredentialSource`] and [`crate::secret`].
+/// (`credential_env_key`, space providers only) or stores its own value instead
+/// (`credential_value`, sealed); see [`crate::model::CredentialSource`] and [`crate::secret`].
 pub const CREDENTIAL_PREFIX: &str = "SY_CRED_";
 
 /// External OIDC provider configuration for human login (`server::oidc`). This crate is the
@@ -34,6 +34,11 @@ pub struct OidcConfig {
     /// `{base_url}/login/oidc/callback` — computed once here so every caller uses the same
     /// value rather than re-deriving it (and risking a mismatch the provider would reject).
     pub redirect_uri: String,
+    /// `SY_OIDC_PERMS_CLAIM` (default `perms`): the ID token claim holding the permission array.
+    pub perms_claim: String,
+    /// `SY_OIDC_EXTRA_SCOPES`, space-separated, requested on top of `openid profile email
+    /// offline_access` — typically switchyard's own API scope (`api://switchyard/access`).
+    pub extra_scopes: Vec<String>,
 }
 
 /// Not `PartialEq`/`Eq`: [`Secret`] deliberately implements neither (see its own module doc), so
@@ -47,19 +52,20 @@ pub struct Config {
     /// `.well-known` metadata documents, so a wrong value breaks discovery rather than
     /// degrading it gracefully.
     pub base_url: String,
-    /// Seeds the very first user account on a fresh deployment (`migration::m0007_seed_first_user`,
-    /// idempotent — a no-op once any user exists). There is no notion of "admin" left to seed:
-    /// every signed-in session can read and write every definition.
-    pub seed_email: Option<String>,
-    pub seed_password: Option<String>,
     pub run_retention_days: u32,
     /// Let the SSRF guard accept loopback upstreams. False everywhere except integration
     /// tests, whose fixture server is a real listener on 127.0.0.1.
     pub allow_loopback_upstream: bool,
     pub session_ttl: Duration,
+    /// `SY_PERMS_TTL_HOURS` (default 168 = 7 days): how long an OIDC user's permission snapshot
+    /// stays valid without a successful refresh from the IdP (design §3).
+    pub perms_ttl: Duration,
+    /// `SY_PASSWORD_LOGIN`: the local password form, for development and tests only (roadmap
+    /// O1). Off by default; OIDC is the production login.
+    pub password_login: bool,
     pub max_request_bytes: usize,
-    /// `None` when no provider is configured — `/login` then offers only the local password
-    /// form. See [`OidcConfig`] and this module's own doc.
+    /// `None` when no provider is configured. `switchyard serve` refuses to start with neither
+    /// this nor `password_login`; the router itself builds either way, for tests.
     pub oidc: Option<OidcConfig>,
     /// `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES`.
     pub state: StateLimits,
@@ -86,8 +92,6 @@ impl Config {
             base_url,
             host,
             port,
-            seed_email: get("SY_SEED_EMAIL"),
-            seed_password: get("SY_SEED_PASSWORD"),
             run_retention_days: parse_or(
                 get("SY_RUN_RETENTION_DAYS"),
                 30,
@@ -98,6 +102,10 @@ impl Config {
                 60 * 60
                     * parse_or::<u64>(get("SY_SESSION_TTL_HOURS"), 720, "SY_SESSION_TTL_HOURS")?,
             ),
+            perms_ttl: Duration::from_secs(
+                60 * 60 * parse_or::<u64>(get("SY_PERMS_TTL_HOURS"), 168, "SY_PERMS_TTL_HOURS")?,
+            ),
+            password_login: parse_bool(get("SY_PASSWORD_LOGIN"))?,
             max_request_bytes: parse_or(
                 get("SY_MAX_REQUEST_BYTES"),
                 1024 * 1024,
@@ -116,9 +124,6 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
-        if self.seed_email.is_some() != self.seed_password.is_some() {
-            bail!("SY_SEED_EMAIL and SY_SEED_PASSWORD must be set together or not at all");
-        }
         if !self.base_url.starts_with("http://") && !self.base_url.starts_with("https://") {
             bail!(
                 "SY_BASE_URL must start with http:// or https://, got {:?}",
@@ -139,11 +144,11 @@ impl Config {
             host: "127.0.0.1".into(),
             port: 8080,
             base_url: "http://127.0.0.1:8080".into(),
-            seed_email: None,
-            seed_password: None,
             run_retention_days: 30,
             allow_loopback_upstream: false,
             session_ttl: Duration::from_secs(3600),
+            perms_ttl: Duration::from_secs(7 * 24 * 3600),
+            password_login: false,
             max_request_bytes: 1024 * 1024,
             oidc: None,
             state: StateLimits::default(),
@@ -162,7 +167,7 @@ impl Config {
             database_url = %redact_db_url(&self.database_url),
             bind = %self.bind_addr(),
             base_url = %self.base_url,
-            first_user_seed = self.seed_email.is_some(),
+            password_login = self.password_login,
             oidc_configured = self.oidc.is_some(),
             active_secret_key = self.keyring.active_kid(),
             run_retention_days = self.run_retention_days,
@@ -174,24 +179,22 @@ impl Config {
                 "SY_ALLOW_LOOPBACK_UPSTREAM is on — the SSRF guard accepts loopback upstreams"
             );
         }
-        // Decision 2's fallback must be visible, not just true: an operator who meant to
-        // configure OIDC but typo'd one of the three env vars should see this line and know
-        // immediately why `/login` isn't offering it, rather than the app failing to start.
         match &self.oidc {
             Some(oidc) => tracing::info!(issuer = %oidc.issuer, "OIDC login provider configured"),
-            None => tracing::info!(
-                "no OIDC provider configured (SY_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET) — \
-                 falling back to local password login only"
-            ),
+            None => tracing::warn!("no OIDC provider configured (SY_OIDC_ISSUER/CLIENT_ID/SECRET)"),
+        }
+        if self.password_login {
+            tracing::warn!(
+                "SY_PASSWORD_LOGIN is on — local password login is for development only"
+            );
         }
     }
 }
 
 /// Builds [`OidcConfig`] from the same testable `get` indirection [`Config::from_lookup`] uses
 /// for everything else. All three of `SY_OIDC_ISSUER`/`SY_OIDC_CLIENT_ID`/
-/// `SY_OIDC_CLIENT_SECRET` or none — a partially configured provider is a startup error, not a
-/// silent fallback to password login, because that's much more likely to be a typo than an
-/// intentional choice.
+/// `SY_OIDC_CLIENT_SECRET` or none — a partially configured provider is a startup error, being
+/// much more likely a typo than an intentional choice.
 fn build_oidc_config(
     get: &impl Fn(&str) -> Option<String>,
     base_url: &str,
@@ -210,6 +213,10 @@ fn build_oidc_config(
                 client_id,
                 client_secret: Secret::from_raw(client_secret),
                 redirect_uri: format!("{base_url}/login/oidc/callback"),
+                perms_claim: get("SY_OIDC_PERMS_CLAIM").unwrap_or_else(|| "perms".into()),
+                extra_scopes: get("SY_OIDC_EXTRA_SCOPES")
+                    .map(|v| v.split_whitespace().map(str::to_owned).collect())
+                    .unwrap_or_default(),
             }))
         }
         _ => bail!(

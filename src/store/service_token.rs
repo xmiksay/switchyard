@@ -249,7 +249,7 @@ impl ServiceTokenStore {
         let mut ids = BTreeSet::new();
         for slug in slugs {
             let id = endpoints
-                .id_by_slug(owner_id, slug)
+                .id_visible_to(owner_id, slug)
                 .await
                 .map_err(|e| match e {
                     StoreError::NotFound => {

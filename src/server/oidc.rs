@@ -1,62 +1,54 @@
-//! OIDC relying-party protocol client for human login (Decision 2). This crate is a *consumer*
-//! of someone else's identity provider here — a different role from [`super::oauth`], which is
-//! this crate acting as an authorization *server* for MCP clients. Do not confuse the two: this
-//! module never issues a token, it only ever receives one from a provider it doesn't control.
+//! OIDC relying-party client for human login (identity §2). This crate is a *consumer* of the
+//! login IdP here — not to be confused with [`super::oauth`], where it is the authorization
+//! server for MCP clients.
 //!
-//! **No JWT / JWKS dependency.** [`fetch_identity`] resolves the signed-in user by calling the
-//! provider's `userinfo` endpoint with the access token, rather than verifying the ID token's
-//! JWT signature. OIDC Core §3.1.3.7 permits skipping that verification when the token came
-//! straight from the token endpoint over TLS — which [`exchange_code`] guarantees, since it's
-//! the only caller that ever obtains one — and doing so avoids pulling in JWKS fetching and a
-//! JWT library for no security gain. If a JWT dependency ever turns out to be genuinely
-//! required, that's a `Cargo.toml` decision, not something this module should force.
-//!
-//! [`super::login`] owns the browser-facing half of the flow (the `state`/PKCE cookie, session
-//! creation); this module only ever talks to the provider.
+//! **Permissions come from the ID token** (roadmap O2), read from the claim named by
+//! `SY_OIDC_PERMS_CLAIM`. The token is not signature-checked: OIDC Core §3.1.3.7 permits that when
+//! it arrives straight from the token endpoint over TLS, which is the only way this module ever
+//! obtains one. Everything else is validated — `iss`, `aud`/`azp`, `exp` and, on login, `nonce`.
+//! A refresh response without an `id_token` (OIDC Core §12.2 makes it optional) leaves the
+//! snapshot untouched, so `SY_PERMS_TTL_HOURS` keeps running.
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::config::OidcConfig;
+use crate::secret::Secret;
 
-/// The subset of `{issuer}/.well-known/openid-configuration` this client actually uses.
+/// The scopes every login asks for; `offline_access` is what yields the grant's refresh token.
+const BASE_SCOPES: &str = "openid profile email offline_access";
+
+/// The subset of `{issuer}/.well-known/openid-configuration` this client uses.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Discovery {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    pub userinfo_endpoint: String,
 }
 
-/// Fetches and parses the provider's discovery document (RFC 8414 / OIDC Discovery 1.0).
 pub async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Discovery> {
     let url = format!("{issuer}/.well-known/openid-configuration");
-    let response = client
+    client
         .get(&url)
         .send()
         .await
         .with_context(|| format!("fetching {url}"))?
         .error_for_status()
-        .with_context(|| format!("{url} returned an error status"))?;
-    response
+        .with_context(|| format!("{url} returned an error status"))?
         .json::<Discovery>()
         .await
         .with_context(|| format!("parsing {url} as OIDC discovery metadata"))
 }
 
-/// A PKCE verifier/challenge pair (RFC 7636, `S256` method only — plain `S256` support is
-/// mandatory for the provider side per the OAuth 2.1 draft this crate's own AS already follows,
-/// see `server::oauth`).
+/// A PKCE verifier/challenge pair (RFC 7636, `S256`).
 pub struct Pkce {
     pub verifier: String,
     pub challenge: String,
 }
 
-/// The verifier is 256 bits of CSPRNG output, base64url-encoded — the same "opaque,
-/// high-entropy, server-generated" shape as [`super::auth::new_token`], which happens to also
-/// satisfy RFC 7636's 43-character minimum length exactly.
 pub fn generate_pkce() -> Pkce {
     let verifier = super::auth::new_token();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -66,14 +58,19 @@ pub fn generate_pkce() -> Pkce {
     }
 }
 
-/// Builds the authorization-endpoint redirect URL: `response_type=code`, scope `openid email`
-/// (`email` is not optional — [`crate::store::UserStore::find_or_create_by_oidc`] needs one to
-/// create a user on first sign-in), the caller's `state`, and PKCE's `code_challenge`/`S256`.
+pub fn scopes(cfg: &OidcConfig) -> String {
+    std::iter::once(BASE_SCOPES)
+        .chain(cfg.extra_scopes.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn authorize_url(
     discovery: &Discovery,
     cfg: &OidcConfig,
     state: &str,
     code_challenge: &str,
+    nonce: &str,
 ) -> Result<url::Url> {
     let mut url = url::Url::parse(&discovery.authorization_endpoint)
         .context("provider's authorization_endpoint is not a valid URL")?;
@@ -81,36 +78,61 @@ pub fn authorize_url(
         .append_pair("response_type", "code")
         .append_pair("client_id", &cfg.client_id)
         .append_pair("redirect_uri", &cfg.redirect_uri)
-        .append_pair("scope", "openid email")
+        .append_pair("scope", &scopes(cfg))
         .append_pair("state", state)
+        .append_pair("nonce", nonce)
         .append_pair("code_challenge", code_challenge)
         .append_pair("code_challenge_method", "S256");
     Ok(url)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct TokenResponse {
-    access_token: String,
+    #[serde(default)]
+    id_token: Option<String>,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_in: Option<u64>,
 }
 
-/// Exchanges an authorization code for an access token (RFC 6749 §4.1.3), authenticating as a
-/// confidential client with `client_secret_basic` — see
-/// [`crate::secret::Secret::into_basic_auth_header`]'s own doc for why that scheme and not
-/// `client_secret_post`. `code_verifier` goes in the body: PKCE doesn't need header-level
-/// sensitivity, since the value it's checked against (`code_challenge`) already crossed the
-/// network once, in the authorize redirect.
+/// What a token-endpoint response yields. The access token itself is not kept: 2a has no use
+/// for it, and 2b mints its own from the grant.
+pub struct Tokens {
+    pub id_token: Option<String>,
+    pub refresh_token: Option<Secret>,
+    pub expires_in: Option<u64>,
+}
+
+impl From<TokenResponse> for Tokens {
+    fn from(r: TokenResponse) -> Self {
+        Tokens {
+            id_token: r.id_token,
+            refresh_token: r.refresh_token.map(Secret::from_raw),
+            expires_in: r.expires_in,
+        }
+    }
+}
+
+/// A refresh either fails for good (`invalid_grant`: revoked, expired, Conditional Access —
+/// the grant must go) or transiently (network, 5xx, anything else — keep the grant and let
+/// the snapshot's TTL decide).
+#[derive(Debug, thiserror::Error)]
+pub enum RefreshError {
+    #[error("the IdP rejected the refresh token (invalid_grant)")]
+    InvalidGrant,
+    #[error("{0:#}")]
+    Transient(anyhow::Error),
+}
+
+/// Authorization-code exchange (RFC 6749 §4.1.3), `client_secret_basic`.
 pub async fn exchange_code(
     client: &reqwest::Client,
     discovery: &Discovery,
     cfg: &OidcConfig,
     code: &str,
     code_verifier: &str,
-) -> Result<String> {
-    let auth_header = cfg
-        .client_secret
-        .clone()
-        .into_basic_auth_header(&cfg.client_id)
-        .context("building the token request's Basic auth header")?;
+) -> Result<Tokens> {
     let params = [
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -118,130 +140,147 @@ pub async fn exchange_code(
         ("code_verifier", code_verifier),
         ("client_id", cfg.client_id.as_str()),
     ];
-    let response = client
-        .post(&discovery.token_endpoint)
-        .header(reqwest::header::AUTHORIZATION, auth_header)
-        .form(&params)
-        .send()
-        .await
-        .context("sending the token request")?
+    let response = token_request(client, discovery, cfg, &params).await?;
+    let response = response
         .error_for_status()
         .context("token endpoint returned an error status")?;
     let body: TokenResponse = response
         .json()
         .await
         .context("parsing the token endpoint's response")?;
-    Ok(body.access_token)
+    Ok(body.into())
 }
 
-#[derive(Debug, Deserialize)]
-struct UserInfoResponse {
-    sub: String,
-    email: Option<String>,
-    /// OIDC Core §5.1's standard claim. `Option` because a provider is free to omit it
-    /// entirely (not every provider verifies email at all) — omission is treated as
-    /// unverified, never as an implicit `true`. See [`Identity::email_verified`]'s own doc
-    /// for why the distinction matters downstream.
-    #[serde(default)]
-    email_verified: Option<bool>,
-}
-
-/// The identity [`super::login`]'s callback resolves a user from.
-pub struct Identity {
-    pub subject: String,
-    pub email: String,
-    /// Whether the provider actually vouches for `email`, per OIDC Core §5.1. This gates
-    /// `store::UserStore::find_or_create_by_oidc`'s claim of an existing unlinked row by
-    /// email — an unverified email is just a self-asserted string, and claiming an account
-    /// on it would be the account-takeover hole that function's doc warns about. Missing the
-    /// claim entirely is treated the same as `false` ([`UserInfoResponse::email_verified`]),
-    /// never as verified by default.
-    pub email_verified: bool,
-}
-
-/// Calls the `userinfo` endpoint with the access token (OIDC Core §5.3) — see this module's own
-/// doc for why this, rather than an ID token signature check, is how the identity is trusted.
-pub async fn fetch_identity(
+/// Refresh-token grant (RFC 6749 §6).
+pub async fn refresh(
     client: &reqwest::Client,
     discovery: &Discovery,
-    access_token: &str,
-) -> Result<Identity> {
-    let response = client
-        .get(&discovery.userinfo_endpoint)
-        .bearer_auth(access_token)
-        .send()
+    cfg: &OidcConfig,
+    refresh_token: &Secret,
+) -> Result<Tokens, RefreshError> {
+    let scope = scopes(cfg);
+    let params = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token.expose_for_token_request()),
+        ("client_id", cfg.client_id.as_str()),
+        ("scope", scope.as_str()),
+    ];
+    let response = token_request(client, discovery, cfg, &params)
         .await
-        .context("sending the userinfo request")?
-        .error_for_status()
-        .context("userinfo endpoint returned an error status")?;
-    let body: UserInfoResponse = response
+        .map_err(RefreshError::Transient)?;
+    let status = response.status();
+    if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNAUTHORIZED {
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        if body.get("error").and_then(Value::as_str) == Some("invalid_grant") {
+            return Err(RefreshError::InvalidGrant);
+        }
+        return Err(RefreshError::Transient(anyhow!(
+            "refresh rejected with {status}"
+        )));
+    }
+    if !status.is_success() {
+        return Err(RefreshError::Transient(anyhow!(
+            "refresh failed with {status}"
+        )));
+    }
+    let body: TokenResponse = response
         .json()
         .await
-        .context("parsing the userinfo response")?;
-    let email = body
-        .email
-        .ok_or_else(|| anyhow!("provider's userinfo response carried no email"))?;
-    Ok(Identity {
-        subject: body.sub,
-        email,
-        email_verified: body.email_verified.unwrap_or(false),
+        .map_err(|e| RefreshError::Transient(anyhow!(e).context("parsing refresh response")))?;
+    Ok(body.into())
+}
+
+async fn token_request(
+    client: &reqwest::Client,
+    discovery: &Discovery,
+    cfg: &OidcConfig,
+    params: &[(&str, &str)],
+) -> Result<reqwest::Response> {
+    let auth_header = cfg
+        .client_secret
+        .clone()
+        .into_basic_auth_header(&cfg.client_id)
+        .context("building the token request's Basic auth header")?;
+    client
+        .post(&discovery.token_endpoint)
+        .header(reqwest::header::AUTHORIZATION, auth_header)
+        .form(params)
+        .send()
+        .await
+        .context("sending the token request")
+}
+
+/// The validated ID token claims switchyard uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdClaims {
+    pub subject: String,
+    pub email: Option<String>,
+    pub name: Option<String>,
+    pub perms: Vec<String>,
+}
+
+/// Decodes an ID token's payload and validates `iss`, `aud`/`azp`, `exp` and — when given —
+/// `nonce`. See the module doc for why there is no signature check.
+pub fn decode_id_token(raw: &str, cfg: &OidcConfig, nonce: Option<&str>) -> Result<IdClaims> {
+    let mut parts = raw.split('.');
+    let (Some(_header), Some(payload), Some(_sig), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        bail!("id_token is not a compact JWS");
+    };
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .context("id_token payload is not base64url")?;
+    let claims: Value = serde_json::from_slice(&bytes).context("id_token payload is not JSON")?;
+    let str_claim = |name: &str| claims.get(name).and_then(Value::as_str);
+
+    if str_claim("iss").map(|i| i.trim_end_matches('/')) != Some(cfg.issuer.as_str()) {
+        bail!("id_token iss does not match the configured issuer");
+    }
+    let audiences: Vec<&str> = match claims.get("aud") {
+        Some(Value::String(a)) => vec![a.as_str()],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    if !audiences.contains(&cfg.client_id.as_str()) {
+        bail!("id_token aud does not contain this client");
+    }
+    if audiences.len() > 1 && str_claim("azp") != Some(cfg.client_id.as_str()) {
+        bail!("id_token has several audiences but azp is not this client");
+    }
+    let exp = claims
+        .get("exp")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| anyhow!("id_token has no exp"))?;
+    if exp <= chrono::Utc::now().timestamp() {
+        bail!("id_token has expired");
+    }
+    if let Some(expected) = nonce
+        && str_claim("nonce") != Some(expected)
+    {
+        bail!("id_token nonce does not match the login flow");
+    }
+    let subject = str_claim("sub")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("id_token has no sub"))?
+        .to_owned();
+    let perms = match claims.get(&cfg.perms_claim) {
+        Some(Value::Array(values)) => values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        Some(Value::String(one)) => vec![one.clone()],
+        _ => Vec::new(),
+    };
+    Ok(IdClaims {
+        subject,
+        email: str_claim("email").map(str::to_owned),
+        name: str_claim("name").map(str::to_owned),
+        perms,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::secret::Secret;
-
-    fn test_cfg() -> OidcConfig {
-        OidcConfig {
-            issuer: "https://idp.example.com".into(),
-            client_id: "client-1".into(),
-            client_secret: Secret::from_raw("shh".into()),
-            redirect_uri: "https://tools.example.com/login/oidc/callback".into(),
-        }
-    }
-
-    fn test_discovery() -> Discovery {
-        Discovery {
-            authorization_endpoint: "https://idp.example.com/authorize".into(),
-            token_endpoint: "https://idp.example.com/token".into(),
-            userinfo_endpoint: "https://idp.example.com/userinfo".into(),
-        }
-    }
-
-    #[test]
-    fn pkce_challenge_matches_the_rfc_7636_appendix_b_test_vector() {
-        // https://www.rfc-editor.org/rfc/rfc7636#appendix-B
-        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-    }
-
-    #[test]
-    fn generated_pkce_pairs_are_unique_and_the_right_length() {
-        let a = generate_pkce();
-        let b = generate_pkce();
-        assert_ne!(a.verifier, b.verifier);
-        assert_ne!(a.challenge, b.challenge);
-        assert_eq!(a.verifier.len(), 43);
-        assert_eq!(a.challenge.len(), 43);
-    }
-
-    #[test]
-    fn authorize_url_carries_every_required_parameter() {
-        let url = authorize_url(&test_discovery(), &test_cfg(), "the-state", "the-challenge")
-            .expect("valid url");
-        let pairs: std::collections::HashMap<_, _> = url.query_pairs().collect();
-        assert_eq!(pairs["response_type"], "code");
-        assert_eq!(pairs["client_id"], "client-1");
-        assert_eq!(
-            pairs["redirect_uri"],
-            "https://tools.example.com/login/oidc/callback"
-        );
-        assert_eq!(pairs["scope"], "openid email");
-        assert_eq!(pairs["state"], "the-state");
-        assert_eq!(pairs["code_challenge"], "the-challenge");
-        assert_eq!(pairs["code_challenge_method"], "S256");
-    }
-}
+#[path = "oidc_tests.rs"]
+mod tests;

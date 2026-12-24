@@ -15,7 +15,7 @@ use serde_json::json;
 
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
-    ScriptDef, Service, Slug, Tag, TagExpr,
+    Scope, ScriptDef, Service, Slug, Tag, TagExpr,
 };
 use switchyard::store::Stores;
 
@@ -34,7 +34,7 @@ async fn seed_service(
 ) -> Result<Slug> {
     let base_url = fixture.base_url();
     let service = Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url)?]),
@@ -50,7 +50,7 @@ async fn seed_service(
 
 fn call_with_required_id(owner_id: uuid::Uuid, service_slug: &Slug) -> ApiCall {
     ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("thing"),
         service_slug: service_slug.clone(),
         method: http::Method::GET,
@@ -98,7 +98,7 @@ async fn a_404_response_still_writes_a_run_calls_row_and_names_the_failure() -> 
     h.stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id: h.admin_id,
+            scope: h.admin_scope(),
             slug: slug("ep-404"),
             tag_expr: TagExpr::Has(tag),
             write_ceiling: Access::Read,
@@ -127,7 +127,7 @@ async fn a_404_response_still_writes_a_run_calls_row_and_names_the_failure() -> 
     let (summary, calls) = h
         .stores
         .run()
-        .get(h.admin_id, run_id)
+        .get(&switchyard::store::RunVisibility::All, run_id)
         .await?
         .expect("the run was persisted");
     assert_eq!(summary.summary.calls_made, 1);
@@ -182,7 +182,7 @@ async fn bad_arguments_fail_before_sending_and_write_no_run_calls_row() -> Resul
     h.stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id: h.admin_id,
+            scope: h.admin_scope(),
             slug: slug("ep-bad-args"),
             tag_expr: TagExpr::Has(tag),
             write_ceiling: Access::Read,
@@ -210,7 +210,7 @@ async fn bad_arguments_fail_before_sending_and_write_no_run_calls_row() -> Resul
     let (summary, calls) = h
         .stores
         .run()
-        .get(h.admin_id, run_id)
+        .get(&switchyard::store::RunVisibility::All, run_id)
         .await?
         .expect("the run was persisted");
     // `calls_made` reflects the whole-batch reservation (`BudgetMeter::reserve_calls`), taken
@@ -257,7 +257,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
         .script()
         .create(
             &ScriptDef {
-                owner_id: h.admin_id,
+                scope: h.admin_scope(),
                 slug: slug("three-calls"),
                 source: THREE_CALLS_SCRIPT.to_owned(),
                 params: Vec::new(),
@@ -271,7 +271,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
     h.stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id: h.admin_id,
+            scope: h.admin_scope(),
             slug: slug("ep-three-calls"),
             tag_expr: TagExpr::Has(tag),
             write_ceiling: Access::Read,
@@ -326,7 +326,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
     let (summary, _calls) = h
         .stores
         .run()
-        .get(h.admin_id, run_id)
+        .get(&switchyard::store::RunVisibility::All, run_id)
         .await?
         .expect("the run was persisted");
     let errors = summary.errors.as_ref().expect("errors present");

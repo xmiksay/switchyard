@@ -1,24 +1,21 @@
-//! `PlanCache`: `(owner_id, slug) -> (generation, Arc<EndpointPlan>)`, invalidated the moment
+//! `PlanCache`: `(scope, slug) -> (generation, Arc<EndpointPlan>)`, invalidated the moment
 //! `meta.definitions_generation` moves. A client calls `tools/list` on every session start;
 //! without this, that would mean re-querying every definition table, recompiling every
 //! template and regenerating every JSON Schema on every single request.
 //!
-//! Keyed by `(owner_id, slug)`, not `slug` alone: `endpoints.slug` is unique per owner, not
-//! globally, so two different people's endpoints can share a slug and must never share a cache
-//! entry.
+//! Keyed by `(scope, slug)`: slugs are globally unique now, but the key also records which scope
+//! a plan was built in, so a plan can never be served for an endpoint that moved scope.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use uuid::Uuid;
-
-use crate::model::Slug;
+use crate::model::{Scope, Slug};
 use crate::store::Stores;
 
 use super::plan::EndpointPlan;
 use super::{ResolveError, build_plan};
 
-type CacheKey = (Uuid, Slug);
+type CacheKey = (Scope, Slug);
 
 #[derive(Default)]
 pub struct PlanCache {
@@ -33,12 +30,12 @@ impl PlanCache {
         Self::default()
     }
 
-    /// Returns the cached plan for `(owner_id, slug)` if it's still current for the store's
+    /// Returns the cached plan for `(scope, slug)` if it's still current for the store's
     /// `meta.definitions_generation`, otherwise builds one, caches it, and returns that.
     pub async fn get_or_build(
         &self,
         stores: &Stores,
-        owner_id: Uuid,
+        scope: Scope,
         slug: &Slug,
     ) -> Result<Arc<EndpointPlan>, ResolveError> {
         let current_gen = stores
@@ -47,12 +44,12 @@ impl PlanCache {
             .await
             .map_err(|e| ResolveError::Store(e.to_string()))?;
 
-        let key: CacheKey = (owner_id, slug.clone());
+        let key: CacheKey = (scope, slug.clone());
         if let Some(plan) = self.cached_at(&key, current_gen) {
             return Ok(plan);
         }
 
-        let plan = Arc::new(build_plan(stores, owner_id, slug).await?);
+        let plan = Arc::new(build_plan(stores, scope, slug).await?);
         self.lock().insert(key, (current_gen, plan.clone()));
         Ok(plan)
     }

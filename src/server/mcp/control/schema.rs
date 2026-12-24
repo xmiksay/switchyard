@@ -185,6 +185,16 @@ pub(super) fn slug_schema(what: &str) -> Value {
 pub(super) fn with_slug(what: &str, mut base: Value) -> Value {
     if let Some(props) = base.get_mut("properties").and_then(Value::as_object_mut) {
         props.insert("slug".to_owned(), slug_schema(what));
+        props.insert(
+            "scope".to_owned(),
+            json!({
+                "enum": ["personal", "space"],
+                "default": "personal",
+                "description": "Where a new definition goes: your personal space (default) or \
+                    the shared space (admin only). Ignored on update — a definition never \
+                    changes scope. Everything it references must be in the same scope."
+            }),
+        );
     }
     if let Some(required) = base.get_mut("required").and_then(Value::as_array_mut) {
         required.insert(0, json!("slug"));

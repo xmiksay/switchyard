@@ -1,15 +1,16 @@
-//! `users` façade. There is no admin/non-admin distinction — see `entity::users`'s own doc —
-//! so this store's job is purely identity: create/find a user by password or by OIDC identity,
-//! verify a password, list, delete.
+//! `users` façade: identity, the permission snapshot (design §3) and `user disable`.
 //!
-//! Local passwords are hashed argon2id (never sha256 — a human-chosen password has far less
-//! entropy than a minted token, so it needs a slow KDF; see [`super::service_token`] for the
-//! opposite call).
+//! An account has exactly one login: an OIDC identity `(issuer, subject)` — production, the
+//! row is created by the first sign-in and never matched on email — or a local password, the
+//! dev/test option behind `SY_PASSWORD_LOGIN` (roadmap O1), created only by `switchyard user add`.
+//! `ck_users_one_login` enforces the "exactly one".
 //!
-//! There is no `model::User` — identity isn't one of the tool-definition aggregates the
-//! `model` module models, so this store defines its own plain, scalar-only [`UserRecord`]/
-//! [`NewUser`] return types rather than reaching for a type that doesn't exist. Neither
-//! wraps an `entity::Model`, so the layering invariant still holds.
+//! `permissions` holds the raw claim strings. For an OIDC user it is the last snapshot read
+//! from a validated ID token (`permissions_updated_at` drives `SY_PERMS_TTL`); for a password
+//! user it is the locally stored list, authoritative and never expiring.
+//!
+//! Local passwords are hashed argon2id — a human-chosen password needs a slow KDF, unlike the
+//! 256-bit tokens [`super::service_token`] hashes with sha256.
 
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
@@ -23,26 +24,50 @@ use uuid::Uuid;
 
 use crate::entity::users;
 
-use super::{StoreError, db_err};
+use super::{StoreError, db_err, json_string_array, strings_to_json};
 
 #[derive(Debug, Clone)]
 pub struct NewUser {
     pub email: String,
     /// Plaintext, hashed inside [`UserStore::create`]. Never stored or logged as-is.
     pub password: String,
+    /// The local permission list, same strings as the IdP claim.
+    pub perms: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserRecord {
     pub id: Uuid,
-    pub email: String,
-    /// `true` for a local-password account. `false` covers both a linked OIDC account
-    /// (`oidc_issuer`/`oidc_subject` set) and a pending, not-yet-linked one created by
-    /// `switchyard user add --oidc-only` (both `None`) — see [`UserStore::create_pending_oidc`].
+    /// Informational for an OIDC user (the IdP may change it); the login name of a password user.
+    pub email: Option<String>,
+    pub display_name: Option<String>,
     pub has_password: bool,
     pub oidc_issuer: Option<String>,
     pub oidc_subject: Option<String>,
+    pub permissions: Vec<String>,
+    pub permissions_updated_at: Option<DateTime<Utc>>,
+    pub disabled_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+impl UserRecord {
+    /// A human label for logs and the CLI: email, else display name, else the id.
+    pub fn label(&self) -> String {
+        self.email
+            .clone()
+            .or_else(|| self.display_name.clone())
+            .unwrap_or_else(|| self.id.to_string())
+    }
+}
+
+/// What an OIDC sign-in asserts, read from the validated ID token.
+#[derive(Debug, Clone)]
+pub struct OidcLogin<'a> {
+    pub issuer: &'a str,
+    pub subject: &'a str,
+    pub email: Option<&'a str>,
+    pub display_name: Option<&'a str>,
+    pub perms: &'a [String],
 }
 
 #[derive(Clone)]
@@ -55,13 +80,12 @@ impl UserStore {
         Self { db }
     }
 
-    /// Creates a local-password user. Errors with [`StoreError::Conflict`] if the email is
-    /// already taken — by either kind of account, since `ux_users_email` is a global unique
-    /// index regardless of login method.
+    /// Creates a local-password user (dev/test only). [`StoreError::Conflict`] when another
+    /// password user already has this email.
     pub async fn create(&self, new: NewUser) -> Result<UserRecord, StoreError> {
-        if self.get_by_email(&new.email).await?.is_some() {
+        if self.get_password_user(&new.email).await?.is_some() {
             return Err(StoreError::Conflict(format!(
-                "a user with email {:?} already exists",
+                "a password user with email {:?} already exists",
                 new.email
             )));
         }
@@ -69,190 +93,98 @@ impl UserStore {
         let id = Uuid::new_v4();
         users::ActiveModel {
             id: Set(id),
-            email: Set(new.email),
+            email: Set(Some(new.email)),
             password_hash: Set(Some(hash)),
-            oidc_issuer: Set(None),
-            oidc_subject: Set(None),
+            permissions: Set(strings_to_json(&new.perms)),
+            permissions_updated_at: Set(Some(Utc::now().into())),
             ..Default::default()
         }
         .insert(&self.db)
         .await
         .map_err(db_err("user::create"))?;
-        self.get_by_id(id)
-            .await?
-            .ok_or_else(|| StoreError::Internal("user disappeared immediately after insert".into()))
+        self.require(id).await
     }
 
-    /// Pre-provisions an account with no password (`switchyard user add --oidc-only`), for an
-    /// operator onboarding someone who will sign in externally. `oidc_issuer`/`oidc_subject`
-    /// stay `NULL` too — nothing to link to yet. The row has no working login until
-    /// [`Self::find_or_create_by_oidc`] *claims* it (binds `(issuer, subject)` in one atomic
-    /// step) on the first OIDC sign-in with a **verified** email matching this row exactly —
-    /// see that method's own doc for why matching on email is safe here specifically, unlike
-    /// for an *already-linked* row. Until claimed, `Self::verify_password` correctly refuses
-    /// this row (`password_hash` is `NULL`).
-    pub async fn create_pending_oidc(&self, email: &str) -> Result<UserRecord, StoreError> {
-        if self.get_by_email(email).await?.is_some() {
-            return Err(StoreError::Conflict(format!(
-                "a user with email {email:?} already exists"
-            )));
-        }
-        let id = Uuid::new_v4();
-        users::ActiveModel {
-            id: Set(id),
-            email: Set(email.to_owned()),
-            password_hash: Set(None),
-            oidc_issuer: Set(None),
-            oidc_subject: Set(None),
-            ..Default::default()
-        }
-        .insert(&self.db)
-        .await
-        .map_err(db_err("user::create_pending_oidc"))?;
-        self.get_by_id(id)
+    /// Creates or refreshes the account bound to `(issuer, subject)` with a fresh permission
+    /// snapshot. Matched on the identity only — never on email, which the IdP may let a user
+    /// change. The caller has already refused a disabled account or a claim without `member`.
+    pub async fn upsert_oidc_login(&self, login: OidcLogin<'_>) -> Result<UserRecord, StoreError> {
+        let now: chrono::DateTime<chrono::FixedOffset> = Utc::now().into();
+        if let Some(existing) = self
+            .get_by_oidc_identity(login.issuer, login.subject)
             .await?
-            .ok_or_else(|| StoreError::Internal("user disappeared immediately after insert".into()))
-    }
-
-    /// Resolves a caller's OIDC identity to a [`UserRecord`]. Three outcomes, tried in order:
-    ///
-    /// 1. **A row already linked to `(issuer, subject)`.** Matched on that pair only — **never**
-    ///    on `email`, which a provider is free to let a user change; matching a *linked* account
-    ///    on email would let a changed email hijack it. The stored email is refreshed on every
-    ///    sign-in, but never drives this lookup.
-    /// 2. **No linked row, but `email_verified` is `true` and an unlinked row has this exact
-    ///    email** — a pending [`Self::create_pending_oidc`] invite, or a password account from
-    ///    [`Self::create`]. That row is *claimed*: `(issuer, subject)` is bound to it via one
-    ///    atomic `UPDATE ... WHERE id = ? AND oidc_issuer IS NULL`, so two concurrent sign-ins
-    ///    can never both believe they claimed it — the loser falls back to re-checking outcome 1.
-    ///
-    ///    Deliberately **not** the account-takeover shape outcome 1 warns about: there, email is
-    ///    mutable data attached to an identity that *already exists*, so trusting it lets
-    ///    someone who can set their email to yours assume your identity. Here the target row has
-    ///    **no identity bound to it at all** — nothing to take over; it's either a pending invite
-    ///    an operator deliberately created, or a password account whose owner is proving control
-    ///    of the address via a real sign-in. `email_verified` is mandatory: an unverified email
-    ///    is self-asserted, and claiming on it would be exactly the hole this avoids. A row
-    ///    linked to a *different* `(issuer, subject)` is never a candidate here at all —
-    ///    excluded by construction (`oidc_issuer IS NULL`).
-    /// 3. **Otherwise, a new row is created and linked.** If the email already belongs to
-    ///    someone (unverified, or linked to a different identity), that row is left untouched
-    ///    and this returns [`StoreError::Conflict`] — `ux_users_email` is global, so two rows
-    ///    can never actually share an address.
-    pub async fn find_or_create_by_oidc(
-        &self,
-        issuer: &str,
-        subject: &str,
-        email: &str,
-        email_verified: bool,
-    ) -> Result<UserRecord, StoreError> {
-        if let Some(user) = self.refresh_linked(issuer, subject, email).await? {
-            return Ok(user);
-        }
-
-        if email_verified && let Some(candidate) = self.get_unlinked_by_email(email).await? {
-            if self
-                .claim_unlinked(candidate.id, issuer, subject, email)
-                .await?
-            {
-                return self.get_by_id(candidate.id).await?.ok_or_else(|| {
-                    StoreError::Internal("user disappeared immediately after being claimed".into())
-                });
-            }
-            // Lost the race — a concurrent sign-in claimed this row first. One deployment has
-            // one issuer, so that's normally the *same* identity signing in twice at once;
-            // re-checking outcome 1 picks up the winner's row.
-            if let Some(user) = self.refresh_linked(issuer, subject, email).await? {
-                return Ok(user);
-            }
-        }
-
-        // Outcome 3's typed `Conflict`, not a raw `ux_users_email` violation: catches both "no
-        // candidate to claim" and "claim refused" (unverified, or linked to a different
-        // identity) landing on an email someone already owns.
-        if self.get_by_email(email).await?.is_some() {
-            return Err(StoreError::Conflict(format!(
-                "a user with email {email:?} already exists and cannot be claimed for this \
-                 sign-in (its email is unverified, or the existing account is linked to a \
-                 different identity)"
-            )));
-        }
-
-        let id = Uuid::new_v4();
-        users::ActiveModel {
-            id: Set(id),
-            email: Set(email.to_owned()),
-            password_hash: Set(None),
-            oidc_issuer: Set(Some(issuer.to_owned())),
-            oidc_subject: Set(Some(subject.to_owned())),
-            ..Default::default()
-        }
-        .insert(&self.db)
-        .await
-        .map_err(db_err("user::find_or_create_by_oidc(create)"))?;
-        self.get_by_id(id)
-            .await?
-            .ok_or_else(|| StoreError::Internal("user disappeared immediately after insert".into()))
-    }
-
-    /// Outcome 1 of [`Self::find_or_create_by_oidc`], split out so the claim path can retry it
-    /// after losing a race without duplicating the email-refresh logic.
-    async fn refresh_linked(
-        &self,
-        issuer: &str,
-        subject: &str,
-        email: &str,
-    ) -> Result<Option<UserRecord>, StoreError> {
-        let Some(existing) = self.get_by_oidc_identity(issuer, subject).await? else {
-            return Ok(None);
-        };
-        if existing.email != email {
+        {
             users::Entity::update_many()
-                .col_expr(users::Column::Email, Expr::value(email.to_owned()))
+                .col_expr(
+                    users::Column::Email,
+                    Expr::value(login.email.map(str::to_owned)),
+                )
+                .col_expr(
+                    users::Column::DisplayName,
+                    Expr::value(login.display_name.map(str::to_owned)),
+                )
+                .col_expr(
+                    users::Column::Permissions,
+                    Expr::value(strings_to_json(login.perms)),
+                )
+                .col_expr(users::Column::PermissionsUpdatedAt, Expr::value(now))
                 .filter(users::Column::Id.eq(existing.id))
                 .exec(&self.db)
                 .await
-                .map_err(db_err("user::find_or_create_by_oidc(refresh_email)"))?;
+                .map_err(db_err("user::upsert_oidc_login(update)"))?;
+            return self.require(existing.id).await;
         }
-        self.get_by_id(existing.id)
-            .await?
-            .ok_or_else(|| StoreError::Internal("user disappeared after email refresh".into()))
-            .map(Some)
+        let id = Uuid::new_v4();
+        users::ActiveModel {
+            id: Set(id),
+            email: Set(login.email.map(str::to_owned)),
+            display_name: Set(login.display_name.map(str::to_owned)),
+            oidc_issuer: Set(Some(login.issuer.to_owned())),
+            oidc_subject: Set(Some(login.subject.to_owned())),
+            permissions: Set(strings_to_json(login.perms)),
+            permissions_updated_at: Set(Some(now)),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await
+        .map_err(db_err("user::upsert_oidc_login(insert)"))?;
+        self.require(id).await
     }
 
-    /// A row with this email and no OIDC identity bound at all — a claim candidate for
-    /// [`Self::find_or_create_by_oidc`]. `ck_users_oidc_pair` guarantees `oidc_subject` is
-    /// `NULL` wherever `oidc_issuer` is, so filtering on the one column is enough.
-    async fn get_unlinked_by_email(&self, email: &str) -> Result<Option<UserRecord>, StoreError> {
-        let row = users::Entity::find()
-            .filter(users::Column::Email.eq(email))
-            .filter(users::Column::OidcIssuer.is_null())
-            .one(&self.db)
-            .await
-            .map_err(db_err("user::get_unlinked_by_email"))?;
-        Ok(row.map(to_model))
-    }
-
-    /// Binds `(issuer, subject)` to `id` iff still unlinked, in one statement — the
-    /// `WHERE ... AND oidc_issuer IS NULL` is what makes this race-safe: at most one concurrent
-    /// `UPDATE` can ever match the row. Returns whether *this* call was the one that won.
-    async fn claim_unlinked(
-        &self,
-        id: Uuid,
-        issuer: &str,
-        subject: &str,
-        email: &str,
-    ) -> Result<bool, StoreError> {
+    /// Replaces the snapshot after a successful grant refresh, or sets a password user's list.
+    pub async fn set_permissions(&self, id: Uuid, perms: &[String]) -> Result<(), StoreError> {
+        let now: chrono::DateTime<chrono::FixedOffset> = Utc::now().into();
         let res = users::Entity::update_many()
-            .col_expr(users::Column::OidcIssuer, Expr::value(issuer.to_owned()))
-            .col_expr(users::Column::OidcSubject, Expr::value(subject.to_owned()))
-            .col_expr(users::Column::Email, Expr::value(email.to_owned()))
+            .col_expr(
+                users::Column::Permissions,
+                Expr::value(strings_to_json(perms)),
+            )
+            .col_expr(users::Column::PermissionsUpdatedAt, Expr::value(now))
             .filter(users::Column::Id.eq(id))
-            .filter(users::Column::OidcIssuer.is_null())
             .exec(&self.db)
             .await
-            .map_err(db_err("user::claim_unlinked"))?;
-        Ok(res.rows_affected == 1)
+            .map_err(db_err("user::set_permissions"))?;
+        if res.rows_affected == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Sets or clears `disabled_at`. Revoking sessions, grants and OAuth tokens is the caller's
+    /// job (`cli::user`), so this stays a single-column write.
+    pub async fn set_disabled(&self, id: Uuid, disabled: bool) -> Result<(), StoreError> {
+        let value: Option<chrono::DateTime<chrono::FixedOffset>> =
+            disabled.then(|| Utc::now().into());
+        let res = users::Entity::update_many()
+            .col_expr(users::Column::DisabledAt, Expr::value(value))
+            .filter(users::Column::Id.eq(id))
+            .exec(&self.db)
+            .await
+            .map_err(db_err("user::set_disabled"))?;
+        if res.rows_affected == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
     }
 
     pub async fn get_by_oidc_identity(
@@ -266,7 +198,7 @@ impl UserStore {
             .one(&self.db)
             .await
             .map_err(db_err("user::get_by_oidc_identity"))?;
-        Ok(row.map(to_model))
+        row.map(to_model).transpose()
     }
 
     pub async fn get_by_id(&self, id: Uuid) -> Result<Option<UserRecord>, StoreError> {
@@ -274,25 +206,59 @@ impl UserStore {
             .one(&self.db)
             .await
             .map_err(db_err("user::get_by_id"))?;
-        Ok(row.map(to_model))
+        row.map(to_model).transpose()
     }
 
-    pub async fn get_by_email(&self, email: &str) -> Result<Option<UserRecord>, StoreError> {
-        let row = users::Entity::find()
+    async fn require(&self, id: Uuid) -> Result<UserRecord, StoreError> {
+        self.get_by_id(id)
+            .await?
+            .ok_or_else(|| StoreError::Internal("user disappeared immediately after write".into()))
+    }
+
+    async fn get_password_user(&self, email: &str) -> Result<Option<users::Model>, StoreError> {
+        users::Entity::find()
             .filter(users::Column::Email.eq(email))
+            .filter(users::Column::PasswordHash.is_not_null())
             .one(&self.db)
             .await
-            .map_err(db_err("user::get_by_email"))?;
-        Ok(row.map(to_model))
+            .map_err(db_err("user::get_password_user"))
+    }
+
+    /// Resolves a CLI argument: a uuid, or an email. An email shared by more than one account
+    /// (emails are informational for OIDC users) is a [`StoreError::Conflict`] naming the ids.
+    pub async fn find(&self, email_or_id: &str) -> Result<UserRecord, StoreError> {
+        if let Ok(id) = Uuid::parse_str(email_or_id) {
+            return self.get_by_id(id).await?.ok_or(StoreError::NotFound);
+        }
+        let rows = users::Entity::find()
+            .filter(users::Column::Email.eq(email_or_id))
+            .all(&self.db)
+            .await
+            .map_err(db_err("user::find"))?;
+        match rows.len() {
+            0 => Err(StoreError::NotFound),
+            1 => rows
+                .into_iter()
+                .next()
+                .map(to_model)
+                .ok_or(StoreError::NotFound)?,
+            _ => Err(StoreError::Conflict(format!(
+                "{email_or_id:?} matches several users ({}); pass the id instead",
+                rows.iter()
+                    .map(|r| r.id.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        }
     }
 
     pub async fn list(&self) -> Result<Vec<UserRecord>, StoreError> {
         let rows = users::Entity::find()
-            .order_by_asc(users::Column::Email)
+            .order_by_asc(users::Column::CreatedAt)
             .all(&self.db)
             .await
             .map_err(db_err("user::list"))?;
-        Ok(rows.into_iter().map(to_model).collect())
+        rows.into_iter().map(to_model).collect()
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), StoreError> {
@@ -306,14 +272,13 @@ impl UserStore {
         Ok(())
     }
 
-    /// Replaces `email`'s password hash. Returns [`StoreError::NotFound`] when no such user
-    /// exists — unlike [`Self::verify_password`], which deliberately cannot distinguish that
-    /// case, an administrator changing a password needs to know the account was not found.
+    /// Replaces a password user's hash. [`StoreError::NotFound`] when no password user has it.
     pub async fn set_password(&self, email: &str, password: &str) -> Result<(), StoreError> {
         let hash = hash_password(password)?;
         let res = users::Entity::update_many()
             .col_expr(users::Column::PasswordHash, Expr::value(Some(hash)))
             .filter(users::Column::Email.eq(email))
+            .filter(users::Column::PasswordHash.is_not_null())
             .exec(&self.db)
             .await
             .map_err(db_err("user::set_password"))?;
@@ -323,37 +288,27 @@ impl UserStore {
         Ok(())
     }
 
-    /// Verifies `password` against `email`'s stored hash. Returns `Ok(None)` uniformly for
-    /// "no such user", "wrong password" and "this account has no password (OIDC-only)" alike —
-    /// a caller must not be able to distinguish those from this method's return shape alone
-    /// (constant-time comparison and mitigating response-timing differences is a `server`-layer
-    /// concern, out of scope here).
+    /// `Ok(None)` uniformly for "no such user", "wrong password" and "not a password account",
+    /// so a caller cannot tell them apart from the return shape.
     pub async fn verify_password(
         &self,
         email: &str,
         password: &str,
     ) -> Result<Option<UserRecord>, StoreError> {
-        let Some(row) = users::Entity::find()
-            .filter(users::Column::Email.eq(email))
-            .one(&self.db)
-            .await
-            .map_err(db_err("user::verify_password"))?
-        else {
+        let Some(row) = self.get_password_user(email).await? else {
             return Ok(None);
         };
         let Some(stored_hash) = &row.password_hash else {
             return Ok(None);
         };
         let parsed = PasswordHash::new(stored_hash).map_err(|e| {
-            StoreError::Internal(format!(
-                "stored password hash for {email:?} is unparsable: {e}"
-            ))
+            StoreError::Internal(format!("stored password hash is unparsable: {e}"))
         })?;
         if Argon2::default()
             .verify_password(password.as_bytes(), &parsed)
             .is_ok()
         {
-            Ok(Some(to_model(row)))
+            to_model(row).map(Some)
         } else {
             Ok(None)
         }
@@ -367,15 +322,19 @@ fn hash_password(password: &str) -> Result<String, StoreError> {
         .map_err(|e| StoreError::Internal(format!("hashing password: {e}")))
 }
 
-fn to_model(row: users::Model) -> UserRecord {
-    UserRecord {
+fn to_model(row: users::Model) -> Result<UserRecord, StoreError> {
+    Ok(UserRecord {
         id: row.id,
         email: row.email,
+        display_name: row.display_name,
         has_password: row.password_hash.is_some(),
         oidc_issuer: row.oidc_issuer,
         oidc_subject: row.oidc_subject,
+        permissions: json_string_array(&row.permissions, "users.permissions")?,
+        permissions_updated_at: row.permissions_updated_at.map(|t| t.with_timezone(&Utc)),
+        disabled_at: row.disabled_at.map(|t| t.with_timezone(&Utc)),
         created_at: row.created_at.with_timezone(&Utc),
-    }
+    })
 }
 
 #[cfg(test)]

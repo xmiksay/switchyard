@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::model::Slug;
+use crate::model::{Scope, Slug};
 
 use super::StoreError;
 
@@ -45,10 +45,10 @@ pub enum RunStatus {
 
 #[derive(Debug, Clone)]
 pub struct NewRun {
-    /// The endpoint definition's own owner (`resolve::EndpointPlan::owner_id`) — see
-    /// `migration::m0006_runs`'s own doc for why this, not `caller_id`, is what a run is scoped
-    /// by.
-    pub owner_id: Uuid,
+    /// The scope of the endpoint the run went through (`resolve::EndpointPlan::scope`).
+    pub scope: Scope,
+    /// The user who started the run; `None` for the CLI.
+    pub initiator_user_id: Option<Uuid>,
     pub endpoint_slug: Slug,
     pub tool_name: String,
     pub target_kind: RunTargetKind,
@@ -91,6 +91,8 @@ pub struct NewRunCall {
 #[derive(Debug, Clone)]
 pub struct RunSummary {
     pub id: Uuid,
+    pub scope: Scope,
+    pub initiator_user_id: Option<Uuid>,
     pub endpoint_slug: Slug,
     pub tool_name: String,
     pub target_kind: RunTargetKind,
@@ -150,10 +152,33 @@ pub struct RunCall {
 /// axis); `limit`/`offset` always apply.
 #[derive(Debug, Clone)]
 pub struct RunFilter {
+    /// Only runs in this scope.
+    pub scope: Option<Scope>,
     pub endpoint_slug: Option<Slug>,
     pub status: Option<RunStatus>,
     pub limit: u64,
     pub offset: u64,
+}
+
+/// Who a run is recorded against: the audit pair (`caller_kind`, `caller_id`) plus the user who
+/// initiated it (`None` for the CLI), which run visibility keys on.
+#[derive(Debug, Clone)]
+pub struct RunCaller {
+    pub kind: RunCallerKind,
+    pub id: String,
+    pub user_id: Option<Uuid>,
+}
+
+/// Which runs a caller may see — `authz::can_read_run` as a query filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunVisibility {
+    /// `admin` and the CLI.
+    All,
+    /// Runs this user initiated or owns, plus space runs through an endpoint in `review_slugs`.
+    For {
+        user_id: Uuid,
+        review_slugs: Vec<String>,
+    },
 }
 
 pub(super) fn target_kind_to_str(kind: RunTargetKind) -> &'static str {

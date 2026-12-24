@@ -69,10 +69,19 @@ impl ScratchDb {
             .create(crate::store::NewUser {
                 email,
                 password: "correct horse battery staple".to_owned(),
+                perms: vec!["member".to_owned()],
             })
             .await
             .context("creating scratch user")?;
         Ok(user.id)
+    }
+
+    /// A [`crate::store::Stores`] over this database with the public test keyring.
+    pub(crate) fn stores(&self) -> crate::store::Stores {
+        crate::store::Stores::new(
+            self.db.clone(),
+            std::sync::Arc::new(crate::secret::Keyring::for_tests()),
+        )
     }
 
     /// Cleanup failure is a warning, not a test failure — same reasoning as the integration

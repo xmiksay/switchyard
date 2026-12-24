@@ -8,7 +8,10 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub owner_id: Uuid,
+    /// `space` | `user` — see `model::Scope`.
+    pub scope_kind: String,
+    /// `NULL` for a space object.
+    pub owner_id: Option<Uuid>,
     pub service_id: Uuid,
     pub slug: String,
     /// `GET` | `POST` | `PUT` | `PATCH` | `DELETE`.

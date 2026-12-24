@@ -1,19 +1,19 @@
 //! `GET/POST/PUT/DELETE /api/scripts[/{slug}]` and `POST /api/scripts/{slug}/test`.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::Value;
-use uuid::Uuid;
 
-use crate::model::{ScriptDef, Tag};
+use crate::model::{Scope, ScopeKind, ScriptDef, Tag};
 use crate::pack::PackScript;
 use crate::server::state::AppState;
 
 use std::collections::BTreeSet;
 
+use super::access::{self, Kind, ScopeQuery};
 use super::convert::{parse_slug, tags_from_pack};
 use super::convert_items::{script_from_pack, script_to_pack};
 use super::dto::{ScriptCreate, ScriptView};
@@ -31,6 +31,7 @@ pub fn router() -> Router<AppState> {
 fn to_view(s: &ScriptDef, tags: &BTreeSet<Tag>) -> ScriptView {
     ScriptView {
         slug: s.slug.as_str().to_owned(),
+        scope: s.scope.into(),
         def: script_to_pack(s, tags),
     }
 }
@@ -38,38 +39,31 @@ fn to_view(s: &ScriptDef, tags: &BTreeSet<Tag>) -> ScriptView {
 // See `services.rs`'s own comment: the `_for_owner` functions below are the real logic, reused
 // as-is by `server::mcp::control::scripts`; the axum handlers are thin shims.
 
-pub(crate) async fn list_for_owner(
-    state: &AppState,
-    owner_id: Uuid,
-) -> Result<Vec<ScriptView>, ApiError> {
+async fn list_for_owner(state: &AppState, scope: Scope) -> Result<Vec<ScriptView>, ApiError> {
     let all = state
         .stores()
         .script()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(ApiError::from_store)?;
     Ok(all.iter().map(|t| to_view(&t.script, &t.tags)).collect())
 }
 
-pub(crate) async fn get_by_owner(
-    state: &AppState,
-    owner_id: Uuid,
-    slug: &str,
-) -> Result<ScriptView, ApiError> {
+async fn get_by_owner(state: &AppState, scope: Scope, slug: &str) -> Result<ScriptView, ApiError> {
     let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
     let t = state
         .stores()
         .script()
-        .get(owner_id, &parsed)
+        .get(scope, &parsed)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("script {slug:?} not found")))?;
     Ok(to_view(&t.script, &t.tags))
 }
 
-pub(crate) async fn create_for_owner(
+async fn create_for_owner(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: String,
     def: PackScript,
 ) -> Result<ScriptView, ApiError> {
@@ -77,12 +71,12 @@ pub(crate) async fn create_for_owner(
     let tags = tags_from_pack(&def.tags).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
-        owner_id,
+        scope,
         PendingChange::UpsertScript(slug, def.clone()),
     )
     .await
     .map_err(ApiError::Validation)?;
-    let script = script_from_pack(owner_id, parsed, &def).map_err(ApiError::BadRequest)?;
+    let script = script_from_pack(scope, parsed, &def).map_err(ApiError::BadRequest)?;
     state
         .stores()
         .script()
@@ -92,9 +86,9 @@ pub(crate) async fn create_for_owner(
     Ok(to_view(&script, &tags))
 }
 
-pub(crate) async fn update_for_owner(
+async fn update_for_owner(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: String,
     def: PackScript,
 ) -> Result<ScriptView, ApiError> {
@@ -102,12 +96,12 @@ pub(crate) async fn update_for_owner(
     let tags = tags_from_pack(&def.tags).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
-        owner_id,
+        scope,
         PendingChange::UpsertScript(slug, def.clone()),
     )
     .await
     .map_err(ApiError::Validation)?;
-    let script = script_from_pack(owner_id, parsed, &def).map_err(ApiError::BadRequest)?;
+    let script = script_from_pack(scope, parsed, &def).map_err(ApiError::BadRequest)?;
     state
         .stores()
         .script()
@@ -117,29 +111,77 @@ pub(crate) async fn update_for_owner(
     Ok(to_view(&script, &tags))
 }
 
-pub(crate) async fn delete_for_owner(
-    state: &AppState,
-    owner_id: Uuid,
-    slug: String,
-) -> Result<(), ApiError> {
+async fn delete_for_owner(state: &AppState, scope: Scope, slug: String) -> Result<(), ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    validate_change(&state.stores(), owner_id, PendingChange::RemoveScript(slug))
+    validate_change(&state.stores(), scope, PendingChange::RemoveScript(slug))
         .await
         .map_err(ApiError::Validation)?;
     state
         .stores()
         .script()
-        .delete(owner_id, &parsed)
+        .delete(scope, &parsed)
         .await
         .map_err(ApiError::from_store)?;
     Ok(())
 }
 
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    filter: Option<ScopeKind>,
+) -> Result<Vec<ScriptView>, ApiError> {
+    let mut out = Vec::new();
+    for scope in access::visible_scopes(state, caller, filter).await? {
+        out.extend(list_for_owner(state, scope).await?);
+    }
+    Ok(out)
+}
+
+pub(crate) async fn get_visible(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<ScriptView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Script, slug).await?;
+    get_by_owner(state, scope, slug).await
+}
+
+pub(crate) async fn create_as(
+    state: &AppState,
+    caller: &Caller,
+    scope: ScopeKind,
+    slug: String,
+    def: PackScript,
+) -> Result<ScriptView, ApiError> {
+    let scope = access::create_scope(caller, Kind::Script, scope)?;
+    create_for_owner(state, scope, slug, def).await
+}
+
+pub(crate) async fn update_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: String,
+    def: PackScript,
+) -> Result<ScriptView, ApiError> {
+    let scope = access::writable(state, caller, Kind::Script, &slug).await?;
+    update_for_owner(state, scope, slug, def).await
+}
+
+pub(crate) async fn delete_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: String,
+) -> Result<(), ApiError> {
+    let scope = access::writable(state, caller, Kind::Script, &slug).await?;
+    delete_for_owner(state, scope, slug).await
+}
+
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
+    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<ScriptView>>, ApiError> {
-    Ok(Json(list_for_owner(&state, caller.id).await?))
+    Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
 async fn get_one(
@@ -147,7 +189,7 @@ async fn get_one(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Json<ScriptView>, ApiError> {
-    Ok(Json(get_by_owner(&state, caller.id, &slug).await?))
+    Ok(Json(get_visible(&state, &caller, &slug).await?))
 }
 
 async fn create(
@@ -155,7 +197,7 @@ async fn create(
     caller: Caller,
     Json(body): Json<ScriptCreate>,
 ) -> Result<(StatusCode, Json<ScriptView>), ApiError> {
-    let view = create_for_owner(&state, caller.id, body.slug, body.def).await?;
+    let view = create_as(&state, &caller, body.scope, body.slug, body.def).await?;
     Ok((StatusCode::CREATED, Json(view)))
 }
 
@@ -165,7 +207,7 @@ async fn update(
     Path(slug): Path<String>,
     Json(body): Json<PackScript>,
 ) -> Result<Json<ScriptView>, ApiError> {
-    Ok(Json(update_for_owner(&state, caller.id, slug, body).await?))
+    Ok(Json(update_as(&state, &caller, slug, body).await?))
 }
 
 async fn remove(
@@ -173,7 +215,7 @@ async fn remove(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    delete_for_owner(&state, caller.id, slug).await?;
+    delete_as(&state, &caller, slug).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

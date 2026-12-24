@@ -9,6 +9,8 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub token_hash: String,
     pub user_id: Uuid,
+    /// The IdP grant this session refreshes its permissions from; `NULL` for a password login.
+    pub grant_id: Option<Uuid>,
     pub expires_at: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
 }

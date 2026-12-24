@@ -15,7 +15,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag, TagExpr,
 };
 use switchyard::store::Stores;
 
@@ -34,7 +34,7 @@ async fn seed_service(
 ) -> Result<Slug> {
     let base_url = fixture.base_url();
     let service = Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url)?]),
@@ -55,7 +55,7 @@ fn plain_get_call(
     path: &str,
 ) -> ApiCall {
     ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(slug_str),
         service_slug: service_slug.clone(),
         method: http::Method::GET,
@@ -93,7 +93,7 @@ async fn execution_start_round_trips_and_the_detail_route_exposes_the_full_recor
     h.stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id: h.admin_id,
+            scope: h.admin_scope(),
             slug: slug("ep-detail"),
             tag_expr: TagExpr::Has(tag),
             write_ceiling: Access::Read,
@@ -177,6 +177,8 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
     let Some(h) = setup().await? else {
         return Ok(());
     };
+    // A personal provider stores its own (sealed) credential; env keys are space-only.
+    const SECRET: &str = "sh-super-secret-run-audit-value";
     let fixture = Fixture::start().await;
     fixture.set("/secure", Behavior::Json(json!({"ok": true})));
 
@@ -191,7 +193,7 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
             "slug": "cred-provider",
             "service": service_slug.as_str(),
             "kind": "static_header",
-            "credential_env_key": "SY_CRED_TEST_RUN_AUDIT_CRED",
+            "credential_value": SECRET,
             "header_name": "X-Api-Key",
             "value_template": "",
             "bound_origin": bound_origin,
@@ -215,7 +217,7 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
     h.stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id: h.admin_id,
+            scope: h.admin_scope(),
             slug: slug("ep-cred"),
             tag_expr: TagExpr::Has(tag),
             write_ceiling: Access::Read,
@@ -227,9 +229,6 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
         })
         .await?;
 
-    const SECRET: &str = "sh-super-secret-run-audit-value";
-    unsafe { std::env::set_var("SY_CRED_TEST_RUN_AUDIT_CRED", SECRET) };
-
     let (status, body) = admin(
         &h,
         Method::POST,
@@ -237,7 +236,6 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
         Some(json!({"args": {}, "endpoint": "ep-cred"})),
     )
     .await;
-    unsafe { std::env::remove_var("SY_CRED_TEST_RUN_AUDIT_CRED") };
     assert_eq!(status, StatusCode::OK, "body: {body:?}");
     assert_eq!(
         body["status"],

@@ -53,7 +53,7 @@ impl AuthProviders {
                 continue;
             }
             if let Some(provider) = auth_providers
-                .get_for_service(plan.owner_id, service_slug)
+                .get_for_service(plan.scope, service_slug)
                 .await?
             {
                 map.insert(service_slug.clone(), provider);

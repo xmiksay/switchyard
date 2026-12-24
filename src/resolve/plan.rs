@@ -3,11 +3,11 @@
 //! computed, budgets folded. An executor (`runtime`, a later chunk) only ever reads this
 //! type; it never re-derives any of it.
 
+use crate::model::Scope;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use serde_json_path::JsonPath;
-use uuid::Uuid;
 
 use crate::http::UrlTemplate;
 use crate::model::{Access, ApiCall, Budgets, Cardinality, Origin, ParamType, Service, Slug};
@@ -69,10 +69,10 @@ pub struct PlannedTool {
 #[derive(Debug, Clone)]
 pub struct EndpointPlan {
     /// The endpoint definition's own owner. Every store read this plan is built from was scoped
-    /// to this same id (`resolve::build_plan`'s `owner_id` parameter) — carried here so anything
+    /// to this same id (`resolve::build_plan`'s `scope` parameter) — carried here so anything
     /// downstream of a *built* plan (auth loading, the run recorder) can read it back off the
-    /// plan instead of needing its own `owner_id` parameter threaded in separately.
-    pub owner_id: Uuid,
+    /// plan instead of needing its own `scope` parameter threaded in separately.
+    pub scope: Scope,
     pub slug: Slug,
     pub write_ceiling: Access,
     pub instructions: Option<String>,

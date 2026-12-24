@@ -3,10 +3,10 @@
 //! functions; see that module's doc and `super`'s module doc for why.
 
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::server::api::dto::ServiceCreate;
 use crate::server::api::services;
+use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::ToolOutcome;
@@ -93,27 +93,27 @@ pub(super) fn descriptors() -> Vec<Value> {
 
 pub(super) async fn dispatch(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     name: &str,
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "service.list" => outcome_of(services::list_for_owner(state, owner_id).await),
+        "service.list" => outcome_of(services::list_visible(state, caller, None).await),
         "service.get" => match parse_args::<SlugArgs>(args) {
-            Ok(a) => outcome_of(services::get_by_owner(state, owner_id, &a.slug).await),
+            Ok(a) => outcome_of(services::get_visible(state, caller, &a.slug).await),
             Err(o) => o,
         },
         "service.create" => match parse_args::<ServiceCreate>(args) {
-            Ok(a) => outcome_of(services::create_for_owner(state, owner_id, a.slug, a.def).await),
+            Ok(a) => outcome_of(services::create_as(state, caller, a.scope, a.slug, a.def).await),
             Err(o) => o,
         },
         "service.update" => match parse_args::<ServiceCreate>(args) {
-            Ok(a) => outcome_of(services::update_for_owner(state, owner_id, a.slug, a.def).await),
+            Ok(a) => outcome_of(services::update_as(state, caller, a.slug, a.def).await),
             Err(o) => o,
         },
         "service.delete" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(
-                services::delete_for_owner(state, owner_id, a.slug)
+                services::delete_as(state, caller, a.slug)
                     .await
                     .map(|()| json!({"deleted": true})),
             ),

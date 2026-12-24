@@ -25,6 +25,7 @@ pub mod auth_providers;
 pub mod endpoint_aliases;
 pub mod endpoint_auth_providers;
 pub mod endpoints;
+pub mod grants;
 pub mod meta;
 pub mod oauth_clients;
 pub mod oauth_codes;

@@ -23,9 +23,8 @@ use sea_orm::DatabaseConnection;
 use crate::config::Config;
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
+use crate::secret::Keyring;
 use crate::store::Stores;
-
-use super::identity::AuthContext;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -36,6 +35,10 @@ pub struct AppState {
     pub upstream: Arc<UpstreamPool>,
     /// Compiled `EndpointPlan`s, generation-guarded against `meta.definitions_generation`.
     pub plans: Arc<PlanCache>,
+    /// `cfg.keyring`, shared by every [`Stores`] this state builds.
+    pub keyring: Arc<Keyring>,
+    /// The one client for talking to the login IdP (discovery, token, refresh).
+    pub http: reqwest::Client,
 }
 
 impl AppState {
@@ -45,18 +48,25 @@ impl AppState {
         upstream: Arc<UpstreamPool>,
         plans: Arc<PlanCache>,
     ) -> Self {
+        let keyring = Arc::new(cfg.keyring.clone());
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap_or_default();
         Self {
             db,
             cfg,
             upstream,
             plans,
+            keyring,
+            http,
         }
     }
 
     /// One façade per aggregate, built fresh from the shared connection — see `store::Stores`'s
     /// own module doc for why this is a method here, not a field per aggregate.
     pub fn stores(&self) -> Stores {
-        Stores::new(self.db.clone())
+        Stores::new(self.db.clone(), self.keyring.clone())
     }
 
     /// The SSRF policy every `runtime::Executor` this process builds must share. Derived from
@@ -70,12 +80,6 @@ impl AppState {
 fn ssrf_policy_for(cfg: &Config) -> SsrfPolicy {
     SsrfPolicy {
         allow_loopback: cfg.allow_loopback_upstream,
-    }
-}
-
-impl AuthContext for AppState {
-    fn auth_db(&self) -> &DatabaseConnection {
-        &self.db
     }
 }
 

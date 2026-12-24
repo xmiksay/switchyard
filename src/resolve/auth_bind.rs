@@ -20,9 +20,8 @@
 //!
 //! Either failure fails the whole plan: a half-valid endpoint must never serve.
 
+use crate::model::Scope;
 use std::collections::{BTreeMap, BTreeSet};
-
-use uuid::Uuid;
 
 use crate::model::Slug;
 use crate::store::AuthProviderStore;
@@ -32,7 +31,7 @@ use super::plan::PlannedApiCall;
 
 pub async fn assert_bound(
     auth_providers: &AuthProviderStore,
-    owner_id: Uuid,
+    scope: Scope,
     calls: &BTreeMap<Slug, PlannedApiCall>,
     endpoint_scope: &BTreeSet<Slug>,
 ) -> Result<(), ResolveError> {
@@ -49,7 +48,7 @@ pub async fn assert_bound(
 
     for planned in representative.values() {
         let Some(provider) = auth_providers
-            .get_for_service(owner_id, &planned.service.slug)
+            .get_for_service(scope, &planned.service.slug)
             .await
             .map_err(|e| ResolveError::Store(e.to_string()))?
         else {
@@ -83,10 +82,10 @@ mod tests {
     };
     use crate::store::test_support::ScratchDb;
 
-    fn service(owner_id: Uuid, slug: &str) -> Service {
+    fn service(scope: Scope, slug: &str) -> Service {
         let base_url: url::Url = format!("https://{slug}.example.com/").parse().unwrap();
         Service {
-            owner_id,
+            scope,
             slug: slug.parse().unwrap(),
             base_url: base_url.clone(),
             origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -98,9 +97,9 @@ mod tests {
         }
     }
 
-    fn api_call(owner_id: Uuid, service_slug: &Slug, slug: &str) -> ApiCall {
+    fn api_call(scope: Scope, service_slug: &Slug, slug: &str) -> ApiCall {
         ApiCall {
-            owner_id,
+            scope,
             slug: slug.parse().unwrap(),
             service_slug: service_slug.clone(),
             method: http::Method::GET,
@@ -118,14 +117,9 @@ mod tests {
         }
     }
 
-    fn provider(
-        owner_id: Uuid,
-        service_slug: &Slug,
-        slug: &str,
-        bound_origin: &str,
-    ) -> AuthProvider {
+    fn provider(scope: Scope, service_slug: &Slug, slug: &str, bound_origin: &str) -> AuthProvider {
         AuthProvider {
-            owner_id,
+            scope,
             slug: slug.parse().unwrap(),
             service_slug: service_slug.clone(),
             kind: AuthKind::StaticHeader,
@@ -156,20 +150,20 @@ mod tests {
             return;
         };
 
-        let stores = crate::store::Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
-        let svc = service(owner_id, "auth-bind-mismatch");
+        let stores = db.stores();
+        let scope = crate::model::Scope::Space; // env-key credentials are space-only
+        let svc = service(scope, "auth-bind-mismatch");
         stores.service().create(&svc).await.unwrap();
-        let providers = AuthProviderStore::new(db.db.clone());
+        let providers = db.stores().auth_provider();
         // Bound to a *different* origin than the service the api_call actually targets.
-        let p = provider(owner_id, &svc.slug, "prov", "https://elsewhere.example.com");
+        let p = provider(scope, &svc.slug, "prov", "https://elsewhere.example.com");
         providers.create(&p).await.unwrap();
 
-        let call = api_call(owner_id, &svc.slug, "call-a");
+        let call = api_call(scope, &svc.slug, "call-a");
         let mut calls = BTreeMap::new();
         calls.insert("call-a".parse().unwrap(), planned_call(svc, call));
 
-        let err = assert_bound(&providers, owner_id, &calls, &BTreeSet::new())
+        let err = assert_bound(&providers, scope, &calls, &BTreeSet::new())
             .await
             .unwrap_err();
         assert!(matches!(err, ResolveError::AuthOriginMismatch { .. }));
@@ -184,33 +178,33 @@ mod tests {
             return;
         };
 
-        let stores = crate::store::Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
-        let svc = service(owner_id, "auth-bind-scope");
+        let stores = db.stores();
+        let scope = crate::model::Scope::Space; // env-key credentials are space-only
+        let svc = service(scope, "auth-bind-scope");
         stores.service().create(&svc).await.unwrap();
-        let providers = AuthProviderStore::new(db.db.clone());
+        let providers = db.stores().auth_provider();
         let p = provider(
-            owner_id,
+            scope,
             &svc.slug,
             "prov",
             &Origin::of(&svc.base_url).unwrap().to_string(),
         );
         providers.create(&p).await.unwrap();
 
-        let call = api_call(owner_id, &svc.slug, "call-a");
+        let call = api_call(scope, &svc.slug, "call-a");
         let mut calls = BTreeMap::new();
         calls.insert("call-a".parse().unwrap(), planned_call(svc, call));
 
         // Scope names a provider that isn't "prov".
-        let scope = BTreeSet::from(["other-provider".parse().unwrap()]);
-        let err = assert_bound(&providers, owner_id, &calls, &scope)
+        let allowed = BTreeSet::from(["other-provider".parse().unwrap()]);
+        let err = assert_bound(&providers, scope, &calls, &allowed)
             .await
             .unwrap_err();
         assert!(matches!(err, ResolveError::AuthProviderOutOfScope { .. }));
 
         // An empty scope, by contrast, passes.
         assert!(
-            assert_bound(&providers, owner_id, &calls, &BTreeSet::new())
+            assert_bound(&providers, scope, &calls, &BTreeSet::new())
                 .await
                 .is_ok()
         );
@@ -227,18 +221,18 @@ mod tests {
             return;
         };
 
-        let stores = crate::store::Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
-        let svc = service(owner_id, "auth-bind-no-provider");
+        let stores = db.stores();
+        let scope = crate::model::Scope::Space; // env-key credentials are space-only
+        let svc = service(scope, "auth-bind-no-provider");
         stores.service().create(&svc).await.unwrap();
-        let providers = AuthProviderStore::new(db.db.clone());
+        let providers = db.stores().auth_provider();
 
-        let call = api_call(owner_id, &svc.slug, "call-a");
+        let call = api_call(scope, &svc.slug, "call-a");
         let mut calls = BTreeMap::new();
         calls.insert("call-a".parse().unwrap(), planned_call(svc, call));
 
         assert!(
-            assert_bound(&providers, owner_id, &calls, &BTreeSet::new())
+            assert_bound(&providers, scope, &calls, &BTreeSet::new())
                 .await
                 .is_ok()
         );
@@ -256,21 +250,21 @@ mod tests {
             return;
         };
 
-        let stores = crate::store::Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
-        let svc = service(owner_id, "auth-bind-shared");
+        let stores = db.stores();
+        let scope = crate::model::Scope::Space; // env-key credentials are space-only
+        let svc = service(scope, "auth-bind-shared");
         stores.service().create(&svc).await.unwrap();
-        let providers = AuthProviderStore::new(db.db.clone());
+        let providers = db.stores().auth_provider();
         let p = provider(
-            owner_id,
+            scope,
             &svc.slug,
             "prov",
             &Origin::of(&svc.base_url).unwrap().to_string(),
         );
         providers.create(&p).await.unwrap();
 
-        let call_a = api_call(owner_id, &svc.slug, "call-a");
-        let call_b = api_call(owner_id, &svc.slug, "call-b");
+        let call_a = api_call(scope, &svc.slug, "call-a");
+        let call_b = api_call(scope, &svc.slug, "call-b");
         let mut calls = BTreeMap::new();
         calls.insert("call-a".parse().unwrap(), planned_call(svc.clone(), call_a));
         calls.insert("call-b".parse().unwrap(), planned_call(svc, call_b));
@@ -278,7 +272,7 @@ mod tests {
         // Neither api_call names a provider of its own — both pass purely because their shared
         // service has one whose origin matches.
         assert!(
-            assert_bound(&providers, owner_id, &calls, &BTreeSet::new())
+            assert_bound(&providers, scope, &calls, &BTreeSet::new())
                 .await
                 .is_ok()
         );

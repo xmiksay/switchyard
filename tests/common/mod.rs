@@ -68,15 +68,53 @@ impl ScratchDb {
     /// `auth_providers`, `api_calls`, `scripts`, `endpoints`, `runs`) needs a real `owner_id`
     /// FK target, and most integration tests have no session/CLI caller to derive one from.
     pub async fn create_user(&self) -> Result<Uuid> {
+        self.create_user_with(&["member"]).await
+    }
+
+    /// A user holding exactly these permission claims (a local-password user: its list is
+    /// authoritative and never expires, so tests need no IdP).
+    pub async fn create_user_with(&self, perms: &[&str]) -> Result<Uuid> {
         let email = format!("{}@example.com", Uuid::new_v4());
         let user = switchyard::store::UserStore::new(self.conn.clone())
             .create(switchyard::store::NewUser {
                 email,
                 password: "correct horse battery staple".to_owned(),
+                perms: perms.iter().map(|p| p.to_string()).collect(),
             })
             .await
             .context("creating scratch user")?;
         Ok(user.id)
+    }
+
+    /// A session cookie header value (`sy_session=…`) for `user_id`.
+    pub async fn session_cookie(&self, user_id: Uuid) -> Result<String> {
+        let token = switchyard::server::auth::create_session(
+            &self.conn,
+            user_id,
+            None,
+            std::time::Duration::from_secs(3600),
+        )
+        .await?;
+        Ok(format!(
+            "{}={token}",
+            switchyard::server::auth::SESSION_COOKIE_NAME
+        ))
+    }
+
+    /// An `AppState` over this database with `cfg` and a loopback-friendly upstream pool.
+    pub fn app_state(&self, cfg: switchyard::config::Config) -> switchyard::server::AppState {
+        use std::sync::Arc;
+        switchyard::server::AppState::new(
+            self.conn.clone(),
+            Arc::new(cfg),
+            Arc::new(switchyard::http::UpstreamPool::new(
+                Arc::new(switchyard::http::StaticDns::new()),
+                switchyard::http::SsrfPolicy {
+                    allow_loopback: true,
+                },
+            )),
+            Arc::new(switchyard::resolve::PlanCache::new()),
+        )
     }
 
     /// Closes the scratch connection and drops the database. Must be called explicitly —

@@ -18,6 +18,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::model::ScopeKind;
 use crate::pack::{ExportError, ImportChange, ImportReport, Pack};
 use crate::server::state::AppState;
 
@@ -35,8 +36,10 @@ async fn export_pack(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Response, ApiError> {
+    let scope =
+        super::access::readable(&state, &caller, super::access::Kind::Endpoint, &slug).await?;
     let endpoint_slug = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let pack = crate::pack::export_endpoint(&state.stores(), caller.id, &endpoint_slug)
+    let pack = crate::pack::export_endpoint(&state.stores(), scope, &endpoint_slug)
         .await
         .map_err(|e| match e {
             ExportError::EndpointNotFound(_) => ApiError::NotFound(e.to_string()),
@@ -55,6 +58,9 @@ async fn export_pack(
 struct ImportQuery {
     #[serde(default)]
     dry_run: bool,
+    /// `personal` (default) or `space` (admin only until 2c).
+    #[serde(default)]
+    scope: ScopeKind,
 }
 
 #[derive(Debug, Serialize)]
@@ -108,7 +114,8 @@ async fn import_pack(
         .map_err(|e| ApiError::BadRequest(format!("parsing request body as a pack: {e}")))?;
     crate::pack::validate(&pack)
         .map_err(|errors| ApiError::Validation(errors.iter().map(|e| e.to_string()).collect()))?;
-    let report = crate::pack::import(&state.stores(), &pack, query.dry_run, caller.id)
+    let scope = super::access::create_scope(&caller, super::access::Kind::Endpoint, query.scope)?;
+    let report = crate::pack::import(&state.stores(), &pack, query.dry_run, scope)
         .await
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     Ok(Json(view_report(query.dry_run, &report)))

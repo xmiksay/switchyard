@@ -1,7 +1,5 @@
-//! Integration tests for the write routes of chunk C14's admin JSON API: create → read → update →
-//! delete for each entity, `pack::validate`'s "report every failure at once" contract, the I5
-//! sharp edge on `/api/auth_providers`, the credential-value guard, and the
-//! `meta.definitions_generation` bump every write path must produce.
+//! The admin API's write routes: CRUD per entity, `pack::validate` reporting every failure at
+//! once, the I5 edge on `/api/auth_providers`, the credential guards and the generation bump.
 
 mod api_support;
 mod common;
@@ -56,8 +54,18 @@ async fn service_create_read_update_delete_roundtrip() -> Result<()> {
 }
 
 async fn seed_service(h: &api_support::Harness, slug: &str) {
+    seed_service_in(h, slug, "personal").await;
+}
+
+/// Env-key providers need a space service (the harness user is an admin).
+async fn seed_space_service(h: &api_support::Harness, slug: &str) {
+    seed_service_in(h, slug, "space").await;
+}
+
+async fn seed_service_in(h: &api_support::Harness, slug: &str, scope: &str) {
     let body = json!({
         "slug": slug,
+        "scope": scope,
         "base_url": format!("https://{slug}.example.com/"),
         "origin_allowlist": [format!("https://{slug}.example.com")],
         "timeout_ms": 5000,
@@ -188,7 +196,7 @@ async fn auth_providers_post_rejects_a_service_token() -> Result<()> {
     let Some(h) = setup().await? else {
         return Ok(());
     };
-    seed_service(&h, "svc-for-auth-i5").await;
+    seed_space_service(&h, "svc-for-auth-i5").await;
 
     let body = json!({
         "slug": "provider-i5",
@@ -227,7 +235,7 @@ async fn a_credential_shaped_value_is_rejected_and_never_echoed() -> Result<()> 
     let Some(h) = setup().await? else {
         return Ok(());
     };
-    seed_service(&h, "svc-for-leaky-cred").await;
+    seed_space_service(&h, "svc-for-leaky-cred").await;
 
     let leaky_body = json!({
         "slug": "provider-leaky",
@@ -248,8 +256,7 @@ async fn a_credential_shaped_value_is_rejected_and_never_echoed() -> Result<()> 
             .any(|e| e.as_str().unwrap().contains("credential"))
     );
 
-    // A legitimately named env var key is accepted, and the response carries only the key name —
-    // there is no field anywhere in the response shape a credential *value* could occupy.
+    // A legitimate env key is accepted; the response carries only the key name.
     let clean_body = json!({
         "slug": "provider-clean",
         "service": "svc-for-leaky-cred",
@@ -262,8 +269,7 @@ async fn a_credential_shaped_value_is_rejected_and_never_echoed() -> Result<()> 
     let (status, body) = admin(&h, Method::POST, "/api/auth_providers", Some(clean_body)).await;
     assert_eq!(status, StatusCode::CREATED, "body: {body:?}");
     assert_eq!(body["credential_env_key"], json!("SY_CRED_CLEAN_TEST"));
-    // `value_template` is a legitimate field (the header *template*, e.g. "Bearer {token}") —
-    // what must never appear is a field meant to carry the credential's actual value.
+    // `value_template` is the header template; no field may carry the credential itself.
     let keys: Vec<&str> = body
         .as_object()
         .unwrap()
@@ -279,11 +285,8 @@ async fn a_credential_shaped_value_is_rejected_and_never_echoed() -> Result<()> 
     h.db.teardown().await
 }
 
-/// The stored-credential path's whole contract in one test: a value can be *set* over this API
-/// (it is the only way an owner can set one at all), and it can never be *read back* — not on the
-/// create response, not on a later GET, not in a list. An update that omits the field keeps the
-/// stored value rather than silently clearing it, which is what lets an owner edit a provider's
-/// header or origin without re-entering their token.
+/// A stored credential can be set over this API but never read back (create, GET, list); an
+/// update that omits it keeps the stored value.
 #[tokio::test]
 async fn a_stored_credential_can_be_set_but_never_read_back() -> Result<()> {
     let Some(h) = setup().await? else {
@@ -347,11 +350,7 @@ async fn a_stored_credential_can_be_set_but_never_read_back() -> Result<()> {
     h.db.teardown().await
 }
 
-/// Decision 1: there is no admin/non-admin distinction any more — a session that reaches this
-/// router at all (which every helper in `api_support` already required) can read and write
-/// *every* definition kind, not just the ones with a dedicated CRUD test file. Services and
-/// api_calls get their own full roundtrip tests above; auth_providers gets its own I5 test
-/// below; this covers the one entity kind neither does: scripts.
+/// Scripts' own write roundtrip (services, api_calls and providers have theirs above).
 #[tokio::test]
 async fn a_session_can_create_a_script() -> Result<()> {
     let Some(h) = setup().await? else {

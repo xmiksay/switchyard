@@ -187,6 +187,7 @@ async fn definitions_belong_to_their_owner_and_are_invisible_to_another_owner() 
         .create(NewUser {
             email: "other-control-owner@example.com".to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
     let other_token = h

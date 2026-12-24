@@ -202,7 +202,7 @@ mod tests {
     fn service() -> Service {
         let base_url: url::Url = "https://svc.example.com/".parse().unwrap();
         Service {
-            owner_id: uuid::Uuid::nil(),
+            scope: crate::model::Scope::Space,
             slug: "svc".parse().unwrap(),
             base_url: base_url.clone(),
             origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -216,7 +216,7 @@ mod tests {
 
     fn api_call() -> ApiCall {
         ApiCall {
-            owner_id: uuid::Uuid::nil(),
+            scope: crate::model::Scope::Space,
             slug: "call-a".parse().unwrap(),
             service_slug: "svc".parse().unwrap(),
             method: http::Method::GET,
@@ -253,7 +253,7 @@ mod tests {
             budgets: Budgets::default(),
         };
         let plan = EndpointPlan {
-            owner_id: uuid::Uuid::nil(),
+            scope: crate::model::Scope::Space,
             slug: "ep".parse().unwrap(),
             write_ceiling: Access::Read,
             instructions: None,
@@ -322,7 +322,7 @@ mod tests {
 
         let script_slug: Slug = "script-a".parse().unwrap();
         let script = ScriptDef {
-            owner_id: uuid::Uuid::nil(),
+            scope: crate::model::Scope::Space,
             slug: script_slug.clone(),
             source: "()".to_owned(),
             params: vec![],
@@ -345,7 +345,7 @@ mod tests {
             budgets: Budgets::default(),
         };
         let plan = EndpointPlan {
-            owner_id: uuid::Uuid::nil(),
+            scope: crate::model::Scope::Space,
             slug: "ep".parse().unwrap(),
             write_ceiling: Access::Read,
             instructions: None,

@@ -68,6 +68,12 @@ pub fn validate(pack: &Pack) -> Result<(), Vec<ValidationError>> {
     }
     for (slug, endpoint) in &pack.endpoints {
         check_slug(&mut errors, "endpoints", slug);
+        if RESERVED_ENDPOINT_SLUGS.contains(&slug.as_str()) {
+            errors.push(ValidationError::Endpoint {
+                slug: slug.clone(),
+                message: "is reserved (it names a path under /api/v1)".to_owned(),
+            });
+        }
         items::validate_endpoint(&mut errors, pack, slug, endpoint);
     }
 
@@ -80,6 +86,10 @@ pub fn validate(pack: &Pack) -> Result<(), Vec<ValidationError>> {
         Err(errors)
     }
 }
+
+/// Endpoint slugs that would collide with `/api/v1/{agents,runs,openapi}` (design §2). The
+/// database refuses them too (`ck_endpoints_reserved_slug`).
+pub const RESERVED_ENDPOINT_SLUGS: [&str; 3] = ["agents", "runs", "openapi"];
 
 fn check_slug(errors: &mut Vec<ValidationError>, category: &'static str, slug: &str) {
     if let Err(e) = convert::parse_slug(slug) {
@@ -186,6 +196,30 @@ mod tests {
             scripts: BTreeMap::new(),
             endpoints: BTreeMap::new(),
             tags: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn reserved_endpoint_slugs_are_rejected() {
+        for reserved in RESERVED_ENDPOINT_SLUGS {
+            let mut pack = empty_pack();
+            pack.endpoints.insert(
+                reserved.to_owned(),
+                crate::pack::PackEndpoint {
+                    tag_expr: "has(x)".into(),
+                    write_ceiling: "read".into(),
+                    budgets: Default::default(),
+                    instructions: None,
+                    enabled: true,
+                    aliases: Default::default(),
+                    auth_providers: Default::default(),
+                },
+            );
+            let errors = validate(&pack).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.to_string().contains("reserved")),
+                "{reserved}: {errors:?}"
+            );
         }
     }
 

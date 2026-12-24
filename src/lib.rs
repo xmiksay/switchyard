@@ -35,14 +35,13 @@
 //! crate-wide `BTreeMap`/`BTreeSet` convention, so generated schemas, packs and digests stay
 //! byte-stable. Older comments that cite "I7" for an ordering property mean exactly this.
 //!
-//! I4 is about *leaking*, not about *persistence*. Exactly one column holds a usable credential:
-//! `auth_providers.credential_value` ([`model::CredentialSource::Stored`], the per-owner case an
-//! environment variable cannot express), in plaintext — so a database dump carries every stored
-//! upstream credential, an accepted trade (see `model::auth`'s module doc). The server's own
-//! tokens, sessions and passwords are stored only as hashes, and the OIDC client secret is
-//! environment-only. What I4 guarantees is that a stored value is write-only from every surface:
+//! I4 is about *leaking*, not about *persistence*. Two columns hold a usable secret, both sealed
+//! with AES-256-GCM (`secret::Keyring`, `SY_SECRET_KEYS`): `auth_providers.credential_value`
+//! ([`model::CredentialSource::Stored`], a personal provider's own credential) and
+//! `grants.refresh_token` (the login IdP's refresh token). The server's own tokens, sessions and
+//! passwords are stored only as hashes, and the OIDC client secret is environment-only. What I4 guarantees is that a stored value is write-only from every surface:
 //! [`store`] hands it back only as a [`secret::Secret`] (no `Display`, `Serialize` or `Deref`; it
-//! leaves only into a sensitive outgoing header, or back into its own column on a write), the
+//! leaves only into a sensitive outgoing header, or sealed back into its own column), the
 //! read/write API reports only `has_stored_credential`, no control-plane MCP tool can read,
 //! create or modify an auth provider or any credential (endpoint views expose only the slugs of
 //! the providers an endpoint is scoped to), a [`pack`] carries no auth providers at all, and a
@@ -54,7 +53,7 @@
 //! on the former (and no state) is replayable from its run record; the choice is visible in the
 //! script's own source.
 //!
-//! I1 extends to the script state store: a script reaches its owner's `state_entries` only
+//! I1 extends to the script state store: a script reaches its scope's `state_entries` only
 //! through the `state_*` host functions ([`script::state`]), never the database itself.
 //!
 //! `plan.md`'s I8 (versioned, immutable definitions) is deliberately **not** implemented.

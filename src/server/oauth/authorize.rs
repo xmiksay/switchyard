@@ -98,11 +98,11 @@ pub async fn authorize(
 
     // A prior approval of this exact (user, client, scope) triple skips the consent screen —
     // this is what keeps re-auth a one-shot approval rather than nagging on every sign-in.
-    if store.has_consent(caller.id, client_id, &scope).await? {
+    if store.has_consent(caller.id(), client_id, &scope).await? {
         return issue_code_and_redirect(
             &state,
             client_id,
-            caller.id,
+            caller.id(),
             redirect_uri,
             challenge,
             method,

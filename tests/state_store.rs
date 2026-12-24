@@ -12,7 +12,7 @@ use sea_orm::{ConnectionTrait, Statement};
 use serde_json::json;
 
 use common::ScratchDb;
-use switchyard::model::{StateCompareOutcome, StateMode, StateWrite, StateWriteOutcome};
+use switchyard::model::{Scope, StateCompareOutcome, StateMode, StateWrite, StateWriteOutcome};
 use switchyard::store::StateStore;
 
 const KEYS: u64 = 100;
@@ -32,17 +32,27 @@ async fn owners_never_see_each_others_state() -> Result<()> {
     let store = StateStore::new(db.conn.clone());
 
     assert_eq!(
-        store.set(a, "ns", "k", value(json!(1)), None, KEYS).await?,
+        store
+            .set(Scope::User(a), "ns", "k", value(json!(1)), None, KEYS)
+            .await?,
         StateWriteOutcome::Written(1)
     );
-    assert_eq!(store.get(b, "ns", "k").await?, None);
-    assert!(!store.delete(b, "ns", "k").await?);
-    store.set(b, "ns", "k", value(json!(2)), None, KEYS).await?;
+    assert_eq!(store.get(Scope::User(b), "ns", "k").await?, None);
+    assert!(!store.delete(Scope::User(b), "ns", "k").await?);
+    store
+        .set(Scope::User(b), "ns", "k", value(json!(2)), None, KEYS)
+        .await?;
 
-    let entry = store.get(a, "ns", "k").await?.expect("a's entry survives");
+    let entry = store
+        .get(Scope::User(a), "ns", "k")
+        .await?
+        .expect("a's entry survives");
     assert_eq!((entry.value, entry.version), (Some(json!(1)), 1));
     assert_eq!(
-        store.get(b, "ns", "k").await?.and_then(|e| e.value),
+        store
+            .get(Scope::User(b), "ns", "k")
+            .await?
+            .and_then(|e| e.value),
         Some(json!(2))
     );
 
@@ -56,7 +66,7 @@ async fn an_expired_entry_is_invisible_revivable_and_purged() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let owner = db.create_user().await?;
+    let owner = Scope::User(db.create_user().await?);
     let store = StateStore::new(db.conn.clone());
 
     let StateWriteOutcome::Written(first) = store
@@ -121,7 +131,7 @@ async fn concurrent_cas_lets_exactly_one_writer_win_including_creation() -> Resu
         return Ok(());
     };
     db.migrate_up().await?;
-    let owner = db.create_user().await?;
+    let owner = Scope::User(db.create_user().await?);
     let store = Arc::new(StateStore::new(db.conn.clone()));
 
     let race = |expected: i64| {
@@ -173,7 +183,7 @@ async fn a_delete_racing_a_cas_never_lets_the_key_come_back() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let owner = db.create_user().await?;
+    let owner = Scope::User(db.create_user().await?);
     let store = Arc::new(StateStore::new(db.conn.clone()));
 
     // Either serial order ends with the key absent: delete-then-cas loses the cas, and
@@ -208,7 +218,7 @@ async fn a_hash_entry_is_compared_but_never_read_back() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let owner = db.create_user().await?;
+    let owner = Scope::User(db.create_user().await?);
     let store = StateStore::new(db.conn.clone());
 
     store
@@ -265,40 +275,40 @@ async fn the_key_limit_refuses_new_keys_but_not_overwrites() -> Result<()> {
     let store = StateStore::new(db.conn.clone());
 
     store
-        .set(owner, "ns", "a", value(json!(1)), None, 2)
+        .set(Scope::User(owner), "ns", "a", value(json!(1)), None, 2)
         .await?;
     store
-        .set(owner, "ns", "b", value(json!(1)), None, 2)
+        .set(Scope::User(owner), "ns", "b", value(json!(1)), None, 2)
         .await?;
     assert_eq!(
         store
-            .set(owner, "ns", "c", value(json!(1)), None, 2)
+            .set(Scope::User(owner), "ns", "c", value(json!(1)), None, 2)
             .await?,
         StateWriteOutcome::KeyLimit
     );
     assert_eq!(
         store
-            .cas(owner, "ns", "c", 0, value(json!(1)), None, 2)
+            .cas(Scope::User(owner), "ns", "c", 0, value(json!(1)), None, 2)
             .await?,
         StateWriteOutcome::KeyLimit
     );
     assert!(matches!(
         store
-            .set(owner, "ns", "a", value(json!(2)), None, 2)
+            .set(Scope::User(owner), "ns", "a", value(json!(2)), None, 2)
             .await?,
         StateWriteOutcome::Written(_)
     ));
     // The limit is per owner.
     assert!(matches!(
         store
-            .set(other, "ns", "c", value(json!(1)), None, 2)
+            .set(Scope::User(other), "ns", "c", value(json!(1)), None, 2)
             .await?,
         StateWriteOutcome::Written(_)
     ));
-    assert!(store.delete(owner, "ns", "b").await?);
+    assert!(store.delete(Scope::User(owner), "ns", "b").await?);
     assert!(matches!(
         store
-            .set(owner, "ns", "c", value(json!(1)), None, 2)
+            .set(Scope::User(owner), "ns", "c", value(json!(1)), None, 2)
             .await?,
         StateWriteOutcome::Written(_)
     ));
@@ -313,7 +323,7 @@ async fn a_stale_version_never_matches_a_recreated_entry() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let owner = db.create_user().await?;
+    let owner = Scope::User(db.create_user().await?);
     let store = StateStore::new(db.conn.clone());
 
     // Recreated through `delete`, then through an expiry and the retention purge.

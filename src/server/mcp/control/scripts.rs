@@ -4,12 +4,11 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::server::api::dto::ScriptCreate;
 use crate::server::api::scripts;
 use crate::server::api::test_run::run_script_test;
-use crate::server::identity::{Caller, CallerKind};
+use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::ToolOutcome;
@@ -128,58 +127,50 @@ pub(super) fn descriptors() -> Vec<Value> {
     ]
 }
 
-fn synthetic_caller(owner_id: Uuid) -> Caller {
-    Caller {
-        kind: CallerKind::ServiceToken,
-        id: owner_id,
-    }
-}
-
 pub(super) async fn dispatch(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     name: &str,
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "script.list" => outcome_of(scripts::list_for_owner(state, owner_id).await),
+        "script.list" => outcome_of(scripts::list_visible(state, caller, None).await),
         "script.get" => match parse_args::<SlugArgs>(args) {
-            Ok(a) => outcome_of(scripts::get_by_owner(state, owner_id, &a.slug).await),
+            Ok(a) => outcome_of(scripts::get_visible(state, caller, &a.slug).await),
             Err(o) => o,
         },
         "script.create" => match parse_args::<ScriptCreate>(args) {
-            Ok(a) => outcome_of(scripts::create_for_owner(state, owner_id, a.slug, a.def).await),
+            Ok(a) => outcome_of(scripts::create_as(state, caller, a.scope, a.slug, a.def).await),
             Err(o) => o,
         },
         "script.update" => match parse_args::<ScriptCreate>(args) {
-            Ok(a) => outcome_of(scripts::update_for_owner(state, owner_id, a.slug, a.def).await),
+            Ok(a) => outcome_of(scripts::update_as(state, caller, a.slug, a.def).await),
             Err(o) => o,
         },
         "script.delete" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(
-                scripts::delete_for_owner(state, owner_id, a.slug)
+                scripts::delete_as(state, caller, a.slug)
                     .await
                     .map(|()| json!({"deleted": true})),
             ),
             Err(o) => o,
         },
         "script.test" => match parse_args::<TestArgs>(args) {
-            Ok(a) => test(state, owner_id, a).await,
+            Ok(a) => test(state, caller, a).await,
             Err(o) => o,
         },
         _ => return None,
     })
 }
 
-async fn test(state: &AppState, owner_id: Uuid, a: TestArgs) -> ToolOutcome {
+async fn test(state: &AppState, caller: &Caller, a: TestArgs) -> ToolOutcome {
     let Ok(endpoint_slug) = a.endpoint.parse() else {
         return ToolOutcome::error(format!("invalid endpoint slug {:?}", a.endpoint));
     };
     let Ok(script_slug) = a.slug.parse() else {
         return ToolOutcome::error(format!("invalid script slug {:?}", a.slug));
     };
-    let caller = synthetic_caller(owner_id);
-    match run_script_test(state, &endpoint_slug, &script_slug, a.args, &caller).await {
+    match run_script_test(state, &endpoint_slug, &script_slug, a.args, caller).await {
         Ok(result) => super::support::ok_value(result),
         Err(err) => api_error_outcome(err),
     }

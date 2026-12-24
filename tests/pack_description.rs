@@ -10,7 +10,7 @@ use anyhow::Result;
 use common::ScratchDb;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag, TagExpr,
 };
 use switchyard::pack;
 use switchyard::store::Stores;
@@ -27,7 +27,7 @@ fn tag(s: &str) -> Tag {
 fn service(owner_id: Uuid, name: &str) -> Service {
     let base_url: url::Url = format!("https://{name}.example.com/").parse().unwrap();
     Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -44,7 +44,7 @@ async fn seed(stores: &Stores, owner_id: Uuid) -> Result<Slug> {
     let svc = service(owner_id, "svc-desc");
     stores.service().create(&svc).await?;
     let call = ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("call-desc"),
         service_slug: svc.slug.clone(),
         method: http::Method::GET,
@@ -65,7 +65,7 @@ async fn seed(stores: &Stores, owner_id: Uuid) -> Result<Slug> {
         .create(&call, &BTreeSet::from([tag("expose")]))
         .await?;
     let ep = EndpointDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("ep-desc"),
         tag_expr: TagExpr::Has(tag("expose")),
         write_ceiling: Access::Read,
@@ -89,11 +89,12 @@ async fn api_call_description_survives_export_and_import() -> Result<()> {
         return Ok(());
     };
     source.migrate_up().await?;
-    let source_stores = Stores::new(source.conn.clone());
+    let source_stores = Stores::for_tests(source.conn.clone());
     let source_owner = source.create_user().await?;
     let ep_slug = seed(&source_stores, source_owner).await?;
 
-    let exported = pack::export_endpoint(&source_stores, source_owner, &ep_slug).await?;
+    let exported =
+        pack::export_endpoint(&source_stores, Scope::User(source_owner), &ep_slug).await?;
     let packed_call = exported
         .api_calls
         .get("call-desc")
@@ -108,13 +109,17 @@ async fn api_call_description_survives_export_and_import() -> Result<()> {
         return Ok(());
     };
     target.migrate_up().await?;
-    let target_stores = Stores::new(target.conn.clone());
+    let target_stores = Stores::for_tests(target.conn.clone());
     let target_owner = target.create_user().await?;
-    pack::import(&target_stores, &exported, false, target_owner).await?;
+    pack::import(&target_stores, &exported, false, Scope::User(target_owner)).await?;
 
     let fetched = target_stores
         .api_call()
-        .get(target_owner, &slug("svc-desc"), &slug("call-desc"))
+        .get(
+            Scope::User(target_owner),
+            &slug("svc-desc"),
+            &slug("call-desc"),
+        )
         .await?
         .expect("api_call imported");
     assert_eq!(

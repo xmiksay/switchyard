@@ -21,7 +21,7 @@ use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::BatchEntry;
 use crate::runtime::recorder::{self, RunRecord};
 use crate::script::{RunScriptError, ScriptFailure};
-use crate::store::{RunCallerKind, RunStatus, Stores};
+use crate::store::{RunCaller, RunCallerKind, RunStatus, Stores};
 
 use super::call::{self, CALLER_ID, MAX_REDIRECTS};
 use crate::model::StateLimits;
@@ -97,7 +97,7 @@ pub async fn execute(
         meter: &meter,
         state: Some(crate::script::StateAccess {
             store: stores.state(),
-            owner_id: plan.owner_id,
+            scope: plan.scope,
             limits: state_limits,
         }),
     };
@@ -117,8 +117,11 @@ pub async fn execute(
             tool,
             // Same reasoning as `cli::call`'s own site: a CLI invocation is the trusted local
             // operator, never a token/session/OAuth caller.
-            caller_kind: RunCallerKind::Cli,
-            caller_id: CALLER_ID.to_owned(),
+            caller: RunCaller {
+                kind: RunCallerKind::Cli,
+                id: CALLER_ID.to_owned(),
+                user_id: None,
+            },
             request_id,
             args,
             output_redacted: value.clone(),
@@ -140,14 +143,9 @@ pub async fn execute(
     })
 }
 
-pub async fn run(
-    name: &str,
-    arg_pairs: &[String],
-    endpoint: Option<&str>,
-    user: Option<&str>,
-) -> Result<()> {
+pub async fn run(name: &str, arg_pairs: &[String], endpoint: Option<&str>) -> Result<()> {
     let args = Value::Object(crate::cli::parse_args(arg_pairs)?);
-    let (stores, pool, policy, plan) = call::setup(endpoint, user).await?;
+    let (stores, pool, policy, plan) = call::setup(endpoint).await?;
     let state_limits = crate::config::Config::from_env()?.state;
     let outcome = execute(&stores, &pool, policy, &plan, name, args, state_limits).await?;
 

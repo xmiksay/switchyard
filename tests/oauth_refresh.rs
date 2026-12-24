@@ -40,18 +40,20 @@ async fn setup_with_initial_pair() -> Result<Option<(Harness, String, String)>> 
         return Ok(None);
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "refresh@example.com".into(),
             password: "correct horse battery staple".into(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
     let session = switchyard::server::auth::create_session(
         &db.conn,
         user.id,
+        None,
         std::time::Duration::from_secs(3600),
     )
     .await?;

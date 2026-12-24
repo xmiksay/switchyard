@@ -2,18 +2,12 @@
 //! read-only surfaces (health, `me`, runs, a resolved endpoint's plan) and the two test-run
 //! routes that execute a definition for real and show its raw and projected output side by side.
 //!
-//! **Every route here is session-only, and any session may use it.** There is no admin/non-admin
-//! distinction among users (Decision 1) — a valid [`Caller`] can read and write every definition,
-//! full stop — so a route in this module needs no per-caller authorization check at all; it only
-//! needs *a* `Caller` to have been extracted, which [`Caller`]'s own `FromRequestParts` impl
-//! (`server::identity`) already guarantees resolves *only* from the session cookie. It never even
-//! inspects the `Authorization` header, so a bearer service token cannot construct a `Caller` at
-//! all, regardless of its scopes. That is what makes "a service token never reaches a route in
-//! this module" (and, in particular, never reaches `POST /api/auth_providers` — I5) a structural
-//! property of this router rather than a per-route checklist item: there is no code path from a
-//! bearer token to a passing extraction here. MCP credentials keep authorizing tool *calls*
-//! through `server::mcp`, entirely separately. Handlers still take `Caller` as an extractor
-//! (`_caller` where the value itself is unused) purely to force that extraction to run.
+//! **Every route here is session-only** — the SPA's — and authorization is per route through
+//! [`access`] (`crate::authz`): space objects are readable by every `member` and writable only
+//! by `admin` until 2c; personal objects belong to their owner (an `admin` may read them). The
+//! [`Caller`] extractor (`server::identity`) resolves only from the session cookie and never
+//! inspects `Authorization`, so a bearer token cannot reach a handler here at all. The one
+//! exception is `/api/v1/*` ([`v1`]), the 2d endpoint API: bearer only, never the cookie.
 //!
 //! Module layout: [`dto`] (wire shapes, reusing `pack::Pack*` types), [`convert`]/
 //! [`convert_items`] (`model::` <-> those shapes), [`validate_write`] (the pre-write
@@ -25,6 +19,7 @@
 // tool surface — bare `POST /mcp`) reuses their `_for_owner`/`find` functions, DTOs and
 // validation directly rather than re-implementing the definition CRUD/test-run pipeline a
 // second time. See each module's own doc for the specific functions it exposes for that reuse.
+pub(crate) mod access;
 pub(crate) mod api_calls;
 pub(crate) mod auth_providers;
 pub(crate) mod convert;
@@ -40,6 +35,7 @@ pub(crate) mod services;
 mod tags;
 pub(crate) mod test_run;
 mod tokens;
+mod v1;
 pub(crate) mod validate_write;
 
 use axum::Router;
@@ -62,24 +58,5 @@ pub fn router() -> Router<AppState> {
         .merge(runs::router())
         .merge(tokens::router())
         .merge(packs::router())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::server::identity::CallerKind;
-    use uuid::Uuid;
-
-    /// Pins the structural claim this module's doc makes: a `Caller` built directly (as the
-    /// `ServiceToken` variant, bypassing the cookie-only extractor) is still a perfectly usable
-    /// `Caller` value — the actual guarantee lives in the extractor never producing one from a
-    /// bearer token in the first place, not in any per-route check on the value once extracted.
-    #[test]
-    fn a_caller_of_any_kind_is_a_valid_value_once_constructed() {
-        let caller = Caller {
-            kind: CallerKind::ServiceToken,
-            id: Uuid::new_v4(),
-        };
-        assert_eq!(caller.kind, CallerKind::ServiceToken);
-    }
+        .merge(v1::router())
 }

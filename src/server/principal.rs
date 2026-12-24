@@ -1,0 +1,157 @@
+//! The account gate and browser sessions.
+//!
+//! [`load_principal`] is the **one place** that decides whether a user may act at all, for every
+//! entry point (session, OAuth token, service token): the account exists, is not disabled, its
+//! permission snapshot carries `member` (design §3: no `member`, no login) and — for an OIDC
+//! account — the snapshot is younger than `SY_PERMS_TTL_HOURS`. A password account's list is
+//! stored locally and authoritative, so it has no TTL.
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use chrono::Utc;
+use sea_orm::DatabaseConnection;
+use uuid::Uuid;
+
+use crate::authz::{EndpointGrants, Perms, Principal, Role};
+use crate::config::Config;
+use crate::store::{SessionStore, Stores, UserRecord};
+
+use super::identity::{Caller, CallerKind};
+use super::state::AppState;
+
+/// Whether `user` passes the gate right now, and with which permissions.
+pub fn gate(user: &UserRecord, perms_ttl: std::time::Duration) -> Option<Perms> {
+    if user.disabled_at.is_some() {
+        return None;
+    }
+    if user.oidc_issuer.is_some() {
+        let fresh = user.permissions_updated_at.is_some_and(|at| {
+            chrono::Duration::from_std(perms_ttl).is_ok_and(|ttl| at + ttl > Utc::now())
+        });
+        if !fresh {
+            return None;
+        }
+    }
+    let perms = Perms::parse(&user.permissions);
+    perms.has(Role::Member).then_some(perms)
+}
+
+/// Loads `user_id` through [`gate`]. `Ok(None)` for a missing, disabled, expired or non-member
+/// account alike.
+pub async fn load_principal(
+    stores: &Stores,
+    cfg: &Config,
+    user_id: Uuid,
+    grants: EndpointGrants,
+) -> Result<Option<Principal>> {
+    let Some(user) = stores
+        .user()
+        .get_by_id(user_id)
+        .await
+        .context("loading the user")?
+    else {
+        return Ok(None);
+    };
+    Ok(gate(&user, cfg.perms_ttl).map(|perms| Principal::user(user.id, Arc::new(perms), grants)))
+}
+
+/// Creates a session for `user_id` (bound to `grant_id` for an OIDC login) and returns the
+/// plaintext cookie value. Only its hash is stored.
+pub async fn create_session(
+    db: &DatabaseConnection,
+    user_id: Uuid,
+    grant_id: Option<Uuid>,
+    ttl: std::time::Duration,
+) -> Result<String> {
+    let plaintext = super::auth::new_token();
+    let ttl = chrono::Duration::from_std(ttl).context("session TTL out of range")?;
+    SessionStore::new(db.clone())
+        .create(&plaintext, user_id, grant_id, Utc::now() + ttl)
+        .await
+        .context("creating session")?;
+    Ok(plaintext)
+}
+
+/// Resolves a session cookie to its [`Caller`]: the session exists and has not expired, its
+/// grant (if any) is still alive — refreshed first when its access token has expired — and the
+/// user passes the gate. `Ok(None)` covers every refusal alike.
+pub async fn resolve_session(state: &AppState, plaintext: &str) -> Result<Option<Caller>> {
+    let stores = state.stores();
+    let Some(session) = stores
+        .session()
+        .resolve(plaintext)
+        .await
+        .context("resolving session")?
+    else {
+        return Ok(None);
+    };
+    if let Some(grant_id) = session.grant_id
+        && !super::grant::ensure_fresh(state, grant_id).await?
+    {
+        return Ok(None);
+    }
+    let principal =
+        load_principal(&stores, &state.cfg, session.user_id, EndpointGrants::All).await?;
+    Ok(principal.map(|p| Caller::new(CallerKind::Session, p)))
+}
+
+/// Logout: the session and its grant both go. Idempotent.
+pub async fn delete_session(stores: &Stores, plaintext: &str) -> Result<()> {
+    let sessions = stores.session();
+    if let Some(grant_id) = sessions.grant_of(plaintext).await.context("logout")? {
+        stores.grant().delete(grant_id).await.context("logout")?;
+    }
+    sessions
+        .delete(plaintext)
+        .await
+        .context("deleting session")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn user(perms: &[&str], oidc: bool, age_hours: i64) -> UserRecord {
+        UserRecord {
+            id: Uuid::new_v4(),
+            email: Some("u@example.com".into()),
+            display_name: None,
+            has_password: !oidc,
+            oidc_issuer: oidc.then(|| "https://idp".into()),
+            oidc_subject: oidc.then(|| "sub".into()),
+            permissions: perms.iter().map(|s| s.to_string()).collect(),
+            permissions_updated_at: Some(Utc::now() - chrono::Duration::hours(age_hours)),
+            disabled_at: None,
+            created_at: Utc::now(),
+        }
+    }
+
+    const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
+
+    #[test]
+    fn member_is_required() {
+        assert!(gate(&user(&["member"], true, 0), WEEK).is_some());
+        assert!(gate(&user(&["admin"], true, 0), WEEK).is_none());
+        assert!(gate(&user(&[], false, 0), WEEK).is_none());
+    }
+
+    #[test]
+    fn a_disabled_account_never_passes() {
+        let mut u = user(&["member", "admin"], false, 0);
+        u.disabled_at = Some(Utc::now());
+        assert!(gate(&u, WEEK).is_none());
+    }
+
+    #[test]
+    fn an_oidc_snapshot_expires_after_the_ttl_but_a_local_list_does_not() {
+        assert!(gate(&user(&["member"], true, 24 * 7 + 1), WEEK).is_none());
+        assert!(gate(&user(&["member"], true, 24 * 7 - 1), WEEK).is_some());
+        assert!(gate(&user(&["member"], false, 24 * 365), WEEK).is_some());
+        let mut never = user(&["member"], true, 0);
+        never.permissions_updated_at = None;
+        assert!(gate(&never, WEEK).is_none());
+    }
+}

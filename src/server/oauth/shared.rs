@@ -109,7 +109,7 @@ pub fn token_response(
 pub async fn current_caller(state: &AppState, headers: &HeaderMap) -> Option<Caller> {
     let cookie_header = headers.get(header::COOKIE).and_then(|v| v.to_str().ok())?;
     let token = auth::cookie_value(cookie_header, auth::SESSION_COOKIE_NAME)?;
-    auth::resolve_session(&state.db, token).await.ok().flatten()
+    auth::resolve_session(state, token).await.ok().flatten()
 }
 
 #[cfg(test)]

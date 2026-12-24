@@ -38,19 +38,20 @@ pub async fn health(
     } else {
         0
     };
-    // Scoped to the caller's own endpoints, same as every other read in `server::api` — there is
-    // no more a system-wide "every endpoint" count to report than there is a system-wide list.
-    let endpoint_count = if db_connected {
-        state
-            .stores()
-            .endpoint()
-            .list_all(caller.id)
-            .await
-            .map(|rows| rows.len())
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    // The endpoints this caller can see — the space and their own personal space (all of them
+    // for an admin), same as every other read in `server::api`.
+    let mut endpoint_count = 0;
+    if db_connected {
+        for scope in super::access::visible_scopes(&state, &caller, None).await? {
+            endpoint_count += state
+                .stores()
+                .endpoint()
+                .list_all(scope)
+                .await
+                .map(|rows| rows.len())
+                .unwrap_or(0);
+        }
+    }
 
     Ok(Json(HealthView {
         version: version::VERSION,

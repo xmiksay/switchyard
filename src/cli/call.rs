@@ -26,7 +26,6 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::config::Config;
-use crate::db;
 use crate::http::{CallResponse, HickoryDns, SsrfPolicy, UpstreamPool};
 use crate::model::Slug;
 use crate::resolve::plan::ToolTarget;
@@ -36,7 +35,7 @@ use crate::runtime::dispatch::{AuthProviders, DispatchContext};
 use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::{self, BatchEntry, BatchStatus, ItemOutcome};
 use crate::runtime::recorder::{self, RunRecord};
-use crate::store::{RunCallerKind, RunStatus, Stores};
+use crate::store::{RunCaller, RunCallerKind, RunStatus, Stores};
 
 /// Every upstream request this CLI makes crosses `dispatch::dispatch` with this fixed redirect
 /// cap — `Executor::new`'s own default, duplicated here since `Executor`'s fields are private to
@@ -75,16 +74,9 @@ const DEFAULT_ENDPOINT_SLUG: &str = "default";
 /// by hand, not by `tests/cli.rs`; see [`execute`]'s own doc for what *is* covered there.
 pub(crate) async fn setup(
     endpoint: Option<&str>,
-    user: Option<&str>,
 ) -> Result<(Stores, Arc<UpstreamPool>, SsrfPolicy, EndpointPlan)> {
     let cfg = Config::from_env()?;
-    let conn = db::connect(&cfg.database_url).await?;
-    let stores = Stores::new(conn);
-
-    // No session or bearer token to derive an owner from here — see `cli::resolve_user`'s own
-    // doc for why `--user` (defaulting to the sole user account) is the CLI's answer to the
-    // question every other transport gets for free from `Caller`.
-    let owner = crate::cli::resolve_user(&stores, user).await?;
+    let stores = crate::cli::connect_stores(&cfg).await?;
 
     let slug_str = endpoint.unwrap_or(DEFAULT_ENDPOINT_SLUG);
     let endpoint_slug: Slug = slug_str
@@ -96,7 +88,13 @@ pub(crate) async fn setup(
     };
     let pool = Arc::new(UpstreamPool::new(Arc::new(HickoryDns::new()), policy));
 
-    let plan = resolve::build_plan(&stores, owner.id, &endpoint_slug)
+    // The CLI is the trusted operator: it resolves an endpoint in whichever scope it lives.
+    let scope = stores
+        .endpoint()
+        .scope_of(&endpoint_slug)
+        .await?
+        .ok_or_else(|| anyhow!("endpoint {endpoint_slug:?} does not exist"))?;
+    let plan = resolve::build_plan(&stores, scope, &endpoint_slug)
         .await
         .with_context(|| format!("resolving endpoint {endpoint_slug:?}"))?;
 
@@ -174,8 +172,11 @@ pub async fn execute(
             // A CLI invocation is never a token, session or OAuth caller — it's the trusted
             // local operator running the binary directly (`server::identity::CallerKind::Cli`'s
             // own doc).
-            caller_kind: RunCallerKind::Cli,
-            caller_id: CALLER_ID.to_owned(),
+            caller: RunCaller {
+                kind: RunCallerKind::Cli,
+                id: CALLER_ID.to_owned(),
+                user_id: None,
+            },
             request_id,
             args,
             output_redacted: projected.clone(),
@@ -202,10 +203,9 @@ pub async fn run(
     arg_pairs: &[String],
     raw: bool,
     endpoint: Option<&str>,
-    user: Option<&str>,
 ) -> Result<()> {
     let args = Value::Object(crate::cli::parse_args(arg_pairs)?);
-    let (stores, pool, policy, plan) = setup(endpoint, user).await?;
+    let (stores, pool, policy, plan) = setup(endpoint).await?;
     let outcome = execute(&stores, &pool, policy, &plan, name, args).await?;
 
     println!("run_id: {}", outcome.run_id);

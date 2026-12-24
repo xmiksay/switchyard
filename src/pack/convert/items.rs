@@ -1,10 +1,9 @@
 //! `ApiCall`/`ScriptDef`/`EndpointDef` conversions — the shapes that compose the scalars in
 //! [`super`], split out purely to keep that file under the workspace's 400-line cap.
 
+use crate::model::Scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
-
-use uuid::Uuid;
 
 use crate::model::{ApiCall, EndpointDef, EndpointTarget, ScriptDef, Slug, Tag};
 use crate::resolve::tag_expr;
@@ -36,7 +35,7 @@ pub(crate) fn api_call_to_pack(c: &ApiCall, tags: &BTreeSet<Tag>) -> PackApiCall
 }
 
 pub(crate) fn api_call_from_pack(
-    owner_id: Uuid,
+    scope: Scope,
     slug: Slug,
     service_slug: Slug,
     c: &PackApiCall,
@@ -44,7 +43,7 @@ pub(crate) fn api_call_from_pack(
     let method = http::Method::from_str(&c.method)
         .map_err(|e| ConvertError::Method(c.method.clone(), e.to_string()))?;
     Ok(ApiCall {
-        owner_id,
+        scope,
         slug,
         service_slug,
         method,
@@ -86,7 +85,7 @@ pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript 
 }
 
 pub(crate) fn script_from_pack(
-    owner_id: Uuid,
+    scope: Scope,
     slug: Slug,
     s: &PackScript,
 ) -> Result<ScriptDef, ConvertError> {
@@ -96,7 +95,7 @@ pub(crate) fn script_from_pack(
         .map(|(alias, target)| Ok((alias.clone(), parse_slug(target)?)))
         .collect::<Result<BTreeMap<_, _>, ConvertError>>()?;
     Ok(ScriptDef {
-        owner_id,
+        scope,
         slug,
         source: s.source.clone(),
         params: s
@@ -145,7 +144,7 @@ pub(crate) fn endpoint_to_pack(e: &EndpointDef) -> PackEndpoint {
 }
 
 pub(crate) fn endpoint_from_pack(
-    owner_id: Uuid,
+    scope: Scope,
     slug: Slug,
     e: &PackEndpoint,
 ) -> Result<EndpointDef, ConvertError> {
@@ -162,7 +161,7 @@ pub(crate) fn endpoint_from_pack(
         .map(|s| parse_slug(s))
         .collect::<Result<BTreeSet<_>, _>>()?;
     Ok(EndpointDef {
-        owner_id,
+        scope,
         slug,
         tag_expr,
         write_ceiling: access_from_str(&e.write_ceiling)?,

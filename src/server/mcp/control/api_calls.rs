@@ -9,12 +9,11 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::server::api::api_calls;
 use crate::server::api::dto::ApiCallCreate;
 use crate::server::api::test_run::run_api_call_test;
-use crate::server::identity::{Caller, CallerKind};
+use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::ToolOutcome;
@@ -151,61 +150,50 @@ pub(super) fn descriptors() -> Vec<Value> {
     ]
 }
 
-/// A synthetic [`Caller`] for the audit trail: a control-plane tool call is always made by a
-/// `control_plane`-capable service token, so `CallerKind::ServiceToken` is the accurate kind —
-/// there is no session or OAuth grant behind this call to attribute it to instead.
-fn synthetic_caller(owner_id: Uuid) -> Caller {
-    Caller {
-        kind: CallerKind::ServiceToken,
-        id: owner_id,
-    }
-}
-
 pub(super) async fn dispatch(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     name: &str,
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "api_call.list" => outcome_of(api_calls::list_for_owner(state, owner_id).await),
+        "api_call.list" => outcome_of(api_calls::list_visible(state, caller, None).await),
         "api_call.get" => match parse_args::<SlugArgs>(args) {
-            Ok(a) => outcome_of(api_calls::get_by_owner(state, owner_id, &a.slug).await),
+            Ok(a) => outcome_of(api_calls::get_visible(state, caller, &a.slug).await),
             Err(o) => o,
         },
         "api_call.create" => match parse_args::<ApiCallCreate>(args) {
-            Ok(a) => outcome_of(api_calls::create_for_owner(state, owner_id, a.slug, a.def).await),
+            Ok(a) => outcome_of(api_calls::create_as(state, caller, a.scope, a.slug, a.def).await),
             Err(o) => o,
         },
         "api_call.update" => match parse_args::<ApiCallCreate>(args) {
-            Ok(a) => outcome_of(api_calls::update_for_owner(state, owner_id, a.slug, a.def).await),
+            Ok(a) => outcome_of(api_calls::update_as(state, caller, a.slug, a.def).await),
             Err(o) => o,
         },
         "api_call.delete" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(
-                api_calls::delete_for_owner(state, owner_id, a.slug)
+                api_calls::delete_as(state, caller, a.slug)
                     .await
                     .map(|()| json!({"deleted": true})),
             ),
             Err(o) => o,
         },
         "api_call.test" => match parse_args::<TestArgs>(args) {
-            Ok(a) => test(state, owner_id, a).await,
+            Ok(a) => test(state, caller, a).await,
             Err(o) => o,
         },
         _ => return None,
     })
 }
 
-async fn test(state: &AppState, owner_id: Uuid, a: TestArgs) -> ToolOutcome {
+async fn test(state: &AppState, caller: &Caller, a: TestArgs) -> ToolOutcome {
     let Ok(endpoint_slug) = a.endpoint.parse() else {
         return ToolOutcome::error(format!("invalid endpoint slug {:?}", a.endpoint));
     };
     let Ok(api_call_slug) = a.slug.parse() else {
         return ToolOutcome::error(format!("invalid api_call slug {:?}", a.slug));
     };
-    let caller = synthetic_caller(owner_id);
-    match run_api_call_test(state, &endpoint_slug, &api_call_slug, a.args, &caller).await {
+    match run_api_call_test(state, &endpoint_slug, &api_call_slug, a.args, caller).await {
         Ok(result) => super::support::ok_value(result),
         Err(err) => api_error_outcome(err),
     }

@@ -1,221 +1,119 @@
-//! `UserStore::find_or_create_by_oidc` integration tests, against a real scratch Postgres
-//! (skipped when `TEST_DATABASE_URL` is unset — see `tests/common/mod.rs`). Split out of
-//! `tests/store.rs` to keep that file under the workspace's 400-line cap; this is otherwise the
-//! same kind of test as everything in there.
+//! `store::UserStore`'s identity rules against a real scratch Postgres: an OIDC account is
+//! matched on `(issuer, subject)` only, never on email; its snapshot is replaced on every login;
+//! a password account and an OIDC account are distinct shapes.
 
 mod common;
 
 use anyhow::Result;
 use common::ScratchDb;
+use switchyard::store::{NewUser, OidcLogin, Stores};
 
-use switchyard::store::Stores;
-
-#[tokio::test]
-async fn first_sign_in_creates_a_user_and_a_second_matches_by_issuer_and_subject() -> Result<()> {
-    let Some(db) = ScratchDb::create().await? else {
-        eprintln!("TEST_DATABASE_URL unset — skipping");
-        return Ok(());
-    };
-    db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
-    let users = stores.user();
-
-    let first = users
-        .find_or_create_by_oidc("https://idp.example.com", "sub-123", "a@example.com", true)
-        .await?;
-    assert_eq!(first.email, "a@example.com");
-    assert!(!first.has_password);
-    assert_eq!(
-        first.oidc_issuer.as_deref(),
-        Some("https://idp.example.com")
-    );
-    assert_eq!(first.oidc_subject.as_deref(), Some("sub-123"));
-
-    // Same (issuer, subject), same email: resolves to the identical row, doesn't duplicate it.
-    let second = users
-        .find_or_create_by_oidc("https://idp.example.com", "sub-123", "a@example.com", true)
-        .await?;
-    assert_eq!(second.id, first.id);
-
-    db.teardown().await
+fn login<'a>(
+    issuer: &'a str,
+    subject: &'a str,
+    email: &'a str,
+    perms: &'a [String],
+) -> OidcLogin<'a> {
+    OidcLogin {
+        issuer,
+        subject,
+        email: Some(email),
+        display_name: None,
+        perms,
+    }
 }
 
-/// The task's own named case: a provider is free to let a user change their email, and a
-/// changed email must still resolve to the *same* user — matching is `(issuer, subject)` only,
-/// never `email` (see `UserStore::find_or_create_by_oidc`'s own doc for why: matching on email
-/// would let a changed email hijack another account).
 #[tokio::test]
-async fn a_changed_email_on_a_second_sign_in_still_resolves_to_the_same_user() -> Result<()> {
+async fn a_second_login_matches_on_issuer_and_subject_and_refreshes_the_snapshot() -> Result<()> {
     let Some(db) = ScratchDb::create().await? else {
-        eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
-    let users = stores.user();
-
+    let users = Stores::for_tests(db.conn.clone()).user();
+    let first_perms = vec!["member".to_owned(), "admin".to_owned()];
     let first = users
-        .find_or_create_by_oidc(
-            "https://idp.example.com",
-            "sub-456",
-            "old@example.com",
-            true,
-        )
+        .upsert_oidc_login(login("https://idp", "sub-1", "a@example.com", &first_perms))
         .await?;
+    assert_eq!(first.permissions, first_perms);
+    assert!(!first.has_password);
 
+    let second_perms = vec!["member".to_owned()];
     let second = users
-        .find_or_create_by_oidc(
-            "https://idp.example.com",
-            "sub-456",
-            "new@example.com",
-            true,
-        )
+        .upsert_oidc_login(login(
+            "https://idp",
+            "sub-1",
+            "changed@example.com",
+            &second_perms,
+        ))
         .await?;
     assert_eq!(
         second.id, first.id,
-        "must resolve to the same user, not a new one"
+        "a changed email never splits the account"
     );
-    assert_eq!(
-        second.email, "new@example.com",
-        "the stored email is refreshed"
-    );
+    assert_eq!(second.email.as_deref(), Some("changed@example.com"));
+    assert_eq!(second.permissions, second_perms);
+    assert!(second.permissions_updated_at >= first.permissions_updated_at);
 
-    // And the stale email doesn't linger as a second lookup path.
-    assert!(users.get_by_email("old@example.com").await?.is_none());
-
-    db.teardown().await
-}
-
-/// Two different providers may legitimately hand out the same `sub` value to different people —
-/// the pair is what must be unique, not either half alone.
-#[tokio::test]
-async fn the_same_subject_from_two_different_issuers_are_different_users() -> Result<()> {
-    let Some(db) = ScratchDb::create().await? else {
-        eprintln!("TEST_DATABASE_URL unset — skipping");
-        return Ok(());
-    };
-    db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
-    let users = stores.user();
-
-    let a = users
-        .find_or_create_by_oidc(
-            "https://idp-a.example.com",
-            "shared-sub",
+    let other_issuer = users
+        .upsert_oidc_login(login(
+            "https://other-idp",
+            "sub-1",
             "a@example.com",
-            true,
-        )
+            &second_perms,
+        ))
         .await?;
-    let b = users
-        .find_or_create_by_oidc(
-            "https://idp-b.example.com",
-            "shared-sub",
-            "b@example.com",
-            true,
-        )
-        .await?;
-    assert_ne!(a.id, b.id);
-
-    db.teardown().await
-}
-
-/// A local-password account and an OIDC-only account are both just rows in the same table with
-/// no privilege distinction between them (Decision 1) — this pins the `has_password`/
-/// `oidc_issuer` shape `UserStore::create` and `find_or_create_by_oidc` each produce.
-#[tokio::test]
-async fn a_password_user_and_an_oidc_user_carry_the_expected_login_shape() -> Result<()> {
-    let Some(db) = ScratchDb::create().await? else {
-        eprintln!("TEST_DATABASE_URL unset — skipping");
-        return Ok(());
-    };
-    db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
-    let users = stores.user();
-
-    let password_user = users
-        .create(switchyard::store::NewUser {
-            email: "pw-user@example.com".into(),
-            password: "correct horse battery staple".into(),
-        })
-        .await?;
-    assert!(password_user.has_password);
-    assert!(password_user.oidc_issuer.is_none());
-
-    let oidc_user = users
-        .find_or_create_by_oidc(
-            "https://idp.example.com",
-            "sub-789",
-            "oidc-user@example.com",
-            true,
-        )
-        .await?;
-    assert!(!oidc_user.has_password);
-    assert!(oidc_user.oidc_issuer.is_some());
-
-    db.teardown().await
-}
-
-/// `switchyard user add --oidc-only` (`UserStore::create_pending_oidc`): a real row with a real
-/// email, no password, and no linked identity yet — the password-login path must refuse it, not
-/// panic on the `NULL` hash.
-#[tokio::test]
-async fn a_pending_oidc_only_user_has_no_password_and_cannot_password_login() -> Result<()> {
-    let Some(db) = ScratchDb::create().await? else {
-        eprintln!("TEST_DATABASE_URL unset — skipping");
-        return Ok(());
-    };
-    db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
-    let users = stores.user();
-
-    let pending = users.create_pending_oidc("pending@example.com").await?;
-    assert!(!pending.has_password);
-    assert!(pending.oidc_issuer.is_none());
-    assert!(pending.oidc_subject.is_none());
-
-    assert!(
-        users
-            .verify_password("pending@example.com", "anything-at-all")
-            .await?
-            .is_none()
+    assert_ne!(
+        other_issuer.id, first.id,
+        "same subject, other issuer = other user"
     );
-
     db.teardown().await
 }
 
-/// A duplicate email is a clean typed [`switchyard::store::StoreError::Conflict`], the same
-/// shape `UserStore::create` already produces — never a raw unique-constraint violation
-/// reaching the caller.
 #[tokio::test]
-async fn create_pending_oidc_rejects_a_duplicate_email() -> Result<()> {
+async fn an_email_never_claims_another_account() -> Result<()> {
     let Some(db) = ScratchDb::create().await? else {
-        eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
-    let users = stores.user();
-
-    users.create_pending_oidc("dup@example.com").await?;
-    let err = users
-        .create_pending_oidc("dup@example.com")
-        .await
-        .expect_err("a second call with the same email must fail");
-    assert!(matches!(err, switchyard::store::StoreError::Conflict(_)));
-
-    // Also a conflict against an *existing password account's* email, in either direction —
-    // `ux_users_email` is global regardless of login method.
-    users
-        .create(switchyard::store::NewUser {
-            email: "mixed@example.com".into(),
-            password: "correct horse battery staple".into(),
+    let users = Stores::for_tests(db.conn.clone()).user();
+    let local = users
+        .create(NewUser {
+            email: "shared@example.com".into(),
+            password: "correct horse battery".into(),
+            perms: vec!["member".into()],
         })
         .await?;
-    let err = users
-        .create_pending_oidc("mixed@example.com")
-        .await
-        .expect_err("must conflict with an existing password account's email too");
-    assert!(matches!(err, switchyard::store::StoreError::Conflict(_)));
+    let perms = vec!["member".to_owned()];
+    let oidc = users
+        .upsert_oidc_login(login("https://idp", "sub-x", "shared@example.com", &perms))
+        .await?;
+    assert_ne!(oidc.id, local.id);
+    assert!(local.has_password && !oidc.has_password);
+    // The CLI cannot guess which one an ambiguous email means.
+    assert!(users.find("shared@example.com").await.is_err());
+    assert_eq!(users.find(&oidc.id.to_string()).await?.id, oidc.id);
+    // A password login never reaches the OIDC account.
+    assert_eq!(
+        users
+            .verify_password("shared@example.com", "correct horse battery")
+            .await?
+            .map(|u| u.id),
+        Some(local.id)
+    );
+    db.teardown().await
+}
 
+#[tokio::test]
+async fn disable_and_enable_toggle_disabled_at() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let users = Stores::for_tests(db.conn.clone()).user();
+    let id = db.create_user().await?;
+    users.set_disabled(id, true).await?;
+    assert!(users.get_by_id(id).await?.unwrap().disabled_at.is_some());
+    users.set_disabled(id, false).await?;
+    assert!(users.get_by_id(id).await?.unwrap().disabled_at.is_none());
     db.teardown().await
 }

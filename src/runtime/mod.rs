@@ -43,7 +43,7 @@ use crate::model::StateLimits;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::ToolTarget;
 use crate::script::{ScriptHost, StateAccess, run_script};
-use crate::store::{RunCallerKind, RunStatus, StoreError, Stores};
+use crate::store::{RunCaller, RunStatus, StoreError, Stores};
 
 use budget::{BudgetAxis, BudgetMeter};
 use dispatch::{AuthProviders, DispatchContext};
@@ -158,8 +158,7 @@ impl Executor {
         plan: &EndpointPlan,
         tool_name: &str,
         args: Value,
-        caller_kind: RunCallerKind,
-        caller_id: String,
+        caller: RunCaller,
     ) -> Result<RunResult, ExecutorError> {
         let started = Instant::now();
 
@@ -197,7 +196,7 @@ impl Executor {
                     meter: &meter,
                     state: Some(StateAccess {
                         store: self.stores.state(),
-                        owner_id: plan.owner_id,
+                        scope: plan.scope,
                         limits: self.state_limits,
                     }),
                 };
@@ -238,8 +237,7 @@ impl Executor {
             RunRecord {
                 plan,
                 tool,
-                caller_kind,
-                caller_id,
+                caller,
                 request_id,
                 args,
                 output_redacted: value.clone(),

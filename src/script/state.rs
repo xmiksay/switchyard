@@ -3,7 +3,7 @@
 //! it against the operator's [`StateLimits`], charges the run's budgets and calls
 //! [`StateStore`].
 //!
-//! - **Partitioning:** every operation is scoped to [`StateAccess::owner_id`] — the owner of the
+//! - **Partitioning:** every operation is scoped to [`StateAccess::scope`] — the owner of the
 //!   endpoint plan the script runs on. A script has no way to name another owner.
 //! - **Budgets (I6):** every operation reserves one call from the run's call budget, exactly as
 //!   one upstream request does; every argon2id operation — a `state_compare`, or a `hash`-mode
@@ -13,11 +13,11 @@
 //! - **Errors** are the same tagged `{kind, message}` object `api()` uses, so a script handles
 //!   both with one idiom.
 
+use crate::model::Scope;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
-use uuid::Uuid;
 
 use crate::model::{StateCompareOutcome, StateLimits, StateMode, StateWrite, StateWriteOutcome};
 use crate::runtime::budget::BudgetMeter;
@@ -38,7 +38,7 @@ pub const MAX_TTL_MS: i64 = 100 * 365 * 24 * 60 * 60 * 1000;
 #[derive(Clone)]
 pub struct StateAccess {
     pub store: StateStore,
-    pub owner_id: Uuid,
+    pub scope: Scope,
     pub limits: StateLimits,
 }
 
@@ -136,7 +136,7 @@ impl<'a> StateHost<'a> {
         }
 
         let store = &access.store;
-        let owner = access.owner_id;
+        let owner = access.scope;
         let max_keys = access.limits.max_keys;
         match op {
             StateOp::Get { ns, key } => {

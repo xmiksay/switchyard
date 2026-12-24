@@ -1,15 +1,6 @@
-//! `resolve::build_plan` integration tests, against a real scratch Postgres (skipped when
-//! `TEST_DATABASE_URL` is unset — see `tests/common/mod.rs`).
-//!
-//! One required scenario is missing here by necessity, not oversight: "an auth provider bound
-//! to a foreign origin fails the plan" (I5) needs `AuthProviderStore::create`, which is
-//! `pub(crate)` — I5's structural enforcement (only `pack::import`/`cli`, this crate's two
-//! humans-in-the-loop, may bind a credential to an origin; see `store::auth_provider`'s module
-//! doc). An integration test under `tests/` is a separate crate and cannot reach it at all, so
-//! that case is covered end-to-end by a `#[cfg(test)]` unit test inside
-//! `src/resolve/mod.rs` instead (plus the narrower `assert_bound`-level cases in
-//! `src/resolve/auth_bind.rs`), exactly the same accommodation `tests/store.rs` documents for
-//! `store::auth_provider`'s own round-trip test.
+//! `resolve::build_plan` against a real scratch Postgres (skipped without `TEST_DATABASE_URL`).
+//! The foreign-origin auth provider case (I5) needs the `pub(crate)` `AuthProviderStore::create`,
+//! so it is a unit test in `src/resolve/mod.rs` and `src/resolve/auth_bind.rs` instead.
 
 mod common;
 
@@ -20,7 +11,7 @@ use anyhow::Result;
 use common::ScratchDb;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, ScriptDef, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, ScriptDef, Slug, Tag, TagExpr,
 };
 use switchyard::resolve::{PlanCache, ResolveError, build_plan};
 use switchyard::store::Stores;
@@ -40,7 +31,7 @@ fn service(owner_id: uuid::Uuid, name: &str, allow_self: bool) -> switchyard::mo
         origin_allowlist.insert(Origin::of(&base_url).unwrap());
     }
     switchyard::model::Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         base_url,
         origin_allowlist,
@@ -54,7 +45,7 @@ fn service(owner_id: uuid::Uuid, name: &str, allow_self: bool) -> switchyard::mo
 
 fn api_call(owner_id: uuid::Uuid, service_slug: &Slug, name: &str, access: Access) -> ApiCall {
     ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         service_slug: service_slug.clone(),
         method: http::Method::GET,
@@ -79,7 +70,7 @@ fn script(
     budgets: Budgets,
 ) -> ScriptDef {
     ScriptDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         source: "()".to_owned(),
         params: vec![],
@@ -97,7 +88,7 @@ fn endpoint(
     budgets: Budgets,
 ) -> EndpointDef {
     EndpointDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         tag_expr: expr,
         write_ceiling,
@@ -116,7 +107,7 @@ async fn resolves_exact_tool_set_and_origin_set() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let svc = service(owner_id, "svc-exact", true);
@@ -147,7 +138,7 @@ async fn resolves_exact_tool_set_and_origin_set() -> Result<()> {
     );
     stores.endpoint().create(&ep).await?;
 
-    let plan = build_plan(&stores, owner_id, &ep.slug).await?;
+    let plan = build_plan(&stores, Scope::User(owner_id), &ep.slug).await?;
     let mut names: Vec<&str> = plan.tools.iter().map(|t| t.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, vec!["call-a", "script-a"]);
@@ -166,7 +157,7 @@ async fn origin_escaping_allowlist_fails_the_whole_plan() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let svc = service(owner_id, "svc-escape", false);
@@ -185,7 +176,9 @@ async fn origin_escaping_allowlist_fails_the_whole_plan() -> Result<()> {
     );
     stores.endpoint().create(&ep).await?;
 
-    let err = build_plan(&stores, owner_id, &ep.slug).await.unwrap_err();
+    let err = build_plan(&stores, Scope::User(owner_id), &ep.slug)
+        .await
+        .unwrap_err();
     assert!(matches!(err, ResolveError::OriginNotAllowed { .. }));
 
     db.teardown().await
@@ -198,7 +191,7 @@ async fn script_cannot_reach_a_declared_but_unselected_api_call() -> Result<()> 
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let svc = service(owner_id, "svc-i1", true);
@@ -233,7 +226,7 @@ async fn script_cannot_reach_a_declared_but_unselected_api_call() -> Result<()> 
     );
     stores.endpoint().create(&ep).await?;
 
-    let plan = build_plan(&stores, owner_id, &ep.slug).await?;
+    let plan = build_plan(&stores, Scope::User(owner_id), &ep.slug).await?;
     let reachable = plan.callable_by.get(&scr.slug).expect("script planned");
     assert_eq!(reachable.get("a"), Some(&call_a.slug));
     assert_eq!(reachable.get("b"), None);
@@ -248,7 +241,7 @@ async fn read_ceiling_endpoint_refuses_a_write_api_call() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let svc = service(owner_id, "svc-ceiling", true);
@@ -267,7 +260,9 @@ async fn read_ceiling_endpoint_refuses_a_write_api_call() -> Result<()> {
     );
     stores.endpoint().create(&ep).await?;
 
-    let err = build_plan(&stores, owner_id, &ep.slug).await.unwrap_err();
+    let err = build_plan(&stores, Scope::User(owner_id), &ep.slug)
+        .await
+        .unwrap_err();
     assert!(matches!(err, ResolveError::WriteCeilingViolation { .. }));
 
     db.teardown().await
@@ -280,7 +275,7 @@ async fn script_budget_narrows_but_never_widens_the_endpoints() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let narrow = script(
@@ -322,7 +317,7 @@ async fn script_budget_narrows_but_never_widens_the_endpoints() -> Result<()> {
     );
     stores.endpoint().create(&ep).await?;
 
-    let plan = build_plan(&stores, owner_id, &ep.slug).await?;
+    let plan = build_plan(&stores, Scope::User(owner_id), &ep.slug).await?;
     // The script's own opinion (3) is narrower than the endpoint's (10) — it wins.
     assert_eq!(
         plan.tool("script-narrow")
@@ -331,8 +326,7 @@ async fn script_budget_narrows_but_never_widens_the_endpoints() -> Result<()> {
             .max_calls,
         Some(3)
     );
-    // The script's own opinion (100) is *wider* than the endpoint's (10) — folding must never
-    // let it widen the ceiling, so the endpoint's own number survives.
+    // A wider script opinion (100) never widens the endpoint's ceiling (10).
     assert_eq!(
         plan.tool("script-wide")
             .expect("tool exists")
@@ -351,7 +345,7 @@ async fn digest_is_stable_and_changes_with_a_definition() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let svc = service(owner_id, "svc-digest", true);
@@ -370,8 +364,8 @@ async fn digest_is_stable_and_changes_with_a_definition() -> Result<()> {
     );
     stores.endpoint().create(&ep).await?;
 
-    let plan1 = build_plan(&stores, owner_id, &ep.slug).await?;
-    let plan2 = build_plan(&stores, owner_id, &ep.slug).await?;
+    let plan1 = build_plan(&stores, Scope::User(owner_id), &ep.slug).await?;
+    let plan2 = build_plan(&stores, Scope::User(owner_id), &ep.slug).await?;
     assert_eq!(plan1.digest, plan2.digest);
 
     let mut changed = call.clone();
@@ -381,7 +375,7 @@ async fn digest_is_stable_and_changes_with_a_definition() -> Result<()> {
         .update(&changed, &BTreeSet::from([tag("expose")]))
         .await?;
 
-    let plan3 = build_plan(&stores, owner_id, &ep.slug).await?;
+    let plan3 = build_plan(&stores, Scope::User(owner_id), &ep.slug).await?;
     assert_ne!(plan1.digest, plan3.digest);
 
     db.teardown().await
@@ -394,7 +388,7 @@ async fn cache_returns_same_arc_until_generation_bumps() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let svc = service(owner_id, "svc-cache", true);
@@ -414,8 +408,12 @@ async fn cache_returns_same_arc_until_generation_bumps() -> Result<()> {
     stores.endpoint().create(&ep).await?;
 
     let cache = PlanCache::new();
-    let first = cache.get_or_build(&stores, owner_id, &ep.slug).await?;
-    let second = cache.get_or_build(&stores, owner_id, &ep.slug).await?;
+    let first = cache
+        .get_or_build(&stores, Scope::User(owner_id), &ep.slug)
+        .await?;
+    let second = cache
+        .get_or_build(&stores, Scope::User(owner_id), &ep.slug)
+        .await?;
     assert!(Arc::ptr_eq(&first, &second));
 
     // Any definition write bumps `meta.definitions_generation` in the same transaction.
@@ -424,7 +422,9 @@ async fn cache_returns_same_arc_until_generation_bumps() -> Result<()> {
         .create(&service(owner_id, "svc-cache-other", true))
         .await?;
 
-    let third = cache.get_or_build(&stores, owner_id, &ep.slug).await?;
+    let third = cache
+        .get_or_build(&stores, Scope::User(owner_id), &ep.slug)
+        .await?;
     assert!(!Arc::ptr_eq(&first, &third));
 
     db.teardown().await

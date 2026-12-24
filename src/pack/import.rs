@@ -5,7 +5,7 @@
 //! ...). A pack carries no auth providers at all (see `pack`'s own module doc), so an endpoint's
 //! `auth_providers` scope — if the caller set one on the live row already, since that field is
 //! still part of the wire shape the read-write admin API reuses — resolves against whatever
-//! providers already exist for `owner_id`, not against anything this import writes; a scope
+//! providers already exist for `scope`, not against anything this import writes; a scope
 //! entry naming a provider that doesn't exist yet fails the whole import with a store error
 //! rather than silently dropping it. Child rows (params, tag membership, `script_api_calls`,
 //! `endpoint_aliases`, `endpoint_auth_providers`) are never patched incrementally: every
@@ -36,7 +36,7 @@
 //! may spell the base path out in its templates; importing it doubles the prefix, because
 //! `m0010` rewrote only rows already in the database. Re-export such a pack after upgrading.
 
-use uuid::Uuid;
+use crate::model::Scope;
 
 use crate::store::{StoreError, Stores};
 
@@ -88,10 +88,10 @@ impl ImportReport {
     }
 }
 
-/// Upserts every definition in `pack`, owned by `owner_id` — "import assigns the importing user
+/// Upserts every definition in `pack`, owned by `scope` — "import assigns the importing user
 /// as owner of everything it creates" (Decision). An update to a row that already existed keeps
 /// its existing owner rather than being reassigned: every store lookup below is scoped to
-/// `owner_id`, so a pack imported by a different user than the one who owns a same-slugged row
+/// `scope`, so a pack imported by a different user than the one who owns a same-slugged row
 /// simply creates that user's own separate copy instead of colliding with it. `dry_run = true`
 /// performs every read needed to classify each row as create/update/unchanged, but calls no store
 /// write method at all — see the module doc for why that (not a rolled-back transaction) is what
@@ -100,14 +100,14 @@ pub async fn import(
     stores: &Stores,
     pack: &Pack,
     dry_run: bool,
-    owner_id: Uuid,
+    scope: Scope,
 ) -> Result<ImportReport, ImportError> {
     let mut report = ImportReport::default();
 
     for (slug_str, svc) in &pack.services {
         let slug = convert::parse_slug(slug_str)?;
-        let model = convert::service_from_pack(owner_id, slug.clone(), svc)?;
-        let existing = stores.service().get_by_slug(owner_id, &slug).await?;
+        let model = convert::service_from_pack(scope, slug.clone(), svc)?;
+        let existing = stores.service().get_by_slug(scope, &slug).await?;
         let change = match &existing {
             None => ImportChange::Created,
             Some(row) if row == &model => ImportChange::Unchanged,
@@ -125,13 +125,9 @@ pub async fn import(
     for (slug_str, call) in &pack.api_calls {
         let slug = convert::parse_slug(slug_str)?;
         let service_slug = convert::parse_slug(&call.service)?;
-        let model =
-            convert::api_call_from_pack(owner_id, slug.clone(), service_slug.clone(), call)?;
+        let model = convert::api_call_from_pack(scope, slug.clone(), service_slug.clone(), call)?;
         let tags = convert::tags_from_pack(&call.tags)?;
-        let existing = stores
-            .api_call()
-            .get(owner_id, &service_slug, &slug)
-            .await?;
+        let existing = stores.api_call().get(scope, &service_slug, &slug).await?;
         let change = match &existing {
             None => ImportChange::Created,
             Some(row) if row.api_call == model && row.tags == tags => ImportChange::Unchanged,
@@ -148,9 +144,9 @@ pub async fn import(
 
     for (slug_str, script) in &pack.scripts {
         let slug = convert::parse_slug(slug_str)?;
-        let model = convert::script_from_pack(owner_id, slug.clone(), script)?;
+        let model = convert::script_from_pack(scope, slug.clone(), script)?;
         let tags = convert::tags_from_pack(&script.tags)?;
-        let existing = stores.script().get(owner_id, &slug).await?;
+        let existing = stores.script().get(scope, &slug).await?;
         let change = match &existing {
             None => ImportChange::Created,
             Some(row) if row.script == model && row.tags == tags => ImportChange::Unchanged,
@@ -167,8 +163,8 @@ pub async fn import(
 
     for (slug_str, endpoint) in &pack.endpoints {
         let slug = convert::parse_slug(slug_str)?;
-        let model = convert::endpoint_from_pack(owner_id, slug.clone(), endpoint)?;
-        let existing = stores.endpoint().get(owner_id, &slug).await?;
+        let model = convert::endpoint_from_pack(scope, slug.clone(), endpoint)?;
+        let existing = stores.endpoint().get(scope, &slug).await?;
         let change = match &existing {
             None => ImportChange::Created,
             Some(row) if row == &model => ImportChange::Unchanged,
@@ -255,11 +251,11 @@ mod tests {
             eprintln!("skipping: TEST_DATABASE_URL not set");
             return;
         };
-        let stores = Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
+        let stores = db.stores();
+        let scope = crate::model::Scope::User(db.create_user().await.unwrap());
         let pack = basic_pack();
 
-        let report = import(&stores, &pack, true, owner_id).await.unwrap();
+        let report = import(&stores, &pack, true, scope).await.unwrap();
         assert_eq!(
             report.services,
             vec![("svc-import".to_owned(), ImportChange::Created)]
@@ -272,7 +268,7 @@ mod tests {
         assert!(
             stores
                 .service()
-                .get_by_slug(owner_id, &"svc-import".parse().unwrap())
+                .get_by_slug(scope, &"svc-import".parse().unwrap())
                 .await
                 .unwrap()
                 .is_none()
@@ -287,14 +283,14 @@ mod tests {
             eprintln!("skipping: TEST_DATABASE_URL not set");
             return;
         };
-        let stores = Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
+        let stores = db.stores();
+        let scope = crate::model::Scope::User(db.create_user().await.unwrap());
         let pack = basic_pack();
 
-        let first = import(&stores, &pack, false, owner_id).await.unwrap();
+        let first = import(&stores, &pack, false, scope).await.unwrap();
         assert!(!first.is_idempotent_no_op());
 
-        let second = import(&stores, &pack, false, owner_id).await.unwrap();
+        let second = import(&stores, &pack, false, scope).await.unwrap();
         assert!(
             second.is_idempotent_no_op(),
             "re-import must classify everything Unchanged"

@@ -12,7 +12,7 @@ use crate::runtime::budget::BudgetAxis;
 fn service() -> Service {
     let base_url: url::Url = "https://svc.example.com/".parse().unwrap();
     Service {
-        owner_id: uuid::Uuid::nil(),
+        scope: crate::model::Scope::Space,
         slug: "svc".parse().unwrap(),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -26,7 +26,7 @@ fn service() -> Service {
 
 fn api_call(slug: &str) -> ApiCall {
     ApiCall {
-        owner_id: uuid::Uuid::nil(),
+        scope: crate::model::Scope::Space,
         slug: slug.parse().unwrap(),
         service_slug: "svc".parse().unwrap(),
         method: http::Method::GET,
@@ -68,7 +68,7 @@ fn bare_plan() -> EndpointPlan {
     };
 
     EndpointPlan {
-        owner_id: uuid::Uuid::nil(),
+        scope: crate::model::Scope::Space,
         slug: "ep".parse().unwrap(),
         write_ceiling: Access::Read,
         instructions: None,
@@ -146,12 +146,12 @@ async fn two_api_calls_on_one_service_share_its_provider_with_no_per_call_wiring
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let owner_id = db.create_user().await.unwrap();
-    let stores = crate::store::Stores::new(db.db.clone());
+    let scope = crate::model::Scope::Space; // env-key credentials are space-only
+    let stores = crate::store::Stores::for_tests(db.db.clone());
 
     let base_url: url::Url = "https://svc-shared-provider.example.com/".parse().unwrap();
     let svc = Service {
-        owner_id,
+        scope,
         slug: "svc-shared-provider".parse().unwrap(),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -164,7 +164,7 @@ async fn two_api_calls_on_one_service_share_its_provider_with_no_per_call_wiring
     stores.service().create(&svc).await.unwrap();
 
     let provider = crate::model::AuthProvider {
-        owner_id,
+        scope,
         slug: "shared-prov".parse().unwrap(),
         service_slug: svc.slug.clone(),
         kind: crate::model::AuthKind::StaticHeader,
@@ -190,7 +190,7 @@ async fn two_api_calls_on_one_service_share_its_provider_with_no_per_call_wiring
     calls.insert(call_b.slug.clone(), planned(call_b.clone(), svc.clone()));
 
     let mut plan = bare_plan();
-    plan.owner_id = owner_id;
+    plan.scope = scope;
     plan.calls = calls;
 
     let auth = AuthProviders::load(&stores.auth_provider(), &plan)

@@ -1,15 +1,10 @@
 //! How an outgoing request to a service is authenticated.
 //!
 //! A credential reaches a request from one of two places, named by [`CredentialSource`]: an
-//! environment variable ([`CredentialSource::Env`], the original and still the right choice for a
-//! single shared credential), or the provider's own row ([`CredentialSource::Stored`]).
-//!
-//! **`Stored` exists because per-user credentials cannot live in a process environment.** Every
-//! definition here is owned, and each owner needs their own token for the same upstream; a
-//! process-wide env var cannot express that, and adding a user would mean editing the server's
-//! environment and restarting it. The value is held in plaintext in `auth_providers`, which is a
-//! deliberate, accepted trade: anyone with read access to the database, or to a backup of it, has
-//! every stored credential.
+//! environment variable ([`CredentialSource::Env`], a space provider's shared credential — a user
+//! never uses a process-wide one, identity §3), or the provider's own row
+//! ([`CredentialSource::Stored`], a personal provider's own token). A stored value is sealed with
+//! AES-256-GCM (`secret::Keyring`, AAD bound to its row), so a database dump alone yields nothing.
 //!
 //! **I4 is unchanged by this.** I4 is "a credential has no path to a `String` that reaches a
 //! model-visible surface", not "a credential is never persisted": a [`crate::secret::Secret`]
@@ -21,8 +16,7 @@
 //! scoped to), and a pack carries no auth providers at all, so sharing a pack never shares a
 //! credential nor even the shape of one.
 
-use uuid::Uuid;
-
+use super::Scope;
 use super::origin::Origin;
 use super::slug::Slug;
 
@@ -55,9 +49,9 @@ pub enum AuthKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthProvider {
-    /// The user who created this provider — always the same owner as `service_slug`'s service
-    /// (enforced at write time, `store::auth_provider::create`). See `model::Service::owner_id`.
-    pub owner_id: Uuid,
+    /// Always the scope of `service_slug`'s service (enforced at write time). Only a space
+    /// provider may name a `credential_env_key` (identity §3).
+    pub scope: Scope,
     pub slug: Slug,
     pub service_slug: Slug,
     pub kind: AuthKind,

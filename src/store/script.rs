@@ -17,12 +17,15 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::{script_api_calls, script_params, scripts};
-use crate::model::{Param, ParamLocation, ScriptDef, Slug, Tag};
+use crate::model::{Param, ParamLocation, Scope, ScriptDef, Slug, Tag};
 
 use super::api_call::ApiCallStore;
 use super::api_call_params::{data_type_to_str, str_to_data_type};
 use super::meta::MetaStore;
-use super::{StoreError, TagStore, db_err, enum_values_to_json, json_to_enum_values, parse_slug};
+use super::{
+    StoreError, TagStore, db_err, enum_values_to_json, in_scope, json_to_enum_values, parse_slug,
+    slug_taken,
+};
 
 /// A script plus the tags it carries — see [`super::api_call::TaggedApiCall`] for why this
 /// pairing lives outside `model::ScriptDef` itself.
@@ -42,13 +45,20 @@ impl ScriptStore {
         Self { db }
     }
 
-    pub async fn get(
-        &self,
-        owner_id: Uuid,
-        slug: &Slug,
-    ) -> Result<Option<TaggedScript>, StoreError> {
+    /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
+    /// is the one lookup that needs no scope. Authorization starts here.
+    pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
+        Ok(scripts::Entity::find()
+            .filter(scripts::Column::Slug.eq(slug.as_str()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("scripts::scope_of"))?
+            .map(|row| Scope::from_owner(row.owner_id)))
+    }
+
+    pub async fn get(&self, scope: Scope, slug: &Slug) -> Result<Option<TaggedScript>, StoreError> {
         let Some(row) = scripts::Entity::find()
-            .filter(scripts::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(scripts::Column::OwnerId, scope))
             .filter(scripts::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
@@ -59,9 +69,9 @@ impl ScriptStore {
         self.assemble(row).await.map(Some)
     }
 
-    pub async fn list_all(&self, owner_id: Uuid) -> Result<Vec<TaggedScript>, StoreError> {
+    pub async fn list_all(&self, scope: Scope) -> Result<Vec<TaggedScript>, StoreError> {
         let rows = scripts::Entity::find()
-            .filter(scripts::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(scripts::Column::OwnerId, scope))
             .order_by_asc(scripts::Column::Slug)
             .all(&self.db)
             .await
@@ -74,7 +84,10 @@ impl ScriptStore {
     }
 
     pub async fn create(&self, script: &ScriptDef, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
-        if self.get(script.owner_id, &script.slug).await?.is_some() {
+        if let Some(existing) = self.scope_of(&script.slug).await? {
+            if existing != script.scope {
+                return Err(slug_taken("script", &script.slug));
+            }
             return Err(StoreError::Conflict(format!(
                 "script {:?} already exists",
                 script.slug.as_str()
@@ -87,7 +100,7 @@ impl ScriptStore {
             .await
             .map_err(db_err("script::create"))?;
         replace_params(&txn, id, &script.params).await?;
-        self.replace_callable(&txn, script.owner_id, id, &script.callable)
+        self.replace_callable(&txn, script.scope, id, &script.callable)
             .await?;
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
@@ -97,14 +110,14 @@ impl ScriptStore {
     }
 
     pub async fn update(&self, script: &ScriptDef, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
-        let id = self.id_by_slug(script.owner_id, &script.slug).await?;
+        let id = self.id_by_slug(script.scope, &script.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("script::update"))?;
         to_active_model(script, id)
             .update(&txn)
             .await
             .map_err(db_err("script::update"))?;
         replace_params(&txn, id, &script.params).await?;
-        self.replace_callable(&txn, script.owner_id, id, &script.callable)
+        self.replace_callable(&txn, script.scope, id, &script.callable)
             .await?;
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
@@ -113,8 +126,8 @@ impl ScriptStore {
         txn.commit().await.map_err(db_err("script::update"))
     }
 
-    pub async fn delete(&self, owner_id: Uuid, slug: &Slug) -> Result<(), StoreError> {
-        let id = self.id_by_slug(owner_id, slug).await?;
+    pub async fn delete(&self, scope: Scope, slug: &Slug) -> Result<(), StoreError> {
+        let id = self.id_by_slug(scope, slug).await?;
         let txn = self.db.begin().await.map_err(db_err("script::delete"))?;
         scripts::Entity::delete_by_id(id)
             .exec(&txn)
@@ -124,9 +137,9 @@ impl ScriptStore {
         txn.commit().await.map_err(db_err("script::delete"))
     }
 
-    pub(crate) async fn id_by_slug(&self, owner_id: Uuid, slug: &Slug) -> Result<Uuid, StoreError> {
+    pub(crate) async fn id_by_slug(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
         scripts::Entity::find()
-            .filter(scripts::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(scripts::Column::OwnerId, scope))
             .filter(scripts::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
@@ -162,7 +175,7 @@ impl ScriptStore {
     async fn replace_callable<C: ConnectionTrait>(
         &self,
         conn: &C,
-        owner_id: Uuid,
+        scope: Scope,
         script_id: Uuid,
         callable: &BTreeMap<String, Slug>,
     ) -> Result<(), StoreError> {
@@ -176,9 +189,7 @@ impl ScriptStore {
             // Scoped to this script's own owner (I1): a script's `api()` binding must never
             // resolve to another owner's api_call of the same slug, even though the bare slug
             // string could coincide.
-            let api_call_id = api_calls
-                .id_by_slug_for_owner(owner_id, api_call_slug)
-                .await?;
+            let api_call_id = api_calls.id_by_slug_for_owner(scope, api_call_slug).await?;
             script_api_calls::ActiveModel {
                 id: Set(Uuid::new_v4()),
                 script_id: Set(script_id),
@@ -197,7 +208,8 @@ fn to_active_model(script: &ScriptDef, id: Uuid) -> scripts::ActiveModel {
     let b = &script.budgets;
     scripts::ActiveModel {
         id: Set(id),
-        owner_id: Set(script.owner_id),
+        scope_kind: Set(script.scope.kind().as_db().to_owned()),
+        owner_id: Set(script.scope.owner_id()),
         slug: Set(script.slug.as_str().to_owned()),
         description: Set(script.description.clone()),
         source: Set(script.source.clone()),
@@ -218,7 +230,7 @@ fn to_model(
     callable: BTreeMap<String, Slug>,
 ) -> Result<ScriptDef, StoreError> {
     Ok(ScriptDef {
-        owner_id: row.owner_id,
+        scope: Scope::from_owner(row.owner_id),
         slug: parse_slug(&row.slug)?,
         source: row.source,
         params,

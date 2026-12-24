@@ -27,6 +27,8 @@ pub(crate) const MAX_LIMIT: u64 = 500;
 
 #[derive(Debug, Deserialize)]
 struct RunsQuery {
+    /// `space` | `personal` (the caller's own).
+    scope: Option<crate::model::ScopeKind>,
     endpoint: Option<String>,
     status: Option<String>,
     limit: Option<u64>,
@@ -77,6 +79,9 @@ pub(crate) fn caller_kind_str(k: RunCallerKind) -> &'static str {
 #[derive(Debug, Serialize)]
 pub(crate) struct RunSummaryView {
     id: Uuid,
+    #[serde(flatten)]
+    scope: super::access::ScopeView,
+    initiator_user_id: Option<Uuid>,
     endpoint_slug: String,
     tool_name: String,
     target_kind: &'static str,
@@ -91,6 +96,8 @@ pub(crate) struct RunSummaryView {
 pub(crate) fn summary_view(s: &RunSummary) -> RunSummaryView {
     RunSummaryView {
         id: s.id,
+        scope: s.scope.into(),
+        initiator_user_id: s.initiator_user_id,
         endpoint_slug: s.endpoint_slug.as_str().to_owned(),
         tool_name: s.tool_name.clone(),
         target_kind: target_kind_str(s.target_kind),
@@ -107,15 +114,15 @@ pub(crate) fn summary_view(s: &RunSummary) -> RunSummaryView {
 /// `services.rs`'s own comment. Takes an already-built [`RunFilter`] rather than the wire query
 /// shape: the control plane's own tool arguments aren't URL query params, so parsing them into a
 /// `RunFilter` is that caller's job, not this function's.
-pub(crate) async fn list_for_owner(
+pub(crate) async fn list_visible(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     filter: &RunFilter,
 ) -> Result<Vec<RunSummaryView>, ApiError> {
     let runs = state
         .stores()
         .run()
-        .list(owner_id, filter)
+        .list(&super::access::run_visibility(caller), filter)
         .await
         .map_err(ApiError::from_store)?;
     Ok(runs.iter().map(summary_view).collect())
@@ -133,13 +140,18 @@ async fn list(
         .transpose()
         .map_err(ApiError::BadRequest)?;
     let status = q.status.as_deref().map(parse_status).transpose()?;
+    let scope = q.scope.map(|k| match k {
+        crate::model::ScopeKind::Space => crate::model::Scope::Space,
+        crate::model::ScopeKind::Personal => caller.personal_scope(),
+    });
     let filter = RunFilter {
+        scope,
         endpoint_slug,
         status,
         limit: q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
         offset: q.offset.unwrap_or(0),
     };
-    Ok(Json(list_for_owner(&state, caller.id, &filter).await?))
+    Ok(Json(list_visible(&state, &caller, &filter).await?))
 }
 
 #[derive(Debug, Serialize)]
@@ -210,15 +222,15 @@ pub(crate) struct RunDetailView {
 
 /// The real logic behind `get_one`, reused by `server::mcp::control::runs`'s `run.get` tool —
 /// see `services.rs`'s own comment.
-pub(crate) async fn get_for_owner(
+pub(crate) async fn get_visible(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     id: Uuid,
 ) -> Result<RunDetailView, ApiError> {
     let (detail, calls) = state
         .stores()
         .run()
-        .get(owner_id, id)
+        .get(&super::access::run_visibility(caller), id)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("run {id} not found")))?;
@@ -244,5 +256,5 @@ async fn get_one(
     caller: Caller,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RunDetailView>, ApiError> {
-    Ok(Json(get_for_owner(&state, caller.id, id).await?))
+    Ok(Json(get_visible(&state, &caller, id).await?))
 }

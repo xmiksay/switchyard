@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use api_support::{admin, setup};
 
 async fn seed_service(h: &api_support::Harness, slug: &str) {
+    // An env-key credential is space-only, and the harness user is an admin.
     let body = json!({
         "slug": slug,
+        "scope": "space",
         "base_url": format!("https://{slug}.example.com/"),
         "origin_allowlist": [format!("https://{slug}.example.com")],
         "timeout_ms": 5000,
@@ -84,5 +86,37 @@ async fn a_server_env_var_cannot_be_named_as_a_credential() -> Result<()> {
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body:?}");
     assert!(mentions_prefix(&body), "body: {body:?}");
 
+    h.db.teardown().await
+}
+
+/// identity §3: a user never uses a process-wide credential — a personal provider must store
+/// its own value.
+#[tokio::test]
+async fn a_personal_provider_cannot_name_an_env_var() -> Result<()> {
+    let Some(h) = setup().await? else {
+        return Ok(());
+    };
+    let body = json!({
+        "slug": "svc-personal",
+        "base_url": "https://svc-personal.example.com/",
+        "origin_allowlist": ["https://svc-personal.example.com"],
+        "timeout_ms": 5000,
+        "max_concurrency": 4,
+        "max_response_bytes": 1_000_000
+    });
+    let (status, resp) = admin(&h, Method::POST, "/api/services", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{resp:?}");
+    let (status, body) = admin(
+        &h,
+        Method::POST,
+        "/api/auth_providers",
+        Some(provider("svc-personal", "SY_CRED_ENV_KEY_TEST")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+    assert!(
+        body.to_string().contains("space providers only"),
+        "{body:?}"
+    );
     h.db.teardown().await
 }

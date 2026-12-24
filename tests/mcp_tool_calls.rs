@@ -53,7 +53,11 @@ async fn tools_call_on_a_real_api_call_returns_a_projected_result_and_writes_a_r
     let runs = h
         .stores
         .run()
-        .list_for_endpoint(h.owner_id, &"demo".parse().unwrap(), 10)
+        .list_for_endpoint(
+            &switchyard::store::RunVisibility::All,
+            &"demo".parse().unwrap(),
+            10,
+        )
         .await?;
     assert_eq!(runs.len(), 1, "exactly one run should have been recorded");
     assert_eq!(runs[0].tool_name, "get-item");
@@ -65,7 +69,7 @@ async fn tools_call_on_a_real_api_call_returns_a_projected_result_and_writes_a_r
     let (detail, _calls) = h
         .stores
         .run()
-        .get(h.owner_id, runs[0].id)
+        .get(&switchyard::store::RunVisibility::All, runs[0].id)
         .await?
         .expect("run row exists");
     assert_eq!(detail.caller_kind, RunCallerKind::ServiceToken);

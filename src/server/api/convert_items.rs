@@ -2,10 +2,9 @@
 //! [`super::convert`], split out purely to keep that file under the workspace's 400-line cap. See
 //! that module's doc for why this mirrors `pack::convert::items` rather than calling it.
 
+use crate::model::Scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
-
-use uuid::Uuid;
 
 use crate::model::{ApiCall, EndpointDef, EndpointTarget, ScriptDef, Slug, Tag};
 use crate::pack::{PackApiCall, PackEndpoint, PackEndpointTarget, PackScript};
@@ -37,7 +36,7 @@ pub fn api_call_to_pack(c: &ApiCall, tags: &BTreeSet<Tag>) -> PackApiCall {
 }
 
 pub fn api_call_from_pack(
-    owner_id: Uuid,
+    scope: Scope,
     slug: Slug,
     service_slug: Slug,
     c: &PackApiCall,
@@ -45,7 +44,7 @@ pub fn api_call_from_pack(
     let method = http::Method::from_str(&c.method)
         .map_err(|e| format!("http method {:?}: {e}", c.method))?;
     Ok(ApiCall {
-        owner_id,
+        scope,
         slug,
         service_slug,
         method,
@@ -86,14 +85,14 @@ pub fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript {
     }
 }
 
-pub fn script_from_pack(owner_id: Uuid, slug: Slug, s: &PackScript) -> Result<ScriptDef, String> {
+pub fn script_from_pack(scope: Scope, slug: Slug, s: &PackScript) -> Result<ScriptDef, String> {
     let callable = s
         .callable
         .iter()
         .map(|(alias, target)| Ok((alias.clone(), parse_slug(target)?)))
         .collect::<Result<BTreeMap<_, _>, String>>()?;
     Ok(ScriptDef {
-        owner_id,
+        scope,
         slug,
         source: s.source.clone(),
         params: s
@@ -142,7 +141,7 @@ pub fn endpoint_to_pack(e: &EndpointDef) -> PackEndpoint {
 }
 
 pub fn endpoint_from_pack(
-    owner_id: Uuid,
+    scope: Scope,
     slug: Slug,
     e: &PackEndpoint,
 ) -> Result<EndpointDef, String> {
@@ -158,7 +157,7 @@ pub fn endpoint_from_pack(
         .map(|s| parse_slug(s))
         .collect::<Result<BTreeSet<_>, _>>()?;
     Ok(EndpointDef {
-        owner_id,
+        scope,
         slug,
         tag_expr,
         write_ceiling: access_from_str(&e.write_ceiling)?,
@@ -175,12 +174,13 @@ mod tests {
     use super::*;
     use crate::pack::{PackPagination, PackParamLocation};
     use std::collections::BTreeMap as Map;
+    use uuid::Uuid;
 
     #[test]
     fn api_call_round_trips_through_pack_shape() {
-        let owner_id = Uuid::new_v4();
+        let scope = Scope::User(Uuid::new_v4());
         let call = ApiCall {
-            owner_id,
+            scope,
             slug: "call-a".parse().unwrap(),
             service_slug: "svc".parse().unwrap(),
             method: http::Method::GET,
@@ -210,21 +210,16 @@ mod tests {
         let pack = api_call_to_pack(&call, &tags);
         assert!(matches!(pack.pagination, PackPagination::None));
         assert!(matches!(pack.params[0].location, PackParamLocation::Path));
-        let back = api_call_from_pack(
-            owner_id,
-            call.slug.clone(),
-            call.service_slug.clone(),
-            &pack,
-        )
-        .unwrap();
+        let back =
+            api_call_from_pack(scope, call.slug.clone(), call.service_slug.clone(), &pack).unwrap();
         assert_eq!(back, call);
     }
 
     #[test]
     fn endpoint_round_trips_through_pack_shape() {
-        let owner_id = Uuid::new_v4();
+        let scope = Scope::User(Uuid::new_v4());
         let endpoint = EndpointDef {
-            owner_id,
+            scope,
             slug: "ep".parse().unwrap(),
             tag_expr: crate::model::TagExpr::Has(Tag("demo".parse().unwrap())),
             write_ceiling: crate::model::Access::Read,
@@ -238,7 +233,7 @@ mod tests {
             auth_providers: BTreeSet::new(),
         };
         let pack = endpoint_to_pack(&endpoint);
-        let back = endpoint_from_pack(owner_id, endpoint.slug.clone(), &pack).unwrap();
+        let back = endpoint_from_pack(scope, endpoint.slug.clone(), &pack).unwrap();
         assert_eq!(back, endpoint);
     }
 }

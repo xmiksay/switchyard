@@ -14,7 +14,9 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use switchyard::model::{Access, ApiCall, EndpointDef, Origin, Pagination, Service, Tag, TagExpr};
+use switchyard::model::{
+    Access, ApiCall, EndpointDef, Origin, Pagination, Scope, Service, Tag, TagExpr,
+};
 use switchyard::store::Stores;
 use uuid::Uuid;
 
@@ -29,7 +31,7 @@ fn slug(s: &str) -> switchyard::model::Slug {
 async fn seed_minimal(stores: &Stores, owner_id: Uuid) -> Result<()> {
     let base_url: url::Url = "https://svc-api-read.example.com/".parse()?;
     let service = Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("svc-api-read"),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url)?]),
@@ -42,7 +44,7 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid) -> Result<()> {
     stores.service().create(&service).await?;
 
     let call = ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("call-api-read"),
         service_slug: service.slug.clone(),
         method: http::Method::GET,
@@ -64,7 +66,7 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid) -> Result<()> {
         .await?;
 
     let endpoint = EndpointDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("ep-api-read"),
         tag_expr: TagExpr::Has(Tag(slug("read-tag"))),
         write_ceiling: Access::Read,

@@ -23,6 +23,7 @@ use switchyard::store::{NewUser, Stores};
 
 use super::common::ScratchDb;
 use super::fixture::harness::loopback_pool;
+use switchyard::model::Scope;
 
 /// Everything a test needs: the scratch db (kept alive so post-request store assertions and
 /// `teardown` both still work), the built router, and two ways in — a session cookie (which,
@@ -39,22 +40,36 @@ pub struct Harness {
     pub mcp_token: String,
 }
 
+impl Harness {
+    /// The admin's personal scope — where a create without `scope` lands.
+    pub fn admin_scope(&self) -> switchyard::model::Scope {
+        Scope::User(self.admin_id)
+    }
+
+    /// A session cookie for a fresh user holding exactly `perms`.
+    pub async fn cookie_for(&self, perms: &[&str]) -> Result<(uuid::Uuid, String)> {
+        let id = self.db.create_user_with(perms).await?;
+        Ok((id, self.db.session_cookie(id).await?))
+    }
+}
+
 pub async fn setup() -> Result<Option<Harness>> {
     let Some(db) = ScratchDb::create().await? else {
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(None);
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let admin = stores
         .user()
         .create(NewUser {
             email: "api-test-admin@example.com".to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned(), "admin".to_owned()],
         })
         .await?;
-    let cookie_value = create_session(&db.conn, admin.id, Duration::from_secs(3600)).await?;
+    let cookie_value = create_session(&db.conn, admin.id, None, Duration::from_secs(3600)).await?;
     let admin_cookie = format!("{SESSION_COOKIE_NAME}={cookie_value}");
 
     let token_owner = stores
@@ -62,6 +77,7 @@ pub async fn setup() -> Result<Option<Harness>> {
         .create(NewUser {
             email: "api-test-token-owner@example.com".to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
     let mcp_minted = stores
@@ -178,6 +194,17 @@ pub async fn bearer(
     body: Option<Value>,
 ) -> (StatusCode, Value) {
     request(&h.router, method, path, None, Some(token), body.as_ref()).await
+}
+
+/// A request with an arbitrary session cookie.
+pub async fn as_cookie(
+    h: &Harness,
+    cookie: &str,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    request(&h.router, method, path, Some(cookie), None, body.as_ref()).await
 }
 
 /// A request with no credential at all.

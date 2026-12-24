@@ -19,7 +19,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::api_calls;
-use crate::model::{ApiCall, Slug, Tag};
+use crate::model::{ApiCall, Scope, Slug, Tag};
 
 use super::api_call_params::{load_params, replace_params};
 use super::api_call_projection::{
@@ -27,8 +27,8 @@ use super::api_call_projection::{
 };
 use super::meta::MetaStore;
 use super::{
-    ServiceStore, StoreError, TagStore, access_to_str, db_err, json_string_map, parse_slug,
-    str_to_access, string_map_to_json,
+    ServiceStore, StoreError, TagStore, access_to_str, db_err, in_scope, json_string_map,
+    parse_slug, slug_taken, str_to_access, string_map_to_json,
 };
 
 /// An api_call plus the tags it carries. Tags aren't a field of [`ApiCall`] itself (tag
@@ -50,19 +50,30 @@ impl ApiCallStore {
         Self { db }
     }
 
+    /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
+    /// is the one lookup that needs no scope. Authorization starts here.
+    pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
+        Ok(api_calls::Entity::find()
+            .filter(api_calls::Column::Slug.eq(slug.as_str()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("api_calls::scope_of"))?
+            .map(|row| Scope::from_owner(row.owner_id)))
+    }
+
     pub async fn get(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
         slug: &Slug,
     ) -> Result<Option<TaggedApiCall>, StoreError> {
-        let service_id = match self.services().id_by_slug(owner_id, service_slug).await {
+        let service_id = match self.services().id_by_slug(scope, service_slug).await {
             Ok(id) => id,
             Err(StoreError::NotFound) => return Ok(None),
             Err(e) => return Err(e),
         };
         let Some(row) = api_calls::Entity::find()
-            .filter(api_calls::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(api_calls::Column::OwnerId, scope))
             .filter(api_calls::Column::ServiceId.eq(service_id))
             .filter(api_calls::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
@@ -74,11 +85,11 @@ impl ApiCallStore {
         self.assemble(row, service_slug.clone()).await.map(Some)
     }
 
-    /// Every api_call `owner_id` owns, for `resolve::build_plan`'s enumeration. Not paginated:
+    /// Every api_call `scope` owns, for `resolve::build_plan`'s enumeration. Not paginated:
     /// the definition set is operator-curated, not user-generated data.
-    pub async fn list_all(&self, owner_id: Uuid) -> Result<Vec<TaggedApiCall>, StoreError> {
+    pub async fn list_all(&self, scope: Scope) -> Result<Vec<TaggedApiCall>, StoreError> {
         let rows = api_calls::Entity::find()
-            .filter(api_calls::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(api_calls::Column::OwnerId, scope))
             .order_by_asc(api_calls::Column::Slug)
             .all(&self.db)
             .await
@@ -92,11 +103,10 @@ impl ApiCallStore {
     }
 
     pub async fn create(&self, api_call: &ApiCall, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
-        if self
-            .get(api_call.owner_id, &api_call.service_slug, &api_call.slug)
-            .await?
-            .is_some()
-        {
+        if let Some(existing) = self.scope_of(&api_call.slug).await? {
+            if existing != api_call.scope {
+                return Err(slug_taken("api_call", &api_call.slug));
+            }
             return Err(StoreError::Conflict(format!(
                 "api_call {:?} already exists on service {:?}",
                 api_call.slug.as_str(),
@@ -105,7 +115,7 @@ impl ApiCallStore {
         }
         let service_id = self
             .services()
-            .id_by_slug(api_call.owner_id, &api_call.service_slug)
+            .id_by_slug(api_call.scope, &api_call.service_slug)
             .await?;
         let id = Uuid::new_v4();
         let txn = self.db.begin().await.map_err(db_err("api_call::create"))?;
@@ -123,11 +133,11 @@ impl ApiCallStore {
 
     pub async fn update(&self, api_call: &ApiCall, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
         let id = self
-            .id_by_slug(api_call.owner_id, &api_call.service_slug, &api_call.slug)
+            .id_by_slug(api_call.scope, &api_call.service_slug, &api_call.slug)
             .await?;
         let service_id = self
             .services()
-            .id_by_slug(api_call.owner_id, &api_call.service_slug)
+            .id_by_slug(api_call.scope, &api_call.service_slug)
             .await?;
         let txn = self.db.begin().await.map_err(db_err("api_call::update"))?;
         to_active_model(api_call, id, service_id)
@@ -144,11 +154,11 @@ impl ApiCallStore {
 
     pub async fn delete(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
         slug: &Slug,
     ) -> Result<(), StoreError> {
-        let id = self.id_by_slug(owner_id, service_slug, slug).await?;
+        let id = self.id_by_slug(scope, service_slug, slug).await?;
         let txn = self.db.begin().await.map_err(db_err("api_call::delete"))?;
         api_calls::Entity::delete_by_id(id)
             .exec(&txn)
@@ -160,13 +170,13 @@ impl ApiCallStore {
 
     pub(crate) async fn id_by_slug(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
         slug: &Slug,
     ) -> Result<Uuid, StoreError> {
-        let service_id = self.services().id_by_slug(owner_id, service_slug).await?;
+        let service_id = self.services().id_by_slug(scope, service_slug).await?;
         api_calls::Entity::find()
-            .filter(api_calls::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(api_calls::Column::OwnerId, scope))
             .filter(api_calls::Column::ServiceId.eq(service_id))
             .filter(api_calls::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
@@ -176,20 +186,19 @@ impl ApiCallStore {
             .ok_or(StoreError::NotFound)
     }
 
-    /// Resolves a bare api_call slug to its primary key, scoped to `owner_id` but with no
+    /// Resolves a bare api_call slug to its primary key, scoped to `scope` but with no
     /// service to scope by beyond that — needed by `script_api_calls` writes, since
     /// `ScriptDef::callable` (a fixed part of the model) maps an alias to a bare [`Slug`], not a
-    /// `(service, slug)` pair. Safe because `api_calls.slug` is `UNIQUE` per owner
-    /// (`ux_api_calls_owner_slug`), so at most one row can ever match for a given owner — and
-    /// scoping to `owner_id` here (rather than a bare global lookup) is exactly what makes a
-    /// script's `api()` call unable to resolve another owner's api_call of the same slug.
+    /// `(service, slug)` pair. `api_calls.slug` is globally unique (`ux_api_calls_slug`);
+    /// scoping to `scope` here is what keeps a script's `api()` from reaching an api_call in
+    /// another scope.
     pub(crate) async fn id_by_slug_for_owner(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         slug: &Slug,
     ) -> Result<Uuid, StoreError> {
         api_calls::Entity::find()
-            .filter(api_calls::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(api_calls::Column::OwnerId, scope))
             .filter(api_calls::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
@@ -230,7 +239,8 @@ impl ApiCallStore {
 fn to_active_model(api_call: &ApiCall, id: Uuid, service_id: Uuid) -> api_calls::ActiveModel {
     api_calls::ActiveModel {
         id: Set(id),
-        owner_id: Set(api_call.owner_id),
+        scope_kind: Set(api_call.scope.kind().as_db().to_owned()),
+        owner_id: Set(api_call.scope.owner_id()),
         service_id: Set(service_id),
         slug: Set(api_call.slug.as_str().to_owned()),
         method: Set(api_call.method.to_string()),
@@ -264,7 +274,7 @@ fn to_model(
     let pagination = json_to_pagination(row.pagination.as_ref())?;
 
     Ok(ApiCall {
-        owner_id: row.owner_id,
+        scope: Scope::from_owner(row.owner_id),
         slug: parse_slug(&row.slug)?,
         service_slug,
         method,

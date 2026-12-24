@@ -20,12 +20,12 @@ mod tools;
 pub use cache::PlanCache;
 pub use plan::EndpointPlan;
 
+use crate::model::Scope;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use serde::Serialize;
 use thiserror::Error;
-use uuid::Uuid;
 
 use crate::http::TemplateError;
 use crate::model::{ScriptDef, Slug, eval_tag_expr};
@@ -113,18 +113,18 @@ pub enum ResolveError {
 /// resulting immutable plan — or the first violation found, naming what failed. See the
 /// module doc for the pipeline this runs.
 ///
-/// Every store read below is scoped to `owner_id`: a user owns everything they create and can
+/// Every store read below is scoped to `scope`: a user owns everything they create and can
 /// use only their own, so a bare slug reference — the endpoint itself, its selected api_calls
 /// and scripts, an alias target, an auth-provider scope entry — always resolves *within this one
 /// owner*, never across into someone else's definitions of the same slug.
 pub async fn build_plan(
     stores: &Stores,
-    owner_id: Uuid,
+    scope: Scope,
     slug: &Slug,
 ) -> Result<EndpointPlan, ResolveError> {
     let endpoint = stores
         .endpoint()
-        .get(owner_id, slug)
+        .get(scope, slug)
         .await
         .map_err(|e| ResolveError::Store(e.to_string()))?
         .ok_or_else(|| ResolveError::EndpointNotFound {
@@ -133,12 +133,12 @@ pub async fn build_plan(
 
     let all_api_calls = stores
         .api_call()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(|e| ResolveError::Store(e.to_string()))?;
     let all_scripts = stores
         .script()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(|e| ResolveError::Store(e.to_string()))?;
 
@@ -147,7 +147,7 @@ pub async fn build_plan(
         if !eval_tag_expr(&endpoint.tag_expr, &tagged.tags) {
             continue;
         }
-        let planned = compile::compile_api_call(stores, owner_id, &tagged.api_call).await?;
+        let planned = compile::compile_api_call(stores, scope, &tagged.api_call).await?;
         calls.insert(tagged.api_call.slug.clone(), planned);
     }
 
@@ -174,7 +174,7 @@ pub async fn build_plan(
     let origins = origins::reachable_origins(&calls)?;
     auth_bind::assert_bound(
         &stores.auth_provider(),
-        owner_id,
+        scope,
         &calls,
         &endpoint.auth_providers,
     )
@@ -193,7 +193,7 @@ pub async fn build_plan(
     );
 
     Ok(EndpointPlan {
-        owner_id,
+        scope,
         slug: endpoint.slug,
         write_ceiling: endpoint.write_ceiling,
         instructions: endpoint.instructions,
@@ -213,7 +213,6 @@ mod tests {
     use crate::model::{
         AuthKind, AuthProvider, CredentialSource, EndpointDef, Origin, Pagination, Service, Tag,
     };
-    use crate::store::AuthProviderStore;
     use crate::store::test_support::ScratchDb;
 
     #[test]
@@ -236,12 +235,12 @@ mod tests {
             eprintln!("skipping: TEST_DATABASE_URL not set");
             return;
         };
-        let stores = Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
+        let stores = db.stores();
+        let scope = crate::model::Scope::Space; // env-key credentials are space-only
 
         let base_url: url::Url = "https://svc-i5-e2e.example.com/".parse().unwrap();
         let service = Service {
-            owner_id,
+            scope,
             slug: "svc-i5-e2e".parse().unwrap(),
             base_url: base_url.clone(),
             origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -254,7 +253,7 @@ mod tests {
         stores.service().create(&service).await.unwrap();
 
         let provider = AuthProvider {
-            owner_id,
+            scope,
             slug: "prov-e2e".parse().unwrap(),
             service_slug: service.slug.clone(),
             kind: AuthKind::StaticHeader,
@@ -266,13 +265,10 @@ mod tests {
             // Bound to a different origin than the service it's attached to actually serves.
             bound_origin: "https://elsewhere.example.com".parse().unwrap(),
         };
-        AuthProviderStore::new(db.db.clone())
-            .create(&provider)
-            .await
-            .unwrap();
+        db.stores().auth_provider().create(&provider).await.unwrap();
 
         let call = crate::model::ApiCall {
-            owner_id,
+            scope,
             slug: "call-i5-e2e".parse().unwrap(),
             service_slug: service.slug.clone(),
             method: http::Method::GET,
@@ -295,7 +291,7 @@ mod tests {
             .unwrap();
 
         let ep = EndpointDef {
-            owner_id,
+            scope,
             slug: "ep-i5-e2e".parse().unwrap(),
             tag_expr: crate::model::TagExpr::Has(Tag("expose".parse().unwrap())),
             write_ceiling: crate::model::Access::Read,
@@ -307,7 +303,7 @@ mod tests {
         };
         stores.endpoint().create(&ep).await.unwrap();
 
-        let err = build_plan(&stores, owner_id, &ep.slug).await.unwrap_err();
+        let err = build_plan(&stores, scope, &ep.slug).await.unwrap_err();
         assert!(matches!(err, ResolveError::AuthOriginMismatch { .. }));
 
         db.teardown().await.unwrap();

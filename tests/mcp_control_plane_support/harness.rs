@@ -19,6 +19,7 @@ use switchyard::store::{NewUser, Stores};
 use crate::common::ScratchDb;
 use crate::fixture::Fixture;
 use crate::fixture::harness::loopback_pool;
+use switchyard::model::Scope;
 
 /// Everything a control-plane test needs: the scratch db, the fixture upstream, the router, and
 /// two tokens — one minted `control_plane: true` (the normal "authoring agent" token) and one
@@ -40,13 +41,14 @@ pub async fn setup() -> Result<Option<Cp>> {
         return Ok(None);
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "control-plane@example.com".to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
 
@@ -155,7 +157,7 @@ pub async fn create_minimal_endpoint(stores: &Stores, owner_id: Uuid, slug: &str
     stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id,
+            scope: Scope::User(owner_id),
             slug: slug.parse().unwrap(),
             tag_expr: TagExpr::Has(Tag("unused".parse().unwrap())),
             write_ceiling: Access::Read,

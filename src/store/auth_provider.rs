@@ -1,21 +1,14 @@
-//! `auth_providers` façade. I5's structural half lives one layer up from here: every write
-//! method below is `pub(crate)` (visible anywhere in this crate, `server::api` included), so
-//! the actual gate is *who can even reach the route that calls one* — `server/api/auth_providers.rs`
-//! is wired behind the [`crate::server::identity::Caller`] extractor, which only ever resolves
-//! from a session cookie (never an `Authorization` bearer token, see that extractor's own doc),
-//! so a service token cannot construct a `Caller` at all and therefore cannot reach this
-//! module's write surface regardless of its scopes. That route is the only non-test caller of
-//! the write methods: `pack::import` never touches auth providers (a pack carries none), the
-//! `cli` only reads them, and no MCP tool reaches these methods under any caller.
+//! `auth_providers` façade. Write methods are `pub(crate)`: the only caller is the signed-in
+//! session route `server::api::auth_providers` (I5) — `pack::import` never touches providers and
+//! no MCP tool reaches them.
 //!
-//! The DB's `kind` CHECK allows three values (`header`, `bearer`,
-//! `oauth2_client_credentials`) but [`crate::model::AuthKind`] has two variants: `header`
-//! and `bearer` both describe a static credential written into one header, which is
-//! exactly [`crate::model::AuthKind::StaticHeader`] — the distinction between them is
-//! cosmetic once `header_name`/`value_template` fully describe the header. This store
-//! folds both into `StaticHeader` on read and always writes `"header"` back, so a
-//! provider created as `"bearer"` round-trips as `StaticHeader`, not as its original
-//! spelling — a deliberate, documented lossy mapping, not a bug.
+//! A stored credential is sealed with the [`Keyring`] (AAD `auth_providers\0credential_value\0
+//! <id>`) on the way in and opened on the way out; the column never holds plaintext. An env-key
+//! credential is a space-only source (identity §3), checked here as well as on write.
+//!
+//! The DB `kind` CHECK allows `header`, `bearer` and `oauth2_client_credentials`; `header` and
+//! `bearer` both fold into [`AuthKind::StaticHeader`] on read and `header` is always written back
+//! — a deliberate, lossy mapping.
 
 use chrono::Utc;
 use sea_orm::{
@@ -25,43 +18,68 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::auth_providers;
-use crate::model::{AuthKind, AuthProvider, CredentialSource, Slug};
-use crate::secret::Secret;
+use crate::model::{AuthKind, AuthProvider, CredentialSource, Scope, Slug};
+use std::sync::Arc;
+
+use crate::secret::{Aad, Keyring, Sealed};
 
 use super::meta::MetaStore;
 use super::{
-    ServiceStore, StoreError, db_err, json_string_array, parse_origin, parse_slug, strings_to_json,
+    ServiceStore, StoreError, db_err, in_scope, json_string_array, parse_origin, parse_slug,
+    slug_taken, strings_to_json,
 };
 
 #[derive(Clone)]
 pub struct AuthProviderStore {
     db: DatabaseConnection,
+    keyring: Arc<Keyring>,
+}
+
+/// The AAD binding a stored credential to its own row (identity §8).
+fn credential_aad(id: Uuid) -> Aad<'static> {
+    Aad {
+        table: "auth_providers",
+        column: "credential_value",
+        row_id: id,
+    }
 }
 
 impl AuthProviderStore {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: DatabaseConnection, keyring: Arc<Keyring>) -> Self {
+        Self { db, keyring }
+    }
+
+    /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
+    /// is the one lookup that needs no scope. Authorization starts here.
+    pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
+        Ok(auth_providers::Entity::find()
+            .filter(auth_providers::Column::Slug.eq(slug.as_str()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("auth_providers::scope_of"))?
+            .map(|row| Scope::from_owner(row.owner_id)))
     }
 
     pub async fn get(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
         slug: &Slug,
     ) -> Result<Option<AuthProvider>, StoreError> {
-        let service_id = match self.services().id_by_slug(owner_id, service_slug).await {
+        let service_id = match self.services().id_by_slug(scope, service_slug).await {
             Ok(id) => id,
             Err(StoreError::NotFound) => return Ok(None),
             Err(e) => return Err(e),
         };
         let row = auth_providers::Entity::find()
-            .filter(auth_providers::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(auth_providers::Column::OwnerId, scope))
             .filter(auth_providers::Column::ServiceId.eq(service_id))
             .filter(auth_providers::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
             .map_err(db_err("auth_provider::get"))?;
-        row.map(|r| to_model(r, service_slug.clone())).transpose()
+        row.map(|r| to_model(r, service_slug.clone(), &self.keyring))
+            .transpose()
     }
 
     /// The one provider bound to `service_slug`, if any — `service_id` is `UNIQUE`
@@ -71,69 +89,70 @@ impl AuthProviderStore {
     /// `resolve::auth_bind::assert_bound`).
     pub async fn get_for_service(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
     ) -> Result<Option<AuthProvider>, StoreError> {
-        let service_id = match self.services().id_by_slug(owner_id, service_slug).await {
+        let service_id = match self.services().id_by_slug(scope, service_slug).await {
             Ok(id) => id,
             Err(StoreError::NotFound) => return Ok(None),
             Err(e) => return Err(e),
         };
         let row = auth_providers::Entity::find()
-            .filter(auth_providers::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(auth_providers::Column::OwnerId, scope))
             .filter(auth_providers::Column::ServiceId.eq(service_id))
             .one(&self.db)
             .await
             .map_err(db_err("auth_provider::get_for_service"))?;
-        row.map(|r| to_model(r, service_slug.clone())).transpose()
+        row.map(|r| to_model(r, service_slug.clone(), &self.keyring))
+            .transpose()
     }
 
     pub async fn list_for_service(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
     ) -> Result<Vec<AuthProvider>, StoreError> {
-        let service_id = self.services().id_by_slug(owner_id, service_slug).await?;
+        let service_id = self.services().id_by_slug(scope, service_slug).await?;
         let rows = auth_providers::Entity::find()
-            .filter(auth_providers::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(auth_providers::Column::OwnerId, scope))
             .filter(auth_providers::Column::ServiceId.eq(service_id))
             .order_by_asc(auth_providers::Column::Slug)
             .all(&self.db)
             .await
             .map_err(db_err("auth_provider::list_for_service"))?;
         rows.into_iter()
-            .map(|r| to_model(r, service_slug.clone()))
+            .map(|r| to_model(r, service_slug.clone(), &self.keyring))
             .collect()
     }
 
-    /// Every auth provider across every service `owner_id` owns — a read, so (unlike
+    /// Every auth provider across every service `scope` owns — a read, so (unlike
     /// `create`/`update`/`delete`) not gated by I5; `server::api`'s `GET /api/auth_providers` is
     /// this method's caller. Not paginated, matching `ApiCallStore::list_all`'s own reasoning:
     /// the definition set is operator-curated, not user-generated data.
-    pub async fn list_all(&self, owner_id: Uuid) -> Result<Vec<AuthProvider>, StoreError> {
+    pub async fn list_all(&self, scope: Scope) -> Result<Vec<AuthProvider>, StoreError> {
         let mut out = Vec::new();
-        for svc in self.services().list(owner_id).await? {
-            out.extend(self.list_for_service(owner_id, &svc.slug).await?);
+        for svc in self.services().list(scope).await? {
+            out.extend(self.list_for_service(scope, &svc.slug).await?);
         }
         Ok(out)
     }
 
     /// I5: a human (a signed-in session request handled by `server::api::auth_providers`) is the
     /// only caller that may bind a credential to an origin — see this module's own doc for why
-    /// that's true structurally, not just by convention. `provider.owner_id` must already equal
+    /// that's true structurally, not just by convention. `provider.scope` must already equal
     /// the owner of `provider.service_slug`'s service — resolving the service scoped to that same
     /// owner is what enforces "cannot attach a credential to someone else's service" rather than
     /// merely documenting it.
     pub(crate) async fn create(&self, provider: &AuthProvider) -> Result<(), StoreError> {
+        check_env_key_scope(provider)?;
         let service_id = self
             .services()
-            .id_by_slug(provider.owner_id, &provider.service_slug)
+            .id_by_slug(provider.scope, &provider.service_slug)
             .await?;
-        if self
-            .get(provider.owner_id, &provider.service_slug, &provider.slug)
-            .await?
-            .is_some()
-        {
+        if let Some(existing) = self.scope_of(&provider.slug).await? {
+            if existing != provider.scope {
+                return Err(slug_taken("auth provider", &provider.slug));
+            }
             return Err(StoreError::Conflict(format!(
                 "auth provider {:?} already exists on service {:?}",
                 provider.slug.as_str(),
@@ -144,7 +163,7 @@ impl AuthProviderStore {
         // for a friendly `Conflict` message; the unique index is the authoritative backstop
         // against a race, not the primary way this is reported.
         if self
-            .get_for_service(provider.owner_id, &provider.service_slug)
+            .get_for_service(provider.scope, &provider.service_slug)
             .await?
             .is_some()
         {
@@ -158,7 +177,7 @@ impl AuthProviderStore {
             .begin()
             .await
             .map_err(db_err("auth_provider::create"))?;
-        to_active_model(provider, Uuid::new_v4(), service_id)
+        to_active_model(provider, Uuid::new_v4(), service_id, &self.keyring)?
             .insert(&txn)
             .await
             .map_err(db_err("auth_provider::create"))?;
@@ -167,19 +186,20 @@ impl AuthProviderStore {
     }
 
     pub(crate) async fn update(&self, provider: &AuthProvider) -> Result<(), StoreError> {
+        check_env_key_scope(provider)?;
         let service_id = self
             .services()
-            .id_by_slug(provider.owner_id, &provider.service_slug)
+            .id_by_slug(provider.scope, &provider.service_slug)
             .await?;
         let id = self
-            .id_by_slug(provider.owner_id, &provider.service_slug, &provider.slug)
+            .id_by_slug(provider.scope, &provider.service_slug, &provider.slug)
             .await?;
         let txn = self
             .db
             .begin()
             .await
             .map_err(db_err("auth_provider::update"))?;
-        let mut active = to_active_model(provider, id, service_id);
+        let mut active = to_active_model(provider, id, service_id, &self.keyring)?;
         active.updated_at = Set(Utc::now().into());
         active
             .update(&txn)
@@ -191,11 +211,11 @@ impl AuthProviderStore {
 
     pub(crate) async fn delete(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
         slug: &Slug,
     ) -> Result<(), StoreError> {
-        let id = self.id_by_slug(owner_id, service_slug, slug).await?;
+        let id = self.id_by_slug(scope, service_slug, slug).await?;
         let txn = self
             .db
             .begin()
@@ -211,13 +231,13 @@ impl AuthProviderStore {
 
     pub(crate) async fn id_by_slug(
         &self,
-        owner_id: Uuid,
+        scope: Scope,
         service_slug: &Slug,
         slug: &Slug,
     ) -> Result<Uuid, StoreError> {
-        let service_id = self.services().id_by_slug(owner_id, service_slug).await?;
+        let service_id = self.services().id_by_slug(scope, service_slug).await?;
         auth_providers::Entity::find()
-            .filter(auth_providers::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(auth_providers::Column::OwnerId, scope))
             .filter(auth_providers::Column::ServiceId.eq(service_id))
             .filter(auth_providers::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
@@ -227,56 +247,81 @@ impl AuthProviderStore {
             .ok_or(StoreError::NotFound)
     }
 
-    /// Resolves a bare auth-provider slug to its primary key, scoped to `owner_id` but with no
-    /// service to scope by beyond that — needed by `store::endpoint`, since
-    /// `EndpointDef::auth_providers` (a fixed part of the model) is a `BTreeSet<Slug>`, not a set
-    /// of `(service, slug)` pairs. Safe because `auth_providers.slug` is `UNIQUE` per owner
-    /// (`ux_auth_providers_owner_slug`), so at most one row can ever match for a given owner.
-    pub(crate) async fn id_by_slug_for_owner(
-        &self,
-        owner_id: Uuid,
-        slug: &Slug,
-    ) -> Result<Uuid, StoreError> {
-        auth_providers::Entity::find()
-            .filter(auth_providers::Column::OwnerId.eq(owner_id))
-            .filter(auth_providers::Column::Slug.eq(slug.as_str()))
-            .one(&self.db)
-            .await
-            .map_err(db_err("auth_provider::id_by_slug_for_owner"))?
-            .map(|r| r.id)
-            .ok_or(StoreError::NotFound)
-    }
-
-    /// Resolves an auth provider's bare slug from its primary key — used by `store::endpoint` to
-    /// turn an `endpoint_auth_providers.auth_provider_id` foreign key into the `Slug`
-    /// `EndpointDef::auth_providers` carries.
-    pub(crate) async fn slug_by_id(&self, id: Uuid) -> Result<Slug, StoreError> {
-        let row = auth_providers::Entity::find_by_id(id)
-            .one(&self.db)
-            .await
-            .map_err(db_err("auth_provider::slug_by_id"))?
-            .ok_or(StoreError::NotFound)?;
-        parse_slug(&row.slug)
-    }
-
     fn services(&self) -> ServiceStore {
         ServiceStore::new(self.db.clone())
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+/// A bare auth-provider slug's primary key within `scope` — `store::endpoint` resolves its
+/// `auth_providers` set through this. Restricting to the endpoint's own scope is what keeps an
+/// endpoint from binding a provider outside it.
+pub(crate) async fn provider_id_in_scope(
+    db: &DatabaseConnection,
+    scope: Scope,
+    slug: &Slug,
+) -> Result<Uuid, StoreError> {
+    auth_providers::Entity::find()
+        .filter(in_scope(auth_providers::Column::OwnerId, scope))
+        .filter(auth_providers::Column::Slug.eq(slug.as_str()))
+        .one(db)
+        .await
+        .map_err(db_err("auth_provider::provider_id_in_scope"))?
+        .map(|r| r.id)
+        .ok_or(StoreError::NotFound)
+}
+
+/// An auth provider's slug from its primary key (`endpoint_auth_providers` → `Slug`).
+pub(crate) async fn provider_slug_by_id(
+    db: &DatabaseConnection,
+    id: Uuid,
+) -> Result<Slug, StoreError> {
+    let row = auth_providers::Entity::find_by_id(id)
+        .one(db)
+        .await
+        .map_err(db_err("auth_provider::provider_slug_by_id"))?
+        .ok_or(StoreError::NotFound)?;
+    parse_slug(&row.slug)
+}
+
+/// A process-wide env var is the space's credential source; a user never uses it (identity §3),
+/// so a personal provider must store its own value.
+fn check_env_key_scope(provider: &AuthProvider) -> Result<(), StoreError> {
+    if matches!(provider.credential, CredentialSource::Env(_)) && !provider.scope.is_space() {
+        return Err(StoreError::Conflict(format!(
+            "auth provider {:?}: a credential env var is a space-only source; a personal \
+             provider stores its own value",
+            provider.slug.as_str()
+        )));
+    }
+    Ok(())
+}
+
 fn to_active_model(
     provider: &AuthProvider,
     id: Uuid,
     service_id: Uuid,
-) -> auth_providers::ActiveModel {
+    keyring: &Keyring,
+) -> Result<auth_providers::ActiveModel, StoreError> {
     let kind = match provider.kind {
         AuthKind::StaticHeader => "header",
         AuthKind::OAuth2ClientCredentials => "oauth2_client_credentials",
     };
-    auth_providers::ActiveModel {
+    let credential_value =
+        match &provider.credential {
+            CredentialSource::Env(_) | CredentialSource::Stored(None) => None,
+            CredentialSource::Stored(Some(value)) => {
+                let sealed = keyring
+                    .seal(&credential_aad(id), value)
+                    .map_err(|e| StoreError::Internal(format!("sealing a credential: {e}")))?;
+                Some(serde_json::to_value(sealed).map_err(|e| {
+                    StoreError::Internal(format!("encoding a sealed credential: {e}"))
+                })?)
+            }
+        };
+    Ok(auth_providers::ActiveModel {
         id: Set(id),
-        owner_id: Set(provider.owner_id),
+        scope_kind: Set(provider.scope.kind().as_db().to_owned()),
+        owner_id: Set(provider.scope.owner_id()),
         service_id: Set(service_id),
         slug: Set(provider.slug.as_str().to_owned()),
         kind: Set(kind.to_owned()),
@@ -284,24 +329,21 @@ fn to_active_model(
             CredentialSource::Env(key) => Some(key.clone()),
             CredentialSource::Stored(_) => None,
         }),
-        // The one place a stored credential becomes a `String` again — it has to, to reach the
-        // column. See `secret::Secret::expose_for_storage`.
-        credential_value: Set(match &provider.credential {
-            CredentialSource::Env(_) => None,
-            CredentialSource::Stored(value) => {
-                value.as_ref().map(|v| v.expose_for_storage().to_owned())
-            }
-        }),
+        credential_value: Set(credential_value),
         header_name: Set(Some(provider.header_name.clone())),
         value_template: Set(Some(provider.value_template.clone())),
         scopes: Set(Some(strings_to_json(&provider.scopes))),
         token_url: Set(provider.token_url.as_ref().map(|u| u.to_string())),
         bound_origin: Set(provider.bound_origin.to_string()),
         ..Default::default()
-    }
+    })
 }
 
-fn to_model(row: auth_providers::Model, service_slug: Slug) -> Result<AuthProvider, StoreError> {
+fn to_model(
+    row: auth_providers::Model,
+    service_slug: Slug,
+    keyring: &Keyring,
+) -> Result<AuthProvider, StoreError> {
     let kind = match row.kind.as_str() {
         "header" | "bearer" => AuthKind::StaticHeader,
         "oauth2_client_credentials" => AuthKind::OAuth2ClientCredentials,
@@ -324,7 +366,7 @@ fn to_model(row: auth_providers::Model, service_slug: Slug) -> Result<AuthProvid
     let token_url = row.token_url.as_deref().map(super::parse_url).transpose()?;
 
     Ok(AuthProvider {
-        owner_id: row.owner_id,
+        scope: Scope::from_owner(row.owner_id),
         slug: parse_slug(&row.slug)?,
         service_slug,
         kind,
@@ -333,7 +375,18 @@ fn to_model(row: auth_providers::Model, service_slug: Slug) -> Result<AuthProvid
             // can't have been written by this store's own `to_active_model`, so a row carrying
             // both predates or sidesteps it and the safer reading is "still env-backed".
             (Some(key), _) => CredentialSource::Env(key),
-            (None, value) => CredentialSource::Stored(value.map(Secret::from_raw)),
+            (None, None) => CredentialSource::Stored(None),
+            (None, Some(value)) => {
+                let sealed: Sealed = serde_json::from_value(value).map_err(|e| {
+                    StoreError::Malformed(format!("auth_providers.credential_value: {e}"))
+                })?;
+                let secret = keyring
+                    .open(&credential_aad(row.id), &sealed)
+                    .map_err(|e| {
+                        StoreError::Malformed(format!("auth_providers.credential_value: {e}"))
+                    })?;
+                CredentialSource::Stored(Some(secret))
+            }
         },
         header_name,
         value_template,
@@ -344,183 +397,7 @@ fn to_model(row: auth_providers::Model, service_slug: Slug) -> Result<AuthProvid
 }
 
 // I5's write path (`create`/`update`/`delete`) is `pub(crate)`, so an integration test under
-// `tests/` — a separate crate — can't reach it at all; these unit tests are the only place
-// it gets exercised. See `store::test_support` for why this harness is a small duplicate of
-// `tests/common::ScratchDb` rather than a shared dependency.
+// `tests/` cannot reach it; these unit tests are the only place it gets exercised.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::{Origin, Service};
-    use crate::store::test_support::ScratchDb;
-    use std::collections::{BTreeMap, BTreeSet};
-
-    fn sample_service(owner_id: Uuid, slug: &str) -> Service {
-        let base_url: url::Url = format!("https://{slug}.example.com/").parse().unwrap();
-        Service {
-            owner_id,
-            slug: slug.parse().unwrap(),
-            base_url: base_url.clone(),
-            origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
-            default_headers: BTreeMap::new(),
-            timeout_ms: 5_000,
-            max_concurrency: 4,
-            rate_limit_per_min: None,
-            max_response_bytes: 1_000_000,
-        }
-    }
-
-    fn sample_provider(owner_id: Uuid, service_slug: &Slug, slug: &str) -> AuthProvider {
-        AuthProvider {
-            owner_id,
-            slug: slug.parse().unwrap(),
-            service_slug: service_slug.clone(),
-            kind: AuthKind::StaticHeader,
-            credential: CredentialSource::Env("SY_CRED_TEST".into()),
-            header_name: "Authorization".into(),
-            value_template: "Bearer {token}".into(),
-            scopes: vec!["read".into()],
-            token_url: None,
-            bound_origin: "https://svc.example.com".parse().unwrap(),
-        }
-    }
-
-    #[tokio::test]
-    async fn create_get_update_delete_roundtrip() {
-        let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let owner_id = scratch.create_user().await.expect("create user");
-
-        let services = crate::store::ServiceStore::new(scratch.db.clone());
-        let service = sample_service(owner_id, "auth-provider-test-svc");
-        services.create(&service).await.expect("create service");
-
-        let store = AuthProviderStore::new(scratch.db.clone());
-        let provider = sample_provider(owner_id, &service.slug, "primary");
-        store.create(&provider).await.expect("create provider");
-
-        let fetched = store
-            .get(owner_id, &service.slug, &provider.slug)
-            .await
-            .expect("get provider")
-            .expect("provider exists");
-        assert_eq!(fetched, provider);
-
-        let mut updated = provider.clone();
-        updated.header_name = "X-Api-Key".into();
-        updated.value_template = "{token}".into();
-        store.update(&updated).await.expect("update provider");
-        let refetched = store
-            .get(owner_id, &service.slug, &provider.slug)
-            .await
-            .expect("get provider")
-            .expect("provider still exists");
-        assert_eq!(refetched, updated);
-
-        store
-            .delete(owner_id, &service.slug, &provider.slug)
-            .await
-            .expect("delete provider");
-        assert!(
-            store
-                .get(owner_id, &service.slug, &provider.slug)
-                .await
-                .expect("get after delete")
-                .is_none()
-        );
-
-        scratch.teardown().await.expect("teardown");
-    }
-
-    /// The stored-credential path end to end: a value written to the row comes back as the same
-    /// `Secret`, a provider with no value set round-trips as `Stored(None)` rather than
-    /// collapsing into an env source, and switching a provider from stored back to env clears
-    /// the value column instead of leaving a credential behind in the database.
-    #[tokio::test]
-    async fn a_stored_credential_roundtrips_and_is_cleared_when_the_source_changes() {
-        let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let owner_id = scratch.create_user().await.expect("create user");
-
-        let services = crate::store::ServiceStore::new(scratch.db.clone());
-        let service = sample_service(owner_id, "auth-provider-stored-svc");
-        services.create(&service).await.expect("create service");
-
-        let store = AuthProviderStore::new(scratch.db.clone());
-        let mut provider = sample_provider(owner_id, &service.slug, "stored");
-        provider.credential = CredentialSource::Stored(Some(Secret::from_raw("glpat-xyz".into())));
-        store.create(&provider).await.expect("create provider");
-
-        let fetched = store
-            .get(owner_id, &service.slug, &provider.slug)
-            .await
-            .expect("get provider")
-            .expect("provider exists");
-        assert_eq!(
-            fetched, provider,
-            "the stored value must survive a round-trip"
-        );
-
-        let mut unset = provider.clone();
-        unset.credential = CredentialSource::Stored(None);
-        store.update(&unset).await.expect("clear the value");
-        let refetched = store
-            .get(owner_id, &service.slug, &provider.slug)
-            .await
-            .expect("get provider")
-            .expect("provider still exists");
-        assert_eq!(
-            refetched.credential,
-            CredentialSource::Stored(None),
-            "a provider with no value set must not read back as env-backed"
-        );
-
-        let mut back_to_env = provider.clone();
-        back_to_env.credential = CredentialSource::Env("SY_CRED_TEST".into());
-        store.update(&back_to_env).await.expect("switch to env");
-        let row = auth_providers::Entity::find()
-            .filter(auth_providers::Column::OwnerId.eq(owner_id))
-            .filter(auth_providers::Column::Slug.eq(provider.slug.as_str()))
-            .one(&scratch.db)
-            .await
-            .expect("query row")
-            .expect("row exists");
-        assert!(
-            row.credential_value.is_none(),
-            "switching to an env source must not leave the old credential in the database"
-        );
-
-        scratch.teardown().await.expect("teardown");
-    }
-
-    /// A service has at most one auth provider — enforced both by the friendly `Conflict` check
-    /// in `create` and, as a backstop against a race, by `ux_auth_providers_service` itself.
-    #[tokio::test]
-    async fn a_second_provider_for_the_same_service_is_rejected() {
-        let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let owner_id = scratch.create_user().await.expect("create user");
-
-        let services = crate::store::ServiceStore::new(scratch.db.clone());
-        let service = sample_service(owner_id, "auth-provider-one-per-service");
-        services.create(&service).await.expect("create service");
-
-        let store = AuthProviderStore::new(scratch.db.clone());
-        let first = sample_provider(owner_id, &service.slug, "first");
-        store.create(&first).await.expect("create first provider");
-
-        let second = sample_provider(owner_id, &service.slug, "second");
-        let err = store.create(&second).await.unwrap_err();
-        assert!(
-            matches!(err, StoreError::Conflict(_)),
-            "expected a Conflict, got {err:?}"
-        );
-
-        scratch.teardown().await.expect("teardown");
-    }
-}
+#[path = "auth_provider_tests.rs"]
+mod tests;

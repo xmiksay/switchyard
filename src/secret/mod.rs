@@ -9,9 +9,9 @@
 //! `http`'s own `Debug` for a `HeaderMap` redacts it downstream (see `http::redact` for the rest
 //! of I4): [`Secret::into_header_value`] for an upstream auth provider's credential, and
 //! [`Secret::into_basic_auth_header`] for the OIDC client secret (`server::oidc`'s token
-//! exchange). The third is `Secret::expose_for_storage`, the read-back
-//! [`crate::store::auth_provider`] uses to write a stored credential into
-//! `auth_providers.credential_value` — persistence, which I4 does not forbid.
+//! exchange). The third is [`Secret::expose_for_token_request`], the IdP refresh token going
+//! into a token-endpoint form body (`server::oidc::refresh`). Persistence has no exit at all:
+//! [`Keyring::seal`] encrypts inside this module, so a stored secret never becomes a `String`.
 //!
 //! `tests/ui/` holds the `trybuild` compile-fail cases that pin this down:
 //! `format!("{}", secret)` and `serde_json::to_string(&secret)` must not compile.
@@ -105,12 +105,10 @@ impl Secret {
         Secret(Zeroizing::new(value))
     }
 
-    /// The single, deliberate read-back of a stored credential, used only by
-    /// [`crate::store::auth_provider`] on its way into the `auth_providers.credential_value`
-    /// column. `pub(crate)` and named to be greppable: this is the one place a credential
-    /// becomes a `String` again, and it exists because the value has to reach the database.
-    /// Nothing model-visible may call it — that is what keeps I4 true (see the module docs).
-    pub(crate) fn expose_for_storage(&self) -> &str {
+    /// The IdP refresh token as the `refresh_token` form field of a token request (RFC 6749
+    /// §6) — a request body has no sensitive-marking mechanism, so this is the one exit that
+    /// yields a `&str`. Only `server::oidc` calls it, and only to build that one request.
+    pub(crate) fn expose_for_token_request(&self) -> &str {
         self.0.as_str()
     }
 

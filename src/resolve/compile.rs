@@ -3,10 +3,10 @@
 //! static origin, and compiles its projection (if any). One api_call's worth of
 //! [`super::build_plan`]'s work, split out to keep that function's own line count down.
 
+use crate::model::Scope;
 use std::collections::BTreeSet;
 
 use serde_json_path::JsonPath;
-use uuid::Uuid;
 
 use crate::http::{Segment, UrlTemplate};
 use crate::model::{ApiCall, ParamLocation, Projection, Slug};
@@ -17,12 +17,12 @@ use super::plan::{CompiledProjection, CompiledProjectionField, PlannedApiCall};
 
 pub(super) async fn compile_api_call(
     stores: &Stores,
-    owner_id: Uuid,
+    scope: Scope,
     api_call: &ApiCall,
 ) -> Result<PlannedApiCall, ResolveError> {
     let service = stores
         .service()
-        .get_by_slug(owner_id, &api_call.service_slug)
+        .get_by_slug(scope, &api_call.service_slug)
         .await
         .map_err(|e| ResolveError::Store(e.to_string()))?
         .ok_or_else(|| {
@@ -136,7 +136,7 @@ mod tests {
 
     fn sample_api_call() -> ApiCall {
         ApiCall {
-            owner_id: uuid::Uuid::nil(),
+            scope: crate::model::Scope::Space,
             slug: "call-a".parse().unwrap(),
             service_slug: "svc".parse().unwrap(),
             method: http::Method::GET,

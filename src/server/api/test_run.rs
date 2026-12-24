@@ -25,6 +25,7 @@
 //! Both paths persist exactly one `runs` row, same as any other tool call — a test run is a real
 //! run.
 
+use crate::model::Scope;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -44,7 +45,7 @@ use crate::runtime::recorder::{RunRecord, record};
 use crate::runtime::{Executor, RunStatusView};
 use crate::script::{RunScriptError, ScriptFailure};
 use crate::server::state::AppState;
-use crate::store::{RunCall, RunCallerKind, RunStatus, Stores};
+use crate::store::{RunCall, RunCaller, RunStatus, RunVisibility, Stores};
 
 use super::{ApiError, Caller};
 
@@ -53,12 +54,27 @@ use super::{ApiError, Caller};
 /// route only ever runs behind the `Caller` session extractor (`server::identity`); the
 /// `admin-test:` prefix on `caller_id` (below) is what keeps a test run visually distinct from a
 /// real one in the audit trail, not the caller kind.
-fn test_caller_kind(caller: &Caller) -> RunCallerKind {
-    RunCallerKind::from(caller.kind)
+fn test_run_caller(caller: &Caller) -> RunCaller {
+    RunCaller {
+        id: format!("admin-test:{}", caller.id()),
+        ..caller.run_caller()
+    }
 }
 
-fn test_caller_id(caller: &Caller) -> String {
-    format!("admin-test:{}", caller.id)
+/// The endpoint's scope, if `caller` may test-run through it: test-running executes for real,
+/// so a space endpoint takes approver or admin and a personal one its owner (`authz`).
+async fn test_scope(
+    state: &AppState,
+    caller: &Caller,
+    endpoint_slug: &Slug,
+) -> Result<Scope, ApiError> {
+    super::access::testable(
+        state,
+        caller,
+        super::access::Kind::Endpoint,
+        endpoint_slug.as_str(),
+    )
+    .await
 }
 
 fn to_status_view(status: RunStatus) -> RunStatusView {
@@ -74,12 +90,12 @@ fn to_status_view(status: RunStatus) -> RunStatusView {
 
 pub async fn resolve_plan(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     endpoint_slug: &Slug,
 ) -> Result<Arc<EndpointPlan>, ApiError> {
     state
         .plans
-        .get_or_build(&state.stores(), owner_id, endpoint_slug)
+        .get_or_build(&state.stores(), scope, endpoint_slug)
         .await
         .map_err(|e| match e {
             ResolveError::EndpointNotFound { .. } => ApiError::NotFound(e.to_string()),
@@ -124,7 +140,12 @@ pub async fn run_api_call_test(
     args: Value,
     caller: &Caller,
 ) -> Result<ApiCallTestResult, ApiError> {
-    let plan = resolve_plan(state, caller.id, endpoint_slug).await?;
+    let plan = resolve_plan(
+        state,
+        test_scope(state, caller, endpoint_slug).await?,
+        endpoint_slug,
+    )
+    .await?;
     let tool = find_tool(&plan, false, api_call_slug).ok_or_else(|| {
         ApiError::NotFound(format!(
             "api_call {:?} is not exposed by endpoint {:?}",
@@ -136,17 +157,11 @@ pub async fn run_api_call_test(
     let executor = Executor::new(state.stores(), state.upstream.clone(), state.ssrf_policy())
         .with_state_limits(state.cfg.state);
     let result = executor
-        .run_tool(
-            &plan,
-            &tool.name,
-            args,
-            test_caller_kind(caller),
-            test_caller_id(caller),
-        )
+        .run_tool(&plan, &tool.name, args, test_run_caller(caller))
         .await
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
-    let raw = last_run_call(&state.stores(), caller.id, result.run_id)
+    let raw = last_run_call(&state.stores(), result.run_id)
         .await?
         .and_then(|c| c.response_body);
 
@@ -161,12 +176,11 @@ pub async fn run_api_call_test(
 
 async fn last_run_call(
     stores: &Stores,
-    owner_id: Uuid,
     run_id: Uuid,
 ) -> Result<Option<crate::store::RunCall>, ApiError> {
     let found = stores
         .run()
-        .get(owner_id, run_id)
+        .get(&RunVisibility::All, run_id)
         .await
         .map_err(ApiError::from_store)?;
     Ok(found.and_then(|(_, calls)| calls.into_iter().next_back()))
@@ -214,7 +228,12 @@ pub async fn run_script_test(
     args: Value,
     caller: &Caller,
 ) -> Result<ScriptTestResult, ApiError> {
-    let plan = resolve_plan(state, caller.id, endpoint_slug).await?;
+    let plan = resolve_plan(
+        state,
+        test_scope(state, caller, endpoint_slug).await?,
+        endpoint_slug,
+    )
+    .await?;
     let tool = find_tool(&plan, true, script_slug).ok_or_else(|| {
         ApiError::NotFound(format!(
             "script {:?} is not exposed by endpoint {:?}",
@@ -248,7 +267,7 @@ pub async fn run_script_test(
         meter: &meter,
         state: Some(crate::script::StateAccess {
             store: stores.state(),
-            owner_id: plan.owner_id,
+            scope: plan.scope,
             limits: state.cfg.state,
         }),
     };
@@ -264,8 +283,7 @@ pub async fn run_script_test(
         RunRecord {
             plan: &plan,
             tool,
-            caller_kind: test_caller_kind(caller),
-            caller_id: test_caller_id(caller),
+            caller: test_run_caller(caller),
             request_id: Uuid::new_v4().to_string(),
             args,
             output_redacted,
@@ -278,8 +296,7 @@ pub async fn run_script_test(
     .await
     .map_err(ApiError::from_store)?;
 
-    let calls =
-        script_call_views(&stores, &plan, script_slug, caller.id, run_id, &run.calls).await?;
+    let calls = script_call_views(&stores, &plan, script_slug, run_id, &run.calls).await?;
     let status_view = to_status_view(status);
 
     Ok(match run.outcome {
@@ -313,13 +330,12 @@ async fn script_call_views(
     stores: &Stores,
     plan: &EndpointPlan,
     script_slug: &Slug,
-    owner_id: Uuid,
     run_id: Uuid,
     entries: &[BatchEntry],
 ) -> Result<Vec<ScriptCallView>, ApiError> {
     let found = stores
         .run()
-        .get(owner_id, run_id)
+        .get(&RunVisibility::All, run_id)
         .await
         .map_err(ApiError::from_store)?;
     let mut rows: BTreeMap<i32, RunCall> = found

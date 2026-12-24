@@ -18,7 +18,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use switchyard::entity::run_calls;
-use switchyard::model::Slug;
+use switchyard::model::{Scope, Slug};
 use switchyard::server::retention;
 use switchyard::store::{
     NewRun, NewRunCall, RunCallerKind, RunFilter, RunStatus, RunTargetKind, SessionStore, Stores,
@@ -32,7 +32,8 @@ fn slug(s: &str) -> Slug {
 
 fn sample_run(owner_id: Uuid) -> NewRun {
     NewRun {
-        owner_id,
+        scope: Scope::User(owner_id),
+        initiator_user_id: Some(owner_id),
         endpoint_slug: slug("ep"),
         tool_name: "thing".to_owned(),
         target_kind: RunTargetKind::ApiCall,
@@ -111,7 +112,7 @@ async fn expired_runs_and_their_calls_are_deleted_newer_ones_survive() -> Result
     };
     db.migrate_up().await?;
     let owner_id = db.create_user().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let old_id = stores
         .run()
@@ -127,11 +128,19 @@ async fn expired_runs_and_their_calls_are_deleted_newer_ones_survive() -> Result
     assert_eq!(deleted, 1);
 
     assert!(
-        stores.run().get(owner_id, old_id).await?.is_none(),
+        stores
+            .run()
+            .get(&switchyard::store::RunVisibility::All, old_id)
+            .await?
+            .is_none(),
         "the expired run must be gone"
     );
     assert!(
-        stores.run().get(owner_id, new_id).await?.is_some(),
+        stores
+            .run()
+            .get(&switchyard::store::RunVisibility::All, new_id)
+            .await?
+            .is_some(),
         "the recent run must survive"
     );
     assert_eq!(
@@ -161,7 +170,7 @@ async fn batching_terminates_and_deletes_every_eligible_row() -> Result<()> {
     };
     db.migrate_up().await?;
     let owner_id = db.create_user().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     // More rows than the artificially small batch size below, so a single pass can't possibly
     // finish the job — this is the assertion that the loop in `RunStore::purge_expired` keeps
@@ -179,8 +188,9 @@ async fn batching_terminates_and_deletes_every_eligible_row() -> Result<()> {
     let remaining = stores
         .run()
         .list(
-            owner_id,
+            &switchyard::store::RunVisibility::All,
             &RunFilter {
+                scope: None,
                 endpoint_slug: None,
                 status: None,
                 limit: 100,
@@ -200,7 +210,7 @@ async fn zero_retention_days_deletes_nothing_end_to_end() -> Result<()> {
     };
     db.migrate_up().await?;
     let owner_id = db.create_user().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let run_id = stores
         .run()
@@ -215,7 +225,11 @@ async fn zero_retention_days_deletes_nothing_end_to_end() -> Result<()> {
     retention::sweep_once(&db.conn, 0).await;
 
     assert!(
-        stores.run().get(owner_id, run_id).await?.is_some(),
+        stores
+            .run()
+            .get(&switchyard::store::RunVisibility::All, run_id)
+            .await?
+            .is_some(),
         "run_retention_days == 0 must keep every run, however old"
     );
 
@@ -235,6 +249,7 @@ async fn expired_sessions_are_purged_live_ones_are_not() -> Result<()> {
         .create(
             "expired-token",
             owner_id,
+            None,
             Utc::now() - ChronoDuration::hours(1),
         )
         .await?;
@@ -242,6 +257,7 @@ async fn expired_sessions_are_purged_live_ones_are_not() -> Result<()> {
         .create(
             "live-token",
             owner_id,
+            None,
             Utc::now() + ChronoDuration::hours(1),
         )
         .await?;

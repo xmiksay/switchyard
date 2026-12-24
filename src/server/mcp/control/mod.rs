@@ -62,9 +62,9 @@ mod services;
 mod support;
 
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::server::auth::ResolvedCredential;
+use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::rpc::{JsonRpcRequest, JsonRpcResponse};
@@ -114,10 +114,13 @@ raw response and (for an api_call with a projection) the projected shape side by
 definition that has never been test-run is not done — test before moving on, and again after any \
 change to its params, projection or the service it targets.
 
-## Ownership
+## Scope
 
-Every definition you create belongs to this token's owner. `*.list`/`*.get` only ever show that \
-owner's own definitions, never another owner's, even one with an identical slug.
+A definition lives in your personal space (the default) or in the shared space. `*.create` \
+takes `scope` (`personal` | `space`); only an `admin` may write the space. `*.list`/`*.get` \
+show the space plus your own personal definitions. Slugs are unique across every scope, so a \
+slug someone else already uses is refused. A definition references only definitions in its own \
+scope.
 ";
 
 /// A tool call's result in MCP's `content`/`isError` shape, before JSON-RPC framing — the
@@ -171,29 +174,29 @@ fn tools_list() -> Value {
 /// `-32602`, matching the data plane's own unknown-tool-name shape.
 async fn dispatch(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     name: &str,
     args: Value,
 ) -> Option<ToolOutcome> {
-    if let Some(o) = services::dispatch(state, owner_id, name, args.clone()).await {
+    if let Some(o) = services::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
-    if let Some(o) = api_calls::dispatch(state, owner_id, name, args.clone()).await {
+    if let Some(o) = api_calls::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
-    if let Some(o) = scripts::dispatch(state, owner_id, name, args.clone()).await {
+    if let Some(o) = scripts::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
-    if let Some(o) = endpoints::dispatch(state, owner_id, name, args.clone()).await {
+    if let Some(o) = endpoints::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
-    runs_tags::dispatch(state, owner_id, name, args).await
+    runs_tags::dispatch(state, caller, name, args).await
 }
 
 async fn tools_call(
     id: Option<Value>,
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     params: Option<Value>,
 ) -> JsonRpcResponse {
     let Some(params) = params else {
@@ -205,7 +208,7 @@ async fn tools_call(
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    match dispatch(state, owner_id, name, arguments).await {
+    match dispatch(state, caller, name, arguments).await {
         Some(outcome) => JsonRpcResponse::success(id, tool_envelope(outcome)),
         None => JsonRpcResponse::error(id, -32602, format!("Unknown tool: {name}")),
     }
@@ -223,7 +226,6 @@ pub(super) async fn dispatch_method(
     credential: &ResolvedCredential,
     req: JsonRpcRequest,
 ) -> JsonRpcResponse {
-    let owner_id = credential.caller.id;
     match req.method.as_str() {
         "initialize" | "tools/list" | "tools/call" => {
             if let Err(resp) = super::resolve_control_plane(credential, &req.id) {
@@ -232,7 +234,7 @@ pub(super) async fn dispatch_method(
             match req.method.as_str() {
                 "initialize" => JsonRpcResponse::success(req.id, initialize_result()),
                 "tools/list" => JsonRpcResponse::success(req.id, tools_list()),
-                _ => tools_call(req.id, state, owner_id, req.params).await,
+                _ => tools_call(req.id, state, &credential.caller, req.params).await,
             }
         }
         other => JsonRpcResponse::error(req.id, -32601, format!("Method not found: {other}")),

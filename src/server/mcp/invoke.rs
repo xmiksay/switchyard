@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::http::redact_message;
 use crate::resolve::EndpointPlan;
 use crate::runtime::{Executor, ExecutorError, RunResult, RunStatusView};
-use crate::store::RunCallerKind;
+use crate::store::RunCaller;
 
 use super::registry::{self, INVOKE_TOOL_NAME, LIST_TOOLS_NAME};
 
@@ -60,8 +60,7 @@ pub async fn dispatch(
     plan: &EndpointPlan,
     name: &str,
     arguments: Value,
-    caller_kind: RunCallerKind,
-    caller_id: String,
+    caller: RunCaller,
 ) -> Result<ToolCallOutcome, DispatchError> {
     match name {
         LIST_TOOLS_NAME => Ok(ToolCallOutcome::ok(list_tools_text(plan))),
@@ -72,17 +71,9 @@ pub async fn dispatch(
                 .ok_or(DispatchError::MissingToolName)?
                 .to_owned();
             let inner_args = arguments.get("args").cloned().unwrap_or_else(|| json!({}));
-            run_named_tool(
-                executor,
-                plan,
-                &tool_name,
-                inner_args,
-                caller_kind,
-                caller_id,
-            )
-            .await
+            run_named_tool(executor, plan, &tool_name, inner_args, caller).await
         }
-        other => run_named_tool(executor, plan, other, arguments, caller_kind, caller_id).await,
+        other => run_named_tool(executor, plan, other, arguments, caller).await,
     }
 }
 
@@ -91,8 +82,7 @@ async fn run_named_tool(
     plan: &EndpointPlan,
     name: &str,
     args: Value,
-    caller_kind: RunCallerKind,
-    caller_id: String,
+    caller: RunCaller,
 ) -> Result<ToolCallOutcome, DispatchError> {
     // `Executor::run_tool` already resolves `name` against the plan and returns
     // `ExecutorError::ToolNotFound` when it isn't there; checked again here so the "unknown tool
@@ -101,10 +91,7 @@ async fn run_named_tool(
     if plan.tool(name).is_none() {
         return Err(DispatchError::UnknownTool(name.to_owned()));
     }
-    match executor
-        .run_tool(plan, name, args, caller_kind, caller_id)
-        .await
-    {
+    match executor.run_tool(plan, name, args, caller).await {
         Ok(result) => Ok(run_result_outcome(result)),
         Err(ExecutorError::ToolNotFound { name }) => Err(DispatchError::UnknownTool(name)),
         // The plan named a script tool whose definition is not on the plan — a definition

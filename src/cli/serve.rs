@@ -1,11 +1,12 @@
-//! `switchyard serve` — connects, migrates under the advisory lock (which also seeds the first
-//! user — see `migration::m0007_seed_first_user`, idempotent and a no-op once one exists),
-//! builds [`AppState`], starts the background retention sweep (`server::retention`), binds,
-//! and serves until ctrl-c.
+//! `switchyard serve` — connects, migrates under the advisory lock, builds [`AppState`], starts
+//! the background retention sweep (`server::retention`), binds, and serves until ctrl-c.
+//!
+//! Refuses to start with no login at all: OIDC (`SY_OIDC_*`, production) or the dev/test
+//! password form (`SY_PASSWORD_LOGIN=true`).
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use tokio::net::TcpListener;
 
 use crate::config::Config;
@@ -17,6 +18,12 @@ use crate::server::{AppState, build_router, retention};
 pub async fn run() -> Result<()> {
     let cfg = Config::from_env()?;
     cfg.log_summary();
+    if cfg.oidc.is_none() && !cfg.password_login {
+        bail!(
+            "no login is configured: set SY_OIDC_ISSUER/SY_OIDC_CLIENT_ID/SY_OIDC_CLIENT_SECRET \
+             (production), or SY_PASSWORD_LOGIN=true for local development"
+        );
+    }
 
     let conn = db::connect(&cfg.database_url).await?;
     db::run_migrations_locked(&conn)

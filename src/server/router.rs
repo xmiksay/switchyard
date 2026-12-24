@@ -99,12 +99,12 @@ async fn get_login(State(state): State<AppState>, Query(query): Query<LoginQuery
 }
 
 async fn post_login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> Response {
-    login::post_login(&state.db, &state.cfg, form).await
+    login::post_login(&state, form).await
 }
 
 async fn get_logout(State(state): State<AppState>, headers: axum::http::HeaderMap) -> Response {
     let cookie_header = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-    login::get_logout(&state.db, &state.cfg, cookie_header).await
+    login::get_logout(&state, cookie_header).await
 }
 
 /// `GET /login/oidc/start` and `.../callback` are no-ops (redirect straight back to `/login`)
@@ -116,9 +116,7 @@ async fn get_oidc_start(
     Query(query): Query<LoginQuery>,
 ) -> Response {
     match &state.cfg.oidc {
-        Some(oidc_cfg) => {
-            login_oidc::get_oidc_start(&state.cfg, oidc_cfg, query.next.as_deref()).await
-        }
+        Some(oidc_cfg) => login_oidc::get_oidc_start(&state, oidc_cfg, query.next.as_deref()).await,
         None => Redirect::to("/login").into_response(),
     }
 }
@@ -131,8 +129,7 @@ async fn get_oidc_callback(
     match &state.cfg.oidc {
         Some(oidc_cfg) => {
             let cookie_header = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-            login_oidc::get_oidc_callback(&state.db, &state.cfg, oidc_cfg, query, cookie_header)
-                .await
+            login_oidc::get_oidc_callback(&state, oidc_cfg, query, cookie_header).await
         }
         None => Redirect::to("/login").into_response(),
     }

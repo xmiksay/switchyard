@@ -5,16 +5,15 @@
 
 use std::collections::BTreeMap;
 
-use uuid::Uuid;
-
+use super::Scope;
 use super::budget::Budgets;
 use super::param::Param;
 use super::slug::Slug;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScriptDef {
-    /// The user who created this script. See `model::Service::owner_id`.
-    pub owner_id: Uuid,
+    /// See `model::Service::scope`. Every `callable` api_call is in this same scope.
+    pub scope: Scope,
     pub slug: Slug,
     /// Rune source text; compiling it happens in `script::engine`, not here.
     pub source: String,

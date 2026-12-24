@@ -27,6 +27,7 @@ use switchyard::store::{NewUser, Stores};
 use crate::common::ScratchDb;
 use crate::fixture::harness::loopback_pool;
 use crate::fixture::{Behavior, Fixture};
+use switchyard::model::Scope;
 
 /// Everything a test needs: the scratch db (kept alive so `stores()`-backed assertions after the
 /// HTTP round trip can still query it, and so `teardown` can run at the end), the fixture
@@ -45,13 +46,14 @@ pub async fn setup() -> Result<Option<Harness>> {
         return Ok(None);
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "mcp-test@example.com".to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
     let minted = stores
@@ -84,7 +86,7 @@ pub async fn setup() -> Result<Option<Harness>> {
     svc.base_url = fixture.base_url().to_string();
     svc.origin_allowlist = BTreeSet::from([fixture.base_url().to_string()]);
     pack::validate(&demo).expect("patched demo pack is still valid");
-    pack::import(&stores, &demo, false, user.id).await?;
+    pack::import(&stores, &demo, false, Scope::User(user.id)).await?;
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),

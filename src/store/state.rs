@@ -1,22 +1,17 @@
-//! `state_entries` façade — the script state store (design §5, *Stav*). Raw SQL throughout, like
-//! `migration::m0011_state` that creates the table: the writes are an upsert with conditional
-//! version logic that reads more plainly as SQL than through an `ActiveModel`.
+//! `state_entries` façade — the script state store (design §5, *Stav*), partitioned by
+//! [`Scope`]: the space (`owner_id IS NULL`) is one partition, each personal space another. Raw
+//! SQL throughout: the writes are an upsert with conditional version logic.
 //!
-//! **Every write takes a per-owner advisory lock** (`pg_advisory_xact_lock`) for the length of its
-//! transaction. That serializes one owner's writes, which is what makes both the key-count limit
-//! exact (no two concurrent creations can each see `max_keys - 1`) and `cas` with
-//! `expected_version = 0` a true "create only if absent" under concurrency. Reads take no lock.
-//!
-//! An expired row is treated as absent everywhere (`get`, `compare`, `cas`, the key count) until
+//! **Every write takes a per-scope advisory lock** (`pg_advisory_xact_lock`) for its transaction,
+//! which makes the key-count limit exact and `cas` with `expected_version = 0` a true "create only
+//! if absent" under concurrency. Reads take no lock. An expired row is absent everywhere until
 //! [`StateStore::purge_expired`] removes it.
 //!
-//! **Versions come from the global `state_entry_version` sequence**, never `old + 1`: a row that
-//! was deleted or purged and then recreated would otherwise restart at 1, and a run still holding
-//! the old entry's version 1 would win a `cas` against the new one (ABA). Versions are therefore
-//! strictly increasing per address but not contiguous.
+//! **Versions come from the global `state_entry_version` sequence**, never `old + 1`, so a
+//! recreated entry never reuses a version a stale `cas` could match (ABA). They are strictly
+//! increasing per address but not contiguous.
 //!
-//! `hash` entries are argon2id PHC strings, hashed and verified on the blocking pool — a KDF on
-//! an async worker would stall every other task on it.
+//! `hash` entries are argon2id PHC strings, hashed and verified on the blocking pool.
 
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
@@ -26,9 +21,10 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde_json::Value;
-use uuid::Uuid;
 
-use crate::model::{StateCompareOutcome, StateEntry, StateMode, StateWrite, StateWriteOutcome};
+use crate::model::{
+    Scope, StateCompareOutcome, StateEntry, StateMode, StateWrite, StateWriteOutcome,
+};
 
 use super::{StoreError, db_err};
 
@@ -71,7 +67,7 @@ impl StateStore {
     /// The live entry, if any. A `hash` entry comes back with `value: None`.
     pub async fn get(
         &self,
-        owner: Uuid,
+        owner: Scope,
         namespace: &str,
         key: &str,
     ) -> Result<Option<StateEntry>, StoreError> {
@@ -80,9 +76,9 @@ impl StateStore {
             .query_one(stmt(
                 &format!(
                     "SELECT mode, value, version FROM state_entries \
-                     WHERE owner_id = $1 AND namespace = $2 AND key = $3 AND {LIVE}"
+                     WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3 AND {LIVE}"
                 ),
-                vec![owner.into(), namespace.into(), key.into()],
+                vec![owner.owner_id().into(), namespace.into(), key.into()],
             ))
             .await
             .map_err(db_err("state::get"))?;
@@ -93,7 +89,7 @@ impl StateStore {
     /// would exceed `max_keys` live keys for `owner`.
     pub async fn set(
         &self,
-        owner: Uuid,
+        owner: Scope,
         namespace: &str,
         key: &str,
         write: StateWrite,
@@ -117,7 +113,7 @@ impl StateStore {
     #[allow(clippy::too_many_arguments)]
     pub async fn cas(
         &self,
-        owner: Uuid,
+        owner: Scope,
         namespace: &str,
         key: &str,
         expected_version: i64,
@@ -133,7 +129,7 @@ impl StateStore {
     /// Removes the entry (live or expired). `true` when a live entry was removed.
     pub async fn delete(
         &self,
-        owner: Uuid,
+        owner: Scope,
         namespace: &str,
         key: &str,
     ) -> Result<bool, StoreError> {
@@ -144,10 +140,10 @@ impl StateStore {
             .query_one(stmt(
                 &format!(
                     "WITH gone AS (DELETE FROM state_entries \
-                     WHERE owner_id = $1 AND namespace = $2 AND key = $3 RETURNING expires_at) \
+                     WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3 RETURNING expires_at) \
                      SELECT count(*) FILTER (WHERE {LIVE}) AS live FROM gone"
                 ),
-                vec![owner.into(), namespace.into(), key.into()],
+                vec![owner.owner_id().into(), namespace.into(), key.into()],
             ))
             .await
             .map_err(db_err(ctx))?;
@@ -162,7 +158,7 @@ impl StateStore {
     /// `state_compare`: verifies `candidate` against a live `hash` entry.
     pub async fn compare(
         &self,
-        owner: Uuid,
+        owner: Scope,
         namespace: &str,
         key: &str,
         candidate: &str,
@@ -172,9 +168,9 @@ impl StateStore {
             .query_one(stmt(
                 &format!(
                     "SELECT mode, hash FROM state_entries \
-                     WHERE owner_id = $1 AND namespace = $2 AND key = $3 AND {LIVE}"
+                     WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3 AND {LIVE}"
                 ),
-                vec![owner.into(), namespace.into(), key.into()],
+                vec![owner.owner_id().into(), namespace.into(), key.into()],
             ))
             .await
             .map_err(db_err("state::compare"))?;
@@ -215,7 +211,7 @@ impl StateStore {
     #[allow(clippy::too_many_arguments)]
     async fn write(
         &self,
-        owner: Uuid,
+        owner: Scope,
         namespace: &str,
         key: &str,
         write: StateWrite,
@@ -256,9 +252,9 @@ impl StateStore {
             let count = txn
                 .query_one(stmt(
                     &format!(
-                        "SELECT count(*) AS n FROM state_entries WHERE owner_id = $1 AND {LIVE}"
+                        "SELECT count(*) AS n FROM state_entries WHERE owner_id IS NOT DISTINCT FROM $1 AND {LIVE}"
                     ),
-                    vec![owner.into()],
+                    vec![owner.owner_id().into()],
                 ))
                 .await
                 .map_err(db_err(ctx))?;
@@ -273,22 +269,24 @@ impl StateStore {
 
         let row = txn
             .query_one(stmt(
-                "INSERT INTO state_entries (owner_id, namespace, key, mode, value, hash, version, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, nextval('state_entry_version'), \
+                "INSERT INTO state_entries \
+                    (scope_kind, owner_id, namespace, key, mode, value, hash, version, expires_at) \
+                 VALUES ($8, $1, $2, $3, $4, $5, $6, nextval('state_entry_version'), \
                          CASE WHEN $7::bigint IS NULL THEN NULL \
                               ELSE now() + ($7::bigint * interval '1 millisecond') END) \
-                 ON CONFLICT (owner_id, namespace, key) DO UPDATE SET \
+                 ON CONFLICT ON CONSTRAINT ux_state_entries_address DO UPDATE SET \
                     mode = EXCLUDED.mode, value = EXCLUDED.value, hash = EXCLUDED.hash, \
                     version = EXCLUDED.version, expires_at = EXCLUDED.expires_at, updated_at = now() \
                  RETURNING version",
                 vec![
-                    owner.into(),
+                    owner.owner_id().into(),
                     namespace.into(),
                     key.into(),
                     mode.as_str().into(),
                     value.into(),
                     hash.into(),
                     ttl_ms.into(),
+                    owner.kind().as_db().into(),
                 ],
             ))
             .await
@@ -322,17 +320,21 @@ fn entry_from_row(row: &QueryResult) -> Result<StateEntry, StoreError> {
     })
 }
 
-/// Takes the per-owner write lock until `txn` ends. Every write — `delete` included — must call
+/// Takes the per-scope write lock until `txn` ends. Every write — `delete` included — must call
 /// this first: a lock-free write can interleave with a locked `cas` between its version read and
 /// its upsert, so both report success with no serial order to explain the result.
 async fn lock_owner(
     txn: &DatabaseTransaction,
-    owner: Uuid,
+    owner: Scope,
     ctx: &'static str,
 ) -> Result<(), StoreError> {
     txn.execute(stmt(
         "SELECT pg_advisory_xact_lock($1, hashtext($2))",
-        vec![LOCK_CLASS.into(), owner.to_string().into()],
+        // The space locks on the nil uuid; no user has it.
+        vec![
+            LOCK_CLASS.into(),
+            owner.owner_id().unwrap_or_default().to_string().into(),
+        ],
     ))
     .await
     .map_err(db_err(ctx))?;
@@ -342,7 +344,7 @@ async fn lock_owner(
 /// The entry's version and whether it is live; `(0, false)` when there is no row.
 async fn version_of<C: ConnectionTrait>(
     conn: &C,
-    owner: Uuid,
+    owner: Scope,
     namespace: &str,
     key: &str,
 ) -> Result<(i64, bool), StoreError> {
@@ -351,9 +353,9 @@ async fn version_of<C: ConnectionTrait>(
         .query_one(stmt(
             &format!(
                 "SELECT version, {LIVE} AS live FROM state_entries \
-                 WHERE owner_id = $1 AND namespace = $2 AND key = $3"
+                 WHERE owner_id IS NOT DISTINCT FROM $1 AND namespace = $2 AND key = $3"
             ),
-            vec![owner.into(), namespace.into(), key.into()],
+            vec![owner.owner_id().into(), namespace.into(), key.into()],
         ))
         .await
         .map_err(db_err(ctx))?;

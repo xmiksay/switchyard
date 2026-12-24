@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
-    ScriptDef, Service, Slug, Tag, TagExpr,
+    Scope, ScriptDef, Service, Slug, Tag, TagExpr,
 };
 
 use api_support::{Harness, admin, bearer, setup};
@@ -31,7 +31,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
     let owner_id: Uuid = h.admin_id;
     let base_url = fixture.base_url();
     let service = Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("svc"),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url)?]),
@@ -45,7 +45,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
 
     let tag = Tag(slug("errs"));
     let call = ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("get-item"),
         service_slug: service.slug.clone(),
         method: http::Method::GET,
@@ -79,7 +79,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
         .script()
         .create(
             &ScriptDef {
-                owner_id,
+                scope: Scope::User(owner_id),
                 slug: slug("probe"),
                 source: source.to_owned(),
                 params: Vec::new(),
@@ -93,7 +93,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
     h.stores
         .endpoint()
         .create(&EndpointDef {
-            owner_id,
+            scope: Scope::User(owner_id),
             slug: slug("ep"),
             tag_expr: TagExpr::Has(tag),
             write_ceiling: Access::Read,
@@ -305,13 +305,13 @@ async fn a_failed_script_over_mcp_still_records_its_calls() -> Result<()> {
     let runs = h
         .stores
         .run()
-        .list_for_endpoint(h.admin_id, &slug("ep"), 10)
+        .list_for_endpoint(&switchyard::store::RunVisibility::All, &slug("ep"), 10)
         .await?;
     assert_eq!(runs.len(), 1);
     let (detail, calls) = h
         .stores
         .run()
-        .get(h.admin_id, runs[0].id)
+        .get(&switchyard::store::RunVisibility::All, runs[0].id)
         .await?
         .expect("run row exists");
     assert_eq!(

@@ -25,9 +25,8 @@
 //! `pack::` (see `super::convert`'s own doc) — so building the snapshot uses this module's own
 //! `to_pack` conversions instead.
 
+use crate::model::Scope;
 use std::collections::{BTreeMap, BTreeSet};
-
-use uuid::Uuid;
 
 use crate::pack::{Pack, PackApiCall, PackEndpoint, PackScript, PackService};
 use crate::store::{StoreError, Stores};
@@ -49,12 +48,12 @@ pub enum PendingChange {
     RemoveEndpoint(String),
 }
 
-/// Builds a [`Pack`] holding every definition `owner_id` owns — the "current state of the
+/// Builds a [`Pack`] holding every definition `scope` owns — the "current state of the
 /// world" a pending change is validated against. Scoped to one owner, not the whole database:
 /// a user owns everything they create and can use only their own, so the snapshot a form
 /// submission is checked against must never let another owner's slugs or references leak in.
-pub async fn build_full_pack(stores: &Stores, owner_id: Uuid) -> Result<Pack, StoreError> {
-    let services = stores.service().list(owner_id).await?;
+pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, StoreError> {
+    let services = stores.service().list(scope).await?;
     let mut services_map = BTreeMap::new();
     for svc in &services {
         services_map.insert(
@@ -63,9 +62,9 @@ pub async fn build_full_pack(stores: &Stores, owner_id: Uuid) -> Result<Pack, St
         );
     }
 
-    let tagged_calls = stores.api_call().list_all(owner_id).await?;
-    let tagged_scripts = stores.script().list_all(owner_id).await?;
-    let endpoints = stores.endpoint().list_all(owner_id).await?;
+    let tagged_calls = stores.api_call().list_all(scope).await?;
+    let tagged_scripts = stores.script().list_all(scope).await?;
+    let endpoints = stores.endpoint().list_all(scope).await?;
 
     let mut api_calls = BTreeMap::new();
     let mut tags: BTreeSet<String> = BTreeSet::new();
@@ -148,10 +147,10 @@ fn apply_change(pack: &mut Pack, change: PendingChange) {
 /// `Display`, which never formats a credential — see that type's own tests).
 pub async fn validate_change(
     stores: &Stores,
-    owner_id: Uuid,
+    scope: Scope,
     change: PendingChange,
 ) -> Result<(), Vec<String>> {
-    let mut pack = build_full_pack(stores, owner_id)
+    let mut pack = build_full_pack(stores, scope)
         .await
         .map_err(|e| vec![e.to_string()])?;
     apply_change(&mut pack, change);
@@ -182,11 +181,11 @@ mod tests {
             eprintln!("skipping: TEST_DATABASE_URL not set");
             return;
         };
-        let stores = Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
+        let stores = db.stores();
+        let scope = crate::model::Scope::User(db.create_user().await.unwrap());
         let result = validate_change(
             &stores,
-            owner_id,
+            scope,
             PendingChange::UpsertService("svc-validate-write".to_owned(), service_body()),
         )
         .await;
@@ -200,13 +199,13 @@ mod tests {
             eprintln!("skipping: TEST_DATABASE_URL not set");
             return;
         };
-        let stores = Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
+        let stores = db.stores();
+        let scope = crate::model::Scope::User(db.create_user().await.unwrap());
         let mut body = service_body();
         body.origin_allowlist = BTreeSet::new();
         let result = validate_change(
             &stores,
-            owner_id,
+            scope,
             PendingChange::UpsertService("svc-validate-write-bad".to_owned(), body),
         )
         .await;

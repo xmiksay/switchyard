@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use switchyard::http::{self, SendParams, SsrfPolicy, StaticDns, UpstreamPool};
-use switchyard::model::{Origin, Service, Slug};
+use switchyard::model::{Origin, Scope, Service, Slug};
 
 use super::Fixture;
 
@@ -23,7 +23,7 @@ pub fn slug(s: &str) -> Slug {
 pub fn service_for(fixture: &Fixture) -> Service {
     let origin = Origin::of(&fixture.base_url()).expect("fixture base url has a valid origin");
     Service {
-        owner_id: uuid::Uuid::nil(),
+        scope: Scope::Space,
         slug: slug("demo"),
         base_url: fixture.base_url(),
         origin_allowlist: BTreeSet::from([origin]),

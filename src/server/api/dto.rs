@@ -13,6 +13,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::access::ScopeView;
+
+use crate::model::ScopeKind;
 use crate::pack::{PackApiCall, PackAuthProvider, PackEndpoint, PackScript, PackService};
 
 macro_rules! slugged_dto {
@@ -20,6 +23,9 @@ macro_rules! slugged_dto {
         #[derive(Debug, Clone, Deserialize)]
         pub struct $create {
             pub slug: String,
+            /// `personal` (default) or `space` (admin only until 2c).
+            #[serde(default)]
+            pub scope: ScopeKind,
             #[serde(flatten)]
             pub def: $pack,
         }
@@ -27,6 +33,8 @@ macro_rules! slugged_dto {
         #[derive(Debug, Clone, Serialize)]
         pub struct $view {
             pub slug: String,
+            #[serde(flatten)]
+            pub scope: ScopeView,
             #[serde(flatten)]
             pub def: $pack,
         }
@@ -69,6 +77,8 @@ pub struct AuthProviderUpdate {
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthProviderView {
     pub slug: String,
+    #[serde(flatten)]
+    pub scope: ScopeView,
     #[serde(flatten)]
     pub def: PackAuthProvider,
     /// Whether a stored credential is set. Never the value — this is the whole reason auth

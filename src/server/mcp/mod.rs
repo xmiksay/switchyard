@@ -54,11 +54,12 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
+use crate::authz::{self, EndpointRef, Verb};
 use crate::http::redact_message;
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::runtime::Executor;
-use crate::server::auth::{BearerChallenge, EndpointGrants, ResolvedCredential, authenticate_mcp};
+use crate::server::auth::{BearerChallenge, ResolvedCredential, authenticate_bearer};
 use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
@@ -99,7 +100,7 @@ async fn handle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let credential = match authenticate_mcp(&state.db, &state.cfg, &headers).await {
+    let credential = match authenticate_bearer(&state, &headers).await {
         Ok(c) => c,
         Err(challenge) => return unauthorized(challenge),
     };
@@ -115,14 +116,7 @@ async fn handle(
         return StatusCode::ACCEPTED.into_response();
     }
 
-    let resp = dispatch_method(
-        &state,
-        &endpoint_slug,
-        &credential.caller,
-        &credential.endpoint_grants,
-        req,
-    )
-    .await;
+    let resp = dispatch_method(&state, &endpoint_slug, &credential.caller, req).await;
     (StatusCode::OK, Json(resp)).into_response()
 }
 
@@ -136,7 +130,7 @@ async fn handle_control_plane(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let credential = match authenticate_mcp(&state.db, &state.cfg, &headers).await {
+    let credential = match authenticate_bearer(&state, &headers).await {
         Ok(c) => c,
         Err(challenge) => return unauthorized(challenge),
     };
@@ -158,16 +152,13 @@ async fn dispatch_method(
     state: &AppState,
     endpoint_slug: &str,
     caller: &Caller,
-    endpoint_grants: &EndpointGrants,
     req: JsonRpcRequest,
 ) -> JsonRpcResponse {
     match req.method.as_str() {
-        "initialize" => {
-            match resolve_plan(state, endpoint_slug, caller, endpoint_grants, &req.id).await {
-                Ok(plan) => JsonRpcResponse::success(req.id, initialize_result(&plan)),
-                Err(resp) => resp,
-            }
-        }
+        "initialize" => match resolve_plan(state, endpoint_slug, caller, &req.id).await {
+            Ok(plan) => JsonRpcResponse::success(req.id, initialize_result(&plan)),
+            Err(resp) => resp,
+        },
         "tools/list" | "tools/call" => {
             // No scope check: `caller` already passed `authenticate_mcp` to get here — an
             // OAuth access token or a resolved, unrevoked, unexpired service token, either of
@@ -176,11 +167,10 @@ async fn dispatch_method(
             // doc) — there is no longer a distinct credential kind to exclude. The endpoint
             // restriction (as opposed to a blanket "may call tools") is enforced inside
             // `resolve_plan`, below.
-            let plan =
-                match resolve_plan(state, endpoint_slug, caller, endpoint_grants, &req.id).await {
-                    Ok(plan) => plan,
-                    Err(resp) => return resp,
-                };
+            let plan = match resolve_plan(state, endpoint_slug, caller, &req.id).await {
+                Ok(plan) => plan,
+                Err(resp) => return resp,
+            };
             if req.method == "tools/list" {
                 handlers::tools_list(req.id, &plan)
             } else {
@@ -218,17 +208,14 @@ fn resolve_control_plane(
     Err(build_endpoint_not_found(id, &slug))
 }
 
-/// Parses `endpoint_slug`, checks it against `endpoint_grants` (empty = every endpoint), and
-/// resolves it through `state.plans` (the compiled-plan cache) — or builds the framed JSON-RPC
-/// error for whichever of the three ways this can fail: a bad slug (`-32602`, a request
-/// problem), a slug outside a restricted token's grant list, or a resolve failure (`-32001`
-/// either way — see [`build_endpoint_not_found`] and this module's own doc for why a grant
-/// miss must look exactly like a missing endpoint, never a distinct "forbidden").
+/// Parses `endpoint_slug`, finds its scope, asks `authz::check(.., Verb::Call)` and resolves the
+/// plan through `state.plans` — or builds the JSON-RPC error. A bad slug is `-32602`; a missing
+/// endpoint, a token grant miss and a missing permission are all the same `-32001` "does not
+/// exist" (design §9): "exists but you may not call it" would tell a caller what to go after.
 async fn resolve_plan(
     state: &AppState,
     endpoint_slug: &str,
     caller: &Caller,
-    endpoint_grants: &EndpointGrants,
     id: &Option<Value>,
 ) -> Result<Arc<EndpointPlan>, JsonRpcResponse> {
     let slug: Slug = endpoint_slug.parse().map_err(|e| {
@@ -238,17 +225,25 @@ async fn resolve_plan(
             format!("invalid endpoint {endpoint_slug:?}: {e}"),
         )
     })?;
-    // Indistinguishable from a nonexistent endpoint on purpose: "exists but your token cannot
-    // reach it" tells a caller exactly which endpoint to go after.
-    if !endpoint_grants.allows(&slug) {
+    let stores = state.stores();
+    let scope = match stores.endpoint().scope_of(&slug).await {
+        Ok(Some(scope)) => scope,
+        Ok(None) => return Err(build_endpoint_not_found(id, &slug)),
+        Err(e) => {
+            tracing::error!(error = %e, "resolve_plan: endpoint scope lookup failed");
+            return Err(JsonRpcResponse::error(id.clone(), -32603, "internal error"));
+        }
+    };
+    let endpoint = EndpointRef {
+        slug: &slug,
+        scope: &scope,
+    };
+    if authz::check(&caller.principal, endpoint, "", Verb::Call).is_err() {
         return Err(build_endpoint_not_found(id, &slug));
     }
-    // Ownership and endpoint grants compose: `caller.id` (the token's or session's owner) scopes
-    // the lookup to that owner's own definitions, so another owner's endpoint of the same slug
-    // resolves to exactly the same not-found response as one that doesn't exist at all.
     state
         .plans
-        .get_or_build(&state.stores(), caller.id, &slug)
+        .get_or_build(&stores, scope, &slug)
         .await
         .map_err(|e| JsonRpcResponse::error(id.clone(), -32001, redact_message(&e.to_string())))
 }
@@ -321,11 +316,14 @@ mod tests {
 
     fn credential(control_plane: bool) -> ResolvedCredential {
         ResolvedCredential {
-            caller: Caller {
-                kind: crate::server::identity::CallerKind::ServiceToken,
-                id: uuid::Uuid::nil(),
-            },
-            endpoint_grants: EndpointGrants::All,
+            caller: Caller::new(
+                crate::server::identity::CallerKind::ServiceToken,
+                crate::authz::Principal::user(
+                    uuid::Uuid::nil(),
+                    Default::default(),
+                    crate::authz::EndpointGrants::All,
+                ),
+            ),
             control_plane,
         }
     }

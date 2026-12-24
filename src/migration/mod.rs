@@ -1,24 +1,20 @@
-//! SeaORM migrations, one module per migration, run by `switchyard migrate` and
-//! automatically at server startup under a Postgres advisory lock
-//! ([`crate::db::run_migrations_locked`]).
+//! SeaORM migrations, run by `switchyard migrate` and automatically at server startup under a
+//! Postgres advisory lock ([`crate::db::run_migrations_locked`]).
 //!
-//! Each `mNNNN` file is self-contained: it redeclares any `Iden` enum it needs from an
-//! earlier migration's table (see `m0002_oauth`'s note) rather than importing it, because
-//! a shipped migration is append-only and must keep compiling unchanged forever, even
-//! after a later migration or an entity refactor moves the "real" identifiers.
+//! **A squashed baseline.** switchyard does not migrate api2mcp data (roadmap: "Databáze se
+//! nemigruje"); Fáze 2 recreates the database with scopes. The three migrations below replace
+//! everything before them. Because the Fáze 2 sub-phases ship together, 2b–2d may still edit this
+//! baseline in place; the usual append-only rule applies from switchyard's first release on.
+//!
+//! Raw SQL throughout: the schema leans on `CHECK`s, partial and `NULLS NOT DISTINCT` indexes the
+//! schema builder cannot express, and one file reads more plainly than builder chains.
 
-mod helpers;
-mod m0001_init;
-mod m0002_oauth;
-mod m0003_definitions;
-mod m0004_scripts_tags;
-mod m0005_endpoints;
-mod m0006_runs;
-mod m0007_seed_first_user;
-mod m0008_control_plane_tokens;
-mod m0009_stored_credentials;
-mod m0010_base_url_path;
-mod m0011_state;
+use sea_orm::ConnectionTrait;
+use sea_orm_migration::prelude::*;
+
+mod m0001_identity;
+mod m0002_definitions;
+mod m0003_runs_state;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -28,17 +24,18 @@ pub struct Migrator;
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
         vec![
-            Box::new(m0001_init::Migration),
-            Box::new(m0002_oauth::Migration),
-            Box::new(m0003_definitions::Migration),
-            Box::new(m0004_scripts_tags::Migration),
-            Box::new(m0005_endpoints::Migration),
-            Box::new(m0006_runs::Migration),
-            Box::new(m0007_seed_first_user::Migration),
-            Box::new(m0008_control_plane_tokens::Migration),
-            Box::new(m0009_stored_credentials::Migration),
-            Box::new(m0010_base_url_path::Migration),
-            Box::new(m0011_state::Migration),
+            Box::new(m0001_identity::Migration),
+            Box::new(m0002_definitions::Migration),
+            Box::new(m0003_runs_state::Migration),
         ]
     }
+}
+
+/// Runs `statements` in order on the migration's connection.
+async fn run_all(manager: &SchemaManager<'_>, statements: &[&str]) -> Result<(), DbErr> {
+    let conn = manager.get_connection();
+    for sql in statements {
+        conn.execute_unprepared(sql).await?;
+    }
+    Ok(())
 }

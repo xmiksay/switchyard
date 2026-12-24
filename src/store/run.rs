@@ -5,23 +5,23 @@
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
 use crate::entity::{run_calls, runs};
-use crate::model::Slug;
+use crate::model::{Scope, Slug};
 
 use super::run_types::{
     caller_kind_to_str, status_to_str, str_to_caller_kind, str_to_status, str_to_target_kind,
     target_kind_to_str,
 };
-use super::{StoreError, db_err, parse_slug};
+use super::{StoreError, db_err, in_scope, parse_slug};
 
 pub use super::run_types::{
-    NewRun, NewRunCall, RunCall, RunCallerKind, RunDetail, RunFilter, RunStatus, RunSummary,
-    RunTargetKind,
+    NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunDetail, RunFilter, RunStatus,
+    RunSummary, RunTargetKind, RunVisibility,
 };
 
 #[derive(Clone)]
@@ -39,7 +39,9 @@ impl RunStore {
         let txn = self.db.begin().await.map_err(db_err("run::create"))?;
         runs::ActiveModel {
             id: Set(id),
-            owner_id: Set(run.owner_id),
+            scope_kind: Set(run.scope.kind().as_db().to_owned()),
+            owner_id: Set(run.scope.owner_id()),
+            initiator_user_id: Set(run.initiator_user_id),
             endpoint_slug: Set(run.endpoint_slug.as_str().to_owned()),
             tool_name: Set(run.tool_name.clone()),
             target_kind: Set(target_kind_to_str(run.target_kind).to_owned()),
@@ -93,16 +95,15 @@ impl RunStore {
     }
 
     /// `server::api`'s `GET /api/runs/{id}` — the one route allowed to carry `definition_snapshot`
-    /// and every other column [`RunSummary`] leaves off (see [`RunDetail`]'s own doc). Scoped to
-    /// `owner_id`: a run belonging to another owner comes back `None`, indistinguishable from a
-    /// nonexistent id.
+    /// and every other column [`RunSummary`] leaves off (see [`RunDetail`]'s own doc). A run
+    /// `visibility` does not cover comes back `None`, indistinguishable from a nonexistent id.
     pub async fn get(
         &self,
-        owner_id: Uuid,
+        visibility: &RunVisibility,
         id: Uuid,
     ) -> Result<Option<(RunDetail, Vec<RunCall>)>, StoreError> {
         let Some(row) = runs::Entity::find_by_id(id)
-            .filter(runs::Column::OwnerId.eq(owner_id))
+            .filter(visibility_cond(visibility))
             .one(&self.db)
             .await
             .map_err(db_err("run::get"))?
@@ -124,12 +125,12 @@ impl RunStore {
 
     pub async fn list_for_endpoint(
         &self,
-        owner_id: Uuid,
+        visibility: &RunVisibility,
         endpoint_slug: &Slug,
         limit: u64,
     ) -> Result<Vec<RunSummary>, StoreError> {
         let rows = runs::Entity::find()
-            .filter(runs::Column::OwnerId.eq(owner_id))
+            .filter(visibility_cond(visibility))
             .filter(runs::Column::EndpointSlug.eq(endpoint_slug.as_str()))
             .order_by_desc(runs::Column::CreatedAt)
             .limit(limit)
@@ -144,11 +145,14 @@ impl RunStore {
     /// admin UI can do without once the run log has more than a page's worth of history.
     pub async fn list(
         &self,
-        owner_id: Uuid,
+        visibility: &RunVisibility,
         filter: &RunFilter,
     ) -> Result<Vec<RunSummary>, StoreError> {
         let mut query: Select<runs::Entity> =
-            runs::Entity::find().filter(runs::Column::OwnerId.eq(owner_id));
+            runs::Entity::find().filter(visibility_cond(visibility));
+        if let Some(scope) = filter.scope {
+            query = query.filter(in_scope(runs::Column::OwnerId, scope));
+        }
         if let Some(slug) = &filter.endpoint_slug {
             query = query.filter(runs::Column::EndpointSlug.eq(slug.as_str()));
         }
@@ -169,7 +173,7 @@ impl RunStore {
     /// looping until a pass deletes fewer than `batch_size` — so a first sweep on a long-lived
     /// instance (potentially millions of eligible rows) never holds one long-running
     /// transaction open and stalls live traffic. `run_calls` needs no separate delete: its FK
-    /// (`migration::m0006_runs`'s `fk_run_calls_run`) is `ON DELETE CASCADE`.
+    /// (`migration::m0003_runs_state`) is `ON DELETE CASCADE`.
     ///
     /// Raw SQL, not `delete_many()`: `sea_orm`'s query builder has no `LIMIT` on `DELETE`, so a
     /// bounded batch has to be expressed as a subquery — same reasoning as `db::
@@ -207,6 +211,30 @@ impl RunStore {
     }
 }
 
+/// The SQL twin of `authz::can_read_run`: the initiator, the owner of a personal run, and the
+/// holder of `endpoint.<slug>.review` for a space run made through that endpoint.
+fn visibility_cond(visibility: &RunVisibility) -> Condition {
+    match visibility {
+        RunVisibility::All => Condition::all(),
+        RunVisibility::For {
+            user_id,
+            review_slugs,
+        } => {
+            let mut any = Condition::any()
+                .add(runs::Column::OwnerId.eq(*user_id))
+                .add(runs::Column::InitiatorUserId.eq(*user_id));
+            if !review_slugs.is_empty() {
+                any = any.add(
+                    Condition::all()
+                        .add(runs::Column::OwnerId.is_null())
+                        .add(runs::Column::EndpointSlug.is_in(review_slugs.iter().cloned())),
+                );
+            }
+            any
+        }
+    }
+}
+
 /// `retention_days == 0` means "keep forever", not "delete everything" — a config typo (or an
 /// env var that fails to parse and silently lands on a zero default some other way) must never
 /// be read as "purge every run immediately". `None` here is what makes [`RunStore::purge_expired`]
@@ -222,6 +250,8 @@ fn cutoff_for(retention_days: u32) -> Option<DateTime<Utc>> {
 fn summary_to_model(row: runs::Model) -> Result<RunSummary, StoreError> {
     Ok(RunSummary {
         id: row.id,
+        scope: Scope::from_owner(row.owner_id),
+        initiator_user_id: row.initiator_user_id,
         endpoint_slug: parse_slug(&row.endpoint_slug)?,
         tool_name: row.tool_name,
         target_kind: str_to_target_kind(&row.target_kind)?,

@@ -11,7 +11,7 @@ use common::ScratchDb;
 use sea_orm::EntityTrait;
 
 use switchyard::entity::service_token_endpoints;
-use switchyard::model::{Access, Budgets, EndpointDef, Slug, TagExpr};
+use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug, TagExpr};
 use switchyard::store::{NewUser, StoreError, Stores};
 
 fn slug(s: &str) -> Slug {
@@ -20,7 +20,7 @@ fn slug(s: &str) -> Slug {
 
 fn minimal_endpoint(owner_id: uuid::Uuid, name: &str) -> EndpointDef {
     EndpointDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         // No api_call carries this tag — the plan this endpoint resolves to is simply empty,
         // which is fine: these tests only need the endpoint row and its id to exist, never a
@@ -42,13 +42,14 @@ async fn a_token_minted_with_no_endpoints_is_unrestricted() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "unrestricted@example.com".to_owned(),
             password: "hunter2-hunter2".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
 
@@ -81,13 +82,14 @@ async fn a_token_minted_with_an_endpoint_carries_it_in_its_grant_set() -> Result
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "restricted@example.com".to_owned(),
             password: "hunter2-hunter2".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
     let endpoint = minimal_endpoint(user.id, "grant-ep-a");
@@ -123,13 +125,14 @@ async fn minting_with_an_unknown_endpoint_slug_is_a_conflict_not_a_raw_fk_error(
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "typo@example.com".to_owned(),
             password: "hunter2-hunter2".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
 
@@ -156,13 +159,14 @@ async fn deleting_a_granted_endpoint_leaves_no_dangling_grant_row() -> Result<()
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "cascade@example.com".to_owned(),
             password: "hunter2-hunter2".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
     let endpoint = minimal_endpoint(user.id, "grant-ep-cascade");
@@ -178,7 +182,10 @@ async fn deleting_a_granted_endpoint_leaves_no_dangling_grant_row() -> Result<()
         )
         .await?;
 
-    stores.endpoint().delete(user.id, &endpoint.slug).await?;
+    stores
+        .endpoint()
+        .delete(Scope::User(user.id), &endpoint.slug)
+        .await?;
 
     // No row in the join table still points at the now-gone endpoint (or, since this token
     // had exactly one grant, at all) — the FK's `ON DELETE CASCADE`, not an orphaned row a

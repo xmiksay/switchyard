@@ -43,13 +43,10 @@ pub enum Command {
         /// Also print the unprojected upstream response.
         #[arg(long)]
         raw: bool,
-        /// Endpoint to resolve the tool against. Defaults to `"default"`.
+        /// Endpoint to resolve the tool against (in whichever scope it lives). Defaults to
+        /// `"default"`.
         #[arg(long)]
         endpoint: Option<String>,
-        /// Email of the user whose definitions to resolve against. Defaults to the sole user
-        /// account when omitted — only needed once more than one user exists.
-        #[arg(long)]
-        user: Option<String>,
     },
     /// Execute a script.
     Script {
@@ -58,21 +55,22 @@ pub enum Command {
     },
     /// Write a YAML pack for an endpoint to stdout.
     Export {
+        /// The endpoint's slug; slugs are unique across every scope.
         #[arg(long)]
         endpoint: String,
-        /// Email of the user whose definitions to export. Defaults to the sole user account
-        /// when omitted — only needed once more than one user exists.
-        #[arg(long)]
-        user: Option<String>,
     },
-    /// Import a YAML pack. Last write wins; definitions are not versioned.
+    /// Import a YAML pack into the space or one user's personal space. Last write wins;
+    /// definitions are not versioned.
+    #[command(group = clap::ArgGroup::new("target").required(true).args(["space", "user"]))]
     Import {
         path: std::path::PathBuf,
         /// Validate and report without writing.
         #[arg(long)]
         dry_run: bool,
-        /// Email of the user who will own everything this pack creates. Defaults to the sole
-        /// user account when omitted — only needed once more than one user exists.
+        /// Import into the shared space.
+        #[arg(long)]
+        space: bool,
+        /// Import into this user's personal space (email or id).
         #[arg(long)]
         user: Option<String>,
     },
@@ -97,13 +95,10 @@ pub enum ScriptAction {
         /// Repeatable `key=value` argument.
         #[arg(long = "arg", value_name = "KEY=VALUE")]
         args: Vec<String>,
-        /// Endpoint to resolve the tool against. Defaults to `"default"`.
+        /// Endpoint to resolve the tool against (in whichever scope it lives). Defaults to
+        /// `"default"`.
         #[arg(long)]
         endpoint: Option<String>,
-        /// Email of the user whose definitions to resolve against. Defaults to the sole user
-        /// account when omitted — only needed once more than one user exists.
-        #[arg(long)]
-        user: Option<String>,
     },
 }
 
@@ -150,23 +145,45 @@ pub enum TokenAction {
 #[derive(Subcommand, Debug)]
 pub enum UserAction {
     List,
-    /// Create a user. Password from `SY_CLI_PASSWORD` or an interactive prompt (same as
-    /// `passwd`), unless `--oidc-only`.
+    /// Create a local password user — the dev/test login, served only with
+    /// `SY_PASSWORD_LOGIN=true`. OIDC users are created by their first sign-in, never here.
     Add {
         email: String,
-        /// No password: the account is created with `password_hash` left `null`, awaiting a
-        /// future sign-in to attach an OIDC identity. See `cli::user`'s module doc for the
-        /// current limits of that (there is no linking step yet).
+        /// The password. Falls back to `SY_CLI_PASSWORD`, then an interactive prompt.
         #[arg(long)]
-        oidc_only: bool,
+        password: Option<String>,
+        /// Comma-separated permission claims, e.g. `member,admin` or
+        /// `member,endpoint.demo.call`. Same strings as the IdP claim.
+        #[arg(long, value_delimiter = ',', default_value = "member")]
+        perms: Vec<String>,
+    },
+    /// Replace a password user's permission list.
+    Perms {
+        /// Email or id.
+        user: String,
+        #[arg(long, value_delimiter = ',', required = true)]
+        set: Vec<String>,
     },
     Passwd {
         email: String,
     },
-    /// Delete a user. Refused on the last remaining user unless `--force` — a deployment with
-    /// zero users has no way back in except editing the database by hand.
+    /// Block a user at once: login, sessions, grants, OAuth tokens and service tokens. Sessions,
+    /// grants and OAuth tokens are deleted; service tokens only stop working (`enable` revives
+    /// them).
+    Disable {
+        /// Email or id.
+        user: String,
+    },
+    /// Undo `disable`: the user may sign in again and their service tokens work again.
+    Enable {
+        /// Email or id.
+        user: String,
+    },
+    /// Delete a user and everything they own. Refused on the last remaining user unless
+    /// `--force`.
     Delete {
-        email: String,
+        /// Email or id.
+        user: String,
         #[arg(long)]
         force: bool,
     },
@@ -181,20 +198,19 @@ pub async fn run(cli: Cli) -> Result<()> {
             args,
             raw,
             endpoint,
-            user,
-        } => call::run(&name, &args, raw, endpoint.as_deref(), user.as_deref()).await,
+        } => call::run(&name, &args, raw, endpoint.as_deref()).await,
         Command::Script { action } => match action {
             ScriptAction::Run {
                 name,
                 args,
                 endpoint,
-                user,
-            } => script::run(&name, &args, endpoint.as_deref(), user.as_deref()).await,
+            } => script::run(&name, &args, endpoint.as_deref()).await,
         },
-        Command::Export { endpoint, user } => pack::export(&endpoint, user.as_deref()).await,
+        Command::Export { endpoint } => pack::export(&endpoint).await,
         Command::Import {
             path,
             dry_run,
+            space: _,
             user,
         } => pack::import(&path, dry_run, user.as_deref()).await,
         Command::Token { action } => token::run(action).await,
@@ -202,37 +218,28 @@ pub async fn run(cli: Cli) -> Result<()> {
     }
 }
 
-/// Resolves `--user <email>` when given, else falls back to the sole user account — the shared
-/// rule `call`/`script run`/`import`/`export` all need, since none of them have a session cookie
-/// to derive an owner from. A single-person self-hosted box never has to pass `--user`; a
-/// multi-user one must not have this guess, so more than one user with no `--user` is a hard
-/// error rather than picking one arbitrarily. Mirrors `cli::token::resolve_owner`, which predates
-/// this and already had to solve the identical problem for `token mint`/`list`.
+/// Connects with the process configuration: the database and the secret keyring.
+pub(crate) async fn connect_stores(cfg: &crate::config::Config) -> Result<crate::store::Stores> {
+    let conn = crate::db::connect(&cfg.database_url).await?;
+    Ok(crate::store::Stores::new(
+        conn,
+        std::sync::Arc::new(cfg.keyring.clone()),
+    ))
+}
+
+/// Resolves a `--user`/`--owner` argument (email or id). An email shared by several accounts
+/// (OIDC emails are informational) is an error naming the ids.
 pub(crate) async fn resolve_user(
     stores: &crate::store::Stores,
-    email: Option<&str>,
+    email_or_id: &str,
 ) -> Result<crate::store::UserRecord> {
-    if let Some(email) = email {
-        return stores
-            .user()
-            .get_by_email(email)
-            .await
-            .context("looking up --user")?
-            .ok_or_else(|| anyhow::anyhow!("no such user: {email:?}"));
-    }
-    let mut users = stores.user().list().await.context("listing users")?;
-    match users.len() {
-        0 => bail!(
-            "no users exist yet — set SY_SEED_EMAIL/SY_SEED_PASSWORD before running \
-             migrations, then retry"
-        ),
-        1 => Ok(users.remove(0)),
-        _ => bail!("more than one user exists — pass --user <email> to disambiguate"),
+    match stores.user().find(email_or_id).await {
+        Ok(user) => Ok(user),
+        Err(crate::store::StoreError::NotFound) => bail!("no such user: {email_or_id:?}"),
+        Err(e) => Err(e).with_context(|| format!("looking up user {email_or_id:?}")),
     }
 }
 
-/// Parse repeated `--arg key=value` into a JSON object. Values parse as JSON when they can and
-/// fall back to a string, so `--arg n=3` is a number but `--arg s=hello` is not an error.
 pub fn parse_args(pairs: &[String]) -> Result<serde_json::Map<String, serde_json::Value>> {
     let mut out = serde_json::Map::new();
     for p in pairs {

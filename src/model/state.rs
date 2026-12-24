@@ -78,7 +78,7 @@ pub enum StateCompareOutcome {
     NotHash,
 }
 
-/// Operator-configured ceilings (`SY_STATE_*`). `max_keys` counts live keys per owner;
+/// Operator-configured ceilings (`SY_STATE_*`). `max_keys` counts live keys per scope;
 /// `max_compares` counts argon2id operations per run — `state_compare` and hash-mode
 /// `state_set`/`state_cas` — on top of the run's call budget, because each one costs a KDF.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

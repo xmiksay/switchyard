@@ -19,7 +19,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use switchyard::config::Config;
-use switchyard::model::{Access, Budgets, EndpointDef, Slug, Tag, TagExpr};
+use switchyard::model::{Access, Budgets, EndpointDef, Scope, Slug, Tag, TagExpr};
 use switchyard::resolve::PlanCache;
 use switchyard::server::{AppState, build_router};
 use switchyard::store::{NewUser, Stores};
@@ -36,7 +36,7 @@ fn slug(s: &str) -> Slug {
 /// file only calls `initialize`, which needs a resolvable endpoint row, not a working tool.
 fn minimal_endpoint(owner_id: uuid::Uuid, name: &str) -> EndpointDef {
     EndpointDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         tag_expr: TagExpr::Has(Tag(slug("unused-tag"))),
         write_ceiling: Access::Read,
@@ -64,13 +64,14 @@ async fn setup() -> Result<Option<Grants>> {
         return Ok(None);
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "grants@example.com".to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
 
@@ -233,7 +234,7 @@ async fn deleting_a_scoped_tokens_only_endpoint_does_not_widen_it_to_every_endpo
     let Some(g) = setup().await? else {
         return Ok(());
     };
-    let stores = Stores::new(g.db.conn.clone());
+    let stores = Stores::for_tests(g.db.conn.clone());
 
     // The scoped token is granted `grant-a` and nothing else. Deleting `grant-a` cascades its
     // grant row away, leaving the token with an empty grant set — which must mean "reaches
@@ -241,7 +242,7 @@ async fn deleting_a_scoped_tokens_only_endpoint_does_not_widen_it_to_every_endpo
     // the token `grant-b`, escalating it as a side effect of an unrelated edit.
     stores
         .endpoint()
-        .delete(g.owner_id, &slug("grant-a"))
+        .delete(Scope::User(g.owner_id), &slug("grant-a"))
         .await?;
 
     let resp = rpc(

@@ -4,7 +4,7 @@
 //! in `server::api` (see this module's parent doc) — a service token can never mint, list or
 //! revoke a token, because a token that can issue tokens makes revocation meaningless.
 //!
-//! **Ownership, not admin/non-admin.** Every route here scopes to `caller.id` as the token's
+//! **A token is its owner's.** Every route here scopes to `caller.id()` as the token's
 //! `owner_id`. [`revoke`] looks a token up by id *and* checks ownership before touching it —
 //! someone else's token id comes back [`ApiError::NotFound`], never
 //! [`ApiError::Forbidden`], so a caller probing ids learns nothing about which ones exist for
@@ -130,7 +130,7 @@ async fn create(
         .stores()
         .service_token()
         .mint(
-            caller.id,
+            caller.id(),
             body.label,
             expires_at,
             endpoints,
@@ -160,7 +160,7 @@ async fn list(
     let tokens = state
         .stores()
         .service_token()
-        .list_for_owner(caller.id)
+        .list_for_owner(caller.id())
         .await
         .map_err(ApiError::from_store)?;
     Ok(Json(tokens.into_iter().map(to_view).collect()))
@@ -176,7 +176,7 @@ async fn revoke(
         .get_by_id(id)
         .await
         .map_err(ApiError::from_store)?
-        .filter(|r| r.owner_id == caller.id)
+        .filter(|r| r.owner_id == caller.id())
         .ok_or_else(|| ApiError::NotFound("not found".into()))?;
     store
         .revoke(record.id)

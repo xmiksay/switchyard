@@ -14,12 +14,13 @@ use common::ScratchDb;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 use sea_orm_migration::MigratorTrait;
 use switchyard::migration::Migrator;
-use switchyard::model::{Access, ApiCall, Origin, Pagination, Service, Slug};
+use switchyard::model::{Access, ApiCall, Origin, Pagination, Scope, Service, Slug};
 use switchyard::store::{StoreError, Stores};
 
 /// Every table the plan's "Database schema" section lists, across all seven migrations.
 const EXPECTED_TABLES: &[&str] = &[
     "users",
+    "grants",
     "sessions",
     "service_tokens",
     "meta",
@@ -43,6 +44,8 @@ const EXPECTED_TABLES: &[&str] = &[
     "endpoint_auth_providers",
     "runs",
     "run_calls",
+    "service_token_endpoints",
+    "state_entries",
 ];
 
 #[tokio::test]
@@ -116,7 +119,7 @@ async fn api_call_slug_is_unique_across_services_for_the_same_owner() -> Result<
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner_id = db.create_user().await?;
 
     let a = sample_service(owner_id, "dup-slug-svc-a");
@@ -138,8 +141,11 @@ async fn api_call_slug_is_unique_across_services_for_the_same_owner() -> Result<
             &BTreeSet::new(),
         )
         .await
-        .expect_err("an owner-unique slug must reject a second service reusing it");
-    assert!(matches!(err, StoreError::Db), "got {err:?} instead");
+        .expect_err("a globally unique slug must reject a second service reusing it");
+    assert!(
+        matches!(err, StoreError::Conflict(_)),
+        "got {err:?} instead"
+    );
 
     db.teardown().await
 }
@@ -147,7 +153,7 @@ async fn api_call_slug_is_unique_across_services_for_the_same_owner() -> Result<
 fn sample_service(owner_id: uuid::Uuid, name: &str) -> Service {
     let base_url: url::Url = format!("https://{name}.example.com/").parse().unwrap();
     Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: name.parse().unwrap(),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -161,7 +167,7 @@ fn sample_service(owner_id: uuid::Uuid, name: &str) -> Service {
 
 fn sample_api_call(owner_id: uuid::Uuid, service_slug: &Slug, name: &str) -> ApiCall {
     ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: name.parse().unwrap(),
         service_slug: service_slug.clone(),
         method: http::Method::GET,

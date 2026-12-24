@@ -12,12 +12,12 @@ use crate::entity::{sessions, users};
 
 use super::{StoreError, db_err, sha256_hex};
 
-/// The user behind a resolved session. Just the id: there is no admin/non-admin distinction
-/// left for this to carry (see `entity::users`'s own doc) — a resolved session already implies
-/// full read/write access to every definition.
+/// The user behind a resolved session, and the IdP grant it refreshes from (`None` for a
+/// password login). What the user may do is decided later, by `server::auth::load_principal`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionUser {
     pub user_id: Uuid,
+    pub grant_id: Option<Uuid>,
 }
 
 #[derive(Clone)]
@@ -35,11 +35,13 @@ impl SessionStore {
         &self,
         plaintext: &str,
         user_id: Uuid,
+        grant_id: Option<Uuid>,
         expires_at: DateTime<Utc>,
     ) -> Result<(), StoreError> {
         sessions::ActiveModel {
             token_hash: Set(sha256_hex(plaintext.as_bytes())),
             user_id: Set(user_id),
+            grant_id: Set(grant_id),
             expires_at: Set(expires_at.into()),
             ..Default::default()
         }
@@ -71,7 +73,10 @@ impl SessionStore {
         else {
             return Ok(None);
         };
-        Ok(Some(SessionUser { user_id: user.id }))
+        Ok(Some(SessionUser {
+            user_id: user.id,
+            grant_id: row.grant_id,
+        }))
     }
 
     /// Logout. Deleting a session that is already gone is not an error — logout is idempotent,
@@ -82,6 +87,25 @@ impl SessionStore {
             .await
             .map_err(db_err("session::delete"))?;
         Ok(())
+    }
+
+    /// The grant behind a session, so logout can delete both.
+    pub async fn grant_of(&self, plaintext: &str) -> Result<Option<Uuid>, StoreError> {
+        let row = sessions::Entity::find_by_id(sha256_hex(plaintext.as_bytes()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("session::grant_of"))?;
+        Ok(row.and_then(|r| r.grant_id))
+    }
+
+    /// `user disable`: every session of the user ends at once.
+    pub async fn delete_for_user(&self, user_id: Uuid) -> Result<u64, StoreError> {
+        let res = sessions::Entity::delete_many()
+            .filter(sessions::Column::UserId.eq(user_id))
+            .exec(&self.db)
+            .await
+            .map_err(db_err("session::delete_for_user"))?;
+        Ok(res.rows_affected)
     }
 
     /// Drops every session whose expiry has passed. Called by `server::retention`'s background

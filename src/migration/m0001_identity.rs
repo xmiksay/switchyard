@@ -1,0 +1,167 @@
+//! m0001 — identity: `users`, `grants`, `sessions`, `service_tokens`, `meta` and the OAuth 2.1
+//! authorization server's tables.
+//!
+//! **`users`.** Exactly one login per row (`ck_users_one_login`): an OIDC identity
+//! `(oidc_issuer, oidc_subject)`, created by the first sign-in, or a local password — the
+//! dev/test login behind `SY_PASSWORD_LOGIN`, created only by `switchyard user add`. An OIDC
+//! user's `email` is informational (never matched on); a password user signs in with it, hence
+//! the partial unique index. `permissions` is the raw claim snapshot (design §3) and
+//! `permissions_updated_at` drives `SY_PERMS_TTL`; `disabled_at` is `user disable`.
+//!
+//! **`grants`** hold an IdP refresh token, sealed (`{kid, nonce, ct}`, `secret::keyring`). A
+//! session that came from an OIDC login points at its grant; deleting the grant ends the
+//! session. `kind` is ready for 2b's MCP grant and Fáze 3's trigger grant.
+//!
+//! Every token (session cookie, service token, OAuth code/access/refresh) is stored as a sha256
+//! hash: each is 256 bits of CSPRNG output, so a fast hash is enough.
+
+use sea_orm_migration::prelude::*;
+
+use super::run_all;
+
+pub struct Migration;
+
+impl MigrationName for Migration {
+    fn name(&self) -> &str {
+        "m0001_identity"
+    }
+}
+
+const UP: &[&str] = &[
+    "CREATE TABLE users (
+        id                     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        email                  text        NULL,
+        display_name           text        NULL,
+        password_hash          text        NULL,
+        oidc_issuer            text        NULL,
+        oidc_subject           text        NULL,
+        permissions            jsonb       NOT NULL DEFAULT '[]',
+        permissions_updated_at timestamptz NULL,
+        disabled_at            timestamptz NULL,
+        created_at             timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT ck_users_oidc_pair CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL)),
+        CONSTRAINT ck_users_one_login CHECK ((password_hash IS NULL) <> (oidc_issuer IS NULL)),
+        CONSTRAINT ck_users_password_email CHECK (password_hash IS NULL OR email IS NOT NULL),
+        CONSTRAINT ck_users_permissions_array CHECK (jsonb_typeof(permissions) = 'array')
+    )",
+    "CREATE UNIQUE INDEX ux_users_oidc_identity ON users (oidc_issuer, oidc_subject)
+        WHERE oidc_issuer IS NOT NULL",
+    "CREATE UNIQUE INDEX ux_users_password_email ON users (email) WHERE password_hash IS NOT NULL",
+    "CREATE INDEX ix_users_email ON users (email)",
+    "CREATE TABLE grants (
+        id                uuid        PRIMARY KEY,
+        user_id           uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind              text        NOT NULL CHECK (kind IN ('session', 'mcp', 'trigger')),
+        refresh_token     jsonb       NOT NULL,
+        access_expires_at timestamptz NOT NULL,
+        last_refreshed_at timestamptz NULL,
+        created_at        timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE INDEX ix_grants_user ON grants (user_id)",
+    "CREATE TABLE sessions (
+        token_hash text        PRIMARY KEY,
+        user_id    uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        grant_id   uuid        NULL REFERENCES grants(id) ON DELETE CASCADE,
+        expires_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE TABLE service_tokens (
+        id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        token_hash    text        NOT NULL,
+        token_prefix  text        NOT NULL,
+        owner_id      uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        label         text        NOT NULL,
+        restricted    boolean     NOT NULL DEFAULT false,
+        control_plane boolean     NOT NULL DEFAULT false,
+        last_used_at  timestamptz NULL,
+        expires_at    timestamptz NULL,
+        revoked_at    timestamptz NULL,
+        created_at    timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE UNIQUE INDEX ux_service_tokens_token_hash ON service_tokens (token_hash)",
+    "CREATE TABLE meta (key text PRIMARY KEY, value text NOT NULL)",
+    "CREATE TABLE oauth_clients (
+        id                         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        client_secret_hash         text        NULL,
+        client_name                text        NOT NULL,
+        redirect_uris              jsonb       NOT NULL,
+        grant_types                jsonb       NOT NULL
+                                               DEFAULT '[\"authorization_code\", \"refresh_token\"]',
+        token_endpoint_auth_method text        NOT NULL DEFAULT 'none',
+        scope                      text        NULL,
+        created_at                 timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE TABLE oauth_codes (
+        code_hash             text        PRIMARY KEY,
+        client_id             uuid        NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+        user_id               uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        redirect_uri          text        NOT NULL,
+        code_challenge        text        NOT NULL,
+        code_challenge_method text        NOT NULL DEFAULT 'S256',
+        resource              text        NULL,
+        scope                 text        NULL,
+        used                  boolean     NOT NULL DEFAULT false,
+        expires_at            timestamptz NOT NULL,
+        created_at            timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE TABLE oauth_consent_requests (
+        id                    uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        client_id             uuid        NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+        redirect_uri          text        NOT NULL,
+        scope                 text        NULL,
+        resource              text        NULL,
+        code_challenge        text        NOT NULL,
+        code_challenge_method text        NOT NULL DEFAULT 'S256',
+        state                 text        NULL,
+        expires_at            timestamptz NOT NULL,
+        created_at            timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE TABLE oauth_consents (
+        id         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id    uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        client_id  uuid        NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+        scope      text        NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE UNIQUE INDEX ux_oauth_consents_user_client ON oauth_consents (user_id, client_id)",
+    "CREATE TABLE oauth_tokens (
+        id                 bigserial   PRIMARY KEY,
+        access_token_hash  text        NOT NULL,
+        refresh_token_hash text        NULL,
+        client_id          uuid        NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+        user_id            uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        family_id          uuid        NOT NULL,
+        scope              text        NULL,
+        resource           text        NULL,
+        revoked            boolean     NOT NULL DEFAULT false,
+        access_expires_at  timestamptz NOT NULL,
+        refresh_expires_at timestamptz NULL,
+        created_at         timestamptz NOT NULL DEFAULT now()
+    )",
+    "CREATE UNIQUE INDEX ux_oauth_tokens_access_hash ON oauth_tokens (access_token_hash)",
+    "CREATE UNIQUE INDEX ux_oauth_tokens_refresh_hash ON oauth_tokens (refresh_token_hash)",
+];
+
+const DOWN: &[&str] = &[
+    "DROP TABLE oauth_tokens",
+    "DROP TABLE oauth_consents",
+    "DROP TABLE oauth_consent_requests",
+    "DROP TABLE oauth_codes",
+    "DROP TABLE oauth_clients",
+    "DROP TABLE meta",
+    "DROP TABLE service_tokens",
+    "DROP TABLE sessions",
+    "DROP TABLE grants",
+    "DROP TABLE users",
+];
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        run_all(manager, UP).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        run_all(manager, DOWN).await
+    }
+}

@@ -11,10 +11,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::server::api::dto::EndpointCreate;
 use crate::server::api::endpoints;
+use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::ToolOutcome;
@@ -121,14 +121,14 @@ pub(super) fn descriptors() -> Vec<Value> {
 
 pub(super) async fn dispatch(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     name: &str,
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "endpoint.list" => outcome_of(endpoints::list_for_owner(state, owner_id).await),
+        "endpoint.list" => outcome_of(endpoints::list_visible(state, caller, None).await),
         "endpoint.get" => match parse_args::<SlugArgs>(args) {
-            Ok(a) => outcome_of(endpoints::get_by_owner(state, owner_id, &a.slug).await),
+            Ok(a) => outcome_of(endpoints::get_visible(state, caller, &a.slug).await),
             Err(o) => o,
         },
         "endpoint.create" => match parse_args::<EndpointCreate>(args) {
@@ -136,16 +136,16 @@ pub(super) async fn dispatch(
                 // I5: the permissive empty default, never a caller-supplied set — see this
                 // module's own doc.
                 a.def.auth_providers = BTreeSet::new();
-                outcome_of(endpoints::create_for_owner(state, owner_id, a.slug, a.def).await)
+                outcome_of(endpoints::create_as(state, caller, a.scope, a.slug, a.def).await)
             }
             Err(o) => o,
         },
         "endpoint.update" => match parse_args::<EndpointCreate>(args) {
-            Ok(mut a) => match endpoints::get_by_owner(state, owner_id, &a.slug).await {
+            Ok(mut a) => match endpoints::get_visible(state, caller, &a.slug).await {
                 // I5: whatever is already on the row stays exactly as it was.
                 Ok(existing) => {
                     a.def.auth_providers = existing.def.auth_providers.clone();
-                    outcome_of(endpoints::update_for_owner(state, owner_id, a.slug, a.def).await)
+                    outcome_of(endpoints::update_as(state, caller, a.slug, a.def).await)
                 }
                 Err(err) => api_error_outcome(err),
             },
@@ -153,14 +153,14 @@ pub(super) async fn dispatch(
         },
         "endpoint.delete" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(
-                endpoints::delete_for_owner(state, owner_id, a.slug)
+                endpoints::delete_as(state, caller, a.slug)
                     .await
                     .map(|()| json!({"deleted": true})),
             ),
             Err(o) => o,
         },
         "endpoint.plan" => match parse_args::<SlugArgs>(args) {
-            Ok(a) => outcome_of(endpoints::plan_for_owner(state, owner_id, &a.slug).await),
+            Ok(a) => outcome_of(endpoints::plan_visible(state, caller, &a.slug).await),
             Err(o) => o,
         },
         _ => return None,

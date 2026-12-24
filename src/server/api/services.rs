@@ -1,15 +1,14 @@
 //! `GET/POST/PUT/DELETE /api/services[/{slug}]`.
 
-use axum::extract::{Path, State};
+use crate::model::{Scope, ScopeKind, Service};
+use crate::pack::PackService;
+use crate::server::state::AppState;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use uuid::Uuid;
 
-use crate::model::Service;
-use crate::pack::PackService;
-use crate::server::state::AppState;
-
+use super::access::{self, Kind, ScopeQuery};
 use super::convert::{parse_slug, service_from_pack, service_to_pack};
 use super::dto::{ServiceCreate, ServiceView};
 use super::validate_write::{PendingChange, validate_change};
@@ -24,6 +23,7 @@ pub fn router() -> Router<AppState> {
 fn to_view(s: &Service) -> ServiceView {
     ServiceView {
         slug: s.slug.as_str().to_owned(),
+        scope: s.scope.into(),
         def: service_to_pack(s),
     }
 }
@@ -33,50 +33,43 @@ fn to_view(s: &Service) -> ServiceView {
 // control-plane tool surface) calls these same functions directly with the tool-calling
 // token's own owner id — see this crate's module doc on reuse over duplication.
 
-pub(crate) async fn list_for_owner(
-    state: &AppState,
-    owner_id: Uuid,
-) -> Result<Vec<ServiceView>, ApiError> {
+async fn list_for_owner(state: &AppState, scope: Scope) -> Result<Vec<ServiceView>, ApiError> {
     let services = state
         .stores()
         .service()
-        .list(owner_id)
+        .list(scope)
         .await
         .map_err(ApiError::from_store)?;
     Ok(services.iter().map(to_view).collect())
 }
 
-pub(crate) async fn get_by_owner(
-    state: &AppState,
-    owner_id: Uuid,
-    slug: &str,
-) -> Result<ServiceView, ApiError> {
+async fn get_by_owner(state: &AppState, scope: Scope, slug: &str) -> Result<ServiceView, ApiError> {
     let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
     let svc = state
         .stores()
         .service()
-        .get_by_slug(owner_id, &parsed)
+        .get_by_slug(scope, &parsed)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("service {slug:?} not found")))?;
     Ok(to_view(&svc))
 }
 
-pub(crate) async fn create_for_owner(
+async fn create_for_owner(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: String,
     def: PackService,
 ) -> Result<ServiceView, ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
-        owner_id,
+        scope,
         PendingChange::UpsertService(slug, def.clone()),
     )
     .await
     .map_err(ApiError::Validation)?;
-    let service = service_from_pack(owner_id, parsed, &def).map_err(ApiError::BadRequest)?;
+    let service = service_from_pack(scope, parsed, &def).map_err(ApiError::BadRequest)?;
     state
         .stores()
         .service()
@@ -86,21 +79,21 @@ pub(crate) async fn create_for_owner(
     Ok(to_view(&service))
 }
 
-pub(crate) async fn update_for_owner(
+async fn update_for_owner(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: String,
     def: PackService,
 ) -> Result<ServiceView, ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
-        owner_id,
+        scope,
         PendingChange::UpsertService(slug, def.clone()),
     )
     .await
     .map_err(ApiError::Validation)?;
-    let service = service_from_pack(owner_id, parsed, &def).map_err(ApiError::BadRequest)?;
+    let service = service_from_pack(scope, parsed, &def).map_err(ApiError::BadRequest)?;
     state
         .stores()
         .service()
@@ -110,33 +103,77 @@ pub(crate) async fn update_for_owner(
     Ok(to_view(&service))
 }
 
-pub(crate) async fn delete_for_owner(
-    state: &AppState,
-    owner_id: Uuid,
-    slug: String,
-) -> Result<(), ApiError> {
+async fn delete_for_owner(state: &AppState, scope: Scope, slug: String) -> Result<(), ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    validate_change(
-        &state.stores(),
-        owner_id,
-        PendingChange::RemoveService(slug),
-    )
-    .await
-    .map_err(ApiError::Validation)?;
+    validate_change(&state.stores(), scope, PendingChange::RemoveService(slug))
+        .await
+        .map_err(ApiError::Validation)?;
     state
         .stores()
         .service()
-        .delete(owner_id, &parsed)
+        .delete(scope, &parsed)
         .await
         .map_err(ApiError::from_store)?;
     Ok(())
 }
 
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    filter: Option<ScopeKind>,
+) -> Result<Vec<ServiceView>, ApiError> {
+    let mut out = Vec::new();
+    for scope in access::visible_scopes(state, caller, filter).await? {
+        out.extend(list_for_owner(state, scope).await?);
+    }
+    Ok(out)
+}
+
+pub(crate) async fn get_visible(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<ServiceView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Service, slug).await?;
+    get_by_owner(state, scope, slug).await
+}
+
+pub(crate) async fn create_as(
+    state: &AppState,
+    caller: &Caller,
+    scope: ScopeKind,
+    slug: String,
+    def: PackService,
+) -> Result<ServiceView, ApiError> {
+    let scope = access::create_scope(caller, Kind::Service, scope)?;
+    create_for_owner(state, scope, slug, def).await
+}
+
+pub(crate) async fn update_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: String,
+    def: PackService,
+) -> Result<ServiceView, ApiError> {
+    let scope = access::writable(state, caller, Kind::Service, &slug).await?;
+    update_for_owner(state, scope, slug, def).await
+}
+
+pub(crate) async fn delete_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: String,
+) -> Result<(), ApiError> {
+    let scope = access::writable(state, caller, Kind::Service, &slug).await?;
+    delete_for_owner(state, scope, slug).await
+}
+
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
+    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<ServiceView>>, ApiError> {
-    Ok(Json(list_for_owner(&state, caller.id).await?))
+    Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
 async fn get_one(
@@ -144,7 +181,7 @@ async fn get_one(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Json<ServiceView>, ApiError> {
-    Ok(Json(get_by_owner(&state, caller.id, &slug).await?))
+    Ok(Json(get_visible(&state, &caller, &slug).await?))
 }
 
 async fn create(
@@ -152,7 +189,7 @@ async fn create(
     caller: Caller,
     Json(body): Json<ServiceCreate>,
 ) -> Result<(StatusCode, Json<ServiceView>), ApiError> {
-    let view = create_for_owner(&state, caller.id, body.slug, body.def).await?;
+    let view = create_as(&state, &caller, body.scope, body.slug, body.def).await?;
     Ok((StatusCode::CREATED, Json(view)))
 }
 
@@ -162,7 +199,7 @@ async fn update(
     Path(slug): Path<String>,
     Json(body): Json<PackService>,
 ) -> Result<Json<ServiceView>, ApiError> {
-    Ok(Json(update_for_owner(&state, caller.id, slug, body).await?))
+    Ok(Json(update_as(&state, &caller, slug, body).await?))
 }
 
 async fn remove(
@@ -170,6 +207,6 @@ async fn remove(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    delete_for_owner(&state, caller.id, slug).await?;
+    delete_as(&state, &caller, slug).await?;
     Ok(StatusCode::NO_CONTENT)
 }

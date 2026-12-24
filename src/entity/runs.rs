@@ -12,10 +12,12 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    /// The endpoint definition's own owner (`resolve::EndpointPlan::owner_id`), not the caller —
-    /// see this table's migration doc for why `caller_id` (a free-form string) can't stand in
-    /// for this.
-    pub owner_id: Uuid,
+    /// `space` | `user` — see `model::Scope`.
+    pub scope_kind: String,
+    /// `NULL` for a space object.
+    pub owner_id: Option<Uuid>,
+    /// Who started the run; `NULL` for the CLI or once the user is deleted.
+    pub initiator_user_id: Option<Uuid>,
     pub endpoint_slug: String,
     pub tool_name: String,
     /// `api_call` | `script`.

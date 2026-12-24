@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::server::api::convert::parse_slug;
 use crate::server::api::runs::{self, DEFAULT_LIMIT, MAX_LIMIT};
+use crate::server::identity::Caller;
 use crate::server::state::AppState;
 use crate::store::RunFilter;
 
@@ -75,17 +76,17 @@ pub(super) fn descriptors() -> Vec<Value> {
 
 pub(super) async fn dispatch(
     state: &AppState,
-    owner_id: Uuid,
+    caller: &Caller,
     name: &str,
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
         "run.list" => match parse_args::<RunListArgs>(args) {
-            Ok(a) => list(state, owner_id, a).await,
+            Ok(a) => list(state, caller, a).await,
             Err(o) => o,
         },
         "run.get" => match parse_args::<RunGetArgs>(args) {
-            Ok(a) => outcome_of(runs::get_for_owner(state, owner_id, a.id).await),
+            Ok(a) => outcome_of(runs::get_visible(state, caller, a.id).await),
             Err(o) => o,
         },
         "tag.list" => match state.stores().tag().list().await {
@@ -99,7 +100,7 @@ pub(super) async fn dispatch(
     })
 }
 
-async fn list(state: &AppState, owner_id: Uuid, a: RunListArgs) -> ToolOutcome {
+async fn list(state: &AppState, caller: &Caller, a: RunListArgs) -> ToolOutcome {
     let endpoint_slug = match a.endpoint.as_deref().map(parse_slug).transpose() {
         Ok(s) => s,
         Err(e) => return ToolOutcome::error(format!("invalid endpoint: {e}")),
@@ -109,12 +110,13 @@ async fn list(state: &AppState, owner_id: Uuid, a: RunListArgs) -> ToolOutcome {
         Err(e) => return api_error_outcome(e),
     };
     let filter = RunFilter {
+        scope: None,
         endpoint_slug,
         status,
         limit: a.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
         offset: a.offset.unwrap_or(0),
     };
-    outcome_of(runs::list_for_owner(state, owner_id, &filter).await)
+    outcome_of(runs::list_visible(state, caller, &filter).await)
 }
 
 #[cfg(test)]

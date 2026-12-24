@@ -1,11 +1,6 @@
-//! `src/pack/` integration tests, against real scratch Postgres instances (skipped when
-//! `TEST_DATABASE_URL` is unset — see `tests/common/mod.rs`). The headline assertion is
-//! [`pack_export_reimport_reproduces_everything_but_the_auth_binding`]: export from one
-//! instance, import into a completely separate one, and prove `resolve::build_plan` produces a
-//! byte-identical `EndpointPlan::digest` while the service's auth binding — deliberately not
-//! carried by a pack (Change 2) — is *not* reproduced. That single assertion is what proves a
-//! pack is genuinely portable, not merely well-formed YAML, without overclaiming a guarantee
-//! auth was never meant to have.
+//! `src/pack/` against real scratch Postgres instances (skipped without `TEST_DATABASE_URL`).
+//! Headline: export from one instance, import into another, and `resolve::build_plan` produces
+//! a byte-identical digest — while the auth binding, never carried by a pack, is not reproduced.
 
 mod api_support;
 mod common;
@@ -22,7 +17,7 @@ use fixture::harness::loopback_pool;
 use fixture::{Behavior, Fixture};
 use switchyard::http::{SsrfPolicy, UpstreamPool};
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Service, Slug, Tag, TagExpr,
+    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag, TagExpr,
 };
 use switchyard::pack::{self, Pack};
 use switchyard::resolve::build_plan;
@@ -40,7 +35,7 @@ fn tag(s: &str) -> Tag {
 fn service(owner_id: Uuid, name: &str) -> Service {
     let base_url: url::Url = format!("https://{name}.example.com/").parse().unwrap();
     Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -58,7 +53,7 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid, suffix: &str) -> Result<S
     let svc = service(owner_id, &format!("svc-{suffix}"));
     stores.service().create(&svc).await?;
     let call = ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(&format!("call-{suffix}")),
         service_slug: svc.slug.clone(),
         method: http::Method::GET,
@@ -79,7 +74,7 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid, suffix: &str) -> Result<S
         .create(&call, &BTreeSet::from([tag("expose")]))
         .await?;
     let ep = EndpointDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(&format!("ep-{suffix}")),
         tag_expr: TagExpr::Has(tag("expose")),
         write_ceiling: Access::Read,
@@ -117,7 +112,7 @@ async fn pack_export_reimport_reproduces_everything_but_the_auth_binding() -> Re
         "slug": "prov-authbind",
         "service": "svc-authbind",
         "kind": "static_header",
-        "credential_env_key": "SY_CRED_TEST_ROUNDTRIP",
+        "credential_value": "test-roundtrip-token",
         "header_name": "Authorization",
         "value_template": "Bearer {token}",
         "bound_origin": "https://svc-authbind.example.com",
@@ -134,13 +129,14 @@ async fn pack_export_reimport_reproduces_everything_but_the_auth_binding() -> Re
         source
             .stores
             .auth_provider()
-            .get_for_service(source_owner, &service_slug)
+            .get_for_service(Scope::User(source_owner), &service_slug)
             .await?
             .is_some(),
         "the source service must actually have a provider bound, or this test proves nothing"
     );
 
-    let exported = pack::export_endpoint(&source.stores, source_owner, &ep_slug).await?;
+    let exported =
+        pack::export_endpoint(&source.stores, Scope::User(source_owner), &ep_slug).await?;
     pack::validate(&exported).expect("exported pack is always valid");
 
     let Some(target) = ScratchDb::create().await? else {
@@ -148,12 +144,12 @@ async fn pack_export_reimport_reproduces_everything_but_the_auth_binding() -> Re
         return Ok(());
     };
     target.migrate_up().await?;
-    let target_stores = Stores::new(target.conn.clone());
-    let target_owner = target.create_user().await?;
+    let target_stores = Stores::for_tests(target.conn.clone());
+    let target_owner = Scope::User(target.create_user().await?);
     pack::import(&target_stores, &exported, false, target_owner).await?;
 
     // Everything but the auth binding: an identical plan digest and reachable-origin set.
-    let plan_source = build_plan(&source.stores, source_owner, &ep_slug).await?;
+    let plan_source = build_plan(&source.stores, Scope::User(source_owner), &ep_slug).await?;
     let plan_target = build_plan(&target_stores, target_owner, &ep_slug).await?;
     assert_eq!(plan_source.digest, plan_target.digest);
     assert_eq!(plan_source.origins, plan_target.origins);
@@ -180,18 +176,18 @@ async fn dry_run_writes_nothing() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner = db.create_user().await?;
     let ep_slug = seed_minimal(&stores, owner, "dryrun-source").await?;
-    let exported = pack::export_endpoint(&stores, owner, &ep_slug).await?;
+    let exported = pack::export_endpoint(&stores, Scope::User(owner), &ep_slug).await?;
 
     let Some(target) = ScratchDb::create().await? else {
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
     target.migrate_up().await?;
-    let target_stores = Stores::new(target.conn.clone());
-    let target_owner = target.create_user().await?;
+    let target_stores = Stores::for_tests(target.conn.clone());
+    let target_owner = Scope::User(target.create_user().await?);
 
     let report = pack::import(&target_stores, &exported, true, target_owner).await?;
     assert!(
@@ -227,18 +223,18 @@ async fn import_is_idempotent_in_state_and_digest() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let owner = db.create_user().await?;
     let ep_slug = seed_minimal(&stores, owner, "idem-source").await?;
-    let exported = pack::export_endpoint(&stores, owner, &ep_slug).await?;
+    let exported = pack::export_endpoint(&stores, Scope::User(owner), &ep_slug).await?;
 
     let Some(target) = ScratchDb::create().await? else {
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
     target.migrate_up().await?;
-    let target_stores = Stores::new(target.conn.clone());
-    let target_owner = target.create_user().await?;
+    let target_stores = Stores::for_tests(target.conn.clone());
+    let target_owner = Scope::User(target.create_user().await?);
 
     let first = pack::import(&target_stores, &exported, false, target_owner).await?;
     assert!(!first.is_idempotent_no_op());
@@ -328,8 +324,8 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
-    let owner = db.create_user().await?;
+    let stores = Stores::for_tests(db.conn.clone());
+    let owner = Scope::User(db.create_user().await?);
 
     let f = Fixture::start().await;
     f.set(

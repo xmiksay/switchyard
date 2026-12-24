@@ -12,9 +12,8 @@
 //! instance, is none, until a human wires one up. This is the flip side of Change 1 ("auth
 //! belongs to the service"): a provider is exactly as un-portable as the credential it holds.
 
+use crate::model::Scope;
 use std::collections::{BTreeMap, BTreeSet};
-
-use uuid::Uuid;
 
 use crate::model::{EndpointTarget, Slug, eval_tag_expr};
 use crate::store::{StoreError, Stores};
@@ -37,24 +36,24 @@ fn store_err(e: StoreError) -> ExportError {
 }
 
 /// Exports `slug`'s endpoint and everything it — directly or through a selected script —
-/// depends on. Every definition read here is scoped to `owner_id` (Decision: "export is scoped
+/// depends on. Every definition read here is scoped to `scope` (Decision: "export is scoped
 /// to the caller's own definitions") — nothing belonging to another owner can ever end up in the
 /// resulting pack, even transitively.
 pub async fn export_endpoint(
     stores: &Stores,
-    owner_id: Uuid,
+    scope: Scope,
     slug: &Slug,
 ) -> Result<Pack, ExportError> {
     let endpoint = stores
         .endpoint()
-        .get(owner_id, slug)
+        .get(scope, slug)
         .await
         .map_err(store_err)?
         .ok_or_else(|| ExportError::EndpointNotFound(slug.as_str().to_owned()))?;
 
     let calls_by_slug: BTreeMap<Slug, _> = stores
         .api_call()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(store_err)?
         .into_iter()
@@ -62,13 +61,13 @@ pub async fn export_endpoint(
         .collect();
     let scripts_by_slug: BTreeMap<Slug, _> = stores
         .script()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(store_err)?
         .into_iter()
         .map(|s| (s.script.slug.clone(), s))
         .collect();
-    let all_services = stores.service().list(owner_id).await.map_err(store_err)?;
+    let all_services = stores.service().list(scope).await.map_err(store_err)?;
 
     let mut selected_calls: BTreeSet<Slug> = calls_by_slug
         .iter()
@@ -196,12 +195,12 @@ mod tests {
             eprintln!("skipping: TEST_DATABASE_URL not set");
             return;
         };
-        let stores = Stores::new(db.db.clone());
-        let owner_id = db.create_user().await.unwrap();
+        let stores = db.stores();
+        let scope = crate::model::Scope::User(db.create_user().await.unwrap());
 
         let base_url: url::Url = "https://svc-export-basic.example.com/".parse().unwrap();
         let service = Service {
-            owner_id,
+            scope,
             slug: slug("svc-export-basic"),
             base_url: base_url.clone(),
             origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -214,7 +213,7 @@ mod tests {
         stores.service().create(&service).await.unwrap();
 
         let call = ApiCall {
-            owner_id,
+            scope,
             slug: slug("call-export-basic"),
             service_slug: service.slug.clone(),
             method: http::Method::GET,
@@ -237,7 +236,7 @@ mod tests {
             .unwrap();
 
         let endpoint = crate::model::EndpointDef {
-            owner_id,
+            scope,
             slug: slug("ep-export-basic"),
             tag_expr: crate::model::TagExpr::Has(Tag(slug("expose"))),
             write_ceiling: Access::Read,
@@ -249,7 +248,7 @@ mod tests {
         };
         stores.endpoint().create(&endpoint).await.unwrap();
 
-        let pack = export_endpoint(&stores, owner_id, &endpoint.slug)
+        let pack = export_endpoint(&stores, scope, &endpoint.slug)
             .await
             .unwrap();
         assert!(pack.api_calls.contains_key("call-export-basic"));

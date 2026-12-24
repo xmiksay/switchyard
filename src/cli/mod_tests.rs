@@ -66,109 +66,36 @@ fn a_missing_equals_is_an_error() {
     assert!(parse_args(&["oops".into()]).is_err());
 }
 
-// `resolve_user` is what the CLI problem statement is entirely about: `call`/`script
-// run`/`import`/`export` have no session to infer an owner from, so `--user` (defaulting to
-// the sole user when exactly one exists) has to be the answer — and a multi-user box must
-// never have that default guess for it. Database-backed, so these live here as unit tests
-// rather than under `tests/`, matching `store::test_support`'s own reasoning.
 mod resolve_user_tests {
     use super::*;
+    use crate::store::NewUser;
     use crate::store::test_support::ScratchDb;
-    use crate::store::{NewUser, Stores};
 
     #[tokio::test]
-    async fn defaults_to_the_sole_user_when_user_is_absent() {
+    async fn resolves_by_email_or_id_and_names_an_unknown_user() {
         let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
             return;
         };
-        let stores = Stores::new(scratch.db.clone());
+        let stores = scratch.stores();
         let created = stores
             .user()
             .create(NewUser {
-                email: "sole-user@example.com".into(),
+                email: "alice@example.com".into(),
                 password: "correct horse battery staple".into(),
+                perms: vec!["member".to_owned()],
             })
             .await
             .expect("create user");
-
-        let resolved = resolve_user(&stores, None).await.expect("resolves");
-        assert_eq!(resolved.id, created.id);
-
-        scratch.teardown().await.expect("teardown");
-    }
-
-    #[tokio::test]
-    async fn errors_clearly_when_no_user_exists() {
-        let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let stores = Stores::new(scratch.db.clone());
-
-        let err = resolve_user(&stores, None)
+        let by_email = resolve_user(&stores, "alice@example.com").await.unwrap();
+        assert_eq!(by_email.id, created.id);
+        let by_id = resolve_user(&stores, &created.id.to_string())
             .await
-            .expect_err("no users exist yet");
-        assert!(format!("{err:#}").contains("no users exist"));
-
-        scratch.teardown().await.expect("teardown");
-    }
-
-    #[tokio::test]
-    async fn errors_clearly_when_ambiguous_and_user_is_absent() {
-        let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let stores = Stores::new(scratch.db.clone());
-        for email in ["alice@example.com", "bob@example.com"] {
-            stores
-                .user()
-                .create(NewUser {
-                    email: email.into(),
-                    password: "correct horse battery staple".into(),
-                })
-                .await
-                .expect("create user");
-        }
-
-        let err = resolve_user(&stores, None)
+            .unwrap();
+        assert_eq!(by_id.id, created.id);
+        let err = resolve_user(&stores, "nobody@example.com")
             .await
-            .expect_err("ambiguous without --user");
-        assert!(format!("{err:#}").contains("more than one user exists"));
-
-        scratch.teardown().await.expect("teardown");
-    }
-
-    #[tokio::test]
-    async fn works_without_disambiguation_when_user_is_given_even_with_several_accounts() {
-        let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
-            eprintln!("skipping: TEST_DATABASE_URL not set");
-            return;
-        };
-        let stores = Stores::new(scratch.db.clone());
-        let alice = stores
-            .user()
-            .create(NewUser {
-                email: "alice2@example.com".into(),
-                password: "correct horse battery staple".into(),
-            })
-            .await
-            .expect("create user");
-        stores
-            .user()
-            .create(NewUser {
-                email: "bob2@example.com".into(),
-                password: "correct horse battery staple".into(),
-            })
-            .await
-            .expect("create user");
-
-        let resolved = resolve_user(&stores, Some("alice2@example.com"))
-            .await
-            .expect("resolves by explicit --user");
-        assert_eq!(resolved.id, alice.id);
-
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("no such user"));
         scratch.teardown().await.expect("teardown");
     }
 }

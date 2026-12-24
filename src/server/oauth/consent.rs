@@ -79,13 +79,13 @@ pub async fn post_consent(
 
     let scope = req.scope.clone().unwrap_or_else(|| SCOPE_MCP.to_owned());
     store
-        .grant_consent(caller.id, req.client_id, &scope)
+        .grant_consent(caller.id(), req.client_id, &scope)
         .await?;
 
     issue_code_and_redirect(
         &state,
         req.client_id,
-        caller.id,
+        caller.id(),
         &req.redirect_uri,
         &req.code_challenge,
         &req.code_challenge_method,

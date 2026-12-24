@@ -77,12 +77,37 @@ fn base_url_must_carry_a_scheme() {
 }
 
 #[test]
-fn first_user_seed_needs_both_halves() {
-    let e = Config::from_lookup(lookup(&[
+fn password_login_is_off_by_default_and_perms_ttl_defaults_to_a_week() {
+    let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
+    assert!(!c.password_login);
+    assert_eq!(c.perms_ttl, Duration::from_secs(7 * 24 * 3600));
+    let c = Config::from_lookup(lookup(&[
         ("DATABASE_URL", "postgres://x/y"),
-        ("SY_SEED_EMAIL", "a@b.c"),
-    ]));
-    assert!(e.is_err());
+        ("SY_PASSWORD_LOGIN", "true"),
+        ("SY_PERMS_TTL_HOURS", "2"),
+    ]))
+    .unwrap();
+    assert!(c.password_login);
+    assert_eq!(c.perms_ttl, Duration::from_secs(2 * 3600));
+}
+
+#[test]
+fn oidc_perms_claim_and_extra_scopes() {
+    let base = [
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_OIDC_ISSUER", "https://idp.example.com"),
+        ("SY_OIDC_CLIENT_ID", "abc"),
+        ("SY_OIDC_CLIENT_SECRET", "s"),
+    ];
+    let oidc = Config::from_lookup(lookup(&base)).unwrap().oidc.unwrap();
+    assert_eq!(oidc.perms_claim, "perms");
+    assert!(oidc.extra_scopes.is_empty());
+    let mut with = base.to_vec();
+    with.push(("SY_OIDC_PERMS_CLAIM", "roles"));
+    with.push(("SY_OIDC_EXTRA_SCOPES", " api://switchyard/access  other "));
+    let oidc = Config::from_lookup(lookup(&with)).unwrap().oidc.unwrap();
+    assert_eq!(oidc.perms_claim, "roles");
+    assert_eq!(oidc.extra_scopes, ["api://switchyard/access", "other"]);
 }
 
 #[test]

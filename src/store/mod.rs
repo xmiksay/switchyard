@@ -18,6 +18,7 @@ mod api_call_params;
 mod api_call_projection;
 mod auth_provider;
 mod endpoint;
+mod grant;
 mod meta;
 mod oauth;
 mod oauth_tokens;
@@ -36,6 +37,7 @@ mod user;
 pub use api_call::{ApiCallStore, TaggedApiCall};
 pub use auth_provider::AuthProviderStore;
 pub use endpoint::EndpointStore;
+pub use grant::{GrantRecord, GrantStore, NewGrant};
 pub use meta::MetaStore;
 pub use oauth::{
     ConsentRequest, NewConsentRequest, NewOauthClient, NewOauthCode, OauthClient, OauthCode,
@@ -43,8 +45,8 @@ pub use oauth::{
 };
 pub use oauth_tokens::{IssuedOauthToken, OauthToken, TokenGrant};
 pub use run::{
-    NewRun, NewRunCall, RunCall, RunCallerKind, RunDetail, RunFilter, RunStatus, RunStore,
-    RunSummary, RunTargetKind,
+    NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunDetail, RunFilter, RunStatus,
+    RunStore, RunSummary, RunTargetKind, RunVisibility,
 };
 pub use script::{ScriptStore, TaggedScript};
 pub use service::ServiceStore;
@@ -52,15 +54,20 @@ pub use service_token::{MintedServiceToken, ServiceTokenRecord, ServiceTokenStor
 pub use session::{SessionStore, SessionUser};
 pub use state::StateStore;
 pub use tag::TagStore;
-pub use user::{NewUser, UserRecord, UserStore};
+pub use user::{NewUser, OidcLogin, UserRecord, UserStore};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use sea_orm::{DatabaseConnection, DbErr};
 use serde_json::Value;
 
-use crate::model::{Access, Origin, Slug};
+use sea_orm::ColumnTrait;
+use sea_orm::sea_query::SimpleExpr;
+
+use crate::model::{Access, Origin, Scope, Slug};
+use crate::secret::Keyring;
 
 /// Every error a store can return. `DbErr` never reaches a caller directly (a SQL string
 /// naming tables and constraints must not be one `?` away from a tool response) — every
@@ -179,6 +186,25 @@ pub(crate) fn str_to_access(s: &str) -> Result<Access, StoreError> {
     }
 }
 
+/// `owner_id = <id>` for a personal scope, `owner_id IS NULL` for the space. Every scoped store
+/// filters through this, so a lookup can never straddle two scopes.
+pub(crate) fn in_scope<C: ColumnTrait>(owner_col: C, scope: Scope) -> SimpleExpr {
+    match scope.owner_id() {
+        Some(id) => owner_col.eq(id),
+        None => owner_col.is_null(),
+    }
+}
+
+/// The friendlier error for the global `UNIQUE (slug)` index: slugs are unique per kind across
+/// every scope (design §2), so a clash may be with an object the caller cannot even see.
+pub(crate) fn slug_taken(kind: &str, slug: &Slug) -> StoreError {
+    StoreError::Conflict(format!(
+        "{kind} slug {:?} is already taken (slugs are unique across the space and every \
+         personal space)",
+        slug.as_str()
+    ))
+}
+
 /// Lowercase hex sha256 of `bytes` — the fast-hash-at-rest scheme shared by
 /// `service_tokens.token_hash`, `sessions.token_hash` and the oauth `*_hash` columns. A
 /// token is 244+ bits of randomness, so a fast hash is safe here and a KDF on every MCP call
@@ -238,11 +264,24 @@ pub(crate) fn string_map_to_json(map: &BTreeMap<String, String>) -> Value {
 #[derive(Clone)]
 pub struct Stores {
     db: DatabaseConnection,
+    keyring: Arc<Keyring>,
 }
 
 impl Stores {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    /// `keyring` seals and opens every secret column (`auth_providers.credential_value`,
+    /// `grants.refresh_token`).
+    pub fn new(db: DatabaseConnection, keyring: Arc<Keyring>) -> Self {
+        Self { db, keyring }
+    }
+
+    /// Stores with the public test keyring — for tests only.
+    #[doc(hidden)]
+    pub fn for_tests(db: DatabaseConnection) -> Self {
+        Self::new(db, Arc::new(Keyring::for_tests()))
+    }
+
+    pub fn keyring(&self) -> &Arc<Keyring> {
+        &self.keyring
     }
 
     pub fn service(&self) -> ServiceStore {
@@ -250,7 +289,7 @@ impl Stores {
     }
 
     pub fn auth_provider(&self) -> AuthProviderStore {
-        AuthProviderStore::new(self.db.clone())
+        AuthProviderStore::new(self.db.clone(), self.keyring.clone())
     }
 
     pub fn api_call(&self) -> ApiCallStore {
@@ -287,6 +326,14 @@ impl Stores {
 
     pub fn oauth(&self) -> OauthStore {
         OauthStore::new(self.db.clone())
+    }
+
+    pub fn grant(&self) -> GrantStore {
+        GrantStore::new(self.db.clone(), self.keyring.clone())
+    }
+
+    pub fn session(&self) -> SessionStore {
+        SessionStore::new(self.db.clone())
     }
 
     pub fn meta(&self) -> MetaStore {

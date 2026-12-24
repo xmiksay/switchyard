@@ -1,38 +1,29 @@
-//! Caller identity: who is making a request, in whichever of the four ways switchyard can
-//! resolve one ([`CallerKind`]).
+//! Caller identity: who is making a request ([`CallerKind`]) and what they may do
+//! ([`Principal`], decided by `crate::authz`).
 //!
-//! **Authorization is binary, not role-based.** A [`Caller`] resolved from a session cookie
-//! (`CallerKind::Session`) or the CLI (`CallerKind::Cli`) can read and write every definition,
-//! full stop — there is no admin/non-admin distinction among users any more. A service token
-//! (`CallerKind::ServiceToken`) or an OAuth access token (`CallerKind::Oauth`) can only ever
-//! call tools over `/mcp`: [`Caller`]'s own `FromRequestParts` impl below resolves *exclusively*
-//! from the session cookie and never even inspects the `Authorization` header, so neither a
-//! bearer service token nor an OAuth access token can construct a `Caller` this way at all —
-//! that's what makes "a service/OAuth token never reaches `/api/*`" a structural property of
-//! the router (see `server::api`'s module doc) rather than a per-route checklist item.
-//! `CallerKind::Oauth` is only ever produced by `server::auth::authenticate_mcp`, `/mcp`'s own
-//! authentication path, never by this extractor.
+//! **The session cookie reaches only `/api/*`** (design §2). [`Caller`]'s `FromRequestParts`
+//! resolves exclusively from the cookie and never inspects `Authorization`, so a bearer token
+//! cannot construct a `Caller` this way at all; `/mcp*` and `/api/v1/*` authenticate bearer-only
+//! (`server::auth::authenticate_bearer`) and never read the cookie. The extractor also refuses
+//! anything under `/api/v1`, as defence in depth should a route there ever use it by mistake.
 //!
-//! **There is no scope any more.** A service token used to carry a `scopes` list distinguishing
-//! `"mcp"` (call tools) from `"admin"` (token/user management); the admin/non-admin distinction
-//! is gone (Decision 1), which left exactly one possible value — a list that can only ever hold
-//! one value encodes nothing, so `service_tokens.scopes`, `ServiceTokenRecord::scopes` and
-//! `Caller::has_scope` are all gone with it (`migration::m0001_init`). The rule `server::mcp`
-//! enforces before serving a tool call is simply: a resolved, unrevoked, unexpired token may
-//! call tools. [`SCOPE_MCP`] survives only because `server::oauth` (this crate's own OAuth 2.1
-//! authorization server, a separate concern from anything in this module) still uses it as its
-//! one supported/default OAuth *scope* string — an unrelated meaning of the word "scope" that
-//! has nothing to do with `Caller`.
+//! Every path to a `Caller` goes through `server::auth::load_principal`, the one place that
+//! checks `disabled_at`, the `member` claim and the permission snapshot's TTL.
+//!
+//! [`SCOPE_MCP`] is `server::oauth`'s one OAuth *scope* string — an unrelated meaning of
+//! "scope" from `model::Scope`.
 
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRequestParts, OriginalUri};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::store::{RunCallerKind, ServiceTokenRecord, UserRecord};
+use crate::authz::Principal;
+use crate::model::Scope;
+use crate::store::{RunCaller, RunCallerKind};
 
 use super::auth;
+use super::state::AppState;
 
 /// `server::oauth`'s one supported/default OAuth scope string — see this module's own doc for
 /// why it lives here despite no longer describing anything about `Caller`.
@@ -73,63 +64,65 @@ impl From<CallerKind> for RunCallerKind {
     }
 }
 
+/// An authenticated caller: how they showed up ([`CallerKind`], for the audit log) and what they
+/// may do ([`Principal`], for `authz`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub kind: CallerKind,
-    pub id: Uuid,
+    pub principal: Principal,
 }
 
 impl Caller {
-    pub fn from_user(user: &UserRecord) -> Self {
-        Caller {
-            kind: CallerKind::Session,
-            id: user.id,
-        }
+    pub fn new(kind: CallerKind, principal: Principal) -> Self {
+        Self { kind, principal }
     }
 
-    pub fn from_service_token(record: &ServiceTokenRecord) -> Self {
-        Caller {
-            kind: CallerKind::ServiceToken,
-            id: record.owner_id,
-        }
-    }
-
-    /// An OAuth 2.1 access token's granting user — see [`CallerKind::Oauth`]'s own doc for why
-    /// this is not just `from_user` under a different name.
-    pub fn from_oauth_user(user: &UserRecord) -> Self {
-        Caller {
-            kind: CallerKind::Oauth,
-            id: user.id,
-        }
-    }
-
-    /// The trusted local operator. `id` is the nil UUID: a CLI invocation has no session or
-    /// token row to point at. A process that can run `switchyard` at all already has full access
-    /// to the database and every credential env var, so gating it further at this layer would
-    /// be theatre.
+    /// The trusted local operator. A process that can run `switchyard` at all already holds the
+    /// database and every key, so gating it further would be theatre.
     pub fn cli() -> Self {
-        Caller {
+        Self {
             kind: CallerKind::Cli,
-            id: Uuid::nil(),
+            principal: Principal::cli(),
+        }
+    }
+
+    /// The user behind the caller; the nil uuid for the CLI.
+    pub fn id(&self) -> Uuid {
+        self.principal.user_id.unwrap_or_default()
+    }
+
+    /// The caller's personal scope. The CLI has none and gets the space.
+    pub fn personal_scope(&self) -> Scope {
+        self.principal.personal_scope().unwrap_or(Scope::Space)
+    }
+
+    /// How a run started by this caller is recorded.
+    pub fn run_caller(&self) -> RunCaller {
+        RunCaller {
+            kind: RunCallerKind::from(self.kind),
+            id: self.id().to_string(),
+            user_id: self.principal.user_id,
         }
     }
 }
 
-/// What an axum `State` must expose for [`Caller`] to extract itself from a request's
-/// session cookie. A trait rather than a direct dependency on `server::state::AppState` so this
-/// module doesn't need to know that type's full shape — `AppState` implements this in one line
-/// (`server/state.rs`) and the extractor below works unchanged.
-pub trait AuthContext {
-    fn auth_db(&self) -> &DatabaseConnection;
-}
-
-impl<S> FromRequestParts<S> for Caller
-where
-    S: AuthContext + Send + Sync,
-{
+impl FromRequestParts<AppState> for Caller {
     type Rejection = (StatusCode, &'static str);
 
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let path = parts
+            .extensions
+            .get::<OriginalUri>()
+            .map_or_else(|| parts.uri.path(), |u| u.0.path());
+        if path == "/api/v1" || path.starts_with("/api/v1/") {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "session cookies are not accepted here",
+            ));
+        }
         let session_token = parts
             .headers
             .get(header::COOKIE)
@@ -138,7 +131,7 @@ where
         let Some(token) = session_token else {
             return Err((StatusCode::UNAUTHORIZED, "no session cookie"));
         };
-        match auth::resolve_session(state.auth_db(), token).await {
+        match auth::resolve_session(state, token).await {
             Ok(Some(caller)) => Ok(caller),
             Ok(None) => Err((StatusCode::UNAUTHORIZED, "invalid or expired session")),
             Err(e) => {
@@ -153,66 +146,27 @@ where
 mod tests {
     use super::*;
 
-    fn token_record() -> ServiceTokenRecord {
-        ServiceTokenRecord {
-            restricted: false,
-            id: Uuid::new_v4(),
-            token_prefix: "abcdefgh".into(),
-            owner_id: Uuid::new_v4(),
-            label: "test".into(),
-            last_used_at: None,
-            expires_at: None,
-            revoked_at: None,
-            created_at: chrono::Utc::now(),
-            endpoints: Default::default(),
-            control_plane: false,
-        }
-    }
-
     #[test]
     fn cli_caller_is_its_own_kind_with_the_nil_id() {
         let caller = Caller::cli();
         assert_eq!(caller.kind, CallerKind::Cli);
-        assert_eq!(caller.id, Uuid::nil());
+        assert_eq!(caller.id(), Uuid::nil());
+        assert_eq!(caller.run_caller().user_id, None);
     }
 
     #[test]
-    fn from_user_produces_a_session_caller() {
-        let user = crate::store::UserRecord {
-            id: Uuid::new_v4(),
-            email: "u@example.com".into(),
-            has_password: true,
-            oidc_issuer: None,
-            oidc_subject: None,
-            created_at: chrono::Utc::now(),
-        };
-        let caller = Caller::from_user(&user);
-        assert_eq!(caller.kind, CallerKind::Session);
-        assert_eq!(caller.id, user.id);
-    }
-
-    #[test]
-    fn from_service_token_carries_the_owner_id_as_caller_id() {
-        let record = token_record();
-        let caller = Caller::from_service_token(&record);
-        assert_eq!(caller.kind, CallerKind::ServiceToken);
-        assert_eq!(caller.id, record.owner_id);
-    }
-
-    #[test]
-    fn from_oauth_user_is_distinct_from_a_session_caller() {
-        let user = crate::store::UserRecord {
-            id: Uuid::new_v4(),
-            email: "u2@example.com".into(),
-            has_password: true,
-            oidc_issuer: None,
-            oidc_subject: None,
-            created_at: chrono::Utc::now(),
-        };
-        let caller = Caller::from_oauth_user(&user);
-        assert_eq!(caller.kind, CallerKind::Oauth);
-        assert_eq!(caller.id, user.id);
-        assert_ne!(CallerKind::Oauth, CallerKind::Session);
+    fn a_user_caller_records_its_user_as_initiator() {
+        let id = Uuid::new_v4();
+        let caller = Caller::new(
+            CallerKind::Oauth,
+            Principal::user(id, Default::default(), crate::authz::EndpointGrants::All),
+        );
+        assert_eq!(caller.id(), id);
+        assert_eq!(caller.personal_scope(), Scope::User(id));
+        let run = caller.run_caller();
+        assert_eq!(run.user_id, Some(id));
+        assert_eq!(run.kind, RunCallerKind::Oauth);
+        assert_eq!(run.id, id.to_string());
     }
 
     #[test]
@@ -225,10 +179,7 @@ mod tests {
         ];
         for i in 0..mapped.len() {
             for j in (i + 1)..mapped.len() {
-                assert_ne!(
-                    mapped[i], mapped[j],
-                    "two CallerKinds collapsed onto the same RunCallerKind"
-                );
+                assert_ne!(mapped[i], mapped[j]);
             }
         }
     }

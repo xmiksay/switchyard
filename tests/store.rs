@@ -1,8 +1,5 @@
-//! `store` integration tests, against a real scratch Postgres (skipped when
-//! `TEST_DATABASE_URL` is unset — see `tests/common/mod.rs`). Round-trips each aggregate
-//! through the public `store::` API only; `auth_provider`'s `create`/`update`/`delete` are
-//! `pub(crate)` (I5) and therefore untestable from here by design — they're covered by unit
-//! tests inside `src/store/auth_provider.rs` instead.
+//! `store` round-trips through the public API against a scratch Postgres (skipped without
+//! `TEST_DATABASE_URL`). `auth_provider` writes are `pub(crate)` (I5): unit-tested in `src/store`.
 
 mod common;
 
@@ -16,7 +13,7 @@ use sea_orm::EntityTrait;
 use switchyard::entity::service_tokens;
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Param, ParamLocation, ParamType,
-    Service, Slug, TagExpr,
+    Scope, Service, Slug, TagExpr,
 };
 use switchyard::store::{NewUser, ServiceTokenStore, StoreError, Stores};
 
@@ -27,7 +24,7 @@ fn slug(s: &str) -> Slug {
 fn sample_service(owner_id: uuid::Uuid, name: &str) -> Service {
     let base_url: url::Url = format!("https://{name}.example.com/").parse().unwrap();
     Service {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         base_url: base_url.clone(),
         origin_allowlist: BTreeSet::from([Origin::of(&base_url).unwrap()]),
@@ -60,7 +57,7 @@ fn sample_api_call(
     params: Vec<Param>,
 ) -> ApiCall {
     ApiCall {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug(name),
         service_slug: service_slug.clone(),
         method: http::Method::GET,
@@ -85,14 +82,14 @@ async fn service_round_trips() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let service = sample_service(owner_id, "acme");
     stores.service().create(&service).await?;
     let fetched = stores
         .service()
-        .get_by_slug(owner_id, &service.slug)
+        .get_by_slug(Scope::User(owner_id), &service.slug)
         .await?
         .expect("service exists");
     assert_eq!(fetched, service);
@@ -107,7 +104,7 @@ async fn api_call_params_come_back_in_position_order() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let service = sample_service(owner_id, "params-svc");
@@ -127,7 +124,7 @@ async fn api_call_params_come_back_in_position_order() -> Result<()> {
 
     let fetched = stores
         .api_call()
-        .get(owner_id, &service.slug, &api_call.slug)
+        .get(Scope::User(owner_id), &service.slug, &api_call.slug)
         .await?
         .expect("api_call exists");
     let names: Vec<&str> = fetched
@@ -150,7 +147,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let service = sample_service(owner_id, "script-svc");
@@ -163,9 +160,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
     let mut callable = BTreeMap::new();
     callable.insert("first".to_string(), call_a.slug.clone());
     callable.insert("second".to_string(), call_b.slug.clone());
-    // A script's own budget opinion (I6) and its param descriptions round-trip through
-    // five nullable columns and `script_params.description` respectively — see
-    // `src/store/script.rs`.
+    // A script's budget opinion (I6) and param descriptions round-trip.
     let budgets = Budgets {
         max_calls: Some(3),
         max_bytes: Some(50_000),
@@ -174,7 +169,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         max_concurrency: Some(1),
     };
     let script = switchyard::model::ScriptDef {
-        owner_id,
+        scope: Scope::User(owner_id),
         slug: slug("aggregate"),
         source: "let r = api(\"first\", #{}); r".to_owned(),
         params: vec![Param {
@@ -190,7 +185,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
 
     let fetched = stores
         .script()
-        .get(owner_id, &script.slug)
+        .get(Scope::User(owner_id), &script.slug)
         .await?
         .expect("script exists");
     assert_eq!(fetched.script.callable, callable);
@@ -212,13 +207,14 @@ async fn service_token_mint_resolve_revoke_and_expiry() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let user = stores
         .user()
         .create(NewUser {
             email: "owner@example.com".to_owned(),
             password: "hunter2-hunter2".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
 
@@ -269,7 +265,7 @@ async fn malformed_jsonb_is_a_typed_error_not_a_panic() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let service = sample_service(owner_id, "malformed-svc");
@@ -288,7 +284,7 @@ async fn malformed_jsonb_is_a_typed_error_not_a_panic() -> Result<()> {
 
     let err = stores
         .service()
-        .get_by_slug(owner_id, &service.slug)
+        .get_by_slug(Scope::User(owner_id), &service.slug)
         .await
         .expect_err("malformed origin_allowlist must be a typed error");
     assert!(
@@ -306,7 +302,7 @@ async fn definitions_generation_bumps_on_a_definition_write() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let before = stores.meta().definitions_generation().await?;
@@ -327,11 +323,11 @@ async fn endpoint_round_trips_tag_expr_and_budgets() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
-    let owner_id = db.create_user().await?;
+    let owner_id = Scope::User(db.create_user().await?);
     let endpoint = EndpointDef {
-        owner_id,
+        scope: owner_id,
         slug: slug("demo"),
         tag_expr: TagExpr::And(
             Box::new(TagExpr::Has(switchyard::model::Tag(slug("read")))),
@@ -371,7 +367,7 @@ async fn api_call_param_description_round_trips() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
 
     let owner_id = db.create_user().await?;
     let service = sample_service(owner_id, "param-desc-svc");
@@ -389,7 +385,7 @@ async fn api_call_param_description_round_trips() -> Result<()> {
 
     let fetched = stores
         .api_call()
-        .get(owner_id, &service.slug, &api_call.slug)
+        .get(Scope::User(owner_id), &service.slug, &api_call.slug)
         .await?
         .expect("api_call exists");
     assert_eq!(

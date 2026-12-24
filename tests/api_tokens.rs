@@ -131,6 +131,7 @@ async fn a_user_cannot_see_or_revoke_another_users_token() -> Result<()> {
         .create(NewUser {
             email: "other-owner@example.com".to_owned(),
             password: "correct horse battery staple".to_owned(),
+            perms: vec!["member".to_owned()],
         })
         .await?;
     let other_token = h

@@ -140,6 +140,17 @@ impl OauthStore {
         Ok(())
     }
 
+    /// `user disable`: every OAuth token of the user is deleted, so MCP clients must sign in
+    /// again (and are refused while the account stays disabled).
+    pub async fn delete_all_for_user(&self, user_id: Uuid) -> Result<u64, StoreError> {
+        let res = oauth_tokens::Entity::delete_many()
+            .filter(oauth_tokens::Column::UserId.eq(user_id))
+            .exec(&self.db)
+            .await
+            .map_err(db_err("oauth::delete_all_for_user"))?;
+        Ok(res.rows_affected)
+    }
+
     /// The `created_at` of the oldest row sharing `family_id` — the family's original
     /// issuance time. [`rotate_refresh_token`](Self::rotate_refresh_token) only ever carries
     /// each row's own TTL *duration* forward, never an absolute deadline, so an absolute

@@ -1,13 +1,23 @@
-//! A minimal, real OIDC provider for `tests/oidc_login.rs` — a genuine `axum::serve` listener
-//! (needed because `server::oidc` talks to it over `reqwest`, not `tower::Service::oneshot`),
-//! implementing just enough of discovery/token/userinfo to exercise the relying-party client for
-//! real: it actually recomputes the PKCE `S256` challenge from the `code_verifier` it receives
-//! and rejects a mismatch, exactly like a real provider would.
+//! A minimal, real OIDC provider for the login tests — a genuine `axum::serve` listener, since
+//! `server::oidc` reaches it over `reqwest`. It implements discovery and a token endpoint with
+//! both grants switchyard uses:
+//!
+//! - `authorization_code`: recomputes the PKCE `S256` challenge from the verifier and rejects a
+//!   mismatch, then issues an ID token carrying the login's `nonce`.
+//! - `refresh_token`: rotates the refresh token and detects reuse (an old token is
+//!   `invalid_grant`), like a real IdP with rotation. Can be switched to always answer
+//!   `invalid_grant`, to omit the ID token, or to stall (to exercise concurrent refreshes).
+//!
+//! The permission claim (`perms`) is settable at any time, which is how the tests change a
+//! user's roles "in the IdP" between login and refresh. ID tokens are unsigned (`alg: none`
+//! shape) — switchyard does not verify signatures on tokens it got straight from the token
+//! endpoint over TLS (OIDC Core §3.1.3.7).
 #![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Form, State};
@@ -19,22 +29,24 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub const ACCESS_TOKEN: &str = "test-access-token";
+pub const CLIENT_ID: &str = "test-client";
 
 #[derive(Default)]
 struct Inner {
-    /// Set right before the callback step, once the test has read `code_challenge` back out of
-    /// the `/login/oidc/start` redirect — a real provider would have stashed this itself, keyed
-    /// by the authorization code, at its own `/authorize` step.
     expected_code_challenge: Option<String>,
+    nonce: Option<String>,
     sub: String,
     email: String,
-    /// `None` omits the `email_verified` claim from `/userinfo` entirely (some providers never
-    /// send it); `Some(v)` sends it as a real JSON boolean. Either way this is the mock's only
-    /// way to control it — a real provider wouldn't let this crate set the claim itself.
-    email_verified: Option<bool>,
-    /// Every `Authorization` header value the `/token` endpoint has ever seen — lets a test
-    /// assert `client_secret_basic` was actually used, and exactly what it carried.
+    perms: Vec<String>,
+    /// The one refresh token currently valid; every refresh rotates it.
+    current_refresh: Option<String>,
+    issued: u64,
+    invalid_grant: bool,
+    omit_id_token_on_refresh: bool,
+    refresh_delay: Option<Duration>,
+    expires_in: u64,
+    token_calls: u64,
+    refresh_calls: u64,
     seen_token_auth_headers: Vec<String>,
 }
 
@@ -44,67 +56,122 @@ pub struct MockIdp {
     inner: Arc<Mutex<Inner>>,
 }
 
+type St = State<(String, Arc<Mutex<Inner>>)>;
+
 impl MockIdp {
     pub async fn start() -> Self {
-        let inner = Arc::new(Mutex::new(Inner::default()));
+        let inner = Arc::new(Mutex::new(Inner {
+            expires_in: 300,
+            ..Inner::default()
+        }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("binding an ephemeral loopback port");
         let addr: SocketAddr = listener.local_addr().expect("listener has a local address");
         let base_url = format!("http://{addr}");
-
         let app = Router::new()
             .route("/.well-known/openid-configuration", get(discovery))
             .route("/token", post(token))
-            .route("/userinfo", get(userinfo))
             .with_state((base_url.clone(), Arc::clone(&inner)));
         tokio::spawn(async move {
             axum::serve(listener, app).await.expect("mock idp run loop");
         });
-
         Self { base_url, inner }
     }
 
-    /// Records the `code_challenge` the real `/token` check must match — the test reads this
-    /// out of `GET /login/oidc/start`'s redirect URL first.
-    pub fn expect_code_challenge(&self, challenge: &str) {
-        self.inner.lock().expect("idp lock").expected_code_challenge = Some(challenge.to_owned());
+    fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
+        f(&mut self.inner.lock().expect("idp lock"))
     }
 
-    /// Sets the identity `/userinfo` reports, with `email_verified: true` — the common case for
-    /// every existing test, none of which cares about the claim path this field also gates.
-    pub fn set_identity(&self, sub: &str, email: &str) {
-        self.set_identity_verified(sub, email, Some(true));
+    /// What the next code exchange must match: read both off the authorize redirect.
+    pub fn expect_login(&self, code_challenge: &str, nonce: &str) {
+        self.with(|i| {
+            i.expected_code_challenge = Some(code_challenge.to_owned());
+            i.nonce = Some(nonce.to_owned());
+        });
     }
 
-    /// As [`Self::set_identity`], but with explicit control over the `email_verified` claim:
-    /// `Some(v)` sends it as `v`, `None` omits it from the `/userinfo` response entirely.
-    pub fn set_identity_verified(&self, sub: &str, email: &str, email_verified: Option<bool>) {
-        let mut inner = self.inner.lock().expect("idp lock");
-        inner.sub = sub.to_owned();
-        inner.email = email.to_owned();
-        inner.email_verified = email_verified;
+    pub fn set_identity(&self, sub: &str, email: &str, perms: &[&str]) {
+        self.with(|i| {
+            i.sub = sub.to_owned();
+            i.email = email.to_owned();
+            i.perms = perms.iter().map(|p| p.to_string()).collect();
+        });
+    }
+
+    pub fn set_perms(&self, perms: &[&str]) {
+        self.with(|i| i.perms = perms.iter().map(|p| p.to_string()).collect());
+    }
+
+    pub fn set_invalid_grant(&self, on: bool) {
+        self.with(|i| i.invalid_grant = on);
+    }
+
+    pub fn set_omit_id_token_on_refresh(&self, on: bool) {
+        self.with(|i| i.omit_id_token_on_refresh = on);
+    }
+
+    pub fn set_refresh_delay(&self, delay: Option<Duration>) {
+        self.with(|i| i.refresh_delay = delay);
+    }
+
+    pub fn current_refresh_token(&self) -> Option<String> {
+        self.with(|i| i.current_refresh.clone())
+    }
+
+    pub fn token_calls(&self) -> u64 {
+        self.with(|i| i.token_calls)
+    }
+
+    pub fn refresh_calls(&self) -> u64 {
+        self.with(|i| i.refresh_calls)
     }
 
     pub fn seen_token_auth_headers(&self) -> Vec<String> {
-        self.inner
-            .lock()
-            .expect("idp lock")
-            .seen_token_auth_headers
-            .clone()
+        self.with(|i| i.seen_token_auth_headers.clone())
     }
 }
 
-async fn discovery(State((base_url, _)): State<(String, Arc<Mutex<Inner>>)>) -> Json<Value> {
+async fn discovery(State((base_url, _)): St) -> Json<Value> {
     Json(json!({
+        "issuer": base_url,
         "authorization_endpoint": format!("{base_url}/authorize"),
         "token_endpoint": format!("{base_url}/token"),
-        "userinfo_endpoint": format!("{base_url}/userinfo"),
     }))
 }
 
+fn error(code: &str) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": code }))).into_response()
+}
+
+fn id_token(base_url: &str, i: &Inner, nonce: Option<&str>) -> String {
+    let mut claims = json!({
+        "iss": base_url,
+        "aud": CLIENT_ID,
+        "sub": i.sub,
+        "email": i.email,
+        "exp": chrono::Utc::now().timestamp() + 300,
+        "perms": i.perms,
+    });
+    if let Some(n) = nonce {
+        claims["nonce"] = json!(n);
+    }
+    format!(
+        "{}.{}.",
+        URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#),
+        URL_SAFE_NO_PAD.encode(claims.to_string())
+    )
+}
+
+fn rotate(i: &mut Inner) -> String {
+    i.issued += 1;
+    let rt = format!("rt-{}", i.issued);
+    i.current_refresh = Some(rt.clone());
+    rt
+}
+
 async fn token(
-    State((_, inner)): State<(String, Arc<Mutex<Inner>>)>,
+    State((base_url, inner)): St,
     headers: HeaderMap,
     Form(params): Form<HashMap<String, String>>,
 ) -> Response {
@@ -113,48 +180,56 @@ async fn token(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-
-    let expected_challenge = {
-        let mut inner = inner.lock().expect("idp lock");
-        inner.seen_token_auth_headers.push(auth_header);
-        inner.expected_code_challenge.clone()
+    let delay = {
+        let mut i = inner.lock().expect("idp lock");
+        i.token_calls += 1;
+        i.seen_token_auth_headers.push(auth_header);
+        (params.get("grant_type").map(String::as_str) == Some("refresh_token"))
+            .then_some(i.refresh_delay)
+            .flatten()
     };
-
-    let Some(verifier) = params.get("code_verifier") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "invalid_request"})),
-        )
-            .into_response();
-    };
-    let computed = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    if Some(&computed) != expected_challenge.as_ref() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "invalid_grant"})),
-        )
-            .into_response();
+    if let Some(d) = delay {
+        tokio::time::sleep(d).await;
     }
-
-    (StatusCode::OK, Json(json!({"access_token": ACCESS_TOKEN}))).into_response()
-}
-
-async fn userinfo(
-    State((_, inner)): State<(String, Arc<Mutex<Inner>>)>,
-    headers: HeaderMap,
-) -> Response {
-    let expected = format!("Bearer {ACCESS_TOKEN}");
-    let presented = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    if presented != expected {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let mut i = inner.lock().expect("idp lock");
+    match params.get("grant_type").map(String::as_str) {
+        Some("authorization_code") => {
+            let Some(verifier) = params.get("code_verifier") else {
+                return error("invalid_request");
+            };
+            let computed = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+            if Some(&computed) != i.expected_code_challenge.as_ref() {
+                return error("invalid_grant");
+            }
+            let nonce = i.nonce.clone();
+            let refresh = rotate(&mut i);
+            Json(json!({
+                "access_token": "test-access-token",
+                "token_type": "Bearer",
+                "expires_in": i.expires_in,
+                "refresh_token": refresh,
+                "id_token": id_token(&base_url, &i, nonce.as_deref()),
+            }))
+            .into_response()
+        }
+        Some("refresh_token") => {
+            i.refresh_calls += 1;
+            let presented = params.get("refresh_token").cloned();
+            if i.invalid_grant || presented.is_none() || presented != i.current_refresh {
+                return error("invalid_grant");
+            }
+            let refresh = rotate(&mut i);
+            let mut body = json!({
+                "access_token": "test-access-token-refreshed",
+                "token_type": "Bearer",
+                "expires_in": i.expires_in,
+                "refresh_token": refresh,
+            });
+            if !i.omit_id_token_on_refresh {
+                body["id_token"] = json!(id_token(&base_url, &i, None));
+            }
+            Json(body).into_response()
+        }
+        _ => error("unsupported_grant_type"),
     }
-    let inner = inner.lock().expect("idp lock");
-    let mut body = json!({"sub": inner.sub, "email": inner.email});
-    if let Some(verified) = inner.email_verified {
-        body["email_verified"] = json!(verified);
-    }
-    (StatusCode::OK, Json(body)).into_response()
 }

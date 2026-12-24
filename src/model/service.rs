@@ -5,16 +5,15 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use uuid::Uuid;
-
+use super::Scope;
 use super::origin::Origin;
 use super::slug::Slug;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
-    /// The user who created this service. A user owns everything they create and can use only
-    /// their own — `slug` is unique per owner (`UNIQUE(owner_id, slug)`), not globally.
-    pub owner_id: Uuid,
+    /// The space or one user's personal space. The slug is unique across every scope
+    /// (`UNIQUE(slug)`), and a definition only ever references definitions in its own scope.
+    pub scope: Scope,
     pub slug: Slug,
     /// Its path (`/api/v1`) is a prefix [`crate::http::bind`] prepends to every api_call's
     /// rendered path and contains the request within; it never carries a query or fragment

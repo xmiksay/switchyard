@@ -16,7 +16,7 @@ use std::time::Duration;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use switchyard::entity::{run_calls, runs};
 use switchyard::http::{SsrfPolicy, UrlTemplate};
-use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Slug};
+use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Scope, Slug};
 use switchyard::resolve::EndpointPlan;
 use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
 use switchyard::runtime::budget::{BudgetAxis, BudgetMeter};
@@ -46,7 +46,7 @@ fn plan_with_calls_paginated(
     let mut tools = Vec::new();
     for name in names {
         let call = ApiCall {
-            owner_id: uuid::Uuid::nil(),
+            scope: Scope::Space,
             slug: slug(name),
             service_slug: service.slug.clone(),
             method: ::http::Method::GET,
@@ -79,7 +79,7 @@ fn plan_with_calls_paginated(
     }
 
     EndpointPlan {
-        owner_id: uuid::Uuid::nil(),
+        scope: Scope::Space,
         slug: slug("ep-budgets"),
         write_ceiling: Access::Read,
         instructions: None,
@@ -252,10 +252,8 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     f.set("/call-a", Behavior::Json(serde_json::json!({"value": 42})));
     let mut plan = plan_with_calls(&f, &["call-a"]);
     plan.digest = "digest-for-persistence-test".to_owned();
-    // `runs.owner_id` is a real FK to `users` — the plan's default (nil) owner from
-    // `plan_with_calls` (which never touches the database) won't satisfy it, so this test
-    // stands in for what `resolve::build_plan` would have set from a real endpoint row.
-    plan.owner_id = owner_id;
+    // A personal plan, as `resolve::build_plan` would have scoped it from a real endpoint row.
+    plan.scope = Scope::User(owner_id);
 
     let pool = std::sync::Arc::new(switchyard::http::UpstreamPool::new(
         std::sync::Arc::new(switchyard::http::StaticDns::new()),
@@ -264,7 +262,7 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
         },
     ));
     let executor = Executor::new(
-        Stores::new(db.conn.clone()),
+        Stores::for_tests(db.conn.clone()),
         pool,
         SsrfPolicy {
             allow_loopback: true,
@@ -276,8 +274,11 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
             &plan,
             "call-a",
             args(),
-            RunCallerKind::ServiceToken,
-            "test-caller".to_owned(),
+            switchyard::store::RunCaller {
+                kind: RunCallerKind::ServiceToken,
+                id: "test-caller".to_owned(),
+                user_id: Some(owner_id),
+            },
         )
         .await
         .expect("run_tool succeeds");
@@ -285,10 +286,10 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     assert_eq!(result.status, RunStatusView::Ok);
     assert_eq!(result.value, Some(serde_json::json!({"value": 42})));
 
-    let stores = Stores::new(db.conn.clone());
+    let stores = Stores::for_tests(db.conn.clone());
     let (summary, calls) = stores
         .run()
-        .get(owner_id, result.run_id)
+        .get(&switchyard::store::RunVisibility::All, result.run_id)
         .await
         .expect("db read")
         .expect("run row exists");

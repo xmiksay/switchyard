@@ -307,22 +307,25 @@ async fn an_issued_access_token_authenticates_on_mcp() -> Result<()> {
     // The point of this whole round trip (`server::auth::authenticate_mcp`'s OAuth branch): the
     // recorded run must say `oauth`, distinct from a browser session and from a service token,
     // even though `Caller::from_oauth_user` resolves the very same user a session would.
-    let user = h
-        .stores
-        .user()
-        .get_by_email("mcp-user@example.com")
-        .await?
-        .expect("the OAuth-granting user exists");
+    let user = h.stores.user().find("mcp-user@example.com").await?;
     let runs = h
         .stores
         .run()
-        .list_for_endpoint(user.id, &"demo".parse().unwrap(), 10)
+        .list_for_endpoint(
+            &switchyard::store::RunVisibility::For {
+                user_id: user.id,
+                review_slugs: Vec::new(),
+            },
+            &"demo".parse().unwrap(),
+            10,
+        )
         .await?;
+    assert_eq!(runs[0].initiator_user_id, Some(user.id));
     assert_eq!(runs.len(), 1, "exactly one run should have been recorded");
     let (detail, _calls) = h
         .stores
         .run()
-        .get(user.id, runs[0].id)
+        .get(&switchyard::store::RunVisibility::All, runs[0].id)
         .await?
         .expect("run row exists");
     assert_eq!(detail.caller_kind, RunCallerKind::Oauth);

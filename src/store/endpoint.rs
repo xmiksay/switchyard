@@ -17,13 +17,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::entity::{endpoint_aliases, endpoint_auth_providers, endpoints};
-use crate::model::{Budgets, EndpointDef, EndpointTarget, Slug};
+use crate::model::{Budgets, EndpointDef, EndpointTarget, Scope, Slug};
 
 use crate::resolve::tag_expr;
 
-use super::auth_provider::AuthProviderStore;
+use super::auth_provider::{provider_id_in_scope, provider_slug_by_id};
 use super::meta::MetaStore;
-use super::{StoreError, access_to_str, db_err, parse_slug, str_to_access};
+use super::{StoreError, access_to_str, db_err, in_scope, parse_slug, slug_taken, str_to_access};
 
 #[derive(Clone)]
 pub struct EndpointStore {
@@ -35,13 +35,20 @@ impl EndpointStore {
         Self { db }
     }
 
-    pub async fn get(
-        &self,
-        owner_id: Uuid,
-        slug: &Slug,
-    ) -> Result<Option<EndpointDef>, StoreError> {
+    /// Which scope holds `slug`, if any — slugs are unique per kind across every scope, so this
+    /// is the one lookup that needs no scope. Authorization starts here.
+    pub async fn scope_of(&self, slug: &Slug) -> Result<Option<Scope>, StoreError> {
+        Ok(endpoints::Entity::find()
+            .filter(endpoints::Column::Slug.eq(slug.as_str()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("endpoints::scope_of"))?
+            .map(|row| Scope::from_owner(row.owner_id)))
+    }
+
+    pub async fn get(&self, scope: Scope, slug: &Slug) -> Result<Option<EndpointDef>, StoreError> {
         let Some(row) = endpoints::Entity::find()
-            .filter(endpoints::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(endpoints::Column::OwnerId, scope))
             .filter(endpoints::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
@@ -52,9 +59,9 @@ impl EndpointStore {
         self.assemble(row).await.map(Some)
     }
 
-    pub async fn list_all(&self, owner_id: Uuid) -> Result<Vec<EndpointDef>, StoreError> {
+    pub async fn list_all(&self, scope: Scope) -> Result<Vec<EndpointDef>, StoreError> {
         let rows = endpoints::Entity::find()
-            .filter(endpoints::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(endpoints::Column::OwnerId, scope))
             .order_by_asc(endpoints::Column::Slug)
             .all(&self.db)
             .await
@@ -67,7 +74,10 @@ impl EndpointStore {
     }
 
     pub async fn create(&self, endpoint: &EndpointDef) -> Result<(), StoreError> {
-        if self.get(endpoint.owner_id, &endpoint.slug).await?.is_some() {
+        if let Some(existing) = self.scope_of(&endpoint.slug).await? {
+            if existing != endpoint.scope {
+                return Err(slug_taken("endpoint", &endpoint.slug));
+            }
             return Err(StoreError::Conflict(format!(
                 "endpoint {:?} already exists",
                 endpoint.slug.as_str()
@@ -80,28 +90,28 @@ impl EndpointStore {
             .await
             .map_err(db_err("endpoint::create"))?;
         self.replace_aliases(&txn, id, &endpoint.aliases).await?;
-        self.replace_auth_providers(&txn, endpoint.owner_id, id, &endpoint.auth_providers)
+        self.replace_auth_providers(&txn, endpoint.scope, id, &endpoint.auth_providers)
             .await?;
         MetaStore::bump_generation_in(&txn).await?;
         txn.commit().await.map_err(db_err("endpoint::create"))
     }
 
     pub async fn update(&self, endpoint: &EndpointDef) -> Result<(), StoreError> {
-        let id = self.id_by_slug(endpoint.owner_id, &endpoint.slug).await?;
+        let id = self.id_by_slug(endpoint.scope, &endpoint.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("endpoint::update"))?;
         to_active_model(endpoint, id)?
             .update(&txn)
             .await
             .map_err(db_err("endpoint::update"))?;
         self.replace_aliases(&txn, id, &endpoint.aliases).await?;
-        self.replace_auth_providers(&txn, endpoint.owner_id, id, &endpoint.auth_providers)
+        self.replace_auth_providers(&txn, endpoint.scope, id, &endpoint.auth_providers)
             .await?;
         MetaStore::bump_generation_in(&txn).await?;
         txn.commit().await.map_err(db_err("endpoint::update"))
     }
 
-    pub async fn delete(&self, owner_id: Uuid, slug: &Slug) -> Result<(), StoreError> {
-        let id = self.id_by_slug(owner_id, slug).await?;
+    pub async fn delete(&self, scope: Scope, slug: &Slug) -> Result<(), StoreError> {
+        let id = self.id_by_slug(scope, slug).await?;
         let txn = self.db.begin().await.map_err(db_err("endpoint::delete"))?;
         endpoints::Entity::delete_by_id(id)
             .exec(&txn)
@@ -111,13 +121,35 @@ impl EndpointStore {
         txn.commit().await.map_err(db_err("endpoint::delete"))
     }
 
-    pub(crate) async fn id_by_slug(&self, owner_id: Uuid, slug: &Slug) -> Result<Uuid, StoreError> {
+    pub(crate) async fn id_by_slug(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
         endpoints::Entity::find()
-            .filter(endpoints::Column::OwnerId.eq(owner_id))
+            .filter(in_scope(endpoints::Column::OwnerId, scope))
             .filter(endpoints::Column::Slug.eq(slug.as_str()))
             .one(&self.db)
             .await
             .map_err(db_err("endpoint::id_by_slug"))?
+            .map(|r| r.id)
+            .ok_or(StoreError::NotFound)
+    }
+
+    /// An endpoint `user_id` can see by scope alone (the space, or their own personal space) —
+    /// what a service token's grant list may name. Another user's personal endpoint is
+    /// `NotFound`, so minting does not reveal it exists.
+    pub(crate) async fn id_visible_to(
+        &self,
+        user_id: Uuid,
+        slug: &Slug,
+    ) -> Result<Uuid, StoreError> {
+        endpoints::Entity::find()
+            .filter(endpoints::Column::Slug.eq(slug.as_str()))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(endpoints::Column::OwnerId.is_null())
+                    .add(endpoints::Column::OwnerId.eq(user_id)),
+            )
+            .one(&self.db)
+            .await
+            .map_err(db_err("endpoint::id_visible_to"))?
             .map(|r| r.id)
             .ok_or(StoreError::NotFound)
     }
@@ -173,10 +205,9 @@ impl EndpointStore {
             .all(&self.db)
             .await
             .map_err(db_err("endpoint::load_auth_providers"))?;
-        let providers = AuthProviderStore::new(self.db.clone());
         let mut out = BTreeSet::new();
         for row in rows {
-            out.insert(providers.slug_by_id(row.auth_provider_id).await?);
+            out.insert(provider_slug_by_id(&self.db, row.auth_provider_id).await?);
         }
         Ok(out)
     }
@@ -214,7 +245,7 @@ impl EndpointStore {
     async fn replace_auth_providers<C: ConnectionTrait>(
         &self,
         conn: &C,
-        owner_id: Uuid,
+        scope: Scope,
         endpoint_id: Uuid,
         wanted: &BTreeSet<Slug>,
     ) -> Result<(), StoreError> {
@@ -223,11 +254,10 @@ impl EndpointStore {
             .exec(conn)
             .await
             .map_err(db_err("endpoint::replace_auth_providers"))?;
-        let providers = AuthProviderStore::new(self.db.clone());
         for slug in wanted {
             // Scoped to this endpoint's own owner: an endpoint's auth-provider scope must never
             // reach into another owner's credential bindings.
-            let auth_provider_id = providers.id_by_slug_for_owner(owner_id, slug).await?;
+            let auth_provider_id = provider_id_in_scope(&self.db, scope, slug).await?;
             endpoint_auth_providers::ActiveModel {
                 endpoint_id: Set(endpoint_id),
                 auth_provider_id: Set(auth_provider_id),
@@ -243,7 +273,8 @@ impl EndpointStore {
 fn to_active_model(endpoint: &EndpointDef, id: Uuid) -> Result<endpoints::ActiveModel, StoreError> {
     Ok(endpoints::ActiveModel {
         id: Set(id),
-        owner_id: Set(endpoint.owner_id),
+        scope_kind: Set(endpoint.scope.kind().as_db().to_owned()),
+        owner_id: Set(endpoint.scope.owner_id()),
         slug: Set(endpoint.slug.as_str().to_owned()),
         tag_expr: Set(tag_expr::to_string(&endpoint.tag_expr)),
         write_ceiling: Set(access_to_str(endpoint.write_ceiling).to_owned()),
@@ -260,7 +291,7 @@ fn to_model(
     auth_providers: BTreeSet<Slug>,
 ) -> Result<EndpointDef, StoreError> {
     Ok(EndpointDef {
-        owner_id: row.owner_id,
+        scope: Scope::from_owner(row.owner_id),
         slug: parse_slug(&row.slug)?,
         tag_expr: tag_expr::parse(&row.tag_expr)
             .map_err(|e| StoreError::Malformed(e.to_string()))?,

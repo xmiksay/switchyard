@@ -4,11 +4,10 @@
 //! cannot become a [`Caller`], so it can never reach a handler in this file at all) and on
 //! `store::auth_provider`'s own doc.
 //!
-//! `auth_providers.slug` is unique per owner (`store::auth_provider::id_by_slug_for_owner`'s own
-//! doc), so this resource is addressed by its bare slug within the caller's own scope, not
-//! `(service, slug)` — [`find`] does the owner-scoped lookup `AuthProviderStore` doesn't expose
-//! directly. Moving a provider to a different service via `PUT` is rejected rather than
-//! half-supported: `AuthProviderStore::update` looks the existing row up by `(owner_id,
+//! `auth_providers.slug` is unique across every scope, so this resource is addressed by its bare
+//! slug; a provider always lives in its service's scope, and a space provider (the only kind that
+//! may name a `SY_CRED_*` env var) takes `admin`. [`find`] does the scoped lookup. Moving a provider to a different service via `PUT` is rejected rather than
+//! half-supported: `AuthProviderStore::update` looks the existing row up by `(scope,
 //! service_slug, slug)`, so a changed `service` would just miss. Creating a second provider on a
 //! service that already has one is rejected by `AuthProviderStore::create`'s own `Conflict`
 //! check, backed by `ux_auth_providers_service`.
@@ -22,20 +21,19 @@
 //! reconstructed into a `Pack`), and `credential_env_key`/`value_template` must not look like a
 //! live credential value.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 
-use uuid::Uuid;
-
 use crate::config::CREDENTIAL_PREFIX;
-use crate::model::{AuthProvider, CredentialSource, Service};
+use crate::model::{AuthProvider, CredentialSource, Scope, Service};
 use crate::pack::PackAuthProvider;
 use crate::pack::validate_credentials::looks_like_credential;
 use crate::secret::Secret;
 use crate::server::state::AppState;
 
+use super::access::{self, Kind, ScopeQuery};
 use super::convert::{auth_provider_from_pack, auth_provider_to_pack, parse_slug};
 use super::dto::{AuthProviderCreate, AuthProviderUpdate, AuthProviderView};
 use super::{ApiError, Caller};
@@ -52,6 +50,7 @@ pub fn router() -> Router<AppState> {
 pub(crate) fn to_view(p: &AuthProvider) -> AuthProviderView {
     AuthProviderView {
         slug: p.slug.as_str().to_owned(),
+        scope: p.scope.into(),
         def: auth_provider_to_pack(p),
         has_stored_credential: matches!(p.credential, CredentialSource::Stored(Some(_))),
     }
@@ -79,8 +78,16 @@ fn bound_origin_ok(service: &Service, provider: &AuthProvider) -> Result<(), Api
 /// token where `credential_env_key` (an env var *name*) or `value_template` (a header
 /// *template*) belongs, so this route checks the same two fields itself now, directly, with no
 /// `Pack` round trip in between.
-fn credential_shape_ok(def: &PackAuthProvider) -> Result<(), ApiError> {
+fn credential_shape_ok(def: &PackAuthProvider, scope: Scope) -> Result<(), ApiError> {
     let mut errors = Vec::new();
+    // A process-wide env var is the space's credential; a user never uses it (identity §3).
+    if def.credential_env_key.is_some() && !scope.is_space() {
+        errors.push(
+            "credential_env_key is for space providers only; a personal provider stores its own \
+             credential_value"
+                .to_owned(),
+        );
+    }
     if let Some(key) = &def.credential_env_key
         && looks_like_credential(key)
     {
@@ -140,13 +147,13 @@ fn apply_credential_value(
 /// `server::mcp::control`'s module doc).
 pub(crate) async fn find(
     state: &AppState,
-    owner_id: Uuid,
+    scope: Scope,
     slug: &str,
 ) -> Result<AuthProvider, ApiError> {
     let all = state
         .stores()
         .auth_provider()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(ApiError::from_store)?;
     all.into_iter()
@@ -154,14 +161,11 @@ pub(crate) async fn find(
         .ok_or_else(|| ApiError::NotFound(format!("auth provider {slug:?} not found")))
 }
 
-pub(crate) async fn list_for_owner(
-    state: &AppState,
-    owner_id: Uuid,
-) -> Result<Vec<AuthProviderView>, ApiError> {
+async fn list_for_owner(state: &AppState, scope: Scope) -> Result<Vec<AuthProviderView>, ApiError> {
     let all = state
         .stores()
         .auth_provider()
-        .list_all(owner_id)
+        .list_all(scope)
         .await
         .map_err(ApiError::from_store)?;
     Ok(all.iter().map(to_view).collect())
@@ -170,8 +174,13 @@ pub(crate) async fn list_for_owner(
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
+    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<AuthProviderView>>, ApiError> {
-    Ok(Json(list_for_owner(&state, caller.id).await?))
+    let mut out = Vec::new();
+    for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+        out.extend(list_for_owner(&state, scope).await?);
+    }
+    Ok(Json(out))
 }
 
 async fn get_one(
@@ -179,31 +188,36 @@ async fn get_one(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Json<AuthProviderView>, ApiError> {
-    let provider = find(&state, caller.id, &slug).await?;
+    let scope = access::readable(&state, &caller, Kind::AuthProvider, &slug).await?;
+    let provider = find(&state, scope, &slug).await?;
     Ok(Json(to_view(&provider)))
 }
 
+/// A provider lives in its service's scope; creating one needs write access to that service.
 async fn create(
     State(state): State<AppState>,
     caller: Caller,
     Json(body): Json<AuthProviderCreate>,
 ) -> Result<(StatusCode, Json<AuthProviderView>), ApiError> {
     let slug = parse_slug(&body.slug).map_err(ApiError::BadRequest)?;
-    credential_shape_ok(&body.def)?;
-    let service_slug = parse_slug(&body.def.service).map_err(ApiError::BadRequest)?;
-    let service = state
-        .stores()
-        .service()
-        .get_by_slug(caller.id, &service_slug)
+    let scope = access::writable(&state, &caller, Kind::Service, &body.def.service)
         .await
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| {
+        .map_err(|_| {
             ApiError::Validation(vec![format!(
                 "auth_providers.{}: references service {:?}, which does not exist",
                 body.slug, body.def.service
             )])
         })?;
-    let mut provider = auth_provider_from_pack(caller.id, slug, service_slug, &body.def)
+    credential_shape_ok(&body.def, scope)?;
+    let service_slug = parse_slug(&body.def.service).map_err(ApiError::BadRequest)?;
+    let service = state
+        .stores()
+        .service()
+        .get_by_slug(scope, &service_slug)
+        .await
+        .map_err(ApiError::from_store)?
+        .ok_or(ApiError::Internal)?;
+    let mut provider = auth_provider_from_pack(scope, slug, service_slug, &body.def)
         .map_err(ApiError::BadRequest)?;
     bound_origin_ok(&service, &provider)?;
     apply_credential_value(&mut provider, body.credential_value, None);
@@ -222,29 +236,26 @@ async fn update(
     Path(slug): Path<String>,
     Json(body): Json<AuthProviderUpdate>,
 ) -> Result<Json<AuthProviderView>, ApiError> {
-    let existing = find(&state, caller.id, &slug).await?;
+    let scope = access::writable(&state, &caller, Kind::AuthProvider, &slug).await?;
+    let existing = find(&state, scope, &slug).await?;
     if existing.service_slug.as_str() != body.def.service {
         return Err(ApiError::BadRequest(
             "cannot move an auth provider to a different service via PUT; delete and recreate it instead"
                 .to_owned(),
         ));
     }
-    credential_shape_ok(&body.def)?;
+    credential_shape_ok(&body.def, scope)?;
     let service = state
         .stores()
         .service()
-        .get_by_slug(caller.id, &existing.service_slug)
+        .get_by_slug(scope, &existing.service_slug)
         .await
         .map_err(ApiError::from_store)?
         .ok_or(ApiError::Internal)?;
     let parsed_slug = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let mut provider = auth_provider_from_pack(
-        caller.id,
-        parsed_slug,
-        existing.service_slug.clone(),
-        &body.def,
-    )
-    .map_err(ApiError::BadRequest)?;
+    let mut provider =
+        auth_provider_from_pack(scope, parsed_slug, existing.service_slug.clone(), &body.def)
+            .map_err(ApiError::BadRequest)?;
     bound_origin_ok(&service, &provider)?;
     apply_credential_value(&mut provider, body.credential_value, Some(&existing));
     state
@@ -261,14 +272,14 @@ async fn remove(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let existing = find(&state, caller.id, &slug).await?;
-    // No pre-write revalidation needed: `endpoint_auth_providers.auth_provider_id` and
-    // `api_calls` reference a provider only through its *service*, both `ON DELETE CASCADE`/
-    // resolved live, never through a value that could go stale — see this module's own doc.
+    let scope = access::writable(&state, &caller, Kind::AuthProvider, &slug).await?;
+    let existing = find(&state, scope, &slug).await?;
+    // No pre-write revalidation: nothing references a provider except through its service and
+    // `endpoint_auth_providers`, both `ON DELETE CASCADE`.
     state
         .stores()
         .auth_provider()
-        .delete(caller.id, &existing.service_slug, &existing.slug)
+        .delete(scope, &existing.service_slug, &existing.slug)
         .await
         .map_err(ApiError::from_store)?;
     Ok(StatusCode::NO_CONTENT)

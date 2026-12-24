@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use switchyard::http::{SsrfPolicy, UrlTemplate};
-use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination};
+use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Scope};
 use switchyard::resolve::EndpointPlan;
 use switchyard::resolve::plan::{PlannedApiCall, PlannedTool, ToolTarget};
 use switchyard::runtime::dispatch::{
@@ -26,7 +26,7 @@ use fixture::{Behavior, Fixture};
 fn plan_for(fixture: &Fixture, name: &str) -> EndpointPlan {
     let service = service_for(fixture);
     let call = ApiCall {
-        owner_id: uuid::Uuid::nil(),
+        scope: Scope::Space,
         slug: slug(name),
         service_slug: service.slug.clone(),
         method: ::http::Method::GET,
@@ -50,7 +50,7 @@ fn plan_for(fixture: &Fixture, name: &str) -> EndpointPlan {
         projection: None,
     };
     EndpointPlan {
-        owner_id: uuid::Uuid::nil(),
+        scope: Scope::Space,
         slug: slug("ep-status"),
         write_ceiling: Access::Read,
         instructions: None,

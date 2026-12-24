@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use serde_json::json;
-use switchyard::model::{Budgets, StateLimits};
+use switchyard::model::{Budgets, Scope, StateLimits};
 use switchyard::script::StateAccess;
 use switchyard::store::StateStore;
 use uuid::Uuid;
@@ -23,10 +23,10 @@ async fn eval(
     let f = Fixture::start().await;
     let script_slug = slug("demo-script");
     let mut plan = plan_with_script(&f, &script_slug);
-    plan.owner_id = owner;
+    plan.scope = Scope::User(owner);
     let access = StateAccess {
         store: StateStore::new(db.conn.clone()),
-        owner_id: owner,
+        scope: Scope::User(owner),
         limits,
     };
     run_with_state(
