@@ -2,12 +2,16 @@
 //! `f64::round`, `String::pad_*`-free formatting and the like — nothing here duplicates a name
 //! in [`super::engine`]'s golden probe list).
 //!
+//! Anything whose output size the script controls (`pad_*`) is built with `rune::alloc`, so it
+//! counts against `engine::MAX_MEMORY_BYTES` like any VM allocation.
+//!
 //! Every function takes script-controlled input, so each one *returns* a fallback/clamped value
 //! rather than reaching a Rust panic path — `clamp`'s `min <= max` assertion and byte-offset
 //! string slicing are the two an inattentive implementation would hit, both guarded below.
 //! Rune cannot overload a free function on argument type, so `clamp`/`format_thousands` take a
 //! `Value` and branch on integer vs float themselves.
 
+use rune::alloc::Error as AllocErr;
 use rune::runtime::{TypeHash, VmResult};
 use rune::{ContextError, Module, Value};
 
@@ -85,26 +89,31 @@ fn format_precision(x: f64, places: i64) -> String {
     format!("{x:.places$}")
 }
 
-fn pad_start(s: &str, width: i64, fill: &str) -> String {
-    let width = width.max(0) as usize;
+/// Builds the padded string with `rune::alloc`, reserving the whole output up front, so it is
+/// charged against the run's memory limit *before* anything is written: `pad_start("x", 1 << 40,
+/// "x")` ends the script with a memory termination instead of a terabyte-sized `std` allocation
+/// (which aborts the process). The request is capped below `isize::MAX` so an absurd width is a
+/// limit refusal rather than a capacity overflow.
+fn pad(s: &str, width: i64, fill: &str, at_start: bool) -> Result<rune::alloc::String, AllocErr> {
     let fill_char = fill.chars().next().unwrap_or(' ');
-    let len = s.chars().count();
-    if len >= width {
-        return s.to_owned();
+    let missing = usize::try_from(width)
+        .unwrap_or(0)
+        .saturating_sub(s.chars().count());
+    let bytes = missing
+        .saturating_mul(fill_char.len_utf8())
+        .saturating_add(s.len())
+        .min(isize::MAX as usize / 2);
+    let mut out = rune::alloc::String::try_with_capacity(bytes)?;
+    if !at_start {
+        out.try_push_str(s)?;
     }
-    let pad: String = std::iter::repeat_n(fill_char, width - len).collect();
-    format!("{pad}{s}")
-}
-
-fn pad_end(s: &str, width: i64, fill: &str) -> String {
-    let width = width.max(0) as usize;
-    let fill_char = fill.chars().next().unwrap_or(' ');
-    let len = s.chars().count();
-    if len >= width {
-        return s.to_owned();
+    for _ in 0..missing {
+        out.try_push(fill_char)?;
     }
-    let pad: String = std::iter::repeat_n(fill_char, width - len).collect();
-    format!("{s}{pad}")
+    if at_start {
+        out.try_push_str(s)?;
+    }
+    Ok(out)
 }
 
 /// Indexes by Unicode scalar (char) position, never byte offset — a multi-byte-UTF-8 boundary
@@ -176,12 +185,12 @@ pub fn register(module: &mut Module) -> Result<(), ContextError> {
         .build()?;
     module
         .function("pad_start", |s: String, w: i64, fill: String| {
-            pad_start(&s, w, &fill)
+            VmResult::Ok(rune::vm_try!(pad(&s, w, &fill, true)))
         })
         .build()?;
     module
         .function("pad_end", |s: String, w: i64, fill: String| {
-            pad_end(&s, w, &fill)
+            VmResult::Ok(rune::vm_try!(pad(&s, w, &fill, false)))
         })
         .build()?;
     module
@@ -195,6 +204,7 @@ pub fn register(module: &mut Module) -> Result<(), ContextError> {
 #[cfg(test)]
 mod tests {
     use crate::script::engine::eval_for_test as eval;
+    use crate::script::errors::ScriptFailureKind;
     use serde_json::json;
 
     #[test]
@@ -243,6 +253,26 @@ mod tests {
             eval(r#"pad_start("hello", 3, "0")"#).unwrap(),
             json!("hello")
         );
+        assert_eq!(eval(r#"pad_end("é", 3, "ß")"#).unwrap(), json!("éßß"));
+        assert_eq!(eval(r#"pad_start("7", -5, "0")"#).unwrap(), json!("7"));
+    }
+
+    #[test]
+    fn padding_past_the_memory_limit_terminates_instead_of_allocating() {
+        for src in [
+            r#"pad_start("x", 1 << 40, "x")"#,
+            r#"pad_end("x", 1 << 40, "x")"#,
+            r#"pad_start("x", 9223372036854775807, "ß")"#,
+            r#"pad_end("x", 64 * 1024 * 1024, "x")"#,
+        ] {
+            let failure = eval(src).unwrap_err();
+            assert_eq!(failure.kind, ScriptFailureKind::Terminated, "{src}");
+            assert!(
+                failure.message.contains("memory"),
+                "{src}: {}",
+                failure.message
+            );
+        }
     }
 
     #[test]

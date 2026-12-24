@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use regex::Regex;
+use rune::runtime::VmResult;
 use rune::{ContextError, Module, Value};
 use serde_json::{Map, Value as Json};
 
@@ -50,6 +51,57 @@ fn captures_value(caps: &regex::Captures, re: &Regex) -> Result<Value, String> {
         }
     }
     marshal::to_value(&Json::Object(map)).map_err(|e| e.to_string())
+}
+
+/// `regex`'s own `replace`/`replace_all` build an untracked `std` string whose size is the input
+/// times the replacement — a script could get far past the memory limit in one host call. This
+/// is the same loop, written into a `rune::alloc` string so the output counts against the limit.
+/// Every capture group lies inside the whole match, so one expansion is at most
+/// `replacement.len() + refs × match.len()` bytes; that is reserved (and charged) before
+/// expanding, which also bounds the untracked `scratch` buffer.
+fn replace_tracked(
+    re: &Regex,
+    text: &str,
+    replacement: &str,
+    max_matches: usize,
+) -> Result<rune::alloc::String, rune::alloc::Error> {
+    let refs = replacement.matches('$').count();
+    let mut out = rune::alloc::String::try_with_capacity(text.len())?;
+    let mut scratch = String::new();
+    let mut last = 0;
+    for caps in re.captures_iter(text).take(max_matches) {
+        let Some(m) = caps.get(0) else { continue };
+        out.try_push_str(&text[last..m.start()])?;
+        let bound = refs
+            .saturating_mul(m.len())
+            .saturating_add(replacement.len())
+            .min(isize::MAX as usize / 2);
+        out.try_reserve(bound)?;
+        scratch.clear();
+        caps.expand(replacement, &mut scratch);
+        out.try_push_str(&scratch)?;
+        last = m.end();
+    }
+    out.try_push_str(&text[last..])?;
+    Ok(out)
+}
+
+fn replace_fn(
+    cache: RegexCache,
+    max_matches: usize,
+) -> impl Fn(String, String, String) -> VmResult<Result<rune::alloc::String, String>> {
+    move |pattern, text, replacement| {
+        let re = match cache.get_or_compile(&pattern) {
+            Ok(re) => re,
+            Err(e) => return VmResult::Ok(Err(e)),
+        };
+        VmResult::Ok(Ok(rune::vm_try!(replace_tracked(
+            &re,
+            &text,
+            &replacement,
+            max_matches
+        ))))
+    }
 }
 
 fn unit() -> Result<Value, String> {
@@ -96,26 +148,11 @@ pub fn register(module: &mut Module) -> Result<(), ContextError> {
         )
         .build()?;
 
-    let c = cache.clone();
     module
-        .function(
-            "regex_replace",
-            move |pattern: String, text: String, replacement: String| -> Result<String, String> {
-                let re = c.get_or_compile(&pattern)?;
-                Ok(re.replacen(&text, 1, replacement.as_str()).into_owned())
-            },
-        )
+        .function("regex_replace", replace_fn(cache.clone(), 1))
         .build()?;
-
-    let c = cache.clone();
     module
-        .function(
-            "regex_replace_all",
-            move |pattern: String, text: String, replacement: String| -> Result<String, String> {
-                let re = c.get_or_compile(&pattern)?;
-                Ok(re.replace_all(&text, replacement.as_str()).into_owned())
-            },
-        )
+        .function("regex_replace_all", replace_fn(cache.clone(), usize::MAX))
         .build()?;
 
     module
@@ -138,6 +175,7 @@ pub fn register(module: &mut Module) -> Result<(), ContextError> {
 mod tests {
     use super::*;
     use crate::script::engine::eval_for_test as eval;
+    use crate::script::errors::ScriptFailureKind;
     use serde_json::json;
 
     #[test]
@@ -188,6 +226,33 @@ mod tests {
             eval(r#"regex_split(",", "a,b,c")?"#).unwrap(),
             json!(["a", "b", "c"])
         );
+        assert_eq!(
+            eval(r#"regex_replace_all("(\\d+)-(\\d+)", "1-2 x 30-40", "$2-$1")?"#).unwrap(),
+            json!("2-1 x 40-30")
+        );
+        assert_eq!(
+            eval(r#"regex_replace_all("", "ab", "-")?"#).unwrap(),
+            json!("-a-b-")
+        );
+    }
+
+    #[test]
+    fn a_replacement_past_the_memory_limit_terminates_instead_of_allocating() {
+        for src in [
+            // 1 MiB of input, every byte replaced by 64 bytes: 64 MiB of output.
+            r#"let r = pad_end("", 64, "y"); regex_replace_all("x", pad_end("", 1048576, "x"), r)?"#,
+            // 64 Ki `$0` references to a 1 KiB match: a 64 MiB expansion of a single match.
+            r#"let r = regex_replace_all("y", pad_end("", 65536, "y"), "$$0")?;
+               regex_replace("x+", pad_end("", 1024, "x"), r)?"#,
+        ] {
+            let failure = eval(src).unwrap_err();
+            assert_eq!(failure.kind, ScriptFailureKind::Terminated, "{src}");
+            assert!(
+                failure.message.contains("memory"),
+                "{src}: {}",
+                failure.message
+            );
+        }
     }
 
     #[test]
