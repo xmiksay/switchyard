@@ -141,3 +141,39 @@ async fn a_call_in_flight_when_the_watchdog_fires_still_has_its_row() -> Result<
     );
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn revoking_a_space_token_cancels_its_running_run() -> Result<()> {
+    let Some(w) = world(&[]).await? else {
+        return Ok(());
+    };
+    w.fixture.set("/slow", Behavior::Hang);
+    let (token_id, token) = w.space_token(&["a"]).await?;
+    let (status, body) = w
+        .json(
+            Method::POST,
+            "/api/v1/a/slow-item?wait=0",
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body:?}");
+    let id: uuid::Uuid = body["run_id"].as_str().unwrap_or_default().parse()?;
+
+    // An admin revokes it from another process: only the database links the two.
+    w.stores.service_token().revoke(token_id).await?;
+    let runs = w.stores.run();
+    assert_eq!(runs_supervisor::sweep_once(&runs, &w.state.runs).await, 1);
+    let mut status = RunState::Running;
+    for _ in 0..50 {
+        let (detail, _) = runs.get(&RunVisibility::All, id).await?.expect("run");
+        status = detail.summary.status;
+        if status.is_terminal() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(status, RunState::Cancelled);
+    w.db.teardown().await
+}
