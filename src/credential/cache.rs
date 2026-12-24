@@ -3,8 +3,10 @@
 //! grant are part of the key. One mint per key at a time (single-flight): ten concurrent calls on
 //! a cold key make one token request.
 //!
-//! Nothing here is persisted: a restart simply mints again. `purge_grant` runs on logout, MCP
-//! grant revoke and `invalid_grant`; `purge_authorization` when an authorization changes.
+//! Nothing here is persisted: a restart simply mints again. Expired entries are dropped on the
+//! next insert, a key's single-flight lock once its last waiter is done; `purge_grant` runs on
+//! logout, MCP grant revoke and `invalid_grant`; `purge_authorization` when an authorization
+//! changes.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -78,20 +80,50 @@ impl TokenCache {
             // A poisoned map only loses single-flight, never correctness.
             Err(_) => Arc::new(tokio::sync::Mutex::new(())),
         };
-        let _guard = flight.lock().await;
-        if let Some(token) = self.lookup(&key) {
-            return Ok(token);
-        }
+        let result = {
+            let _guard = flight.lock().await;
+            match self.lookup(&key) {
+                Some(token) => Ok(token),
+                None => self.mint_and_store(&key, mint).await,
+            }
+        };
+        self.land(&key, flight);
+        result
+    }
+
+    async fn mint_and_store<E, F, Fut>(&self, key: &TokenKey, mint: F) -> Result<Secret, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<IssuedToken, E>>,
+    {
         let issued = mint().await?;
         let ttl = issued
             .expires_in
             .map(Duration::from_secs)
             .unwrap_or(DEFAULT_TTL);
-        let valid_until = Instant::now() + ttl.saturating_sub(SKEW);
+        let now = Instant::now();
         if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.insert(key, (issued.access_token.clone(), valid_until));
+            // Expired entries go here, or a key never asked for again (a rotated raw IdP token)
+            // would stay forever.
+            tokens.retain(|_, (_, until)| *until > now);
+            tokens.insert(
+                key.clone(),
+                (issued.access_token.clone(), now + ttl.saturating_sub(SKEW)),
+            );
         }
         Ok(issued.access_token)
+    }
+
+    /// Drops `key`'s flight once nobody else waits on it. The count is read under the map lock,
+    /// and a new waiter must take that lock to clone it, so none can slip in between.
+    fn land(&self, key: &TokenKey, flight: Arc<tokio::sync::Mutex<()>>) {
+        if let Ok(mut flights) = self.flights.lock()
+            && flights
+                .get(key)
+                .is_some_and(|f| Arc::ptr_eq(f, &flight) && Arc::strong_count(f) == 2)
+        {
+            flights.remove(key);
+        }
     }
 
     fn retain(&self, keep: impl Fn(&TokenKey) -> bool) {
@@ -125,6 +157,11 @@ impl TokenCache {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    #[cfg(test)]
+    fn flights_len(&self) -> usize {
+        self.flights.lock().map(|f| f.len()).unwrap_or(0)
     }
 }
 
@@ -232,6 +269,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_expired_entry_is_gone_after_a_later_insert_and_flights_do_not_pile_up() {
+        let cache = TokenCache::new();
+        // 30 s lives inside the 60 s skew: expired the moment it is stored.
+        cache
+            .get_or_mint::<(), _, _>(key(SourceKey::Raw([1; 32]), "a"), || async {
+                Ok(issued("old", 30))
+            })
+            .await
+            .unwrap();
+        assert_eq!(cache.len(), 1);
+        cache
+            .get_or_mint::<(), _, _>(key(SourceKey::Raw([2; 32]), "a"), || async {
+                Ok(issued("new", 3600))
+            })
+            .await
+            .unwrap();
+        assert_eq!(cache.len(), 1, "the expired raw-token entry was dropped");
+        assert_eq!(cache.flights_len(), 0);
+    }
+
+    #[tokio::test]
     async fn a_failed_mint_caches_nothing() {
         let cache = TokenCache::new();
         let k = key(SourceKey::Grant(Uuid::from_u128(6)), "a");
@@ -241,5 +299,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, "nope");
         assert!(cache.is_empty());
+        assert_eq!(cache.flights_len(), 0);
     }
 }
