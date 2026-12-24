@@ -1,6 +1,6 @@
 name: Release
 
-# A SemVer tag vX.Y.Z publishes ghcr.io/<owner>/api2mcp:X.Y.Z — and nothing else: no `latest`,
+# A SemVer tag vX.Y.Z publishes ghcr.io/<owner>/switchyard:X.Y.Z — and nothing else: no `latest`,
 # no sha tags. Argo CD Image Updater on F13 follows the plain X.Y.Z tags.
 on:
   push:
@@ -48,7 +48,9 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          # Pinned rather than derived from github.repository, so the image name does not depend on
+          # what the GitHub repository happens to be called.
+          images: ghcr.io/${{ github.repository_owner }}/switchyard
           flavor: latest=false
           tags: type=semver,pattern={{version}}
 

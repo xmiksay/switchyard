@@ -1,4 +1,4 @@
-# api2mcp — build/test/lint targets.
+# switchyard — build/test/lint targets.
 #
 # IMPORTANT: the Vue SPA is embedded into the binary by rust-embed
 # (`#[folder = "web/dist"]`), so web/dist must exist before any cargo build. build.rs
@@ -72,17 +72,17 @@ coverage: ## Backend coverage summary
 DB_NAME = $(shell basename "$(DATABASE_URL)")
 ADMIN_URL = $(shell echo "$(DATABASE_URL)" | sed 's|/[^/]*$$|/postgres|')
 
-db-create: ## Create the api2mcp role and database on the local Postgres (idempotent)
+db-create: ## Create the switchyard role and database on the local Postgres (idempotent)
 	@psql "$(ADMIN_URL)" -v ON_ERROR_STOP=1 -q \
-	  -c "DO \$$\$$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='api2mcp') \
-	      THEN CREATE ROLE api2mcp LOGIN PASSWORD 'api2mcp' CREATEDB; END IF; END \$$\$$;"
+	  -c "DO \$$\$$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='switchyard') \
+	      THEN CREATE ROLE switchyard LOGIN PASSWORD 'switchyard' CREATEDB; END IF; END \$$\$$;"
 	@psql "$(ADMIN_URL)" -tAc "SELECT 1 FROM pg_database WHERE datname='$(DB_NAME)'" | grep -q 1 \
-	  || psql "$(ADMIN_URL)" -q -c "CREATE DATABASE $(DB_NAME) OWNER api2mcp"
+	  || psql "$(ADMIN_URL)" -q -c "CREATE DATABASE $(DB_NAME) OWNER switchyard"
 
 db-reset: ## Drop and recreate the database in DATABASE_URL, then migrate
 	@psql "$(ADMIN_URL)" -v ON_ERROR_STOP=1 -q \
 	  -c "DROP DATABASE IF EXISTS $(DB_NAME) WITH (FORCE)" \
-	  -c "CREATE DATABASE $(DB_NAME) OWNER api2mcp"
+	  -c "CREATE DATABASE $(DB_NAME) OWNER switchyard"
 	$(MAKE) migrate
 
 migrate: ## Apply pending migrations
@@ -100,13 +100,13 @@ demo-upstream: ## Run the fake upstream the demo pack curates (port 8089)
 verify: lint test ## The pre-"done" gate
 
 # The release workflow builds the same Dockerfile with the same build args; this is the local
-# twin. .git is not in the build context, so the commit is passed in for `api2mcp --version`.
-image: ## Build the container image as api2mcp:dev
+# twin. .git is not in the build context, so the commit is passed in for `switchyard --version`.
+image: ## Build the container image as switchyard:dev
 	docker build \
 	  --build-arg NODE_VERSION=$$(sed 's/^v//' .nvmrc) \
 	  --build-arg RUST_VERSION=$$(sed -n 's/^channel = "\(.*\)"$$/\1/p' rust-toolchain.toml) \
 	  --build-arg GIT_COMMIT=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown) \
-	  -t api2mcp:dev .
+	  -t switchyard:dev .
 
 clean: ## Remove build artifacts
 	cargo clean

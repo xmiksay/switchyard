@@ -22,7 +22,7 @@ FROM rust:${RUST_VERSION}-bookworm AS build
 ARG GIT_COMMIT=unknown
 ENV SKIP_UI_BUILD=1 \
     CARGO_BUILD_JOBS=4 \
-    A2M_COMMIT=${GIT_COMMIT}
+    SY_COMMIT=${GIT_COMMIT}
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src/ src/
@@ -31,18 +31,18 @@ COPY --from=ui /src/web/dist/ web/dist/
 # out inside the same RUN because a cache mount is not part of the resulting layer.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked --bin api2mcp \
- && cp target/release/api2mcp /usr/local/bin/api2mcp
+    cargo build --release --locked --bin switchyard \
+ && cp target/release/switchyard /usr/local/bin/switchyard
 
 FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=build /usr/local/bin/api2mcp /usr/local/bin/api2mcp
+COPY --from=build /usr/local/bin/switchyard /usr/local/bin/switchyard
 # Numeric UID so a runAsNonRoot pod policy can verify it without an /etc/passwd lookup.
 USER 10001:10001
-ENV A2M_HOST=0.0.0.0 \
-    A2M_PORT=8080
+ENV SY_HOST=0.0.0.0 \
+    SY_PORT=8080
 EXPOSE 8080
-ENTRYPOINT ["api2mcp"]
+ENTRYPOINT ["switchyard"]
 CMD ["serve"]
