@@ -100,7 +100,9 @@ pub async fn propose(
                 expires_at,
             } => {
                 upsert(&tx, &mut heads, author, slug.clone(), *content).await?;
-                if secret.is_some() || expires_at.is_some() {
+                // An authorization's expiry is always the body's (so a draft's can be cleared);
+                // a secret only ever replaces the stored one.
+                if secret.is_some() || key.0 == ObjectKind::Authorization {
                     sidecars.push((key, secret, expires_at));
                 }
             }
@@ -122,8 +124,13 @@ pub async fn propose(
         else {
             continue;
         };
-        tx.version().set_sealed(pending.id, secret.as_ref()).await?;
-        tx.version().set_expires_at(pending.id, expires_at).await?;
+        // `None` keeps the stored secret, as `AuthorizationStore::set_credential` does.
+        if let Some(secret) = &secret {
+            tx.version().set_sealed(pending.id, Some(secret)).await?;
+        }
+        if key.0 == ObjectKind::Authorization {
+            tx.version().set_expires_at(pending.id, expires_at).await?;
+        }
     }
 
     let affected = affected_versions(&heads, &touched);

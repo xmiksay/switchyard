@@ -1,6 +1,7 @@
 //! T7: an approved space authorization's credential and expiry change at once — but only when
 //! the accompanying proposal is accepted; a refused update leaves the live row untouched.
-//! Skipped without `TEST_DATABASE_URL`.
+//! A never-approved draft keeps its sealed credential across edits. Skipped without
+//! `TEST_DATABASE_URL`.
 
 mod api_support;
 mod common;
@@ -66,5 +67,57 @@ async fn a_refused_authorization_update_keeps_the_live_credential() -> Result<()
         json!("2031-01-01T00:00:00Z"),
         "{resp:?}"
     );
+    h.db.teardown().await
+}
+
+#[tokio::test]
+async fn editing_a_draft_authorization_keeps_its_credential_and_can_clear_its_expiry() -> Result<()>
+{
+    let Some(h) = setup().await? else {
+        return Ok(());
+    };
+    let (status, resp) = admin(
+        &h,
+        Method::POST,
+        "/api/authorizations",
+        Some(json!({"slug": "tok", "scope": "space", "kind": "token", "credential": "secret"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{resp:?}");
+    assert_eq!(resp["has_credential"], json!(true), "{resp:?}");
+
+    // The form leaves the credential "unchanged" (absent) and sets an expiry.
+    let (status, view) = admin(
+        &h,
+        Method::PUT,
+        "/api/authorizations/tok",
+        Some(json!({"kind": "token", "expires_at": "2030-01-01T00:00:00Z"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view:?}");
+    assert_eq!(view["has_credential"], json!(true), "{view:?}");
+    assert_eq!(
+        view["expires_at"],
+        json!("2030-01-01T00:00:00Z"),
+        "{view:?}"
+    );
+
+    // A PUT with neither clears the draft's expiry and still keeps the credential.
+    let (status, view) = admin(
+        &h,
+        Method::PUT,
+        "/api/authorizations/tok",
+        Some(json!({"kind": "token"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view:?}");
+    assert_eq!(view["has_credential"], json!(true), "{view:?}");
+    assert!(view["expires_at"].is_null(), "{view:?}");
+
+    approve_all(&h).await;
+    let (status, view) = admin(&h, Method::GET, "/api/authorizations/tok", None).await;
+    assert_eq!(status, StatusCode::OK, "{view:?}");
+    assert!(view["pending"].is_null(), "approved: {view:?}");
+    assert_eq!(view["has_credential"], json!(true), "live row: {view:?}");
     h.db.teardown().await
 }
