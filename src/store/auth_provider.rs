@@ -2,7 +2,7 @@
 //! session route `server::api::auth_providers` (I5) — `pack::import` never touches providers and
 //! no MCP tool reaches them.
 //!
-//! A stored credential is sealed with the [`Keyring`] (AAD `auth_providers\0credential_value\0
+//! A stored credential is sealed with the [`SecretBackend`] (AAD `auth_providers\0credential_value\0
 //! <id>`) on the way in and opened on the way out; the column never holds plaintext. An env-key
 //! credential is a space-only source (identity §3), checked here as well as on write.
 //!
@@ -21,7 +21,7 @@ use crate::entity::auth_providers;
 use crate::model::{AuthKind, AuthProvider, CredentialSource, Scope, Slug};
 use std::sync::Arc;
 
-use crate::secret::{Aad, Keyring, Sealed};
+use crate::secret::{Aad, Sealed, SecretBackend};
 
 use super::meta::MetaStore;
 use super::{
@@ -32,7 +32,7 @@ use super::{
 #[derive(Clone)]
 pub struct AuthProviderStore {
     db: DatabaseConnection,
-    keyring: Arc<Keyring>,
+    keyring: Arc<dyn SecretBackend>,
 }
 
 /// The AAD binding a stored credential to its own row (identity §8).
@@ -45,7 +45,7 @@ fn credential_aad(id: Uuid) -> Aad<'static> {
 }
 
 impl AuthProviderStore {
-    pub fn new(db: DatabaseConnection, keyring: Arc<Keyring>) -> Self {
+    pub fn new(db: DatabaseConnection, keyring: Arc<dyn SecretBackend>) -> Self {
         Self { db, keyring }
     }
 
@@ -78,8 +78,12 @@ impl AuthProviderStore {
             .one(&self.db)
             .await
             .map_err(db_err("auth_provider::get"))?;
-        row.map(|r| to_model(r, service_slug.clone(), &self.keyring))
-            .transpose()
+        match row {
+            Some(r) => Ok(Some(
+                to_model(r, service_slug.clone(), self.keyring.as_ref()).await?,
+            )),
+            None => Ok(None),
+        }
     }
 
     /// The one provider bound to `service_slug`, if any — `service_id` is `UNIQUE`
@@ -103,8 +107,12 @@ impl AuthProviderStore {
             .one(&self.db)
             .await
             .map_err(db_err("auth_provider::get_for_service"))?;
-        row.map(|r| to_model(r, service_slug.clone(), &self.keyring))
-            .transpose()
+        match row {
+            Some(r) => Ok(Some(
+                to_model(r, service_slug.clone(), self.keyring.as_ref()).await?,
+            )),
+            None => Ok(None),
+        }
     }
 
     pub async fn list_for_service(
@@ -120,9 +128,11 @@ impl AuthProviderStore {
             .all(&self.db)
             .await
             .map_err(db_err("auth_provider::list_for_service"))?;
-        rows.into_iter()
-            .map(|r| to_model(r, service_slug.clone(), &self.keyring))
-            .collect()
+        let mut out = Vec::with_capacity(rows.len());
+        for r in rows {
+            out.push(to_model(r, service_slug.clone(), self.keyring.as_ref()).await?);
+        }
+        Ok(out)
     }
 
     /// Every auth provider in `scope` (`GET /api/auth_providers`). Not paginated: the definition
@@ -172,7 +182,8 @@ impl AuthProviderStore {
             .begin()
             .await
             .map_err(db_err("auth_provider::create"))?;
-        to_active_model(provider, Uuid::new_v4(), service_id, &self.keyring)?
+        to_active_model(provider, Uuid::new_v4(), service_id, self.keyring.as_ref())
+            .await?
             .insert(&txn)
             .await
             .map_err(db_err("auth_provider::create"))?;
@@ -194,7 +205,7 @@ impl AuthProviderStore {
             .begin()
             .await
             .map_err(db_err("auth_provider::update"))?;
-        let mut active = to_active_model(provider, id, service_id, &self.keyring)?;
+        let mut active = to_active_model(provider, id, service_id, self.keyring.as_ref()).await?;
         active.updated_at = Set(Utc::now().into());
         active
             .update(&txn)
@@ -291,11 +302,11 @@ fn check_env_key_scope(provider: &AuthProvider) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn to_active_model(
+async fn to_active_model(
     provider: &AuthProvider,
     id: Uuid,
     service_id: Uuid,
-    keyring: &Keyring,
+    keyring: &dyn SecretBackend,
 ) -> Result<auth_providers::ActiveModel, StoreError> {
     let kind = match provider.kind {
         AuthKind::StaticHeader => "header",
@@ -307,6 +318,7 @@ fn to_active_model(
             CredentialSource::Stored(Some(value)) => {
                 let sealed = keyring
                     .seal(&credential_aad(id), value)
+                    .await
                     .map_err(|e| StoreError::Internal(format!("sealing a credential: {e}")))?;
                 Some(serde_json::to_value(sealed).map_err(|e| {
                     StoreError::Internal(format!("encoding a sealed credential: {e}"))
@@ -334,10 +346,10 @@ fn to_active_model(
     })
 }
 
-fn to_model(
+async fn to_model(
     row: auth_providers::Model,
     service_slug: Slug,
-    keyring: &Keyring,
+    keyring: &dyn SecretBackend,
 ) -> Result<AuthProvider, StoreError> {
     let kind = match row.kind.as_str() {
         "header" | "bearer" => AuthKind::StaticHeader,
@@ -377,6 +389,7 @@ fn to_model(
                 })?;
                 let secret = keyring
                     .open(&credential_aad(row.id), &sealed)
+                    .await
                     .map_err(|e| {
                         StoreError::Malformed(format!("auth_providers.credential_value: {e}"))
                     })?;

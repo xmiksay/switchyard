@@ -23,7 +23,7 @@ use sea_orm::DatabaseConnection;
 use crate::config::Config;
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
-use crate::secret::Keyring;
+use crate::secret::SecretBackend;
 use crate::store::Stores;
 
 #[derive(Clone)]
@@ -35,8 +35,8 @@ pub struct AppState {
     pub upstream: Arc<UpstreamPool>,
     /// Compiled `EndpointPlan`s, generation-guarded against `meta.definitions_generation`.
     pub plans: Arc<PlanCache>,
-    /// `cfg.keyring`, shared by every [`Stores`] this state builds.
-    pub keyring: Arc<Keyring>,
+    /// The crypto seam (`cfg.keyring` today), shared by every [`Stores`] this state builds.
+    pub secrets: Arc<dyn SecretBackend>,
     /// The one client for talking to the login IdP (discovery, token, refresh).
     pub http: reqwest::Client,
 }
@@ -48,7 +48,7 @@ impl AppState {
         upstream: Arc<UpstreamPool>,
         plans: Arc<PlanCache>,
     ) -> Self {
-        let keyring = Arc::new(cfg.keyring.clone());
+        let secrets: Arc<dyn SecretBackend> = Arc::new(cfg.keyring.clone());
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
@@ -58,7 +58,7 @@ impl AppState {
             cfg,
             upstream,
             plans,
-            keyring,
+            secrets,
             http,
         }
     }
@@ -66,7 +66,7 @@ impl AppState {
     /// One façade per aggregate, built fresh from the shared connection — see `store::Stores`'s
     /// own module doc for why this is a method here, not a field per aggregate.
     pub fn stores(&self) -> Stores {
-        Stores::new(self.db.clone(), self.keyring.clone())
+        Stores::new(self.db.clone(), self.secrets.clone())
     }
 
     /// The SSRF policy every `runtime::Executor` this process builds must share. Derived from

@@ -11,13 +11,15 @@
 //! [`Secret::into_basic_auth_header`] for the OIDC client secret (`server::oidc`'s token
 //! exchange). The third is [`Secret::expose_for_token_request`], the IdP refresh token going
 //! into a token-endpoint form body (`server::oidc::refresh`). Persistence has no exit at all:
-//! [`Keyring::seal`] encrypts inside this module, so a stored secret never becomes a `String`.
+//! [`SecretBackend::seal`] encrypts inside this module, so a stored secret never becomes a `String`.
 //!
 //! `tests/ui/` holds the `trybuild` compile-fail cases that pin this down:
 //! `format!("{}", secret)` and `serde_json::to_string(&secret)` must not compile.
 
+mod backend;
 mod keyring;
 
+pub use backend::SecretBackend;
 pub use keyring::{Aad, CryptoError, Keyring, KeyringError, Sealed};
 
 /// `SY_SECRET_KEYS` for tests: the same publicly known key as [`Keyring::for_tests`].

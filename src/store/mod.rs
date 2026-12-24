@@ -67,7 +67,7 @@ use sea_orm::ColumnTrait;
 use sea_orm::sea_query::SimpleExpr;
 
 use crate::model::{Access, Origin, Scope, Slug};
-use crate::secret::Keyring;
+use crate::secret::{Keyring, SecretBackend};
 
 /// Every error a store can return. `DbErr` never reaches a caller directly (a SQL string
 /// naming tables and constraints must not be one `?` away from a tool response) — every
@@ -264,14 +264,13 @@ pub(crate) fn string_map_to_json(map: &BTreeMap<String, String>) -> Value {
 #[derive(Clone)]
 pub struct Stores {
     db: DatabaseConnection,
-    keyring: Arc<Keyring>,
+    secrets: Arc<dyn SecretBackend>,
 }
 
 impl Stores {
-    /// `keyring` seals and opens every secret column (`auth_providers.credential_value`,
-    /// `grants.refresh_token`).
-    pub fn new(db: DatabaseConnection, keyring: Arc<Keyring>) -> Self {
-        Self { db, keyring }
+    /// `secrets` seals and opens every secret column (`sealed::SEALED_COLUMNS`).
+    pub fn new(db: DatabaseConnection, secrets: Arc<dyn SecretBackend>) -> Self {
+        Self { db, secrets }
     }
 
     /// Stores with the public test keyring — for tests only.
@@ -280,8 +279,8 @@ impl Stores {
         Self::new(db, Arc::new(Keyring::for_tests()))
     }
 
-    pub fn keyring(&self) -> &Arc<Keyring> {
-        &self.keyring
+    pub fn secrets(&self) -> &Arc<dyn SecretBackend> {
+        &self.secrets
     }
 
     pub fn service(&self) -> ServiceStore {
@@ -289,7 +288,7 @@ impl Stores {
     }
 
     pub fn auth_provider(&self) -> AuthProviderStore {
-        AuthProviderStore::new(self.db.clone(), self.keyring.clone())
+        AuthProviderStore::new(self.db.clone(), self.secrets.clone())
     }
 
     pub fn api_call(&self) -> ApiCallStore {
@@ -329,7 +328,7 @@ impl Stores {
     }
 
     pub fn grant(&self) -> GrantStore {
-        GrantStore::new(self.db.clone(), self.keyring.clone())
+        GrantStore::new(self.db.clone(), self.secrets.clone())
     }
 
     pub fn session(&self) -> SessionStore {
