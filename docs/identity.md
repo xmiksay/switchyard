@@ -264,7 +264,7 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   autonomní a nemá práva uživatele**, používá jen systémové (aplikační) instance. Jedna IdP role tak pokryje celou kolekci, ne
   jednotlivé api_calls.
 - Space tool smí uživatel zavolat odkudkoli (MCP, HTTP API, osobní skript, rutina, hook),
-  pokud je v **některém endpointu, na který má `call`**. Jeden mechanismus pro všechny cesty.
+  vždy **přes konkrétní endpoint**, na který má `call`, a pod jeho stropem.
 - Přidání toolu do endpointu je nová verze endpointu ke schválení. Rozšíření přístupu tak
   nikdy neproběhne tiše.
 - Formát je **exact match** bez wildcardů (`endpoint.cyberscore.call`). Slug neobsahuje
@@ -295,8 +295,9 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 
 ### Schvalování (definer rights)
 
-- Jednotkou schválení je **balíček**: skript, agent nebo command spolu se svými vlastními
-  api_calls, skills, **subagenty** (vždy členové, nikdy odkaz na cizí balíček) a setupem.
+- Jednotkou schválení je **balíček**: skript, agent nebo command spolu se svými skills,
+  **subagenty** (vždy členové, nikdy odkaz na cizí balíček) a setupem. Api_calls patří službě
+  a schvalují se s její verzí.
   Mění a schvaluje se celý najednou.
 - Manifest balíčku staticky vyjmenuje použité instance (API, MCP, repozitáře), commandy a
   jiné balíčky. Runtime nedovolí nic, co v manifestu není.
@@ -304,7 +305,9 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   Draft spouští jen **autor aktuální verze** a jen se svými právy. **Draft používá jen
   schválené verze** instancí, definic a autorizací. Neschválenou instanci smí draft volat
   jen s delegovanou nebo osobní autorizací autora, nikdy s aplikační (`app`, space `token`).
-  Tak editor nepošle token aplikace na origin, který sám změnil. Schválení nese hash, který
+  Tak editor nepošle token aplikace na origin, který sám změnil. **Volání space věcí v draftu
+  se autorizuje jako volání autora:** autor musí být `approver`/`admin`, nebo mít `call` na
+  endpoint, který danou věc pod svým stropem obsahuje. Schválení nese hash, který
   UI zobrazilo, a server ho porovná s aktuálním.
 - **Schvaluje `approver`, výhradně v UI** (session), nikdy přes MCP, token ani CLI. Čtyři oči (schvalovatel ≠ autor změny) jsou volitelné nastavení
   space, ve výchozím stavu vypnuté.
@@ -357,7 +360,6 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   šifrované AES-256-GCM. Klíče jsou v `SY_SECRET_KEYS` (`kid:key,…`, první aktivní), sloupec
   obsahuje `{kid, nonce, ct}` a AAD je (tabulka, sloupec, id řádku), takže šifrovaný secret
   nejde přesunout do jiného řádku. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
-  Migrace zašifruje existující plaintext.
 
 ## 9. Chyby, které musí UI ukázat srozumitelně
 

@@ -1,7 +1,7 @@
 # switchyard — pluginy
 
-Část návrhu ([`design.md`](design.md)). **Zatím se s pluginy jen počítá do budoucna,
-implementace přijde, až se systém ustálí.** Formát není uzavřený.
+Část návrhu ([`design.md`](design.md)). **Pluginy jsou Fáze 5** (před runnery a agenty,
+[`roadmap.md`](roadmap.md)). Formát se navrhne těsně před fází, zatím není uzavřený.
 
 Co platí už teď, aby se pozdější implementace nemusela vracet:
 

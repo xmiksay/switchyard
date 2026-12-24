@@ -32,12 +32,13 @@ fází.
 ## 2. Scope a jména
 
 - **Stávající plochy api2mcp zůstávají:** MCP control plane (bare `/mcp`, `control_plane`
-  tokeny), výchozí endpoint, pack import/export a `make seed`, testovací běhy
+  tokeny), pack import/export a `make seed`, testovací běhy
   `POST /api/{api_calls,scripts}/{slug}/test`. Vše, co mění space věci, vytvoří jen
   **čekající verzi** (draft). **Schvaluje se výhradně v UI** (session `approver`a), nikdy přes
   MCP, token ani CLI. Testovací běh je draft běh se všemi jeho pravidly.
 - **Rezervované slugy endpointů:** `agents`, `runs`, `openapi`. Správní `/api/*` (SPA) přijímá
-  jen session cookie, veřejné `/api/v1/*` a `/mcp/*` i bearer tokeny.
+  jen session cookie. Veřejné `/api/v1/*` a `/mcp/*` přijímají **jen bearer tokeny**,
+  session cookie ne (žádné CSRF).
 - Tagy jsou jen štítky pro hledání a filtrování v UI. Na práva ani obsah endpointů vliv
   nemají.
 - Každá definice i run má `scope_kind ∈ {space, user}` a `owner_id` (NULL pro space).
@@ -78,7 +79,9 @@ fází.
   nevolá osobní objekty, osobní smí volat space tools z endpointů, na které má `call`.
   Delegovaná instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
   ([`identity.md`](identity.md) §1).
-- Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
+- Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování. **Claimy platí jen
+  pro space objekty.** Osobní objekt (endpoint, agent, skript) volá výhradně jeho vlastník,
+  i kdyby v IdP existovala role se stejným slugem.
 - Jediný kontrolní bod `authz::check(caller, endpoint, tool, verb)` s `verb ∈ {call, review}`
   vždy pro **konkrétní endpoint**, po uplatnění jeho stropu a aliasů. Žádná cesta „tool je
   v některém endpointu“. Ve schváleném space skriptu platí manifest (definer rights), ne
@@ -100,7 +103,7 @@ fází.
 | `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
 | `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery); delegace jen z trigger grantu U |
 | `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; jen systémové (aplikační) instance, žádná práva uživatele |
-| `Cli` | vše |
+| `Cli` | vše kromě schvalování |
 
 ---
 
@@ -198,7 +201,7 @@ skript, který prostě skončí, když ho doručení nezajímá. `delivery_id`: 
 presetem (u obecného presetu konfigurovatelná), jinak sha256 těla.
 
 `POST /hooks/{slug}` (space i osobní, slug je globálně unikátní). Postup: ověření →
-dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, vždy se sha256 těla) →
+dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE) →
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
 algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
 Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) budou dodávat pluginy
@@ -363,7 +366,20 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 
 Plugin jako verzovaný pack, instalace, konfigurace a zdroj: [`plugins.md`](plugins.md).
 
-## 11. Invarianty
+## 11. Vyměnitelné vrstvy
+
+| Vrstva | Rozhraní | Vyměnitelná implementace |
+|---|---|---|
+| exekuce | `Executor` | server → runner daemon → k8s Job |
+| agent | `AgentRuntime` | Claude Code → další CLI |
+| skripty | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rune → jiný engine |
+| autorizace | druh autorizace | nové toky a IdP |
+| vstupy | hook, cron, MCP, HTTP API, rozhraní zpráv | další kanály a pluginy |
+
+**Kontrakty, které se mění jen vědomě:** datový model jádra (objekty, verze, piny, `authz`),
+formát claimů v IdP, HTTP API `/api/v1`, jména MCP toolů a host API skriptů.
+
+## 12. Invarianty
 
 I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na argv), I5 a I6 (rozšířeno
 o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: Claude `token`
