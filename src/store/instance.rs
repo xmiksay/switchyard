@@ -8,8 +8,8 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -82,6 +82,25 @@ impl InstanceStore {
             out.push(self.to_row(row).await?.instance);
         }
         Ok(out)
+    }
+
+    /// How many instances, in any scope, bind an authorization over the service `service_slug`.
+    /// A count, not slugs: a space service may back other users' personal instances.
+    pub async fn authorized_over_service(&self, service_slug: &Slug) -> Result<u64, StoreError> {
+        let Some(service) = services::Entity::find()
+            .filter(services::Column::Slug.eq(service_slug.as_str()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("instance::authorized_over_service"))?
+        else {
+            return Ok(0);
+        };
+        instances::Entity::find()
+            .filter(instances::Column::ServiceId.eq(service.id))
+            .filter(instances::Column::AuthorizationId.is_not_null())
+            .count(&self.db)
+            .await
+            .map_err(db_err("instance::authorized_over_service"))
     }
 
     /// Creates an instance with the `none` authorization — exactly what `pack::import` (a public

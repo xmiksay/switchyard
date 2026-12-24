@@ -4,7 +4,9 @@
 //! resolves the previous steps' rows by slug (a script's manifest needs its instances already
 //! committed, ...). A pack carries no authorization (see `pack`'s own module doc): a new instance
 //! is created as `none`, and re-importing over an existing one keeps the authorization a human
-//! wired up — import never touches a credential binding (I5). Child rows (params, tag membership,
+//! wired up — import never touches a credential binding (I5), and refuses outright to move an
+//! authorized instance to another service or origin, or to change the origin of a service such an
+//! instance is bound over ([`ensure_bindings_kept`]). Child rows (params, tag membership,
 //! `script_instances`, `endpoint_items`, `endpoint_aliases`) are never patched incrementally: every
 //! aggregate's own `update()` always replaces its full child-row set from the value just written
 //! (`store::api_call::update`, `store::script::update`, `store::endpoint::update` all do this
@@ -38,7 +40,7 @@
 //! path out in its templates; importing it doubles the prefix. Re-export such a pack after
 //! upgrading.
 
-use crate::model::Scope;
+use crate::model::{Instance, Origin, Scope};
 use crate::store::{StoreError, Stores, slug_taken};
 
 use super::Pack;
@@ -105,6 +107,7 @@ pub async fn import(
     scope: Scope,
 ) -> Result<ImportReport, ImportError> {
     ensure_slugs_free(stores, pack, scope).await?;
+    ensure_bindings_kept(stores, pack, scope).await?;
     let mut report = ImportReport::default();
 
     for (slug_str, svc) in &pack.services {
@@ -147,25 +150,7 @@ pub async fn import(
 
     for (slug_str, instance) in &pack.instances {
         let slug = convert::parse_slug(slug_str)?;
-        let service_slug = convert::parse_slug(&instance.service)?;
-        let default_origin = match pack.services.get(&instance.service) {
-            Some(svc) => convert::parse_url(&svc.base_url)
-                .ok()
-                .and_then(|u| crate::model::Origin::of(&u).ok()),
-            None => stores
-                .service()
-                .get_by_slug(scope, &service_slug)
-                .await?
-                .and_then(|svc| crate::model::Origin::of(&svc.base_url).ok()),
-        }
-        .ok_or_else(|| {
-            ImportError::Store(format!(
-                "instance {slug_str:?}: service {:?} is not in the pack or in this scope",
-                instance.service
-            ))
-        })?;
-        let mut model =
-            convert::instance_from_pack(scope, slug.clone(), instance, &default_origin)?;
+        let mut model = instance_model(stores, pack, scope, slug_str, instance).await?;
         let existing = stores.instance().get(scope, &slug).await?;
         if let Some(row) = &existing {
             // Never touch a credential binding a human made (I5).
@@ -225,6 +210,88 @@ pub async fn import(
     }
 
     Ok(report)
+}
+
+/// The instance a pack entry describes, its origin defaulting to its service's (the pack's
+/// version of the service when the pack carries it, else the one already in `scope`).
+async fn instance_model(
+    stores: &Stores,
+    pack: &Pack,
+    scope: Scope,
+    slug_str: &str,
+    instance: &super::PackInstance,
+) -> Result<Instance, ImportError> {
+    let slug = convert::parse_slug(slug_str)?;
+    let service_slug = convert::parse_slug(&instance.service)?;
+    let default_origin = match pack.services.get(&instance.service) {
+        Some(svc) => convert::parse_url(&svc.base_url)
+            .ok()
+            .and_then(|u| Origin::of(&u).ok()),
+        None => stores
+            .service()
+            .get_by_slug(scope, &service_slug)
+            .await?
+            .and_then(|svc| Origin::of(&svc.base_url).ok()),
+    }
+    .ok_or_else(|| {
+        ImportError::Store(format!(
+            "instance {slug_str:?}: service {:?} is not in the pack or in this scope",
+            instance.service
+        ))
+    })?;
+    Ok(convert::instance_from_pack(
+        scope,
+        slug,
+        instance,
+        &default_origin,
+    )?)
+}
+
+/// I5: the instance↔origin binding of an instance with an authorization is a human's decision,
+/// so a pack may neither move such an instance to another service or origin nor change the origin
+/// of a service one is bound over (in any scope — a space service backs personal instances too).
+/// Checked up front, so a dry run reports the same refusal.
+async fn ensure_bindings_kept(
+    stores: &Stores,
+    pack: &Pack,
+    scope: Scope,
+) -> Result<(), ImportError> {
+    for (slug_str, instance) in &pack.instances {
+        let slug = convert::parse_slug(slug_str)?;
+        let Some(row) = stores.instance().get(scope, &slug).await? else {
+            continue;
+        };
+        if row.authorization.is_none() {
+            continue;
+        }
+        let model = instance_model(stores, pack, scope, slug_str, instance).await?;
+        if model.service_slug != row.service_slug || model.bound_origin != row.bound_origin {
+            return Err(ImportError::Store(format!(
+                "instance {slug_str:?} has an authorization bound to {}; a pack cannot change \
+                 its service or origin — unbind it first",
+                row.bound_origin
+            )));
+        }
+    }
+    for (slug_str, svc) in &pack.services {
+        let slug = convert::parse_slug(slug_str)?;
+        let Some(row) = stores.service().get_by_slug(scope, &slug).await? else {
+            continue;
+        };
+        let new_origin = convert::parse_url(&svc.base_url)
+            .ok()
+            .and_then(|u| Origin::of(&u).ok());
+        if new_origin == Origin::of(&row.base_url).ok() {
+            continue;
+        }
+        if stores.instance().authorized_over_service(&slug).await? > 0 {
+            return Err(ImportError::Store(format!(
+                "service {slug_str:?}: an instance with an authorization is bound to its origin; \
+                 a pack cannot change that origin — unbind it first"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Refuses the import when any pack slug already lives in a scope other than `scope` — the
