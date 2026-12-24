@@ -212,3 +212,26 @@ async fn without_an_id_token_the_snapshot_ages_until_the_ttl_ends_it() -> Result
     assert_eq!(me(&router, &cookie).await.0, StatusCode::UNAUTHORIZED);
     db.teardown().await
 }
+
+/// A refreshed ID token without the `SY_OIDC_PERMS_CLAIM` claim is the IdP saying "no
+/// permissions": the snapshot becomes empty and, lacking `member`, the session stops at once.
+#[tokio::test]
+async fn a_refreshed_id_token_without_the_claim_empties_the_snapshot() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let idp = MockIdp::start().await;
+    let router = build_router(flow::state(&idp, &db.conn)?);
+    let cookie = login_as(&router, &idp, "erin", &["member", "admin"])
+        .await
+        .expect("login");
+
+    idp.set_omit_perms_claim(true);
+    expire_grants(&db.conn).await?;
+    assert_eq!(me(&router, &cookie).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(idp.refresh_calls(), 1);
+    let user = users::Entity::find().one(&db.conn).await?.expect("user");
+    assert_eq!(json!(user.permissions), json!([]), "snapshot overwritten");
+    db.teardown().await
+}

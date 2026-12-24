@@ -43,6 +43,7 @@ struct Inner {
     issued: u64,
     invalid_grant: bool,
     omit_id_token_on_refresh: bool,
+    omit_perms_claim: bool,
     refresh_delay: Option<Duration>,
     expires_in: u64,
     token_calls: u64,
@@ -111,6 +112,10 @@ impl MockIdp {
         self.with(|i| i.omit_id_token_on_refresh = on);
     }
 
+    pub fn set_omit_perms_claim(&self, on: bool) {
+        self.with(|i| i.omit_perms_claim = on);
+    }
+
     pub fn set_refresh_delay(&self, delay: Option<Duration>) {
         self.with(|i| i.refresh_delay = delay);
     }
@@ -155,6 +160,11 @@ fn id_token(base_url: &str, i: &Inner, nonce: Option<&str>) -> String {
     });
     if let Some(n) = nonce {
         claims["nonce"] = json!(n);
+    }
+    if i.omit_perms_claim
+        && let Some(map) = claims.as_object_mut()
+    {
+        map.remove("perms");
     }
     format!(
         "{}.{}.",
