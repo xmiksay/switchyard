@@ -8,8 +8,8 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0–4 jsou připravené k implementaci (4 kola security review). Další krok je **Fáze 0**
-(přejmenování) na vlastní větvi z `master` po merge tohoto plánu.
+Fáze 0 (přejmenování) a Fáze 1 (Rune a stav) jsou hotové. Další krok je **Fáze 2a** (identita a
+práva). Fáze 2–4 jsou připravené k implementaci (4 kola security review).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
 pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.

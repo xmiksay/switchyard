@@ -12,7 +12,8 @@ See [`../plan.md`](../plan.md) for the design document and [`../docs/architectur
 for the module-level map.
 
 **Direction:** this is **switchyard** (renamed from its predecessor in roadmap Phase 0), growing
-towards webhooks, Rune scripts, runners for commands and Claude Code agents, and IdP permissions.
+towards webhooks, runners for commands and Claude Code agents, and IdP permissions. Roadmap Fáze 1
+(Rune scripts and the script state store) has landed.
 Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md),
 [`../docs/agents.md`](../docs/agents.md) and [`../docs/plugins.md`](../docs/plugins.md); phases and
 decisions: [`../docs/roadmap.md`](../docs/roadmap.md). The layers and contracts that must stay
@@ -81,7 +82,8 @@ afterwards, per service, through `/api/auth_providers` (the web UI's auth-provid
 signed-in session is the only way to create, change or delete one; there is no CLI command for it.
 
 **Every definition is owned.** `owner_id` sits on `services`, `auth_providers`, `api_calls`,
-`scripts`, `endpoints`, `runs` and `service_tokens`. Slugs are unique **per owner**
+`scripts`, `endpoints`, `runs` and `service_tokens` (and on `state_entries`, the script state
+store). Slugs are unique **per owner**
 (`ux_*_owner_slug`), not globally — two different people's `demo` endpoints coexist fine.
 Sharing between owners is out-of-band, via a YAML pack, never a shared row — export/import is
 both a CLI pair (`switchyard export`/`switchyard import`) and an HTTP pair
@@ -122,15 +124,27 @@ deployment-specific lives here.
   UID 10001 on a read-only root FS — the server must never need to write outside `/tmp`.
 - **`rust-embed` reads from disk in debug builds**, so after `make ui` the new assets are served
   without recompiling.
-- **`serde_json` must never enable `preserve_order`.** `rhai::Map` is a `BTreeMap` and default
-  `serde_json::Map` is too, so both sort identically and every Rhai boundary round-trips in stable
-  order. A unit test guards this.
-- **Rhai gets a hand-assembled package set, never `StandardPackage`** — which includes
-  `BasicTimePackage`, i.e. a wall clock inside a script. A golden test over the engine's registered
-  function signatures catches an accidental re-addition.
-- **The Rhai host bindings are `api` / `api_many` / `api_try`, never `call`.** `call` is the
-  reserved `KEYWORD_FN_PTR_CALL`; a same-named `register_fn` is silently shadowed rather than
-  rejected. See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
+- **Scripts are Rune, pinned exactly (`rune = "=0.14.2"`).** Bumping it means re-running the
+  golden probe (`src/script/engine_probe.golden`) and the limit tests — `engine::vm_failure`
+  classifies the instruction-budget and memory-limit errors by their display text.
+- **The script context is `Context::with_config(false)` plus our own modules, never
+  `with_default_modules()`** — the latter's `println`/`dbg` write to stdout. A golden probe over
+  the script-visible names (host API, stdlib, and the `std::fs`/`std::env`/`std::process`/
+  `std::net`/`timestamp()` names that must stay absent) catches an accidental addition. Never add
+  the `rune-modules` crate.
+- **The host API is `api` / `api_many` / `api_try` and `state_get` / `state_set` /
+  `state_delete` / `state_compare` / `state_cas`** — all `async`, all returning a Rune `Result`
+  (`api(..).await?`). It is a contract (architecture: replaceable layers); `bindings::BINDING_NAMES`
+  lists it. See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
+- **The VM runs on a blocking thread** (`spawn_blocking` + `Handle::block_on`) and reaches the run
+  only through the bridge channel; Rune values are `!Send`, so nothing but JSON and
+  `ScriptFailure` crosses back. A CPU loop is stopped by the instruction budget, not the
+  wall-clock watchdog (which only fires at an `.await`).
+- **Script state is partitioned by the plan owner** (`state_entries`, `store::StateStore`) until
+  Fáze 2's spaces. Every write takes a per-owner advisory lock; keep it that way, or the key limit
+  and `state_cas(.., 0, ..)` stop being race-free.
+- **`serde_json` must never enable `preserve_order`.** Output JSON objects are key-sorted
+  everywhere (packs, digests, schemas) — the surviving half of the retired I7.
 - **Never run `vue-tsc --noEmit` directly against `web/`.** The project is `composite: true`
   (project references), so a bare `--noEmit` invocation can exit `0` while silently checking
   nothing. Always go through `npm run typecheck` (`vue-tsc -b --force`) or `make lint`.
@@ -140,8 +154,9 @@ deployment-specific lives here.
 
 ## Conventions & invariants
 
-The seven invariants and their physical enforcement points are documented in the crate-level doc
-comment in `src/lib.rs` — read it before touching `http/`, `resolve/`, `runtime/` or `script/`.
+The invariants (I1–I6; I7 is retired) and their physical enforcement points are documented in the
+crate-level doc comment in `src/lib.rs` — read it before touching `http/`, `resolve/`, `runtime/`
+or `script/`.
 
 `plan.md`'s I8 (versioned, immutable definitions) is deliberately **not** implemented. Definitions
 are mutable and last-write-wins; history lives in the run log, where every run stores a complete

@@ -8,7 +8,7 @@
 | Web | Axum 0.8 + Tokio |
 | Persistence | SeaORM 1.1 + PostgreSQL |
 | Upstream HTTP | reqwest 0.12 with a custom guarded DNS resolver |
-| Scripting | Rhai 1.x, `new_raw()` with a hand-assembled package set |
+| Scripting | Rune 0.14 (exact pin), async, `Context::with_config(false)` plus this crate's stdlib and host API |
 | Projection | `serde_json_path` (RFC 9535) |
 | Frontend | Vue 3 + TypeScript + Vite + Tailwind 4 + Pinia, embedded via `rust-embed` |
 | Errors | `anyhow` above the model boundary, `thiserror` below it |
@@ -31,7 +31,7 @@ rows (or an imported YAML pack)
   EndpointPlan (immutable, cached, generation-guarded)
         │
         ├──► server::mcp     tools/list, tools/call, invoke
-        ├──► script          Rhai, api() / api_many() / api_try()
+        ├──► script          Rune, api() / api_many() / api_try() / state_*()
         └──► cli             switchyard call / script run
                  │
                  ▼
@@ -67,8 +67,8 @@ fast and the integration suite small, and it is worth defending against convenie
 | `project` | Declarative JSONPath projection. |
 | `resolve` | Rows → validated `EndpointPlan`. The invariant chokepoint. |
 | `runtime` | Budgets, dispatch, fan-out, partial failure, the tagged `{kind, message, status}` error object (`error_object`) every failed call is described by, the audit record. |
-| `script` | Rhai: sandboxed engine, the `api`/`api_many`/`api_try` bindings, the sync/async bridge, the date/JSON/YAML/regex/text standard library. See [`docs/scripting.md`](scripting.md) for the full script-callable reference. |
-| `store` | Per-aggregate façades over the database. |
+| `script` | Rune: sandboxed engine (instruction budget, memory limit, wall-clock watchdog), the host API (`api`/`api_many`/`api_try`, `state_*`), the bridge from the VM's blocking thread to the run's task, the date/JSON/YAML/regex/text standard library. See [`docs/scripting.md`](scripting.md) for the full script-callable reference. |
+| `store` | Per-aggregate façades over the database, including `StateStore` for the script state store. |
 | `entity`, `migration` | SeaORM entities and in-crate migrations. |
 | `pack` | Portable YAML export/import — carries no auth providers at all (an api_call names none of its own, and a pack has no `auth_providers` map either). |
 | `server` | MCP data plane, OAuth 2.1 AS, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`), embedded SPA. |
@@ -130,7 +130,7 @@ Five definition entities, each independently owned, plus identity, tokens and au
 | `service` | Base URL, origin allowlist, rate limit, default headers, timeouts, concurrency. The thing that changes when a pack is shared. A path on the base URL (`https://host/api/v1`) is a prefix every api_call's `path_template` is appended to; a query string or fragment is rejected at write time. |
 | `auth_provider` | Kind (bearer / api key / OAuth), the credential source — either the env **key name** or the value itself, held on the row for the per-owner case — declared scopes, and the origin it is bound to. `service_id` is `UNIQUE`: a service has at most one, and every api_call on it uses it — an api_call carries no auth reference of its own. |
 | `api_call` | One operation: method, path template, typed params, projection, read/write class, idempotency, tags. |
-| `script` | A Rhai composition, its declared api_calls, its budgets. |
+| `script` | A Rune composition, its declared api_calls, its budgets. |
 | `endpoint` | What an agent sees: a tag expression over api_calls and scripts, aliases, budgets, a read/write ceiling. |
 
 Grouping is by **tags, many-to-many** — not a tree. A tag comes from the service, the domain and
@@ -187,7 +187,19 @@ and the rest) beside its human-readable message — the same tag a script sees o
 differently. Without it the log could only be filtered by matching prose.
 
 `run_calls.seq` is the **input** index of a
-fan-out, never the completion index — invariant I7 made durable.
+fan-out, never the completion index — the ordering guarantee that survived I7's retirement.
+
+**`state_entries`** (migration `m0011_state`) is the script state store (design §5, *Stav*): one row
+per `(owner_id, namespace, key)` with a `mode` (`value` — JSONB, readable; `hash` — an argon2id PHC
+string, write and compare only), a `version` that grows on every write (compare-and-swap via
+`state_cas`), and an optional `expires_at`. Until Fáze 2 introduces spaces, state is partitioned by
+the owner of the endpoint plan a script runs on. Every write holds a per-owner
+`pg_advisory_xact_lock`, which makes the `SY_STATE_MAX_KEYS` limit exact and "create only if
+absent" (`expected_version = 0`) race-free. Expired rows are invisible to reads and purged by the
+retention sweep (`server::retention`). Limits: `SY_STATE_MAX_VALUE_BYTES` (64 KiB),
+`SY_STATE_MAX_KEYS` (10 000 per owner), `SY_STATE_MAX_COMPARES` (10 per run); every `state_*` call
+also counts against the run's `max_calls`. State is data, not a definition — not versioned, not in
+a pack, and not yet visible in the UI (that waits for Fáze 2's roles).
 
 ## Replaceable layers and contracts
 
@@ -199,7 +211,7 @@ in the rest behind the same interface, never by widening it.
 |---|---|---|---|
 | execution | `Executor` | `runtime::Executor`, in-process on the server | runner daemon → k8s Job |
 | agent | `AgentRuntime` | — (not built yet) | Claude Code first, other CLIs later |
-| scripts | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rhai, `api` / `api_many` / `api_try` (`script`) | Rune, then any other engine |
+| scripts | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rune behind `script::bindings` (`api` / `api_many` / `api_try`, `state_*`); the golden probe pins the surface | any other engine |
 | authorization | authorization kind | `auth_providers` per service (`http::auth`) | new flows and IdPs |
 | inputs | hook, cron, MCP, HTTP API, message channels | MCP (`server::mcp`) and the session-only admin API (`server::api`) | more channels and plugins |
 
@@ -213,8 +225,9 @@ never a side effect of an implementation swap:
 
 ## Invariants
 
-The seven invariants and the exact function enforcing each are in the crate-level doc comment in
-`src/lib.rs`. Read it before touching `http/`, `resolve/`, `runtime/` or `script/`.
+The invariants I1–I6 and the exact function enforcing each are in the crate-level doc comment in
+`src/lib.rs` (I7 is retired, see below). Read it before touching `http/`, `resolve/`, `runtime/`
+or `script/`.
 
 **I3's containment boundary is the service's base path, not just its origin.** `http::bind`
 prepends `base_url`'s path to the rendered `path_template` (exactly one `/` at the join; a bare or
@@ -235,14 +248,13 @@ things it could not preserve:
 - Packs live outside the database. Importing one exported before this change, whose templates
   spell out the base path, doubles the prefix; re-export packs after upgrading.
 
-**I7 is no longer absolute.** Ordering and budget attribution are unconditionally deterministic —
-input-order fan-out assembly, whole-batch call reservation, index-order byte commit — and that half
-is what `run_calls.seq` records. But scripts need real date logic to be useful for transformation,
-so time enters through two separate doors: `execution_start()`, frozen for the run and recorded on
-it, and `now()`, the live wall clock. A script built only on the former is reproducible and
-replayable from its run record; one that calls the latter is not, and that trade is visible in the
-script's own source rather than hidden in the engine. `BasicTimePackage` is still excluded, and a
-golden test still fails if it reappears.
+**I7 is retired** (roadmap Fáze 1). Rune objects have no stable iteration order, and a script may
+read the clock and the state store, so a script's output is no longer promised to be reproducible.
+What stays unconditional is mechanical: input-order fan-out assembly, whole-batch call reservation,
+index-order byte commit — what `run_calls.seq` records — and the `BTreeMap`/`BTreeSet` convention
+that keeps schemas, packs and digests byte-stable. Time still enters through two separate doors:
+`execution_start()`, frozen for the run and recorded on it, and `now()`, the live wall clock; a
+script built only on the former (and no state) replays from its run record.
 
 `plan.md`'s **I8 — versioned, immutable definitions — is deliberately not implemented.** Definitions
 are mutable and last-write-wins. This trades the ability to pin a tool version for a much smaller

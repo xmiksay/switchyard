@@ -12,7 +12,8 @@ alongside a snapshot of the definition that produced it.
 Three levels of use:
 
 1. **Declarative** — define an `api_call` and expose it as a tool.
-2. **Compositional** — a Rhai script folds several `api_call`s into one model-usable answer.
+2. **Compositional** — a Rune script folds several `api_call`s into one model-usable answer, and
+   can keep small pieces of state between runs (`state_*`).
 3. **Portable** — definitions export as a credential-free YAML pack; the recipient supplies their
    own service URL and token.
 
@@ -108,6 +109,7 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_BASE_URL` | the public origin — the OAuth issuer; set it, the default is the bind address |
 | `SY_OIDC_ISSUER` / `SY_OIDC_CLIENT_ID` / `SY_OIDC_CLIENT_SECRET` | optional external login, all three or none |
 | `SY_SEED_EMAIL` / `SY_SEED_PASSWORD` | optional first user, both or neither |
+| `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per owner / 10 compares per run) |
 | `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
 
 **Releasing:** bump `version` in `Cargo.toml`, merge, then push a tag `vX.Y.Z` matching it.
@@ -122,14 +124,14 @@ Image Updater picks up new `X.Y.Z` tags from there.
 
 ## How it is built
 
-Single Rust crate — Axum, SeaORM/Postgres, Rhai — with a Vue 3 SPA (the read-write admin UI)
+Single Rust crate — Axum, SeaORM/Postgres, Rune — with a Vue 3 SPA (the read-write admin UI)
 embedded in the binary by `rust-embed`, so deployment is one file. `build.rs` builds the SPA, and
 writes a placeholder first so a clean clone compiles with no Node installed.
 
 There is no admin/non-admin distinction between signed-in users: a session can read and write
 every definition it owns; a service token or OAuth-authenticated MCP client can only call tools.
 See [`docs/architecture.md`](docs/architecture.md) for the auth model and data model, and
-[`docs/scripting.md`](docs/scripting.md) for what a Rhai script can call.
+[`docs/scripting.md`](docs/scripting.md) for what a Rune script can call.
 
 The design document is [`plan.md`](plan.md) (a historical record — its final section notes where
 the implementation deliberately diverged); the module map and the invariants are in
