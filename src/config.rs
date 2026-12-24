@@ -216,8 +216,7 @@ pub fn redact_db_url(url: &str) -> String {
     }
 }
 
-/// An empty value falls back to the default; a malformed one is an error. A typo must never
-/// silently become the default — that is how a production box ends up on a dev setting.
+/// `SY_STATE_*` limits for the script state store, each falling back to [`StateLimits::default`].
 fn state_limits(get: &impl Fn(&str) -> Option<String>) -> Result<StateLimits> {
     let d = StateLimits::default();
     Ok(StateLimits {
@@ -235,6 +234,8 @@ fn state_limits(get: &impl Fn(&str) -> Option<String>) -> Result<StateLimits> {
     })
 }
 
+/// An empty value falls back to the default; a malformed one is an error. A typo must never
+/// silently become the default — that is how a production box ends up on a dev setting.
 fn parse_or<T>(v: Option<String>, default: T, key: &str) -> Result<T>
 where
     T: std::str::FromStr,
@@ -256,139 +257,5 @@ fn parse_bool(v: Option<String>) -> Result<bool> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
-        let map: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        move |k| map.get(k).cloned()
-    }
-
-    #[test]
-    fn database_url_is_required() {
-        assert!(Config::from_lookup(lookup(&[])).is_err());
-    }
-
-    #[test]
-    fn defaults_apply_and_base_url_is_derived() {
-        let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
-        assert_eq!(c.port, 8080);
-        assert_eq!(c.base_url, "http://127.0.0.1:8080");
-        assert_eq!(c.run_retention_days, 30);
-        assert!(!c.allow_loopback_upstream);
-    }
-
-    #[test]
-    fn empty_value_falls_back_but_garbage_errors() {
-        let ok = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_PORT", "  "),
-        ]));
-        assert_eq!(ok.unwrap().port, 8080);
-        let bad = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_PORT", "eighty"),
-        ]));
-        assert!(bad.unwrap_err().to_string().contains("SY_PORT"));
-    }
-
-    #[test]
-    fn base_url_loses_its_trailing_slash() {
-        let c = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_BASE_URL", "https://tools.example.com/"),
-        ]))
-        .unwrap();
-        assert_eq!(c.base_url, "https://tools.example.com");
-    }
-
-    #[test]
-    fn base_url_must_carry_a_scheme() {
-        let e = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_BASE_URL", "tools.example.com"),
-        ]));
-        assert!(e.unwrap_err().to_string().contains("SY_BASE_URL"));
-    }
-
-    #[test]
-    fn first_user_seed_needs_both_halves() {
-        let e = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_SEED_EMAIL", "a@b.c"),
-        ]));
-        assert!(e.is_err());
-    }
-
-    #[test]
-    fn oidc_is_none_when_unconfigured() {
-        let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
-        assert!(c.oidc.is_none());
-    }
-
-    #[test]
-    fn oidc_requires_all_three_vars_together() {
-        let e = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_OIDC_ISSUER", "https://idp.example.com"),
-            ("SY_OIDC_CLIENT_ID", "abc"),
-        ]));
-        assert!(e.is_err());
-    }
-
-    #[test]
-    fn oidc_configures_and_derives_the_redirect_uri() {
-        let c = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_BASE_URL", "https://tools.example.com"),
-            ("SY_OIDC_ISSUER", "https://idp.example.com/"),
-            ("SY_OIDC_CLIENT_ID", "abc"),
-            ("SY_OIDC_CLIENT_SECRET", "shh"),
-        ]))
-        .unwrap();
-        let oidc = c.oidc.expect("oidc configured");
-        assert_eq!(oidc.issuer, "https://idp.example.com");
-        assert_eq!(oidc.client_id, "abc");
-        assert_eq!(
-            oidc.redirect_uri,
-            "https://tools.example.com/login/oidc/callback"
-        );
-    }
-
-    #[test]
-    fn oidc_issuer_must_carry_a_scheme() {
-        let e = Config::from_lookup(lookup(&[
-            ("DATABASE_URL", "postgres://x/y"),
-            ("SY_OIDC_ISSUER", "idp.example.com"),
-            ("SY_OIDC_CLIENT_ID", "abc"),
-            ("SY_OIDC_CLIENT_SECRET", "shh"),
-        ]));
-        assert!(e.unwrap_err().to_string().contains("SY_OIDC_ISSUER"));
-    }
-
-    #[test]
-    fn db_url_password_is_redacted() {
-        assert_eq!(
-            redact_db_url("postgres://u:hunter2@h:5432/d"),
-            "postgres://u:***@h:5432/d"
-        );
-        assert_eq!(redact_db_url("postgres://h:5432/d"), "postgres://h:5432/d");
-        assert_eq!(redact_db_url("not a url"), "not a url");
-    }
-
-    #[test]
-    fn credential_keys_are_filtered_and_sorted() {
-        let keys = credential_env_keys(|| {
-            vec![
-                ("SY_CRED_Z".into(), "s".into()),
-                ("PATH".into(), "/bin".into()),
-                ("SY_CRED_A".into(), "s".into()),
-            ]
-        });
-        assert_eq!(keys, vec!["SY_CRED_A", "SY_CRED_Z"]);
-    }
-}
+#[path = "config_tests.rs"]
+mod tests;

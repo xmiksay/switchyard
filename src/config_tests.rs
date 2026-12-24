@@ -1,0 +1,165 @@
+use super::*;
+use std::collections::HashMap;
+
+fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
+    let map: HashMap<String, String> = pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    move |k| map.get(k).cloned()
+}
+
+#[test]
+fn database_url_is_required() {
+    assert!(Config::from_lookup(lookup(&[])).is_err());
+}
+
+#[test]
+fn defaults_apply_and_base_url_is_derived() {
+    let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
+    assert_eq!(c.port, 8080);
+    assert_eq!(c.base_url, "http://127.0.0.1:8080");
+    assert_eq!(c.run_retention_days, 30);
+    assert!(!c.allow_loopback_upstream);
+}
+
+#[test]
+fn empty_value_falls_back_but_garbage_errors() {
+    let ok = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_PORT", "  "),
+    ]));
+    assert_eq!(ok.unwrap().port, 8080);
+    let bad = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_PORT", "eighty"),
+    ]));
+    assert!(bad.unwrap_err().to_string().contains("SY_PORT"));
+}
+
+#[test]
+fn base_url_loses_its_trailing_slash() {
+    let c = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_BASE_URL", "https://tools.example.com/"),
+    ]))
+    .unwrap();
+    assert_eq!(c.base_url, "https://tools.example.com");
+}
+
+#[test]
+fn base_url_must_carry_a_scheme() {
+    let e = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_BASE_URL", "tools.example.com"),
+    ]));
+    assert!(e.unwrap_err().to_string().contains("SY_BASE_URL"));
+}
+
+#[test]
+fn first_user_seed_needs_both_halves() {
+    let e = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_SEED_EMAIL", "a@b.c"),
+    ]));
+    assert!(e.is_err());
+}
+
+#[test]
+fn oidc_is_none_when_unconfigured() {
+    let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
+    assert!(c.oidc.is_none());
+}
+
+#[test]
+fn oidc_requires_all_three_vars_together() {
+    let e = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_OIDC_ISSUER", "https://idp.example.com"),
+        ("SY_OIDC_CLIENT_ID", "abc"),
+    ]));
+    assert!(e.is_err());
+}
+
+#[test]
+fn oidc_configures_and_derives_the_redirect_uri() {
+    let c = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_BASE_URL", "https://tools.example.com"),
+        ("SY_OIDC_ISSUER", "https://idp.example.com/"),
+        ("SY_OIDC_CLIENT_ID", "abc"),
+        ("SY_OIDC_CLIENT_SECRET", "shh"),
+    ]))
+    .unwrap();
+    let oidc = c.oidc.expect("oidc configured");
+    assert_eq!(oidc.issuer, "https://idp.example.com");
+    assert_eq!(oidc.client_id, "abc");
+    assert_eq!(
+        oidc.redirect_uri,
+        "https://tools.example.com/login/oidc/callback"
+    );
+}
+
+#[test]
+fn oidc_issuer_must_carry_a_scheme() {
+    let e = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_OIDC_ISSUER", "idp.example.com"),
+        ("SY_OIDC_CLIENT_ID", "abc"),
+        ("SY_OIDC_CLIENT_SECRET", "shh"),
+    ]));
+    assert!(e.unwrap_err().to_string().contains("SY_OIDC_ISSUER"));
+}
+
+#[test]
+fn db_url_password_is_redacted() {
+    assert_eq!(
+        redact_db_url("postgres://u:hunter2@h:5432/d"),
+        "postgres://u:***@h:5432/d"
+    );
+    assert_eq!(redact_db_url("postgres://h:5432/d"), "postgres://h:5432/d");
+    assert_eq!(redact_db_url("not a url"), "not a url");
+}
+
+#[test]
+fn credential_keys_are_filtered_and_sorted() {
+    let keys = credential_env_keys(|| {
+        vec![
+            ("SY_CRED_Z".into(), "s".into()),
+            ("PATH".into(), "/bin".into()),
+            ("SY_CRED_A".into(), "s".into()),
+        ]
+    });
+    assert_eq!(keys, vec!["SY_CRED_A", "SY_CRED_Z"]);
+}
+
+#[test]
+fn state_limits_default_parse_and_reject_garbage() {
+    let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
+    assert_eq!(c.state, StateLimits::default());
+
+    let c = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_STATE_MAX_VALUE_BYTES", "1024"),
+        ("SY_STATE_MAX_KEYS", "50"),
+        ("SY_STATE_MAX_COMPARES", "3"),
+    ]))
+    .unwrap();
+    assert_eq!(
+        c.state,
+        StateLimits {
+            max_value_bytes: 1024,
+            max_keys: 50,
+            max_compares: 3,
+        }
+    );
+
+    for key in [
+        "SY_STATE_MAX_VALUE_BYTES",
+        "SY_STATE_MAX_KEYS",
+        "SY_STATE_MAX_COMPARES",
+    ] {
+        let bad = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y"), (key, "lots")]));
+        assert!(bad.unwrap_err().to_string().contains(key), "{key}");
+    }
+}
