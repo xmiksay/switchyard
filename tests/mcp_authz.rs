@@ -248,3 +248,83 @@ async fn the_control_plane_writes_the_space_only_for_an_admin() -> Result<()> {
     assert_eq!(scope, Some(Scope::Space));
     h.db.teardown().await
 }
+
+/// roadmap 2a `user disable`: an OAuth access token stops working on `/mcp` the moment its user is
+/// disabled (the gate), and `disable`'s revocation deletes it for good.
+#[tokio::test]
+async fn a_disabled_users_oauth_token_is_refused_on_mcp() -> Result<()> {
+    let Some(h) = setup().await? else {
+        return Ok(());
+    };
+    let user = h.db.create_user_with(&["member"]).await?;
+    let (client, _) = h
+        .stores
+        .oauth()
+        .register_client(
+            switchyard::store::NewOauthClient {
+                client_name: "c".into(),
+                redirect_uris: vec!["http://client.example/cb".into()],
+                grant_types: vec!["authorization_code".into()],
+                token_endpoint_auth_method: "none".into(),
+                scope: None,
+            },
+            false,
+        )
+        .await?;
+    let issued = h
+        .stores
+        .oauth()
+        .issue_token(
+            switchyard::store::TokenGrant {
+                client_id: client.id,
+                user_id: user,
+                scope: Some("mcp".into()),
+                resource: None,
+            },
+            std::time::Duration::from_secs(300),
+            None,
+        )
+        .await?;
+    let initialize = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"});
+    let (status, _, _) = raw(
+        &h,
+        Method::POST,
+        "/mcp",
+        None,
+        Some(&issued.access_token),
+        Some(initialize.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    h.stores.user().set_disabled(user, true).await?;
+    let (status, headers, _) = raw(
+        &h,
+        Method::POST,
+        "/mcp",
+        None,
+        Some(&issued.access_token),
+        Some(initialize.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(headers.contains_key(header::WWW_AUTHENTICATE));
+
+    assert_eq!(h.stores.oauth().delete_all_for_user(user).await?, 1);
+    h.stores.user().set_disabled(user, false).await?;
+    let (status, _, _) = raw(
+        &h,
+        Method::POST,
+        "/mcp",
+        None,
+        Some(&issued.access_token),
+        Some(initialize),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "revoked tokens stay revoked after enable"
+    );
+    h.db.teardown().await
+}
