@@ -50,7 +50,7 @@ pub use rune_engine::RuneEngine;
 pub use state::StateAccess;
 
 /// Everything a script run shares with the rest of its tool run —
-/// [`crate::runtime::Executor::run_tool`] builds these once per run and passes them through.
+/// [`crate::runtime::Executor::run`] builds these once per run and passes them through.
 /// `state` is `None` when there is no database behind the run (unit tests).
 pub struct ScriptHost<'a, 'b> {
     pub engine: Arc<dyn ScriptEngine>,

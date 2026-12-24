@@ -2,13 +2,12 @@
 //! debugging loop the crate has: resolve the endpoint's plan, dispatch exactly once, print the
 //! result.
 //!
-//! [`execute`] does **not** call [`crate::runtime::Executor::run_tool`] — its `RunResult` is
-//! deliberately narrow (`run_id`/`status`/`value`/`error`, see that type's own module docs) and
-//! never exposes the pre-projection [`crate::runtime::dispatch::DispatchOutcome`], so `--raw`
-//! would have nothing to show. Instead it assembles the same public building blocks `run_tool`
+//! [`execute`] does **not** call [`crate::runtime::Executor::run`] — its `RunResult` never
+//! exposes the pre-projection [`crate::runtime::dispatch::DispatchOutcome`], so `--raw` would have
+//! nothing to show. Instead it assembles the same public building blocks `Executor::run`
 //! itself uses for an api_call target — `RunCredentials`, [`ConcurrencyLimits`],
 //! [`BudgetMeter`], [`partial::run_batch`], [`recorder::record`] — which is exactly one HTTP
-//! dispatch and one recorded `runs`/`run_calls` row, identical in shape to what `run_tool` would
+//! dispatch and one recorded `runs`/`run_calls` row, identical in shape to what `Executor::run` would
 //! have produced. `runtime::dispatch`'s own module doc names "the CLI" as one of the direct
 //! callers its `pub` surface is built for, alongside a script's own `api()`/`api_many()`
 //! bindings; this module is that caller.
@@ -104,7 +103,7 @@ pub(crate) async fn setup(
 }
 
 /// Dispatches `name` once against `plan` and records the run. See the module doc for why this —
-/// not `Executor::run_tool` — is what both `run` and `tests/cli.rs` call.
+/// not `Executor::run` — is what both `run` and `tests/cli.rs` call.
 pub async fn execute(
     stores: &Stores,
     pool: &UpstreamPool,

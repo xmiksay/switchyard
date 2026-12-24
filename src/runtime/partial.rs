@@ -83,7 +83,7 @@ pub struct BatchEntry {
     pub outcome: ItemOutcome,
 }
 
-/// The run-level verdict [`run_batch`] hands back, for `Executor::run_tool` to turn into a
+/// The run-level verdict [`run_batch`] hands back, for `Executor::run` to turn into a
 /// `store::run::RunStatus`. The plan pins down the budget *mechanics* but not this status
 /// taxonomy, so this is a documented judgment call, not something re-derived from ambiguous
 /// text.

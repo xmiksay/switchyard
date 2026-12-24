@@ -86,7 +86,7 @@ async fn call_prints_the_projected_value_and_raw_shows_what_it_dropped() -> Resu
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
-    let pool = loopback_pool();
+    let pool = std::sync::Arc::new(loopback_pool());
 
     let outcome = call::execute(
         &stores,
@@ -132,7 +132,7 @@ async fn call_on_an_unknown_slug_fails_cleanly_instead_of_panicking() -> Result<
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
-    let pool = loopback_pool();
+    let pool = std::sync::Arc::new(loopback_pool());
 
     let err = call::execute(&stores, &pool, policy(), &plan, "does-not-exist", json!({}))
         .await
@@ -149,7 +149,7 @@ async fn call_on_a_script_tool_fails_cleanly_rather_than_dispatching_it() -> Res
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
-    let pool = loopback_pool();
+    let pool = std::sync::Arc::new(loopback_pool());
 
     // `item-summary` is the demo pack's script tool — `call` targets api_calls only and must
     // refuse it rather than silently misdispatch (`dispatch::resolve`'s own `NotAnApiCall`).
@@ -167,7 +167,7 @@ async fn script_run_composes_two_api_calls_in_input_order_with_a_breakdown() -> 
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
-    let pool = loopback_pool();
+    let pool = std::sync::Arc::new(loopback_pool());
 
     let outcome = script::execute(
         &stores,
@@ -212,7 +212,7 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
         eprintln!("TEST_DATABASE_URL unset — skipping");
         return Ok(());
     };
-    let pool = loopback_pool();
+    let pool = std::sync::Arc::new(loopback_pool());
 
     // A hand-built script calling an instance it never declared — `dispatch::resolve` rejects it
     // (I1) before any HTTP happens, giving a deterministic runtime failure with a known line,

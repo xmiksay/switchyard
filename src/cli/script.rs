@@ -1,31 +1,25 @@
 //! `switchyard script run <script_slug> --arg k=v ... [--endpoint <slug>]` — the script-composing
-//! sibling of `cli::call`. See that module's own doc for why [`execute`] doesn't call
-//! [`crate::runtime::Executor::run_tool`] directly: `RunResult` never exposes the per-call
-//! breakdown a composed script needs to be debuggable, but [`crate::script::ScriptRun::calls`]
-//! does, so this assembles the same building blocks `run_tool`'s script branch uses
-//! (`RunCredentials`, [`ConcurrencyLimits`], [`BudgetMeter`], [`crate::script::run_script`],
-//! [`recorder::record`]) directly — and, same reasoning as `cli::call`, is why `execute` (not
-//! `run`) is what `tests/cli.rs` drives.
+//! sibling of `cli::call`. A script run is an ordinary run through the [`Executor`] (roadmap 2d,
+//! `channel = cli`), so `endpoint()` child runs work here as anywhere; its
+//! [`crate::runtime::RunResult`] carries the per-call breakdown a composed script needs to be
+//! debuggable. [`execute`] (not `run`) is what `tests/cli.rs` drives.
 
-use anyhow::{Context, Result, anyhow, bail};
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::credential::Delegation;
 use crate::http::{SsrfPolicy, UpstreamPool};
-use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::ToolTarget;
-use crate::runtime::budget::BudgetMeter;
-use crate::runtime::credentials::{Minter, RunCredentials};
-use crate::runtime::dispatch::DispatchContext;
-use crate::runtime::fanout::ConcurrencyLimits;
 use crate::runtime::partial::BatchEntry;
-use crate::runtime::recorder::{self, RunRecord};
+use crate::runtime::{Executor, RunSpec};
 use crate::script::{RunScriptError, ScriptFailure};
-use crate::store::{RunCaller, RunCallerKind, RunOutcome, Stores};
+use crate::store::{RunCaller, RunCallerKind, RunChannel, RunOutcome, Stores};
 
-use super::call::{self, CALLER_ID, MAX_REDIRECTS};
+use super::call::{self, CALLER_ID};
 use crate::model::StateLimits;
 
 /// One script run, ready for a CLI to print: the recorded run's id and status, the returned
@@ -46,7 +40,7 @@ pub struct ScriptOutcome {
 /// why this — not `Executor::run_tool` — is what both `run` and `tests/cli.rs` call.
 pub async fn execute(
     stores: &Stores,
-    pool: &UpstreamPool,
+    pool: &Arc<UpstreamPool>,
     policy: SsrfPolicy,
     plan: &EndpointPlan,
     name: &str,
@@ -56,7 +50,7 @@ pub async fn execute(
     let tool = plan
         .tool(name)
         .ok_or_else(|| anyhow!("no such tool {name:?} on endpoint {:?}", plan.slug.as_str()))?;
-    let script_slug: &Slug = match &tool.target {
+    let script_slug = match &tool.target {
         ToolTarget::Script(slug) => slug,
         ToolTarget::Method { .. } => {
             bail!("{name:?} is an api_call, not a script — use `switchyard call` instead")
@@ -65,9 +59,6 @@ pub async fn execute(
             bail!("{name:?} is a tool of nested endpoint {endpoint:?}; run it there")
         }
     };
-    // `tool.target` was resolved from `plan.tools`, which `resolve::build_plan` only ever
-    // populates from `plan.scripts`' own keys — this can only be absent if that invariant
-    // breaks, so this errors rather than indexing/unwrapping into a panic.
     let script = plan.scripts.get(script_slug).ok_or_else(|| {
         anyhow!("internal: {script_slug} resolved as a tool but is absent from plan.scripts")
     })?;
@@ -83,73 +74,41 @@ pub async fn execute(
         _ => args,
     };
 
+    let executor =
+        Executor::new(stores.clone(), Arc::clone(pool), policy).with_state_limits(state_limits);
     // The CLI has no user, so no delegation: a delegated instance fails `no_user_assertion`.
-    let credentials = RunCredentials::new(
-        std::sync::Arc::new(Minter::offline()),
-        Some(stores.clone()),
-        Delegation::None,
-    );
-    let ctx = DispatchContext {
-        pool,
-        policy: &policy,
-        credentials: &credentials,
-        max_redirects: MAX_REDIRECTS,
-    };
-    let limits = ConcurrencyLimits::build(plan, tool.budgets.max_concurrency);
-    let meter = BudgetMeter::new(tool.budgets);
-
-    let host = crate::script::ScriptHost {
-        engine: crate::script::default_engine(),
-        plan,
-        ctx: &ctx,
-        limits: &limits,
-        meter: &meter,
-        state: Some(crate::script::StateAccess {
-            store: stores.state(),
-            scope: plan.scope,
-            layer: plan.draft.as_ref().map(|d| d.layer),
-            limits: state_limits,
-        }),
-        link: None,
-    };
-    let script_result = crate::script::run_script(&host, script_slug, script, args.clone()).await;
-
-    let calls = script_result.calls;
-    let (status, value, error) = match script_result.outcome {
-        Ok(value) => (RunOutcome::Ok, Some(value), None),
-        Err(e) => (RunOutcome::Error, None, Some(e)),
-    };
-
-    let run_id = recorder::record(
-        stores,
-        RunRecord {
-            plan,
-            tool,
-            // Same reasoning as `cli::call`'s own site: a CLI invocation is the trusted local
-            // operator, never a token/session/OAuth caller.
+    let result = executor
+        .run(RunSpec {
+            plan: Arc::new(plan.clone()),
+            tool: name.to_owned(),
+            args,
+            who: crate::authz::Principal::cli(),
             caller: RunCaller {
                 kind: RunCallerKind::Cli,
                 id: CALLER_ID.to_owned(),
                 user_id: None,
                 token_id: None,
             },
-            delegation: &Delegation::None,
-            args,
-            output_redacted: value.clone(),
-            outcome: status,
-            entries: &calls,
-            meter: &meter,
-            elapsed: None,
-        },
-    )
-    .await
-    .context("recording the run")?;
+            delegation: Delegation::None,
+            channel: RunChannel::Cli,
+            parent: None,
+        })
+        .await
+        .map_err(|e| anyhow!("starting the run: {e}"))?;
 
+    let status = result.outcome.unwrap_or(RunOutcome::Error);
+    let error = match (status, result.failure) {
+        (RunOutcome::Ok, _) => None,
+        (_, Some(failure)) => Some(RunScriptError::Script(failure)),
+        (_, None) => Some(RunScriptError::Script(ScriptFailure::terminated(
+            result.error.unwrap_or_default(),
+        ))),
+    };
     Ok(ScriptOutcome {
-        run_id,
+        run_id: result.run_id,
         status,
-        value,
-        calls,
+        value: result.value,
+        calls: result.calls,
         error,
     })
 }

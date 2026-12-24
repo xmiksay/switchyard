@@ -75,7 +75,7 @@ pub fn snapshot_json(meter: &BudgetMeter) -> Value {
     })
 }
 
-/// Atomic call/byte/page counters plus a deadline, built in `Executor::run_tool` from the plan's
+/// Atomic call/byte/page counters plus a deadline, built in `Executor::run` from the plan's
 /// folded [`Budgets`] **before any engine or client exists** (the plan brief's wording) — the
 /// script never gets a handle to this type, only `dispatch`/`partial` do.
 pub struct BudgetMeter {
@@ -89,7 +89,7 @@ pub struct BudgetMeter {
     deadline: Option<Instant>,
     /// Wall-clock "run start", captured here rather than threaded in as a parameter: every
     /// caller of `new` already builds this a few CPU cycles after its own `Instant::now()`
-    /// (`Executor::run_tool`'s `started`, mirrored in `cli::script`/`server::api::test_run`), so
+    /// (`Executor::run`'s `started`, mirrored in `cli::script`/`server::api::test_run`), so
     /// stamping it here needs no signature change and no new caller-side plumbing. This is the
     /// source of truth `script::dates::execution_start()` reads (via `script::run_script`
     /// threading it into `engine::build_engine`) — a single instant constant across every call
