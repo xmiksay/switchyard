@@ -12,7 +12,7 @@
 //! - **The CLI** (no user) may do everything: it already holds the database and every key.
 //!
 //! The account gate (`member`, `disabled_at`, snapshot TTL) is not here: it runs before a
-//! [`Principal`] exists at all (`server::auth::load_principal`).
+//! [`Principal`] exists at all (`server::principal::load_principal`).
 
 mod perms;
 

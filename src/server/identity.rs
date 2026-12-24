@@ -7,7 +7,7 @@
 //! (`server::auth::authenticate_bearer`) and never read the cookie. The extractor also refuses
 //! anything under `/api/v1`, as defence in depth should a route there ever use it by mistake.
 //!
-//! Every path to a `Caller` goes through `server::auth::load_principal`, the one place that
+//! Every path to a `Caller` goes through `server::principal::load_principal`, the one place that
 //! checks `disabled_at`, the `member` claim and the permission snapshot's TTL.
 //!
 //! [`SCOPE_MCP`] is `server::oauth`'s one OAuth *scope* string — an unrelated meaning of
@@ -39,7 +39,7 @@ pub enum CallerKind {
     /// A minted, hashed-at-rest bearer token (`switchyard token mint`).
     ServiceToken,
     /// An OAuth 2.1 access token (`server::oauth`'s own token endpoint). Deliberately its own
-    /// variant, not folded into `Session`: `server::auth::authenticate_mcp`'s OAuth branch
+    /// variant, not folded into `Session`: `server::auth::authenticate_bearer`'s OAuth branch
     /// resolves to the same granting user a browser session would, but the audit log
     /// (`runs.caller_kind`) wants to say *how* the caller showed up, and "presented a bearer
     /// OAuth token over `/mcp`" is not "presented a cookie in a browser" even when both name the

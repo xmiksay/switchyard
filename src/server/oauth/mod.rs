@@ -13,7 +13,7 @@
 //! [`authorize`] and [`consent`] are server-rendered, not SPA views, for the same two reasons
 //! `server::login` gives: `web/dist` is a `build.rs` placeholder on a fresh clone and in CI,
 //! and the whole point of a bearer credential is that it never becomes reachable from
-//! JavaScript. [`server::auth::authenticate_mcp`](crate::server::auth::authenticate_mcp)'s
+//! JavaScript. [`server::auth::authenticate_bearer`](crate::server::auth::authenticate_bearer)'s
 //! OAuth access-token branch is what makes a token minted here actually usable on `/mcp`.
 
 mod authorize;

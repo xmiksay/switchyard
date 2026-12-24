@@ -13,7 +13,7 @@ use crate::entity::{sessions, users};
 use super::{StoreError, db_err, sha256_hex};
 
 /// The user behind a resolved session, and the IdP grant it refreshes from (`None` for a
-/// password login). What the user may do is decided later, by `server::auth::load_principal`.
+/// password login). What the user may do is decided later, by `server::principal::load_principal`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionUser {
     pub user_id: Uuid,

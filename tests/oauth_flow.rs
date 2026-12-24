@@ -184,7 +184,7 @@ async fn code_cannot_be_replayed_after_a_successful_exchange() -> Result<()> {
     h.db.teardown().await
 }
 
-/// Closes the loop `authenticate_mcp`'s OAuth branch was added for: a token produced by this
+/// Closes the loop `authenticate_bearer`'s OAuth branch was added for: a token produced by this
 /// module's own token endpoint actually authenticates a `tools/call` on `/mcp/{slug}` (the data
 /// plane — bare `/mcp` is the control plane now, and an OAuth token never has that capability;
 /// see `server::auth::ResolvedCredential`'s own doc).
@@ -304,7 +304,7 @@ async fn an_issued_access_token_authenticates_on_mcp() -> Result<()> {
         "control-plane tools expected, got {names:?}"
     );
 
-    // The point of this whole round trip (`server::auth::authenticate_mcp`'s OAuth branch): the
+    // The point of this whole round trip (`server::auth::authenticate_bearer`'s OAuth branch): the
     // recorded run must say `oauth`, distinct from a browser session and from a service token,
     // even though `Caller::from_oauth_user` resolves the very same user a session would.
     let user = h.stores.user().find("mcp-user@example.com").await?;

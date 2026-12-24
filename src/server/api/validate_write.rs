@@ -48,10 +48,10 @@ pub enum PendingChange {
     RemoveEndpoint(String),
 }
 
-/// Builds a [`Pack`] holding every definition `scope` owns — the "current state of the
-/// world" a pending change is validated against. Scoped to one owner, not the whole database:
-/// a user owns everything they create and can use only their own, so the snapshot a form
-/// submission is checked against must never let another owner's slugs or references leak in.
+/// Builds a [`Pack`] holding every definition in `scope` (the space or one personal space) —
+/// the "current state of the world" a pending change is validated against. Scoped, not the
+/// whole database: a definition references only definitions in its own scope, so the snapshot a
+/// form submission is checked against must never let another scope's slugs or references in.
 pub async fn build_full_pack(stores: &Stores, scope: Scope) -> Result<Pack, StoreError> {
     let services = stores.service().list(scope).await?;
     let mut services_map = BTreeMap::new();

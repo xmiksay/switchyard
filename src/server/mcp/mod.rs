@@ -121,7 +121,7 @@ async fn handle(
 }
 
 /// Bare `POST /mcp` — the control plane. Authentication and JSON-RPC framing mirror [`handle`]
-/// exactly (same [`authenticate_mcp`], same [`parse_request`], same `notifications/initialized`
+/// exactly (same [`authenticate_bearer`](crate::server::auth::authenticate_bearer), same [`parse_request`], same `notifications/initialized`
 /// short-circuit); what differs is that there is no endpoint slug to resolve, only the
 /// [`resolve_control_plane`] capability check [`control::dispatch_method`] runs internally for
 /// its three real methods, the same way [`resolve_plan`] runs internally on the data plane.
@@ -160,13 +160,10 @@ async fn dispatch_method(
             Err(resp) => resp,
         },
         "tools/list" | "tools/call" => {
-            // No scope check: `caller` already passed `authenticate_mcp` to get here — an
-            // OAuth access token or a resolved, unrevoked, unexpired service token, either of
-            // which *is* "may call tools" in full. The admin-only service token that used to
-            // fail a narrower check here is gone (Decision 1; see `server::identity`'s module
-            // doc) — there is no longer a distinct credential kind to exclude. The endpoint
-            // restriction (as opposed to a blanket "may call tools") is enforced inside
-            // `resolve_plan`, below.
+            // `caller` passed `server::auth::authenticate_bearer` (and the account gate) to
+            // get here; whether it may call *this* endpoint — the claims, the endpoint's scope
+            // and a service token's endpoint grants — is `authz::check` inside `resolve_plan`,
+            // below.
             let plan = match resolve_plan(state, endpoint_slug, caller, &req.id).await {
                 Ok(plan) => plan,
                 Err(resp) => return resp,

@@ -113,10 +113,10 @@ pub enum ResolveError {
 /// resulting immutable plan — or the first violation found, naming what failed. See the
 /// module doc for the pipeline this runs.
 ///
-/// Every store read below is scoped to `scope`: a user owns everything they create and can
-/// use only their own, so a bare slug reference — the endpoint itself, its selected api_calls
-/// and scripts, an alias target, an auth-provider scope entry — always resolves *within this one
-/// owner*, never across into someone else's definitions of the same slug.
+/// Every store read below is scoped to `scope` — the shared space or one user's personal
+/// space. A definition references only definitions in its own scope, so a bare slug reference —
+/// the endpoint itself, its selected api_calls and scripts, an alias target, an auth-provider
+/// scope entry — always resolves *within this one scope*, never across into another.
 pub async fn build_plan(
     stores: &Stores,
     scope: Scope,

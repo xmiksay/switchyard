@@ -10,7 +10,7 @@
 //! like a fine-grained one. [`ServiceTokenRecord::endpoints`] carries that set as `Slug`s —
 //! empty means unrestricted, the same "empty = all" convention the wire contract
 //! (`server::api::tokens`) uses, so no separate `Option`/enum is needed anywhere this value
-//! travels. Enforcing the restriction at request time is `server::auth::authenticate_mcp`'s
+//! travels. Enforcing the restriction at request time is `server::auth::authenticate_bearer`'s
 //! job (it reads `resolve`'s output), not this module's.
 
 use std::collections::BTreeSet;

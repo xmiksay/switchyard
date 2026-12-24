@@ -38,7 +38,7 @@ pub(super) async fn tools_call(
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    // `server::auth::authenticate_mcp` resolves either an OAuth 2.1 access token or a static
+    // `server::auth::authenticate_bearer` resolves either an OAuth 2.1 access token or a static
     // service token, and `caller.kind` (`CallerKind::Oauth`/`CallerKind::ServiceToken`) already
     // says which — `From<CallerKind> for RunCallerKind` (`server::identity`) is the one place
     // that mapping is written down.

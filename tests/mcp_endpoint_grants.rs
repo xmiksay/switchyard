@@ -1,5 +1,5 @@
 //! Integration tests for a self-service token's endpoint restriction
-//! (`server::auth::authenticate_mcp`'s grant set, enforced in `server::mcp::resolve_plan`):
+//! (`server::auth::authenticate_bearer`'s grant set, enforced in `server::mcp::resolve_plan`):
 //! an empty grant list reaches every endpoint, a non-empty one is refused on anything else,
 //! and that refusal is byte-for-byte the same response a genuinely nonexistent endpoint slug
 //! gets. Split out of `tests/mcp.rs` (its own harness needs two real endpoints and two

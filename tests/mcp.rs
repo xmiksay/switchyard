@@ -141,11 +141,11 @@ async fn a_missing_or_bad_token_gives_a_framed_401_naming_resource_metadata() ->
 }
 
 /// A resolved-but-revoked token must never reach `tools/call` — it has to fail back at
-/// `authenticate_mcp`, before `dispatch_method` even looks at the method name. There is no
+/// `authenticate_bearer`, before `dispatch_method` even looks at the method name. There is no
 /// scope check left inside the `tools/list`/`tools/call` arm any more (Decision 1 removed the
 /// admin-only service token that check used to exclude), so this is now the one thing standing
 /// between a bad credential and an actual tool call — worth pinning directly, not just at
-/// `authenticate_mcp`'s own unit level (`tests/auth.rs`).
+/// `authenticate_bearer`'s own unit level (`tests/auth.rs`).
 #[tokio::test]
 async fn a_revoked_token_cannot_call_a_tool() -> Result<()> {
     let Some(h) = setup().await? else {
