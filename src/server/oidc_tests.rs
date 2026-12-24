@@ -47,7 +47,7 @@ fn authorize_url_asks_for_offline_access_the_extra_scopes_and_a_nonce() {
         authorization_endpoint: "https://idp.example.com/authorize".into(),
         token_endpoint: "https://idp.example.com/token".into(),
     };
-    let url = authorize_url(&discovery, &test_cfg(), "st", "ch", "nn").unwrap();
+    let url = authorize_url(&discovery, &test_cfg(), "st", "ch", "nn", None, None).unwrap();
     let pairs: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
     assert_eq!(
         pairs["scope"],

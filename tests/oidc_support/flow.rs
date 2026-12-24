@@ -21,16 +21,34 @@ pub const FLOW_COOKIE: &str = "sy_oidc_flow";
 pub const CLIENT_SECRET: &str = "s3cr3t-value-that-must-never-leak";
 
 pub fn state(idp: &MockIdp, conn: &sea_orm::DatabaseConnection) -> Result<AppState> {
-    let cfg = Config::from_lookup(|k| match k {
-        "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
-        "SY_SECRET_KEYS" => Some(switchyard::secret::TEST_SECRET_KEYS.to_owned()),
-        "SY_BASE_URL" => Some("http://test.local:8080".to_owned()),
-        "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
-        "SY_OIDC_ISSUER" => Some(idp.base_url.clone()),
-        "SY_OIDC_CLIENT_ID" => Some(CLIENT_ID.to_owned()),
-        "SY_OIDC_CLIENT_SECRET" => Some(CLIENT_SECRET.to_owned()),
-        "SY_OIDC_EXTRA_SCOPES" => Some("api://switchyard/access".to_owned()),
-        _ => None,
+    state_with(idp, conn, &[])
+}
+
+/// [`state`] with extra (or overriding) environment entries, e.g. `SY_OIDC_ALLOWED_CLIENTS`.
+pub fn state_with(
+    idp: &MockIdp,
+    conn: &sea_orm::DatabaseConnection,
+    extra: &[(&str, &str)],
+) -> Result<AppState> {
+    let extra: Vec<(String, String)> = extra
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let cfg = Config::from_lookup(|k| {
+        if let Some((_, v)) = extra.iter().find(|(name, _)| name == k) {
+            return Some(v.clone());
+        }
+        match k {
+            "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
+            "SY_SECRET_KEYS" => Some(switchyard::secret::TEST_SECRET_KEYS.to_owned()),
+            "SY_BASE_URL" => Some("http://test.local:8080".to_owned()),
+            "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
+            "SY_OIDC_ISSUER" => Some(idp.base_url.clone()),
+            "SY_OIDC_CLIENT_ID" => Some(CLIENT_ID.to_owned()),
+            "SY_OIDC_CLIENT_SECRET" => Some(CLIENT_SECRET.to_owned()),
+            "SY_OIDC_EXTRA_SCOPES" => Some("api://switchyard/access".to_owned()),
+            _ => None,
+        }
     })?;
     Ok(AppState::new(
         conn.clone(),

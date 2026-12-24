@@ -161,3 +161,164 @@ impl D {
         detail.errors.unwrap_or(Value::Null)
     }
 }
+
+pub const REDIRECT_URI: &str = "https://client.example/cb";
+
+/// Registers an OAuth client; its id.
+pub async fn register_client(router: &Router) -> String {
+    let body = json!({ "redirect_uris": [REDIRECT_URI], "client_name": "claude" });
+    let (status, _, bytes) = wire::post_json(
+        router,
+        "/oauth/register",
+        body.to_string().into_bytes(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    serde_json::from_slice::<Value>(&bytes).expect("json")["client_id"]
+        .as_str()
+        .expect("client_id")
+        .to_owned()
+}
+
+fn param(url: &str, name: &str) -> Option<String> {
+    let parsed = url::Url::parse(url)
+        .or_else(|_| url::Url::parse(&format!("http://x{url}")))
+        .ok()?;
+    parsed
+        .query_pairs()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
+}
+
+/// Where an OAuth authorization ended for the client: a code, or an error.
+pub enum Outcome {
+    Code(String),
+    Error(String),
+}
+
+/// GET `/oauth/authorize` as the session, through consent and — for an OIDC user — the MCP
+/// grant round at the mock IdP (followed like a browser would), to the client's redirect.
+pub async fn authorize(
+    router: &Router,
+    idp_url: &str,
+    cookie: &str,
+    client_id: &str,
+    challenge: &str,
+    resource: Option<&str>,
+) -> Outcome {
+    let mut pairs = vec![
+        ("response_type", "code"),
+        ("client_id", client_id),
+        ("redirect_uri", REDIRECT_URI),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("state", "cs"),
+        ("scope", "mcp"),
+    ];
+    if let Some(r) = resource {
+        pairs.push(("resource", r));
+    }
+    let (_, headers, _) = wire::get(
+        router,
+        &format!("/oauth/authorize?{}", wire::qs(&pairs)),
+        Some(cookie),
+    )
+    .await;
+    let mut next = wire::location(&headers);
+    if let Some(request_id) = next.strip_prefix("/oauth/consent?request_id=") {
+        let form = format!("request_id={request_id}&decision=approve");
+        let (_, headers, _) = wire::post_form(router, "/oauth/consent", &form, Some(cookie)).await;
+        next = wire::location(&headers);
+        let mut flow = flow::set_cookie_value(&headers, flow::FLOW_COOKIE);
+        // The grant round: IdP -> /login/oidc/callback, possibly twice (prompt=none, then
+        // interactive).
+        while next.starts_with(idp_url) {
+            let response = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("client")
+                .get(&next)
+                .send()
+                .await
+                .expect("idp reachable");
+            let back = response.headers()[reqwest::header::LOCATION]
+                .to_str()
+                .expect("location")
+                .to_owned();
+            let path = back
+                .split_once("/login/oidc/callback")
+                .map(|(_, rest)| format!("/login/oidc/callback{rest}"))
+                .expect("back to the callback");
+            let cookies = format!(
+                "{cookie}; {}={}",
+                flow::FLOW_COOKIE,
+                flow.clone().unwrap_or_default()
+            );
+            let (_, headers, _) = wire::get(router, &path, Some(&cookies)).await;
+            next = wire::location(&headers);
+            flow = flow::set_cookie_value(&headers, flow::FLOW_COOKIE).or(flow);
+        }
+    }
+    match (param(&next, "code"), param(&next, "error")) {
+        (Some(code), _) => Outcome::Code(code),
+        (None, Some(error)) => Outcome::Error(error),
+        _ => panic!("authorization ended at {next}"),
+    }
+}
+
+/// A full OAuth dance to an access token.
+pub async fn oauth_token(
+    router: &Router,
+    idp_url: &str,
+    cookie: &str,
+    resource: Option<&str>,
+) -> String {
+    let client_id = register_client(router).await;
+    let (verifier, challenge) = wire::pkce_pair();
+    let Outcome::Code(code) =
+        authorize(router, idp_url, cookie, &client_id, &challenge, resource).await
+    else {
+        panic!("authorization was refused");
+    };
+    let body = wire::qs(&[
+        ("grant_type", "authorization_code"),
+        ("code", &code),
+        ("code_verifier", &verifier),
+        ("redirect_uri", REDIRECT_URI),
+        ("client_id", &client_id),
+    ]);
+    let (status, _, bytes) = wire::post_form(router, "/oauth/token", &body, None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice::<Value>(&bytes).expect("json")["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_owned()
+}
+
+/// `tools/call` of `tool` on `/mcp/{endpoint}` with a bearer; the HTTP status and JSON-RPC body.
+pub async fn mcp_call(
+    router: &Router,
+    bearer: &str,
+    endpoint: &str,
+    tool: &str,
+) -> (StatusCode, Value) {
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                      "params": {"name": tool, "arguments": {}}});
+    let (status, _, bytes) = wire::post_json(
+        router,
+        &format!("/mcp/{endpoint}"),
+        body.to_string().into_bytes(),
+        Some(bearer),
+    )
+    .await;
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}

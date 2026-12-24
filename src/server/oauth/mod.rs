@@ -17,6 +17,7 @@
 //! OAuth access-token branch is what makes a token minted here actually usable on `/mcp`.
 
 mod authorize;
+pub(crate) use authorize::issue_code_and_redirect;
 mod consent;
 mod discovery;
 mod refresh;

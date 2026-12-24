@@ -9,6 +9,7 @@ pub mod identity;
 pub mod login;
 pub mod login_oidc;
 pub mod mcp;
+pub mod mcp_grant;
 pub mod oauth;
 pub mod oidc;
 pub mod principal;

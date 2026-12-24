@@ -18,6 +18,7 @@ use sea_orm::DatabaseConnection;
 
 use crate::config::Config;
 use crate::credential::TokenCache;
+use crate::credential::jwks::{AccessTokenPolicy, AccessTokenValidator, JwksValidator};
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
 use crate::runtime::credentials::{LoginApp, Minter};
@@ -41,6 +42,9 @@ pub struct AppState {
     pub tokens: Arc<TokenCache>,
     /// Turns an instance's authorization into a header (`runtime::credentials`).
     pub minter: Arc<Minter>,
+    /// Raw login-IdP access tokens on `/mcp` (2b) — `None` unless `SY_OIDC_ALLOWED_CLIENTS` is
+    /// set.
+    pub idp_tokens: Option<Arc<dyn AccessTokenValidator>>,
 }
 
 impl AppState {
@@ -79,6 +83,22 @@ impl AppState {
             subject_tokens,
             cfg.federated_token_file.clone(),
         ));
+        let idp_tokens = cfg
+            .oidc
+            .as_ref()
+            .filter(|o| !o.allowed_clients.is_empty())
+            .map(|o| {
+                Arc::new(JwksValidator::new(
+                    http.clone(),
+                    AccessTokenPolicy {
+                        issuer: o.issuer.clone(),
+                        audiences: o.audiences.iter().cloned().collect(),
+                        allowed_clients: o.allowed_clients.iter().cloned().collect(),
+                        tenant: o.tenant_id.clone(),
+                        perms_claim: o.perms_claim.clone(),
+                    },
+                )) as Arc<dyn AccessTokenValidator>
+            });
         Self {
             db,
             cfg,
@@ -88,6 +108,7 @@ impl AppState {
             http,
             tokens,
             minter,
+            idp_tokens,
         }
     }
 

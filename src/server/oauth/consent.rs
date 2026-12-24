@@ -52,8 +52,15 @@ pub async fn get_consent(
         .get_client(req.client_id)
         .await?
         .ok_or_else(|| OAuthError::bad("invalid_client", "unknown client"))?;
+    let downstreams = delegated_downstreams(&state, req.resource.as_deref()).await;
 
-    Ok(Html(render_page(request_id, &req, &client.client_name)).into_response())
+    Ok(Html(render_page(
+        request_id,
+        &req,
+        &client.client_name,
+        &downstreams,
+    ))
+    .into_response())
 }
 
 pub async fn post_consent(
@@ -69,17 +76,45 @@ pub async fn post_consent(
 
     let store = state.stores().oauth();
     let req = load_live_request(&store, request_id).await?;
-    // Single-use from here regardless of outcome: an approval or denial both consume it, so
-    // it can never be replayed to mint a second code.
-    store.delete_consent_request(request_id).await?;
-
     if form.decision != "approve" {
+        store.delete_consent_request(request_id).await?;
         return Ok(deny_redirect(&req));
     }
 
+    // An OIDC user delegates through an MCP grant of this client: reuse a live one, or run the
+    // grant round with the IdP, which consumes the request when it returns (`mcp_grant`).
+    let mut grant = None;
+    if delegates(&state, &caller).await? {
+        grant = state
+            .stores()
+            .grant()
+            .find_mcp(caller.id(), req.client_id)
+            .await?;
+        if grant.is_none()
+            && let Some(oidc_cfg) = &state.cfg.oidc
+        {
+            let hint = state
+                .stores()
+                .user()
+                .get_by_id(caller.id())
+                .await?
+                .and_then(|u| u.email);
+            let round = crate::server::mcp_grant::McpGrantRound {
+                consent_request_id: request_id,
+                user_id: caller.id(),
+                interactive: false,
+            };
+            return Ok(
+                crate::server::mcp_grant::start(&state, oidc_cfg, round, hint.as_deref()).await,
+            );
+        }
+    }
+    // Single-use from here: an approval consumes it, so it can never mint a second code.
+    store.delete_consent_request(request_id).await?;
+
     let scope = req.scope.clone().unwrap_or_else(|| SCOPE_MCP.to_owned());
     store
-        .grant_consent(caller.id(), req.client_id, &scope, None)
+        .grant_consent(caller.id(), req.client_id, &scope, grant)
         .await?;
 
     issue_code_and_redirect(
@@ -92,9 +127,27 @@ pub async fn post_consent(
         &scope,
         req.resource.clone(),
         req.state.as_deref(),
-        None,
+        grant,
     )
     .await
+}
+
+/// Whether `caller` delegates through an MCP grant: an OIDC account on a server with an OIDC
+/// login. A password account (dev/test) or a server without OIDC gets tokens with no grant, so
+/// its calls carry no user assertion.
+pub(super) async fn delegates(
+    state: &AppState,
+    caller: &crate::server::identity::Caller,
+) -> Result<bool, OAuthError> {
+    if state.cfg.oidc.is_none() {
+        return Ok(false);
+    }
+    Ok(state
+        .stores()
+        .user()
+        .get_by_id(caller.id())
+        .await?
+        .is_some_and(|u| u.oidc_issuer.is_some()))
 }
 
 fn parse_request_id(raw: Option<&str>) -> Result<Uuid, OAuthError> {
@@ -145,8 +198,71 @@ fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn render_page(request_id: Uuid, req: &ConsentRequest, client_name: &str) -> String {
+/// For a token bound to one endpoint (RFC 8707 `resource` = `/mcp/{slug}`), the instances it
+/// lists that act as the caller (delegated authorizations) — what the user lends the client.
+async fn delegated_downstreams(state: &AppState, resource: Option<&str>) -> Vec<String> {
+    let crate::authz::EndpointGrants::Only(slugs) =
+        crate::server::auth::resource_grants(&state.cfg.base_url, resource)
+    else {
+        return Vec::new();
+    };
+    let stores = state.stores();
+    let mut out = Vec::new();
+    for slug in slugs {
+        let Ok(Some(scope)) = stores.endpoint().scope_of(&slug).await else {
+            continue;
+        };
+        let Ok(Some(endpoint)) = stores.endpoint().get(scope, &slug).await else {
+            continue;
+        };
+        for item in endpoint.items {
+            let crate::model::EndpointItem::Instance(instance) = item else {
+                continue;
+            };
+            let Ok(Some(row)) = stores.instance().get_row(scope, &instance).await else {
+                continue;
+            };
+            let Some(auth_id) = row.authorization_id else {
+                continue;
+            };
+            if let Ok(Some(auth)) = stores.authorization().get_by_id(auth_id).await
+                && matches!(
+                    auth.authorization.kind,
+                    crate::model::AuthorizationKind::Delegated(_)
+                )
+            {
+                out.push(format!(
+                    "{} ({})",
+                    instance.as_str(),
+                    row.instance.service_slug.as_str()
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn render_page(
+    request_id: Uuid,
+    req: &ConsentRequest,
+    client_name: &str,
+    downstreams: &[String],
+) -> String {
     let scope = req.scope.as_deref().unwrap_or(SCOPE_MCP);
+    // roadmap §4: show where the code goes and what acts as you.
+    let host = url::Url::parse(&req.redirect_uri)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| req.redirect_uri.clone());
+    let delegated = if downstreams.is_empty() {
+        String::new()
+    } else {
+        let items: String = downstreams
+            .iter()
+            .map(|d| format!("<li><code>{}</code></li>", html_escape(d)))
+            .collect();
+        format!("<p class=\"scopes\">It will call these services as you:</p><ul>{items}</ul>")
+    };
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -161,6 +277,8 @@ fn render_page(request_id: Uuid, req: &ConsentRequest, client_name: &str) -> Str
 <h1>Authorize access</h1>
 <p class="sub"><strong>{client_name}</strong> wants to call the tools on your endpoints.</p>
 <p class="scopes">Requested scope: <code>{scope}</code></p>
+<p class="scopes">Returns to: <code>{host}</code></p>
+{delegated}
 <form method="post" action="/oauth/consent">
   <input type="hidden" name="request_id" value="{request_id}">
   <div class="actions">
@@ -174,6 +292,7 @@ fn render_page(request_id: Uuid, req: &ConsentRequest, client_name: &str) -> Str
 "#,
         client_name = html_escape(client_name),
         scope = html_escape(scope),
+        host = html_escape(&host),
     )
 }
 
@@ -206,8 +325,21 @@ mod tests {
             state: None,
             expires_at: chrono::Utc::now(),
         };
-        let html = render_page(req.id, &req, "<script>steal()</script>");
+        let html = render_page(
+            req.id,
+            &req,
+            "<script>steal()</script>",
+            &["crm-obo (crm)".into()],
+        );
         assert!(!html.contains("<script>steal()"));
         assert!(html.contains("&lt;script&gt;"));
+        assert!(
+            html.contains("client.example"),
+            "the redirect host is shown"
+        );
+        assert!(
+            html.contains("crm-obo (crm)"),
+            "delegated downstreams are shown"
+        );
     }
 }

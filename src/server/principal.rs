@@ -43,6 +43,17 @@ pub fn gate(
     perms.has(Role::Member).then_some(perms)
 }
 
+/// The gate for a raw login-IdP access token (2b): the account exists, is not disabled, is not
+/// an inert password account, and the *token's own* claim holds `member`. No snapshot TTL and no
+/// snapshot write — permissions come from the token, per request (T8).
+pub fn gate_idp(user: &UserRecord, token_perms: &[String], password_login: bool) -> Option<Perms> {
+    if user.disabled_at.is_some() || (user.has_password && !password_login) {
+        return None;
+    }
+    let perms = Perms::parse(token_perms);
+    perms.has(Role::Member).then_some(perms)
+}
+
 /// Loads `user_id` through [`gate`]. `Ok(None)` for a missing, disabled, expired, non-member or
 /// (password login off) password account alike.
 pub async fn load_principal(

@@ -91,9 +91,20 @@ pub fn authorize_url(
     state: &str,
     code_challenge: &str,
     nonce: &str,
+    prompt: Option<&str>,
+    login_hint: Option<&str>,
 ) -> Result<url::Url> {
     let mut url = url::Url::parse(&discovery.authorization_endpoint)
         .context("provider's authorization_endpoint is not a valid URL")?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        if let Some(p) = prompt {
+            pairs.append_pair("prompt", p);
+        }
+        if let Some(h) = login_hint {
+            pairs.append_pair("login_hint", h);
+        }
+    }
     url.query_pairs_mut()
         .append_pair("response_type", "code")
         .append_pair("client_id", &cfg.client_id)

@@ -27,6 +27,7 @@ pub(crate) mod convert_items;
 pub(crate) mod dto;
 pub(crate) mod endpoints;
 pub(crate) mod external_apps;
+mod grants;
 
 mod health;
 pub(crate) mod instances;
@@ -56,6 +57,7 @@ pub fn router() -> Router<AppState> {
         .merge(external_apps::router())
         .merge(authorizations::router())
         .merge(instances::router())
+        .merge(grants::router())
         .merge(api_calls::router())
         .merge(scripts::router())
         .merge(endpoints::router())

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QuerySelect, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -30,8 +30,10 @@ fn aad(id: Uuid) -> Aad<'static> {
 
 pub struct NewGrant {
     pub user_id: Uuid,
-    /// `session` in 2a; `mcp` and `trigger` arrive with 2b and Fáze 3.
+    /// `session` or `mcp` (2b); `trigger` arrives with Fáze 3.
     pub kind: &'static str,
+    /// Exactly for an `mcp` grant: the OAuth client it was consented to.
+    pub oauth_client_id: Option<Uuid>,
     pub refresh_token: Secret,
     pub access_expires_at: DateTime<Utc>,
 }
@@ -41,6 +43,8 @@ pub struct GrantRecord {
     pub id: Uuid,
     pub user_id: Uuid,
     pub kind: String,
+    pub oauth_client_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
     pub access_expires_at: DateTime<Utc>,
     pub last_refreshed_at: Option<DateTime<Utc>>,
 }
@@ -62,6 +66,7 @@ impl GrantStore {
             id: Set(id),
             user_id: Set(new.user_id),
             kind: Set(new.kind.to_owned()),
+            oauth_client_id: Set(new.oauth_client_id),
             refresh_token: Set(seal(self.secrets.as_ref(), id, &new.refresh_token).await?),
             access_expires_at: Set(new.access_expires_at.into()),
             ..Default::default()
@@ -78,6 +83,40 @@ impl GrantStore {
             .await
             .map_err(db_err("grant::get"))?;
         Ok(row.map(to_record))
+    }
+
+    /// The user's live MCP grant for `client_id`, if any — a remembered consent reuses it (T7).
+    pub async fn find_mcp(
+        &self,
+        user_id: Uuid,
+        client_id: Uuid,
+    ) -> Result<Option<Uuid>, StoreError> {
+        Ok(grants::Entity::find()
+            .filter(grants::Column::UserId.eq(user_id))
+            .filter(grants::Column::OauthClientId.eq(client_id))
+            .filter(grants::Column::Kind.eq("mcp"))
+            .one(&self.db)
+            .await
+            .map_err(db_err("grant::find_mcp"))?
+            .map(|r| r.id))
+    }
+
+    /// The user's grants of `kind`, newest first (`GET /api/grants`).
+    pub async fn list_for_user(
+        &self,
+        user_id: Uuid,
+        kind: &str,
+    ) -> Result<Vec<GrantRecord>, StoreError> {
+        Ok(grants::Entity::find()
+            .filter(grants::Column::UserId.eq(user_id))
+            .filter(grants::Column::Kind.eq(kind))
+            .order_by_desc(grants::Column::CreatedAt)
+            .all(&self.db)
+            .await
+            .map_err(db_err("grant::list_for_user"))?
+            .into_iter()
+            .map(to_record)
+            .collect())
     }
 
     /// Deleting a grant ends every session bound to it (`ON DELETE CASCADE`).
@@ -208,6 +247,8 @@ fn to_record(row: grants::Model) -> GrantRecord {
         id: row.id,
         user_id: row.user_id,
         kind: row.kind,
+        oauth_client_id: row.oauth_client_id,
+        created_at: row.created_at.with_timezone(&Utc),
         access_expires_at: row.access_expires_at.with_timezone(&Utc),
         last_refreshed_at: row.last_refreshed_at.map(|t| t.with_timezone(&Utc)),
     }
