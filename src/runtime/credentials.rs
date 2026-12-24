@@ -333,39 +333,5 @@ pub fn token_hash(raw: &str) -> [u8; 32] {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_idp_refusal_maps_to_the_typed_delegation_error() {
-        assert_eq!(
-            delegated_error(ExchangeError::InvalidGrant, "login", "s"),
-            DelegationError::DelegationExpired
-        );
-        assert_eq!(
-            delegated_error(
-                ExchangeError::ConsentRequired,
-                "login",
-                "api://crm/.default"
-            ),
-            DelegationError::ConsentRequired {
-                app: "login".into(),
-                scope: "api://crm/.default".into()
-            }
-        );
-        assert!(matches!(
-            delegated_error(ExchangeError::Other("x".into()), "login", "s"),
-            DelegationError::Transient { .. }
-        ));
-    }
-
-    #[tokio::test]
-    async fn no_user_assertion_never_falls_back() {
-        let creds = RunCredentials::unauthenticated();
-        let err = creds
-            .delegated_token(DelegatedFlow::Obo, &["s".into()], None)
-            .await
-            .unwrap_err();
-        assert_eq!(err, DelegationError::NoUserAssertion);
-    }
-}
+#[path = "credentials_tests.rs"]
+mod tests;
