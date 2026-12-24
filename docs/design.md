@@ -76,8 +76,8 @@ fází.
   kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
-- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` a `admin`. `session_send` funguje jen do session ve stejném
-  stromu runu.
+- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.review` a `admin`.
+  Do běžící instance agenta píše jen držitel `agent.<slug>.write` (sekce 9, Agenti).
 - Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
 
