@@ -227,47 +227,9 @@ na širší identitu aplikace.
 
 ---
 
-## 5. Repozitáře
+## 5. Repozitáře a 6. Externí MCP
 
-Definice: externí aplikace typu forge + `owner/name` + identita:
-
-- `app`: installation/project token aplikace, commity jako bot, funguje i z webhooku,
-- `user`: delegace (OBO / token exchange) nebo `oauth` autorizace iniciátora, commity jako
-  uživatel. **Agent ji použít nesmí** (agent má jen systémová práva), takže pro agenty je
-  repozitář vždy `app`.
-
-Repozitáře se připojují k agentovi (`agent.repositories[]` = instance repozitářů, s volitelným výchozím `ref` a
-`path`). Běh = checkout ve workspace runu.
-
-**K dořešení (v1 počítá jen s důvěryhodnými repozitáři):**
-
-- Jak runner získává a obnovuje token (návrh: credential helper přes server).
-- Agent s Bashem si token z credential helperu umí vytáhnout (`git credential fill`) a helper
-  nezná cílový ref, takže omezení pushe na `sy/*` jím vynutit nejde. Možné řešení: agent má jen
-  read token a push dělá runner jako post-krok s pevným refspec.
-- Checkout nedůvěryhodného refu (PR z forku) spustí kód útočníka (setup `run`, `.claude/`,
-  `CLAUDE.md`, gitattributes filtry, submoduly). Než se povolí cizí repozitáře: validace refu,
-  `protocol.ext.allow=never`, bez submodulů, žádné `env_from` u šablonovaných checkoutů a
-  filtr autora PR v presetech hooků.
-- Cache klonů (bare mirror + worktree) a její izolace mezi runy.
-
----
-
-## 6. Externí MCP
-
-Definice: URL (HTTP transport), auth přes externí aplikaci (autorizace + scope) a
-volitelný allowlist tools. Připojuje se **přímo k agentovi** (`agent.mcp_servers[]`) a v
-běhu se zapíše do `.mcp.json` runu.
-
-- Externí MCP agenta používá jen systémovou (aplikační) autorizaci, nikdy OBO uživatele.
-- Token v `.mcp.json` je krátkodobý, mintovaný pro běh z autorizace a runner ho obnovuje před vypršením. **Obnova jde jen přes WebSocket runneru**
-  (runner token + lease runu) a jen pro instance MCP a repozitářů z manifestu daného runu.
-  Instance API se nikdy nemintují ven, jejich tokeny zůstávají v paměti serveru.
-- **I4 pro externí MCP neplatí:** token leží ve workspace a agent na něj dosáhne. Zmírnění
-  dává krátká životnost a omezený scope. Pokud to nebude stačit, přidá se proxy přes switchyard.
-- Allowlist tools: **default nic**, povolené tools se vyjmenují. Stdio MCP servery zatím
-  nejsou podporované (`--strict-mcp-config`).
-- URL externího MCP jen `https`.
+Používají je jen agenti, popis je v [`agents.md`](agents.md#repozitáře).
 
 ---
 
