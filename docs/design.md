@@ -31,6 +31,11 @@ fází.
 
 ## 2. Scope a jména
 
+- **Stávající plochy api2mcp zůstávají:** MCP control plane (bare `/mcp`, `control_plane`
+  tokeny), výchozí endpoint, pack import/export a `make seed`, testovací běhy
+  `POST /api/{api_calls,scripts}/{slug}/test`. Vše, co mění space věci, vytvoří jen
+  **čekající verzi** (draft). **Schvaluje se výhradně v UI** (session `approver`a), nikdy přes
+  MCP, token ani CLI. Testovací běh je draft běh se všemi jeho pravidly.
 - **Rezervované slugy endpointů:** `agents`, `runs`, `openapi`. Správní `/api/*` (SPA) přijímá
   jen session cookie, veřejné `/api/v1/*` a `/mcp/*` i bearer tokeny.
 - Tagy jsou jen štítky pro hledání a filtrování v UI. Na práva ani obsah endpointů vliv
@@ -65,7 +70,7 @@ fází.
   | `agent.<slug>.read` | číst instance a runy agenta |
   | `agent.<slug>.write` | komunikovat s běžící instancí agenta |
   | `editor` | navrhovat a měnit drafty ve space |
-  | `approver` | schválit a volat cokoli ve space |
+  | `approver` | schválit a volat cokoli ve space, číst všechny runy (jako `review` všude) |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
   Jednotkou přístupu je endpoint (sekce 9). Exact match, bez wildcardů. `admin` a `approver`
@@ -80,7 +85,7 @@ fází.
   volající. Ostatní akce kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
-- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.read` a `admin`.
+- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.read`, `approver` a `admin`.
   Do běžící instance agenta píše jen držitel `agent.<slug>.write` (sekce 9, Agenti).
 - Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu i bez obnovy grantu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
@@ -147,8 +152,12 @@ agentů pro polling, hesla k ověření…).
 
 - **Oddělení:** space a každý uživatel mají vlastní úložiště. Klíč = základní klíč
   (namespace) + klíč. Space skript nesáhne do osobního úložiště a osobní skript do space
-  úložiště. **V rámci prostoru je přístup volný**, každý skript prostoru čte a píše cokoli
-  v jeho úložišti.
+  úložiště. **V rámci prostoru je přístup volný**, každý schválený skript prostoru čte a
+  píše cokoli v jeho úložišti.
+- **Draft a stav:** každá verze objektu má vlastní id (uuid). Draft běh space skriptu čte
+  produkční stav, ale **zapisuje do vrstvy svého draftu** (klíčované id verze). Vrstva
+  zaniká se schválením nebo zahozením verze. Neschválený kód tak nikdy nepřepíše stav, ze
+  kterého čtou schválené běhy.
 - **Režimy:**
   - `value`: JSON hodnota, čtení i zápis,
   - `hash`: uloží se jen hash (argon2id), jde jen zapsat a porovnat (`state_compare` → bool),
@@ -279,7 +288,9 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 | HTTP API | `POST /api/v1/{endpoint}/{tool}` s JSON argumenty | systémy bez MCP (interní aplikace, CI) |
 | Popis | `GET /api/v1/{endpoint}/openapi.json` | generování klientů |
 
-- Endpoint je space objekt s verzemi a schvalováním. Obsahuje **explicitní seznam** toolů
+- Endpoint existuje ve space (s verzemi a schvalováním) i v osobním prostoru (bez
+  schvalování). Osobní endpoint smí obsahovat vlastní věci a space endpointy, na které má
+  vlastník `call`. Obsahuje **explicitní seznam** toolů
   (instance API, skripty, commandy), aliasy názvů, rozpočty a strop
   read/write. Seznam je součást hashe, takže je vždy přesně vidět, co je venku.
 - Skills ze seznamu se přes MCP zveřejní jako `prompts`.

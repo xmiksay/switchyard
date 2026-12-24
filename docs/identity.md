@@ -250,7 +250,7 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 | `agent.<slug>.read` | číst instance a runy agenta (vždy, i iniciátor) |
 | `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |
 | `editor` | navrhovat a měnit drafty ve space |
-| `approver` | schválit cokoli ve space a volat cokoli |
+| `approver` | schválit cokoli ve space, volat cokoli a číst všechny runy |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
 - **Vlastní hlavičky a konfigurace:** veřejné a pevné (verze API, `Accept`) patří do služby,
@@ -283,8 +283,8 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   agenta.
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
-- Runy čte jejich iniciátor, držitel `endpoint.<slug>.review` (runy tools daného endpointu)
-  a `admin`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
+- Runy čte jejich iniciátor, držitel `endpoint.<slug>.review` (runy, které vznikly přes
+  daný endpoint), `approver` a `admin`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
   právo. `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
 - **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
   uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
@@ -306,7 +306,7 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   jen s delegovanou nebo osobní autorizací autora, nikdy s aplikační (`app`, space `token`).
   Tak editor nepošle token aplikace na origin, který sám změnil. Schválení nese hash, který
   UI zobrazilo, a server ho porovná s aktuálním.
-- **Schvaluje `approver`.** Čtyři oči (schvalovatel ≠ autor změny) jsou volitelné nastavení
+- **Schvaluje `approver`, výhradně v UI** (session), nikdy přes MCP, token ani CLI. Čtyři oči (schvalovatel ≠ autor změny) jsou volitelné nastavení
   space, ve výchozím stavu vypnuté.
 - **Běh:** volajícímu stačí právo na endpoint (nebo agenta), přes který balíček volá. Aplikační instance jedou na schválení, delegované
   na delegaci volajícího.

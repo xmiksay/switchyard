@@ -8,8 +8,9 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0, 1 a 4 jsou připravené k implementaci (4 kola security review). Fáze 2 a 3 čekají na
-rozhodnutí v sekci **Otevřené otázky** (konec dokumentu). Další krok je **Fáze 0**
+Fáze 0, 1 a 4 jsou připravené k implementaci (4 kola security review). Fáze 2 čeká na potvrzení
+delegace přes vlastní OAuth server, Fáze 3 na otázky v sekci **Otevřené otázky** (konec
+dokumentu). Další krok je **Fáze 0**
 (přejmenování) na vlastní větvi z `master` po merge tohoto plánu. Vědomě odložené: formát
 packu a pluginu, protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
@@ -293,19 +294,9 @@ Otevřená a přijatá rizika:
 ## Otevřené otázky
 
 K Fázi 2:
-1. **S3 – stav a draft:** draft space skriptu nesmí přepsat produkční stav. Odpověď „objekt má
-   id i jeho stav má id“ je potřeba upřesnit (stav vázaný na objekt? draft s vlastním stavem?).
-2. **S4 – „v rámci stejného space“:** smí osobní skript volat space endpoint, nebo jen instance
-   a endpointy svého prostoru?
-3. **Jména toolů v endpointu:** `endpoint("cyberscore", "tasklist")` předpokládá unikátní
-   jméno metody v endpointu. Kolize dvou instancí se stejnou metodou řeší povinný alias?
-4. **Osobní endpointy:** existují?
-5. **Kdo čte runy:** patří mezi čtenáře i `approver`?
-6. **Osud dnešních ploch:** MCP control plane (bare `/mcp`, `control_plane` tokeny), výchozí
-   endpoint na `/mcp`, pack import/export a `make seed`, testovací běhy
-   `POST /api/{api_calls,scripts}/{slug}/test`.
+1. **Delegace přes vlastní OAuth server** ([`identity.md`](identity.md) §2): potvrdit návrh.
 
 K Fázi 3:
-7. **Formát pluginu a packu** (je odložený, ale Fáze 3 dodává pluginy GitHub a GitLab), nebo
+2. **Formát pluginu a packu** (je odložený, ale Fáze 3 dodává pluginy GitHub a GitLab), nebo
    pluginy z Fáze 3 vyjmout a nechat jen jádrové presety.
-8. **Filtr událostí** hooku (jazyk), `delivery_id` u obecného presetu, tvar `event()`.
+3. **Filtr událostí** hooku (jazyk), `delivery_id` u obecného presetu, tvar `event()`.
