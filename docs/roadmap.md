@@ -184,7 +184,10 @@ s 2c): dokud nebylo schvalování, zapisoval do space jen `admin`. Podfáze se n
   **Hotovo:** `tools/list` a OpenAPI bez neschválených a nepovolených toolů, strop a aliasy
   endpointu i při volání ze skriptu, `wait` → `202`, `review` jen pro runy daného endpointu.
   **Rozhodnutí 2d:** [`approvals.md`](approvals.md#rozhodnutí-2d) (O1 `endpoint()`, O2 vnoření
-  = definer rights, osobní nad space ověří `call` vlastníka; O3 strom runů, log teče nahoru).
+  = definer rights, osobní nad space ověří `call` vlastníka; O3 strom runů, log teče nahoru;
+  `endpoint()` sdílí budget rodiče — jedno volání za `endpoint()`, dítě v těsnějším ze zbytku
+  rodiče a budgetu B, spotřeba dítěte se připíše rodiči; OAuth token s audience MCP platí na
+  `/api/v1` se stejnými granty endpointů).
 
 ### Fáze 3 — Hooky a cron
 Entita `hook` (presety `hmac` s timestampem a `token`, dedupe, 202 + asynchronní balíček,

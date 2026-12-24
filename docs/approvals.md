@@ -147,4 +147,14 @@ Endpointy, HTTP API a runy (roadmap Fáze 2d, cílený návrh nad kódem); **O1�
 - **Smazání vnořeného endpointu:** tombstone space B, který vnořuje nebo volá schválený space
   objekt, skončí `422` (FK `NO ACTION`); osobní položky, aliasy a manifesty nad space B se při
   smazání odpojí (osobní objekt se zúží, nikdy space neblokuje).
+- **Sdílený budget `endpoint()`** (rozhodl uživatel): volání `endpoint()` samo stojí jedno
+  volání runu skriptu; podřízený run dostane **těsnější** ze zbytku budgetu rodiče (volání,
+  bajty, stránky — `BudgetMeter::remaining`) a budgetů toolu B, a po skončení se jeho volání,
+  bajty a stránky **připíšou** rodiči (`BudgetMeter::charge`). Celý strom tak nepřekročí limity
+  rodiče a metry runu rodiče jsou součty stromu; hodnota se podruhé nepočítá. Wall clock hlídá
+  deadline rodiče. Vnořený tool (O2) skládá budgety A a B už v plánu.
+- **OAuth token s audience MCP platí i na `/api/v1`** (rozhodl uživatel): token vydaný pro
+  `{base}/mcp/{slug}` dosáhne na `/api/v1` téhož endpointu (`resource_grants`), pro
+  `{base}/mcp` na všechny, které smí uživatel volat — stejné granty jako na MCP, žádná zvláštní
+  audience pro HTTP API.
 - **Systémové tokeny nejsou definice:** space token vydává a odvolává `admin` hned, neverzuje se.

@@ -128,6 +128,12 @@ Práva čte přímo z claimu tokenu.
 Protected resource metadata (`/.well-known/oauth-protected-resource`) uvádí jako
 authorization server vlastní AS i login IdP.
 
+**OAuth token vlastního AS na `/api/v1` (Rozhodnutí 2d):** token s audience MCP (RFC 8707,
+`{base}/mcp/{slug}` nebo `{base}/mcp`) platí i na HTTP API endpointů se **stejnými granty**
+(`server::auth::resource_grants`): `{base}/mcp/{slug}` dosáhne jen na `/api/v1/{slug}/…` a runy
+přes něj, `{base}/mcp` na každý endpoint, který smí uživatel volat. HTTP API nemá vlastní
+audience; omezení nese resource, ne cesta.
+
 **Rozhodnutí 2a** (roadmap, Fáze 2a):
 
 - Práva se čtou z **validovaného ID tokenu** (`iss`, `aud`/`azp`, `exp`, při loginu `nonce`) z
