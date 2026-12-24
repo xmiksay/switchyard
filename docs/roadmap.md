@@ -100,6 +100,8 @@ Rozdělená do čtyř PR, každé s vlastním `make verify`:
   token exchange, `app` client credentials, `token`), instance = služba + autorizace,
   `auth_provider` se ruší, šifrování secrets s AAD a `secrets rotate`, delegace přes vlastní
   OAuth server (identity §2).
+  Ve schématu už tabulka `plugins` (YAML) a sloupec `source_plugin_id` u objektů, zatím
+  bez logiky ([`plugins.md`](plugins.md)).
   **Hotovo:** OBO a token exchange proti mock IdP, osobní instance nad space autorizací
   odmítnuta, šifrování a rotace, „space nikdy nevolá osobní“.
 - **2c – Balíčky, schvalování, verze:** manifest, hash, draft (jen schválené závislosti),
