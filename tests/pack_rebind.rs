@@ -59,7 +59,7 @@ async fn bound_crm(h: &api_support::Harness) -> Result<()> {
         &[("svc-crm", "https://crm.example.com/")],
         ("crm", "svc-crm", None),
     );
-    pack::import(&h.stores, &first, false, h.admin_scope()).await?;
+    pack::import(&h.stores, &first, false, h.admin_scope(), None).await?;
     let (status, body) = api_support::admin(
         h,
         Method::POST,
@@ -129,7 +129,7 @@ async fn a_pack_cannot_move_an_authorized_instance_or_its_service_origin() -> Re
     for (i, p) in hostile.iter().enumerate() {
         pack::validate(p).unwrap_or_else(|e| panic!("pack {i} is valid: {e:?}"));
         for dry_run in [true, false] {
-            let err = pack::import(&h.stores, p, dry_run, h.admin_scope())
+            let err = pack::import(&h.stores, p, dry_run, h.admin_scope(), None)
                 .await
                 .expect_err("a pack must not rebind an authorized instance");
             assert!(
@@ -146,7 +146,7 @@ async fn a_pack_cannot_move_an_authorized_instance_or_its_service_origin() -> Re
         ("other", "svc-crm", None),
     );
     service_only.instances.clear();
-    let err = pack::import(&h.stores, &service_only, false, h.admin_scope())
+    let err = pack::import(&h.stores, &service_only, false, h.admin_scope(), None)
         .await
         .expect_err("origin change under an authorized instance");
     assert!(err.to_string().contains("unbind it first"), "{err}");
@@ -157,7 +157,7 @@ async fn a_pack_cannot_move_an_authorized_instance_or_its_service_origin() -> Re
         &[("svc-crm", "https://crm.example.com/")],
         ("crm", "svc-crm", None),
     );
-    pack::import(&h.stores, &same, false, h.admin_scope()).await?;
+    pack::import(&h.stores, &same, false, h.admin_scope(), None).await?;
     assert_binding_unchanged(&h).await?;
 
     h.db.teardown().await?;

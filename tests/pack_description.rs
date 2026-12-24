@@ -112,7 +112,14 @@ async fn api_call_description_survives_export_and_import() -> Result<()> {
     target.migrate_up().await?;
     let target_stores = Stores::for_tests(target.conn.clone());
     let target_owner = target.create_user().await?;
-    pack::import(&target_stores, &exported, false, Scope::User(target_owner)).await?;
+    pack::import(
+        &target_stores,
+        &exported,
+        false,
+        Scope::User(target_owner),
+        None,
+    )
+    .await?;
 
     let fetched = target_stores
         .api_call()

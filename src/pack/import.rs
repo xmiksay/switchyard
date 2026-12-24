@@ -1,5 +1,6 @@
-//! Imports a validated [`Pack`] into the database: upsert by slug, last write wins (this crate
-//! doesn't version definitions — see `lib.rs`'s invariant table). Writes happen in FK dependency
+//! Imports a validated [`Pack`] into the database. Into a personal space: upsert by slug, last
+//! write wins (personal objects have no versions). Into the shared space: drafts only
+//! (`import_space`, roadmap 2c) — the approver approves them in the UI. Writes happen in FK dependency
 //! order — services, api_calls, instances, scripts, endpoints — because each step's upsert
 //! resolves the previous steps' rows by slug (a script's manifest needs its instances already
 //! committed, ...). A pack carries no authorization (see `pack`'s own module doc): a new instance
@@ -40,6 +41,8 @@
 //! path out in its templates; importing it doubles the prefix. Re-export such a pack after
 //! upgrading.
 
+use uuid::Uuid;
+
 use crate::model::{Instance, Origin, Scope};
 use crate::store::{StoreError, Stores, slug_taken};
 
@@ -70,6 +73,8 @@ pub enum ImportChange {
 /// What importing a pack did (or, under `dry_run`, would do) to each definition it names.
 #[derive(Debug, Clone, Default)]
 pub struct ImportReport {
+    /// The import proposed pending versions (the space) instead of writing live rows.
+    pub drafts: bool,
     pub services: Vec<(String, ImportChange)>,
     pub api_calls: Vec<(String, ImportChange)>,
     pub instances: Vec<(String, ImportChange)>,
@@ -100,13 +105,19 @@ impl ImportReport {
 /// performs every read needed to classify each row as create/update/unchanged, but calls no store
 /// write method at all — see the module doc for why that (not a rolled-back transaction) is what
 /// makes `--dry-run` write nothing.
+///
+/// Into the space the result is a set of drafts authored by `author` (`None`: the CLI).
 pub async fn import(
     stores: &Stores,
     pack: &Pack,
     dry_run: bool,
     scope: Scope,
+    author: Option<Uuid>,
 ) -> Result<ImportReport, ImportError> {
     ensure_slugs_free(stores, pack, scope).await?;
+    if scope.is_space() {
+        return super::import_space::import_space(stores, pack, dry_run, author).await;
+    }
     ensure_bindings_kept(stores, pack, scope).await?;
     let mut report = ImportReport::default();
 

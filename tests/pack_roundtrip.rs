@@ -142,7 +142,7 @@ async fn pack_export_reimport_reproduces_everything_but_the_authorization() -> R
     target.migrate_up().await?;
     let target_stores = Stores::for_tests(target.conn.clone());
     let target_owner = Scope::User(target.create_user().await?);
-    pack::import(&target_stores, &exported, false, target_owner).await?;
+    pack::import(&target_stores, &exported, false, target_owner, None).await?;
 
     let plan_target = build_plan(&target_stores, target_owner, &ep_slug).await?;
     assert_eq!(unbound.digest, plan_target.digest);
@@ -182,7 +182,7 @@ async fn dry_run_writes_nothing() -> Result<()> {
     let target_stores = Stores::for_tests(target.conn.clone());
     let target_owner = Scope::User(target.create_user().await?);
 
-    let report = pack::import(&target_stores, &exported, true, target_owner).await?;
+    let report = pack::import(&target_stores, &exported, true, target_owner, None).await?;
     assert!(
         !report.is_idempotent_no_op(),
         "a dry run into an empty db reports creates"
@@ -229,13 +229,13 @@ async fn import_is_idempotent_in_state_and_digest() -> Result<()> {
     let target_stores = Stores::for_tests(target.conn.clone());
     let target_owner = Scope::User(target.create_user().await?);
 
-    let first = pack::import(&target_stores, &exported, false, target_owner).await?;
+    let first = pack::import(&target_stores, &exported, false, target_owner, None).await?;
     assert!(!first.is_idempotent_no_op());
     let digest_after_first = build_plan(&target_stores, target_owner, &ep_slug)
         .await?
         .digest;
 
-    let second = pack::import(&target_stores, &exported, false, target_owner).await?;
+    let second = pack::import(&target_stores, &exported, false, target_owner, None).await?;
     assert!(
         second.is_idempotent_no_op(),
         "re-importing an unchanged pack must be a no-op"
@@ -284,7 +284,7 @@ async fn demo_pack_resolves_and_runs_against_the_fixture() -> Result<()> {
     svc.origin_allowlist = BTreeSet::from([f.base_url().to_string()]);
     pack::validate(&demo).expect("patched demo pack is still valid");
 
-    pack::import(&stores, &demo, false, owner).await?;
+    pack::import(&stores, &demo, false, owner, None).await?;
     let plan = build_plan(&stores, owner, &slug("demo")).await?;
 
     let policy = SsrfPolicy {

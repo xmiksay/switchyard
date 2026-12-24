@@ -176,6 +176,34 @@ impl Content {
     }
 }
 
+/// Content from the model types (what the API and tests hold).
+impl Content {
+    pub fn service(service: &Service, calls: &[(ApiCall, BTreeSet<Tag>)]) -> Self {
+        Content::Service(ServiceContent::from_models(service, calls))
+    }
+
+    pub fn external_app(app: &ExternalApp) -> Self {
+        Content::ExternalApp(ExternalAppContent::from_model(app))
+    }
+
+    pub fn authorization(a: &Authorization) -> Self {
+        Content::Authorization(AuthorizationContent::from_model(a))
+    }
+
+    /// `None` for a broken instance (no service), which no version can describe.
+    pub fn instance(i: &Instance) -> Option<Self> {
+        InstanceContent::from_model(i).map(Content::Instance)
+    }
+
+    pub fn script(s: &ScriptDef, tags: &BTreeSet<Tag>) -> Self {
+        Content::Script(convert::script_to_pack(s, tags))
+    }
+
+    pub fn endpoint(e: &EndpointDef) -> Self {
+        Content::Endpoint(convert::endpoint_to_pack(e))
+    }
+}
+
 /// The references of a stored content value; malformed content references nothing.
 pub fn refs_of(kind: ObjectKind, value: &Value) -> BTreeSet<ObjectKey> {
     Content::parse(kind, value)

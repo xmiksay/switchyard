@@ -39,6 +39,8 @@
 pub(crate) mod convert;
 pub mod export;
 pub mod import;
+mod import_space;
+pub mod snapshot;
 pub mod validate;
 pub(crate) mod validate_credentials;
 

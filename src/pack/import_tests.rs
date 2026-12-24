@@ -80,7 +80,7 @@ async fn dry_run_classifies_but_writes_nothing() {
     let scope = crate::model::Scope::User(db.create_user().await.unwrap());
     let pack = basic_pack();
 
-    let report = import(&stores, &pack, true, scope).await.unwrap();
+    let report = import(&stores, &pack, true, scope, None).await.unwrap();
     assert_eq!(
         report.services,
         vec![("svc-import".to_owned(), ImportChange::Created)]
@@ -112,16 +112,18 @@ async fn a_slug_held_by_another_user_is_a_conflict_even_in_a_dry_run() {
     let alice = crate::model::Scope::User(db.create_user().await.unwrap());
     let bob = crate::model::Scope::User(db.create_user().await.unwrap());
     let pack = basic_pack();
-    import(&stores, &pack, false, alice).await.unwrap();
+    import(&stores, &pack, false, alice, None).await.unwrap();
 
     for dry_run in [true, false] {
-        let err = import(&stores, &pack, dry_run, bob).await.unwrap_err();
+        let err = import(&stores, &pack, dry_run, bob, None)
+            .await
+            .unwrap_err();
         assert!(
             err.to_string().contains("already taken"),
             "dry_run={dry_run}: {err}"
         );
     }
-    let err = import(&stores, &pack, true, crate::model::Scope::Space)
+    let err = import(&stores, &pack, true, crate::model::Scope::Space, None)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("already taken"), "{err}");
@@ -148,10 +150,10 @@ async fn a_real_import_is_idempotent() {
     let scope = crate::model::Scope::User(db.create_user().await.unwrap());
     let pack = basic_pack();
 
-    let first = import(&stores, &pack, false, scope).await.unwrap();
+    let first = import(&stores, &pack, false, scope, None).await.unwrap();
     assert!(!first.is_idempotent_no_op());
 
-    let second = import(&stores, &pack, false, scope).await.unwrap();
+    let second = import(&stores, &pack, false, scope, None).await.unwrap();
     assert!(
         second.is_idempotent_no_op(),
         "re-import must classify everything Unchanged"

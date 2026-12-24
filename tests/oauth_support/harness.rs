@@ -111,7 +111,7 @@ pub async fn login_cookie(h: &Harness, email: &str) -> Result<String> {
             perms: vec!["member".to_owned()],
         })
         .await?;
-    pack::import(&h.stores, &h.demo, false, Scope::User(user.id)).await?;
+    pack::import(&h.stores, &h.demo, false, Scope::User(user.id), None).await?;
     let token = switchyard::server::auth::create_session(
         &h.db.conn,
         user.id,

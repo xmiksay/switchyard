@@ -86,7 +86,7 @@ pub async fn setup() -> Result<Option<Harness>> {
     svc.base_url = fixture.base_url().to_string();
     svc.origin_allowlist = BTreeSet::from([fixture.base_url().to_string()]);
     pack::validate(&demo).expect("patched demo pack is still valid");
-    pack::import(&stores, &demo, false, Scope::User(user.id)).await?;
+    pack::import(&stores, &demo, false, Scope::User(user.id), None).await?;
 
     let cfg = Config::from_lookup(|k| match k {
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),

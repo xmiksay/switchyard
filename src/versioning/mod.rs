@@ -13,6 +13,52 @@
 //! validating a draft, previewing a set's tools and planning a draft run materialize into a
 //! transaction that is rolled back.
 
+pub mod approve;
 pub mod content;
+pub mod draft;
 pub mod graph;
 pub mod hash;
+mod heads;
+pub mod materialize;
+pub mod read;
+
+pub use approve::{
+    ChangeEntry, ChangeKind, ChangeSet, DecideError, approve, change_sets, discard, load_set,
+    reject,
+};
+pub use draft::{DraftChange, DraftError, propose};
+pub use materialize::{MaterializeError, materialize};
+pub use read::{ObjectVersions, object, objects};
+
+use crate::model::{Scope, VersionRecord};
+use crate::store::{Conn, Stores};
+
+/// Materializes `versions` into `stores`' transaction and checks the space that results: the
+/// pack rules over every space definition and a plan for every space endpoint. The caller
+/// commits (an approval) or rolls back (a draft check). Every problem found, as messages.
+pub(crate) async fn check<C: Conn>(
+    stores: &Stores<C>,
+    versions: &[VersionRecord],
+) -> Result<(), Vec<String>> {
+    let refs: Vec<&VersionRecord> = versions.iter().collect();
+    materialize(stores, &refs)
+        .await
+        .map_err(|e| vec![e.to_string()])?;
+    crate::pack::snapshot::validate_scope(stores, Scope::Space).await?;
+    let endpoints = stores
+        .endpoint()
+        .list_all(Scope::Space)
+        .await
+        .map_err(|e| vec![e.to_string()])?;
+    let mut errors = Vec::new();
+    for e in endpoints {
+        if let Err(err) = crate::resolve::build_plan(stores, Scope::Space, &e.slug).await {
+            errors.push(format!("endpoint {:?}: {err}", e.slug.as_str()));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}

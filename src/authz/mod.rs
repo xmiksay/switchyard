@@ -2,10 +2,12 @@
 //! no axum, no database — so the whole claim × scope matrix is unit-tested here.
 //!
 //! The rules, in one place:
-//! - **Space objects:** every `member` reads them. Until 2c (approval) only `admin` writes them
-//!   (roadmap §2's transition rule). Calling a space endpoint takes `admin`, `approver` or
-//!   `endpoint.<slug>.call`; reviewing its runs takes `admin` or `endpoint.<slug>.review` —
-//!   never `approver` alone.
+//! - **Space objects:** every `member` reads them (drafts included). `editor` and `admin` write
+//!   them — and a write only ever proposes a pending version (roadmap 2c); external apps,
+//!   authorizations and credentials stay `admin`'s. `approver` (or `admin`) decides a change
+//!   set, only through a signed-in session ([`drafts`]). Calling a space endpoint takes `admin`,
+//!   `approver` or `endpoint.<slug>.call`; reviewing its runs takes `admin` or
+//!   `endpoint.<slug>.review` — never `approver` alone.
 //! - **Personal objects:** the owner does everything and claims never apply. `admin` may read
 //!   another user's metadata and runs (never secrets, never write, never call); every other
 //!   caller is told the object does not exist.
@@ -14,9 +16,14 @@
 //! The account gate (`member`, `disabled_at`, snapshot TTL) is not here: it runs before a
 //! [`Principal`] exists at all (`server::principal::load_principal`).
 
+pub mod drafts;
 mod perms;
 pub mod scope_rules;
 
+pub use drafts::{
+    Approver, can_approve, can_discard, can_run_draft, can_write_credentials, draft_call,
+    may_run_unapproved_application,
+};
 pub use perms::{Perms, Role};
 
 use std::collections::BTreeSet;
@@ -155,12 +162,12 @@ pub fn can_read(caller: &Principal, scope: &Scope) -> bool {
     }
 }
 
-/// Space: only `admin` until 2c. Personal: only the owner — `admin` included in "everyone
-/// else", who is told the object does not exist.
+/// Space: `editor` or `admin` — the write proposes a draft (roadmap 2c). Personal: only the
+/// owner — `admin` included in "everyone else", who is told the object does not exist.
 pub fn can_write(caller: &Principal, scope: &Scope) -> Result<(), Denied> {
     match scope {
         _ if caller.is_cli() => Ok(()),
-        Scope::Space if caller.perms.has(Role::Admin) => Ok(()),
+        Scope::Space if caller.perms.has(Role::Admin) || caller.perms.has(Role::Editor) => Ok(()),
         Scope::Space if caller.perms.has(Role::Member) => Err(Denied::Forbidden),
         Scope::Space => Err(Denied::NotFound),
         Scope::User(_) if caller.owns(scope) => Ok(()),
@@ -168,8 +175,9 @@ pub fn can_write(caller: &Principal, scope: &Scope) -> Result<(), Denied> {
     }
 }
 
-/// Test-running a definition executes it for real. Space: `approver` or `admin` (both may call
-/// anything in the space). Personal: only the owner.
+/// Test-running an approved definition executes it for real. Space: `approver` or `admin` (both
+/// may call anything in the space). Personal: only the owner. A space object with a pending
+/// version runs as a draft instead ([`can_run_draft`]).
 pub fn can_test_run(caller: &Principal, scope: &Scope) -> Result<(), Denied> {
     match scope {
         _ if caller.is_cli() => Ok(()),

@@ -169,11 +169,10 @@ fn the_owner_needs_no_claims_in_their_own_space() {
 }
 
 #[test]
-fn only_admin_writes_the_space_until_2c() {
+fn editor_and_admin_write_the_space() {
     let me = Uuid::new_v4();
     for claims in [
         &["member"][..],
-        &["member", "editor"],
         &["member", "approver"],
         &["member", "endpoint.a.call"],
     ] {
@@ -187,6 +186,10 @@ fn only_admin_writes_the_space_until_2c() {
     }
     assert_eq!(
         can_write(&principal(me, &["member", "admin"]), &Scope::Space),
+        Ok(())
+    );
+    assert_eq!(
+        can_write(&principal(me, &["member", "editor"]), &Scope::Space),
         Ok(())
     );
 }

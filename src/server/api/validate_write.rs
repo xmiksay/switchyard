@@ -26,13 +26,10 @@
 //! `to_pack` conversions instead.
 
 use crate::model::Scope;
-use std::collections::{BTreeMap, BTreeSet};
 
+use crate::pack::snapshot::{build_full_pack, strip_broken};
 use crate::pack::{Pack, PackApiCall, PackEndpoint, PackScript, PackService};
-use crate::store::{StoreError, Stores};
-
-use super::convert::tags_to_pack;
-use super::convert_items::{api_call_to_pack, endpoint_to_pack, script_to_pack};
+use crate::store::Stores;
 
 /// One pending create/update/delete, expressed as the edit it makes to a full-database [`Pack`]
 /// snapshot. A create and an update are the same variant (`Upsert*`) — both replace whatever the
@@ -46,119 +43,6 @@ pub enum PendingChange {
     RemoveScript(String),
     UpsertEndpoint(String, PackEndpoint),
     RemoveEndpoint(String),
-}
-
-/// Builds a [`Pack`] holding every definition in `scope` (the space or one personal space) —
-/// the "current state of the world" a pending change is validated against. Scoped, not the
-/// whole database: a definition references only definitions in its own scope, so the snapshot a
-/// form submission is checked against must never let another scope's slugs or references in.
-///
-/// Also returns the scope's broken instances (their service was deleted), which a pack cannot
-/// express: they are left out, and [`strip_broken`] drops the references to them.
-pub async fn build_full_pack(
-    stores: &Stores,
-    scope: Scope,
-) -> Result<(Pack, BTreeSet<String>), StoreError> {
-    let services = stores.service().list(scope).await?;
-    let mut services_map = BTreeMap::new();
-    for svc in &services {
-        services_map.insert(
-            svc.slug.as_str().to_owned(),
-            super::convert::service_to_pack(svc),
-        );
-    }
-
-    let tagged_calls = stores.api_call().list_all(scope).await?;
-    let instances = stores.instance().list(scope).await?;
-    let tagged_scripts = stores.script().list_all(scope).await?;
-    let endpoints = stores.endpoint().list_all(scope).await?;
-
-    let mut api_calls = BTreeMap::new();
-    let mut tags: BTreeSet<String> = BTreeSet::new();
-    for t in &tagged_calls {
-        api_calls.insert(
-            t.api_call.slug.as_str().to_owned(),
-            api_call_to_pack(&t.api_call, &t.tags),
-        );
-        tags.extend(tags_to_pack(&t.tags));
-    }
-
-    let mut scripts = BTreeMap::new();
-    for t in &tagged_scripts {
-        scripts.insert(
-            t.script.slug.as_str().to_owned(),
-            script_to_pack(&t.script, &t.tags),
-        );
-        tags.extend(tags_to_pack(&t.tags));
-    }
-
-    // A personal instance may run over a space service (identity §1); its service and methods
-    // join the snapshot so references to it validate, without being written anywhere.
-    let mut instances_map = BTreeMap::new();
-    let mut broken = BTreeSet::new();
-    for i in &instances {
-        let (Some(packed), Some(service_slug)) = (
-            crate::pack::convert::instance_to_pack(i),
-            i.service_slug.as_ref(),
-        ) else {
-            broken.insert(i.slug.as_str().to_owned());
-            continue;
-        };
-        instances_map.insert(i.slug.as_str().to_owned(), packed);
-        let service_key = service_slug.as_str().to_owned();
-        if services_map.contains_key(&service_key) {
-            continue;
-        }
-        if let Some(svc) = stores
-            .service()
-            .get_by_slug(Scope::Space, service_slug)
-            .await?
-        {
-            services_map.insert(service_key, super::convert::service_to_pack(&svc));
-            for t in stores.api_call().list_all(Scope::Space).await? {
-                if &t.api_call.service_slug == service_slug {
-                    api_calls.insert(
-                        t.api_call.slug.as_str().to_owned(),
-                        api_call_to_pack(&t.api_call, &t.tags),
-                    );
-                    tags.extend(tags_to_pack(&t.tags));
-                }
-            }
-        }
-    }
-
-    let mut endpoints_map = BTreeMap::new();
-    for e in &endpoints {
-        endpoints_map.insert(e.slug.as_str().to_owned(), endpoint_to_pack(e));
-    }
-
-    let pack = Pack {
-        version: crate::pack::PACK_VERSION,
-        services: services_map,
-        api_calls,
-        instances: instances_map,
-        scripts,
-        endpoints: endpoints_map,
-        tags,
-    };
-    Ok((pack, broken))
-}
-
-/// Drops every endpoint item, alias and script manifest entry naming a broken instance, so a
-/// broken instance its owner has not cleaned up yet never blocks an unrelated write — nor an
-/// edit of the very endpoint or script that still lists it (resolve tolerates it).
-fn strip_broken(pack: &mut Pack, broken: &BTreeSet<String>) {
-    use crate::pack::{PackAliasTarget, PackEndpointItem};
-    for e in pack.endpoints.values_mut() {
-        e.items
-            .retain(|item| !matches!(item, PackEndpointItem::Instance(i) if broken.contains(i)));
-        e.aliases.retain(|_, target| {
-            !matches!(target, PackAliasTarget::Method { instance, .. } if broken.contains(instance))
-        });
-    }
-    for s in pack.scripts.values_mut() {
-        s.instances.retain(|i| !broken.contains(i));
-    }
 }
 
 /// Applies `change` to `pack` in place, then recomputes `pack.tags` from the (possibly just
@@ -192,14 +76,7 @@ fn apply_change(pack: &mut Pack, change: PendingChange) {
             pack.endpoints.remove(&slug);
         }
     }
-    let mut tags = BTreeSet::new();
-    for c in pack.api_calls.values() {
-        tags.extend(c.tags.iter().cloned());
-    }
-    for s in pack.scripts.values() {
-        tags.extend(s.tags.iter().cloned());
-    }
-    pack.tags = tags;
+    crate::pack::snapshot::recompute_tags(pack);
 }
 
 /// Builds the full-database snapshot, applies `change`, and runs [`crate::pack::validate`] over
@@ -223,7 +100,7 @@ pub async fn validate_change(
 mod tests {
     use super::*;
     use crate::store::test_support::ScratchDb;
-    use std::collections::BTreeMap as Map;
+    use std::collections::{BTreeMap as Map, BTreeSet};
 
     fn service_body() -> PackService {
         PackService {

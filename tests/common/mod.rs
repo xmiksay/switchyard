@@ -214,3 +214,5 @@ mod tests {
         assert_eq!(got, "postgres://u:p@host:5432/postgres?sslmode=disable");
     }
 }
+
+pub mod versions;

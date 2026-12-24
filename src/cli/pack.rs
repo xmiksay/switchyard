@@ -57,7 +57,7 @@ pub async fn import(path: &Path, dry_run: bool, user: Option<&str>) -> Result<()
         None => Scope::Space,
     };
 
-    let report = crate::pack::import(&stores, &parsed, dry_run, scope)
+    let report = crate::pack::import(&stores, &parsed, dry_run, scope, None)
         .await
         .with_context(|| format!("importing {}", path.display()))?;
 

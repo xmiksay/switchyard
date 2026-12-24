@@ -70,6 +70,26 @@ impl<C: Conn> VersionStore<C> {
         self.assemble(rows).await
     }
 
+    /// The pending and approved versions of one object (`slug`) or of every object of `kind`.
+    pub async fn current_of(
+        &self,
+        kind: ObjectKind,
+        slug: Option<&Slug>,
+    ) -> Result<Vec<VersionRecord>, StoreError> {
+        let mut q = versions::Entity::find()
+            .filter(versions::Column::Status.is_in(["pending", "approved"]))
+            .filter(versions::Column::Kind.eq(kind.as_str()));
+        if let Some(slug) = slug {
+            q = q.filter(versions::Column::Slug.eq(slug.as_str()));
+        }
+        let rows = q
+            .order_by_asc(versions::Column::Slug)
+            .all(&self.db)
+            .await
+            .map_err(db_err("version::current_of"))?;
+        self.assemble(rows).await
+    }
+
     pub async fn get(&self, id: Uuid) -> Result<Option<VersionRecord>, StoreError> {
         let Some(row) = versions::Entity::find_by_id(id)
             .one(&self.db)
@@ -197,6 +217,17 @@ impl<C: Conn> VersionStore<C> {
             .exec(&self.db)
             .await
             .map_err(db_err("version::close"))?;
+        // A draft's state layer dies with its version's decision (design §5).
+        for layer in pending {
+            self.db
+                .execute(Statement::from_sql_and_values(
+                    self.db.get_database_backend(),
+                    "DELETE FROM state_entries WHERE layer = $1",
+                    [(*layer).into()],
+                ))
+                .await
+                .map_err(db_err("version::close"))?;
+        }
         Ok(id)
     }
 

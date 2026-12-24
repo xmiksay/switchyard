@@ -73,7 +73,7 @@ async fn seed(f: &Fixture) -> Result<Option<(ScratchDb, Stores, EndpointPlan, Uu
     svc.base_url = f.base_url().to_string();
     svc.origin_allowlist = BTreeSet::from([f.base_url().to_string()]);
     pack::validate(&demo).expect("patched demo pack is still valid");
-    pack::import(&stores, &demo, false, Scope::User(owner)).await?;
+    pack::import(&stores, &demo, false, Scope::User(owner), None).await?;
 
     let plan = build_plan(&stores, Scope::User(owner), &slug("demo")).await?;
     Ok(Some((db, stores, plan, owner)))
