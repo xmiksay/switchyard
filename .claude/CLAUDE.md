@@ -149,7 +149,7 @@ filter for `tools/list`, `tools/call`, `/api/v1` and OpenAPI. A nested tool runs
 `runtime::RunRegistry` (`AppState::runs`, `AppState::executor()`): watchdog
 `SY_RUN_MAX_DURATION`, cancel (`POST /api/runs/{id}/cancel`, `/api/v1/runs/{id}/cancel`: the
 initiator or `admin`), SSE events; `server::runs_supervisor` interrupts leftovers at start and
-cancels runs with a DB cancel request or a disabled initiator every 5 s. MCP `tools/call`, the
+cancels runs with a DB cancel request, a disabled initiator or a revoked space token every 5 s. MCP `tools/call`, the
 HTTP API, test runs (`channel = test`) and `switchyard script run` all go through
 `Executor::start` + `drive` (`Executor::run` inline). Test runs: missing `args` = `{}`, raw bodies
 only with `include_raw` (the UI asks), `status_code`/`response_bytes` always.

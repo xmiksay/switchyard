@@ -83,10 +83,10 @@ pub struct BatchEntry {
     pub outcome: ItemOutcome,
 }
 
-/// The run-level verdict [`run_batch`] hands back, for `Executor::run` to turn into a
-/// `store::run::RunStatus`. The plan pins down the budget *mechanics* but not this status
-/// taxonomy, so this is a documented judgment call, not something re-derived from ambiguous
-/// text.
+/// The run-level verdict [`run_batch`] hands back, for `Executor::drive` to turn into a
+/// `store::RunOutcome` (and, through it, a terminal `store::RunState`). The plan pins down the
+/// budget *mechanics* but not this status taxonomy, so this is a documented judgment call, not
+/// something re-derived from ambiguous text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchStatus {
     /// Every item succeeded, no budget trip.

@@ -1,5 +1,5 @@
 //! One test per `Budgets` axis (calls, bytes, wall clock, pages), against the hermetic fixture
-//! upstream — plus a full `Executor::run_tool` round trip through a scratch Postgres, proving a
+//! upstream — plus a full `Executor::run` round trip through a scratch Postgres, proving a
 //! run actually gets recorded with a complete snapshot, a digest, and no credential anywhere
 //! (a sealed `token` authorization's value really goes upstream, and never into the audit rows).
 //!

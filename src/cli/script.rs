@@ -36,8 +36,8 @@ pub struct ScriptOutcome {
     pub error: Option<RunScriptError>,
 }
 
-/// Runs `name` (a script tool) once against `plan` and records the run. See the module doc for
-/// why this — not `Executor::run_tool` — is what both `run` and `tests/cli.rs` call.
+/// Runs `name` (a script tool) once against `plan` through `Executor::run` and records the run.
+/// This — not `run` — is what `tests/cli.rs` calls.
 pub async fn execute(
     stores: &Stores,
     pool: &Arc<UpstreamPool>,

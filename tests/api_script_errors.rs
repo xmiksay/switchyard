@@ -261,7 +261,7 @@ async fn an_uncaught_api_error_keeps_its_call_and_names_the_kind() -> Result<()>
     h.db.teardown().await
 }
 
-/// The same failure through a real MCP `tools/call` (`Executor::run_tool`): the failed script's
+/// The same failure through a real MCP `tools/call` (`Executor::start` + `drive`): the failed script's
 /// calls must still be persisted — a `run_calls` row for the request that went out, and the
 /// typed error in the run's `errors[]`.
 #[tokio::test]
