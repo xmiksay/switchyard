@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { useEndpointsStore } from "@/stores/endpoints";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
+import ScopeBadge from "@/components/ScopeBadge.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
@@ -19,6 +20,7 @@ onMounted(() => store.fetchList());
 
 const columns: Column[] = [
   { key: "slug", label: "slug" },
+  { key: "scope", label: "scope" },
   { key: "tag_expr", label: "tag expression" },
   { key: "write_ceiling", label: "write ceiling" },
   { key: "enabled", label: "enabled" },
@@ -51,6 +53,9 @@ function open(row: EndpointView): void {
   <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
+    </template>
+    <template #cell-scope="{ row }">
+      <ScopeBadge :item="row" />
     </template>
     <template #cell-tag_expr="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ row.tag_expr }}</span>

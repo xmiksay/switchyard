@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { useScriptsStore } from "@/stores/scripts";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
+import ScopeBadge from "@/components/ScopeBadge.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
@@ -18,6 +19,7 @@ onMounted(() => store.fetchList());
 
 const columns: Column[] = [
   { key: "slug", label: "slug" },
+  { key: "scope", label: "scope" },
   { key: "callable", label: "calls" },
   { key: "budgets", label: "max calls", class: "text-right" },
   { key: "tags", label: "tags" },
@@ -50,6 +52,9 @@ function open(row: ScriptView): void {
   <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
+    </template>
+    <template #cell-scope="{ row }">
+      <ScopeBadge :item="row" />
     </template>
     <template #cell-callable="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ Object.keys(row.callable).join(", ") || "—" }}</span>

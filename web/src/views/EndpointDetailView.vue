@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { canWrite } from "@/lib/scope";
+import { useSessionStore } from "@/stores/session";
+import ScopeBadge from "@/components/ScopeBadge.vue";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useEndpointsStore } from "@/stores/endpoints";
@@ -15,6 +18,8 @@ import { accessTone } from "@/lib/tone";
 import { ghostButtonClass } from "@/lib/formStyle";
 import { ApiError } from "@/api";
 import type { PackEndpointTarget } from "@/api";
+
+const session = useSessionStore();
 
 const props = defineProps<{ slug: string }>();
 const store = useEndpointsStore();
@@ -61,8 +66,11 @@ function targetLink(t: PackEndpointTarget): { to: string; label: string } {
         >
           view plan
         </RouterLink>
-        <RouterLink :to="`/endpoints/${endpoint.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
-        <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        <template v-if="canWrite(session.me, endpoint)">
+          <RouterLink :to="`/endpoints/${endpoint.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
+          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        </template>
+        <ScopeBadge :item="endpoint" />
       </template>
     </PageHeader>
 

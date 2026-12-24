@@ -21,6 +21,8 @@ import PaginationEditor from "@/components/form/PaginationEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import ScopeSelect from "@/components/ScopeSelect.vue";
+import type { ScopeKind } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
@@ -49,6 +51,7 @@ function blank(): PackApiCall {
 }
 
 const slugInput = ref(props.slug ?? "");
+const scope = ref<ScopeKind>("personal");
 const form = ref<PackApiCall>(blank());
 const bodyTemplateText = ref("");
 const bodyTemplateError = ref<string | null>(null);
@@ -130,7 +133,7 @@ async function submit(): Promise<void> {
   errors.value = [];
   try {
     if (props.mode === "create") {
-      await store.create(slugInput.value, form.value);
+      await store.create(slugInput.value, { ...form.value, scope: scope.value });
       router.push(`/api-calls/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value);
@@ -160,6 +163,9 @@ async function submit(): Promise<void> {
         <div class="flex flex-col gap-4">
           <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
             <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="my-api-call" />
+          </FormField>
+          <FormField v-if="mode === 'create'" label="scope">
+            <ScopeSelect v-model="scope" />
           </FormField>
           <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
 

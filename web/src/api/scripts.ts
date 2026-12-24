@@ -1,13 +1,13 @@
 // `GET/POST/PUT/DELETE /api/scripts[/{slug}]` and `POST /api/scripts/{slug}/test` — mirrors
 // `src/server/api/scripts.rs`.
 import { api } from "./client";
-import type { PackScript, ScriptTestResult, ScriptView } from "./types";
+import type { Creatable, PackScript, ScriptTestResult, ScriptView } from "./types";
 
 export const scriptsApi = {
   list: (): Promise<ScriptView[]> => api.get("/api/scripts"),
   get: (slug: string): Promise<ScriptView> => api.get(`/api/scripts/${encodeURIComponent(slug)}`),
   // Seam for the next agent (script editor).
-  create: (slug: string, def: PackScript): Promise<ScriptView> =>
+  create: (slug: string, def: Creatable<PackScript>): Promise<ScriptView> =>
     api.post("/api/scripts", { slug, ...def }),
   update: (slug: string, def: PackScript): Promise<ScriptView> =>
     api.put(`/api/scripts/${encodeURIComponent(slug)}`, def),

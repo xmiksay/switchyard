@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { useServicesStore } from "@/stores/services";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
+import ScopeBadge from "@/components/ScopeBadge.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
@@ -17,6 +18,7 @@ onMounted(() => store.fetchList());
 
 const columns: Column[] = [
   { key: "slug", label: "slug" },
+  { key: "scope", label: "scope" },
   { key: "base_url", label: "base url" },
   { key: "origin_allowlist", label: "allowlist" },
   { key: "max_concurrency", label: "concurrency", class: "text-right" },
@@ -53,6 +55,9 @@ function open(row: ServiceView): void {
   >
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
+    </template>
+    <template #cell-scope="{ row }">
+      <ScopeBadge :item="row" />
     </template>
     <template #cell-base_url="{ row }">
       <span class="text-ink-dim">{{ row.base_url }}</span>

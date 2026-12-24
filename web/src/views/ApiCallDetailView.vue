@@ -2,6 +2,9 @@
 // The detail view the brief cares most about after runs/plan: it has to make the curation
 // visible — the URL template, which params are fixed vs caller-supplied, the projection, and the
 // generated `inputSchema` a model actually sees for every endpoint that exposes this call.
+import { canWrite } from "@/lib/scope";
+import { useSessionStore } from "@/stores/session";
+import ScopeBadge from "@/components/ScopeBadge.vue";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useApiCallsStore } from "@/stores/apiCalls";
@@ -22,6 +25,8 @@ import TagChips from "@/components/TagChips.vue";
 import { accessTone } from "@/lib/tone";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { ApiError } from "@/api";
+
+const session = useSessionStore();
 
 const props = defineProps<{ slug: string }>();
 const store = useApiCallsStore();
@@ -67,8 +72,11 @@ async function remove(): Promise<void> {
         <button type="button" :class="primaryButtonClass" @click="testing = !testing">
           {{ testing ? "hide test" : "test" }}
         </button>
-        <RouterLink :to="`/api-calls/${call.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
-        <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        <template v-if="canWrite(session.me, call)">
+          <RouterLink :to="`/api-calls/${call.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
+          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        </template>
+        <ScopeBadge :item="call" />
       </template>
     </PageHeader>
 

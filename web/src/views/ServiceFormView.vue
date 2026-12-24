@@ -15,6 +15,8 @@ import StringListEditor from "@/components/form/StringListEditor.vue";
 import KeyValueEditor from "@/components/form/KeyValueEditor.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import ScopeSelect from "@/components/ScopeSelect.vue";
+import type { ScopeKind } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
@@ -33,6 +35,7 @@ function blank(): PackService {
 }
 
 const slugInput = ref(props.slug ?? "");
+const scope = ref<ScopeKind>("personal");
 const form = ref<PackService>(blank());
 const submitting = ref(false);
 const errors = ref<string[]>([]);
@@ -69,7 +72,7 @@ async function submit(): Promise<void> {
   errors.value = [];
   try {
     if (props.mode === "create") {
-      await store.create(slugInput.value, form.value);
+      await store.create(slugInput.value, { ...form.value, scope: scope.value });
       router.push(`/services/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value);
@@ -99,6 +102,9 @@ async function submit(): Promise<void> {
       <DetailSection title="identity">
         <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
           <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="my-service" />
+        </FormField>
+        <FormField v-if="mode === 'create'" label="scope">
+          <ScopeSelect v-model="scope" />
         </FormField>
         <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
       </DetailSection>

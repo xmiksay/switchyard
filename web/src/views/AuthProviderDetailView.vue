@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { canWrite } from "@/lib/scope";
+import { useSessionStore } from "@/stores/session";
+import ScopeBadge from "@/components/ScopeBadge.vue";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthProvidersStore } from "@/stores/authProviders";
@@ -11,6 +14,8 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { ghostButtonClass } from "@/lib/formStyle";
 import { ApiError } from "@/api";
+
+const session = useSessionStore();
 
 const props = defineProps<{ slug: string }>();
 const store = useAuthProvidersStore();
@@ -50,8 +55,11 @@ async function remove(): Promise<void> {
       :back="{ to: '/auth-providers', label: 'auth providers' }"
     >
       <template #actions>
-        <RouterLink :to="`/auth-providers/${provider.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
-        <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        <template v-if="canWrite(session.me, provider)">
+          <RouterLink :to="`/auth-providers/${provider.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
+          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        </template>
+        <ScopeBadge :item="provider" />
       </template>
     </PageHeader>
 

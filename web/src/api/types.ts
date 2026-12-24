@@ -51,6 +51,17 @@ export interface PackBudgets {
   max_concurrency?: number;
 }
 
+// --- Scope (design §2) -----------------------------------------------------------------------
+
+/** Where a definition lives: the shared space, or one user's personal space. */
+export type ScopeKind = "space" | "personal";
+
+/** The scope half of every definition view. `owner_id` is absent for a space object. */
+export interface ScopeFields {
+  scope: ScopeKind;
+  owner_id?: string;
+}
+
 export interface PackService {
   base_url: string;
   origin_allowlist: string[];
@@ -60,9 +71,12 @@ export interface PackService {
   rate_limit_per_min?: number;
   max_response_bytes: number;
 }
-export interface ServiceView extends PackService {
+export interface ServiceView extends PackService, ScopeFields {
   slug: string;
 }
+
+/** A create body: `scope` defaults to `personal`; `space` is admin-only until approvals land. */
+export type Creatable<D> = D & { scope?: ScopeKind };
 
 export type PackAuthKind = "static_header" | "oauth2_client_credentials";
 
@@ -81,7 +95,7 @@ export interface PackAuthProvider {
   token_url?: string;
   bound_origin: string;
 }
-export interface AuthProviderView extends PackAuthProvider {
+export interface AuthProviderView extends PackAuthProvider, ScopeFields {
   slug: string;
   /** Whether a stored credential is set. Never the value itself. */
   has_stored_credential: boolean;
@@ -112,7 +126,7 @@ export interface PackApiCall {
   tags: string[];
   description?: string;
 }
-export interface ApiCallView extends PackApiCall {
+export interface ApiCallView extends PackApiCall, ScopeFields {
   slug: string;
 }
 
@@ -125,7 +139,7 @@ export interface PackScript {
   description?: string;
   tags: string[];
 }
-export interface ScriptView extends PackScript {
+export interface ScriptView extends PackScript, ScopeFields {
   slug: string;
 }
 
@@ -142,7 +156,7 @@ export interface PackEndpoint {
   aliases: Record<string, PackEndpointTarget>;
   auth_providers: string[];
 }
-export interface EndpointView extends PackEndpoint {
+export interface EndpointView extends PackEndpoint, ScopeFields {
   slug: string;
 }
 
@@ -191,12 +205,20 @@ export interface HealthView {
 
 // --- GET /api/me ---------------------------------------------------------------------------------
 
+export type Role = "member" | "editor" | "approver" | "admin";
+
 export interface MeView {
   id: string;
-  /** The signed-in account. This is what identifies the person; `kind` does not. */
-  email: string;
+  /** Informational for an OIDC account; the login name of a dev password account. */
+  email: string | null;
+  display_name: string | null;
   /** How the caller authenticated — a fact about the credential, not about the human. */
   kind: "session" | "oauth" | "service_token" | "cli";
+  /** The recognised roles of the permission snapshot. Presentation only: the server decides. */
+  roles: Role[];
+  /** The raw permission claim, exactly as the IdP (or a dev user) sent it. */
+  perms: string[];
+  login: "oidc" | "password";
 }
 
 // --- Runs (the audit trail) ----------------------------------------------------------------------
@@ -204,8 +226,10 @@ export interface MeView {
 export type RunStatus = "ok" | "partial" | "error" | "denied" | "budget_exceeded" | "timeout";
 export type RunTargetKind = "api_call" | "script";
 
-export interface RunSummaryView {
+export interface RunSummaryView extends ScopeFields {
   id: string;
+  /** Who started the run; null for the CLI. */
+  initiator_user_id: string | null;
   endpoint_slug: string;
   tool_name: string;
   target_kind: RunTargetKind;

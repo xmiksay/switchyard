@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // New/edit form for an auth provider (I5). A provider names exactly one credential source: an
-// environment variable the server reads at request time, or a value stored on its own row — the
-// per-owner case, where a process-wide env var cannot give each owner their own token. The stored
+// environment variable the server reads at request time (space providers only), or a value stored
+// sealed on its own row — a personal provider's own token. The stored
 // value is write-only in both directions: it is never returned by a read, so an edit that leaves
 // the field blank sends nothing and the server keeps whatever is already stored.
 import { computed, onMounted, ref } from "vue";

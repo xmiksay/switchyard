@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { canWrite } from "@/lib/scope";
+import { useSessionStore } from "@/stores/session";
+import ScopeBadge from "@/components/ScopeBadge.vue";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useServicesStore } from "@/stores/services";
@@ -14,6 +17,8 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { ghostButtonClass } from "@/lib/formStyle";
 import { formatBytes } from "@/lib/format";
 import { ApiError } from "@/api";
+
+const session = useSessionStore();
 
 const props = defineProps<{ slug: string }>();
 
@@ -59,8 +64,11 @@ async function remove(): Promise<void> {
   <div v-else-if="service">
     <PageHeader :title="service.slug" subtitle="service" :back="{ to: '/services', label: 'services' }">
       <template #actions>
-        <RouterLink :to="`/services/${service.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
-        <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        <template v-if="canWrite(session.me, service)">
+          <RouterLink :to="`/services/${service.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
+          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        </template>
+        <ScopeBadge :item="service" />
       </template>
     </PageHeader>
 

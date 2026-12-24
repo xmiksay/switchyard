@@ -5,6 +5,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
 import { ApiError } from "@/api";
+import type { Creatable } from "@/api";
 
 export interface SlugResourceApi<T> {
   list(): Promise<T[]>;
@@ -13,7 +14,8 @@ export interface SlugResourceApi<T> {
 
 /** The write half — every definition store's API module already shapes up as this. */
 export interface WritableResourceApi<T, D> extends SlugResourceApi<T> {
-  create(slug: string, def: D): Promise<T>;
+  /** `scope` picks where a new definition goes; updates never change it. */
+  create(slug: string, def: Creatable<D>): Promise<T>;
   update(slug: string, def: D): Promise<T>;
   remove(slug: string): Promise<void>;
 }
@@ -87,7 +89,7 @@ export function createResourceStore<T extends { slug: string }, D>(
     }
 
     /** Throws `ApiError` on failure — see this factory's own doc for why that's deliberate. */
-    async function create(slug: string, def: D): Promise<T> {
+    async function create(slug: string, def: Creatable<D>): Promise<T> {
       const item = await resource.create(slug, def);
       items.value = [...items.value, item];
       return item;
