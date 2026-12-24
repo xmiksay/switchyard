@@ -45,6 +45,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
 | Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů vlastní funkcí (`endpoint("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
+| Stav | Key-value DB pro skripty, oddělená per space a uživatel, klíč = namespace + klíč, volný přístup v rámci prostoru, TTL, režimy `value` a `hash` (write/compare), CAS přes verzi. UI: admin čte a maže. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
@@ -72,7 +73,9 @@ Repo, crate, binárka, prefix `SY_`, image, cookie `sy_session`, dokumentace.
 ### Fáze 1 — Rune místo Rhai
 Modul `script` na Rune, port stdlib, golden test host API, přepis `examples/` a
 `docs/scripting.md`.
-**Hotovo:** stávající skriptové testy projdou v Rune ekvivalentu, sandbox test (žádný fs,
+Stavová DB (`state_*`, režimy `value` a `hash`, TTL, CAS).
+**Hotovo:** stávající skriptové testy projdou v Rune ekvivalentu, testy stavu (oddělení
+prostorů, TTL, CAS při souběhu, `hash` nejde přečíst), sandbox test (žádný fs,
 síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 
 ### Fáze 2 — Oprávnění, autorizace, instance, schvalování

@@ -130,10 +130,36 @@ Každý run vždy skončí v terminálním stavu:
 | `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space) a **nečeká**. Vrátí id instance (string, jde uložit a použít v jiném běhu). Právo `agent.<slug>.call` |
 | `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.read` |
 | `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
+| `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas` | stavová DB (sekce 5, Stav) |
 | `event()` | payload a hlavičky webhooku |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
 
 - I7 se ruší, zůstává jen pořadí výsledků fan-outu (`run_calls.seq`).
+
+### Stav
+
+Key-value databáze, kam si skripty ukládají proměnné mezi běhy (zpracovaná id, id instancí
+agentů pro polling, hesla k ověření…).
+
+- **Oddělení:** space a každý uživatel mají vlastní úložiště. Klíč = základní klíč
+  (namespace) + klíč. Space skript nesáhne do osobního úložiště a osobní skript do space
+  úložiště. **V rámci prostoru je přístup volný**, každý skript prostoru čte a píše cokoli
+  v jeho úložišti.
+- **Režimy:**
+  - `value`: JSON hodnota, čtení i zápis,
+  - `hash`: uloží se jen hash (argon2id), jde jen zapsat a porovnat (`state_compare` → bool),
+    nikdy přečíst. Pro hesla a PINy.
+- **TTL** na záznamu (`expires_at`), expirované záznamy maže úklid na pozadí a čtení je
+  ignoruje.
+- **Souběh:** každý záznam má verzi. `state_cas(ns, key, expected_version, value)` zapíše jen
+  při shodě verze, takže dva běhy stejného hooku si stav nepřepíšou.
+- **Rune:** `state_set(ns, key, value, #{ttl?, mode?})`, `state_get(ns, key)` (vrátí
+  `#{value, version}` nebo `()`), `state_delete`, `state_compare(ns, key, candidate)`,
+  `state_cas`.
+- **Limity:** max. velikost hodnoty a počet klíčů na prostor, překročení = chyba skriptu.
+- **UI:** space stav vidí a maže `admin` (hodnoty `hash` nikdy, jen že existují), osobní stav
+  jeho vlastník. Ruční zápis hodnot není.
+- Stav není verzovaný ani schvalovaný, je to data, ne definice.
 - Host API je za vlastní tenkou vrstvou, aby šel Rune vyměnit.
 
 ---
