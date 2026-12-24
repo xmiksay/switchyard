@@ -1,16 +1,17 @@
 //! Writes versions into the live tables through the ordinary stores — the one writer of a space
-//! row (T1). Upserts go in dependency rank (external app → … → endpoint), tombstones in the
-//! reverse, so no foreign key ever trips mid-way. Each row is stamped with its version id; the
+//! row (T1). Upserts go in dependency order (external app → … → endpoint, and an endpoint after
+//! the endpoints it nests and the scripts after the endpoints they call, roadmap 2d), tombstones
+//! in the reverse, so no foreign key ever trips mid-way. Each row is stamped with its version id; the
 //! generation bump is the caller's, once.
 //!
 //! The caller owns the transaction: approval commits it, a draft validation or a draft plan rolls
 //! it back.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::model::{ObjectKind, Scope, Slug, VersionRecord};
+use crate::model::{ObjectKey, ObjectKind, Scope, Slug, VersionRecord};
 use crate::store::{Conn, StoreError, Stores, Writes};
 
 use super::content::{Content, ContentError, endpoint_to_model, script_to_model};
@@ -39,8 +40,27 @@ pub async fn materialize<C: Conn>(
     stores: &Stores<C>,
     versions: &[&VersionRecord],
 ) -> Result<(), MaterializeError> {
-    let mut ordered: Vec<&VersionRecord> = versions.to_vec();
-    ordered.sort_by_key(|v| (v.kind, v.slug.clone()));
+    let mut by_key: Vec<&VersionRecord> = versions.to_vec();
+    by_key.sort_by_key(|v| (v.kind, v.slug.clone()));
+    let nodes: Vec<ObjectKey> = by_key.iter().map(|v| v.key()).collect();
+    let edges: BTreeMap<ObjectKey, BTreeSet<ObjectKey>> = by_key
+        .iter()
+        .map(|v| (v.key(), super::content::refs_of(v.kind, &v.content)))
+        .collect();
+    let order = crate::model::graph::dependency_order(&nodes, &edges).map_err(|cycle| {
+        let first = by_key.first();
+        MaterializeError {
+            kind: first.map_or(ObjectKind::Endpoint, |v| v.kind),
+            slug: first
+                .map(|v| v.slug.as_str().to_owned())
+                .unwrap_or_default(),
+            message: super::draft::cycle_message(&cycle),
+        }
+    })?;
+    let ordered: Vec<&VersionRecord> = order
+        .iter()
+        .filter_map(|k| by_key.iter().find(|v| &v.key() == k).copied())
+        .collect();
     for v in ordered.iter().filter(|v| !v.deleted) {
         upsert(stores, v)
             .await

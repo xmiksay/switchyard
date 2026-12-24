@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::authz;
 use crate::model::{Access, ObjectKey, ObjectKind, Scope, Slug, VersionRecord};
 use crate::resolve::EndpointPlan;
-use crate::resolve::draft::{DraftInstance, DraftPlanInfo, DraftRefusal};
+use crate::resolve::draft::{DraftEndpoint, DraftInstance, DraftPlanInfo, DraftRefusal};
 use crate::resolve::plan::{PlannedAuth, ToolTarget};
 use crate::server::state::AppState;
 use crate::versioning::{self, ChangeKind, ObjectVersions};
@@ -89,17 +89,53 @@ pub(crate) async fn draft_plan(
         .map_err(ApiError::BadRequest)?;
 
     let containing = approved_containers(state).await?;
+    mark_draft(&mut plan, caller, &changes, &containing, layer);
+    Ok(Some(plan))
+}
+
+/// Classifies every instance and endpoint `plan` reaches — and, recursively, those of the
+/// endpoints it reaches, all under the one state layer of the draft (roadmap 2d).
+fn mark_draft(
+    plan: &mut EndpointPlan,
+    caller: &Caller,
+    changes: &BTreeMap<ObjectKey, ChangeKind>,
+    containing: &[(Slug, Access, BTreeSet<Slug>)],
+    layer: Uuid,
+) {
     let mut instances = BTreeMap::new();
     for (slug, planned) in &plan.instances {
-        let decision = classify(caller, &changes, &containing, slug, planned);
+        let decision = classify(caller, changes, containing, slug, planned);
         instances.insert(slug.clone(), decision);
+    }
+    let mut endpoints = BTreeMap::new();
+    for (slug, nested) in plan.nested.iter_mut() {
+        // B in the set is the author's draft, classified like the rest; an approved, unchanged
+        // B is called as its author could (B1).
+        let decision = if changes.contains_key(&(ObjectKind::Endpoint, slug.clone())) {
+            DraftEndpoint::Unapproved
+        } else {
+            let target = authz::EndpointRef {
+                slug,
+                scope: &nested.scope,
+            };
+            DraftEndpoint::Approved {
+                callable: authz::check(&caller.principal, target, "", authz::Verb::Call).is_ok(),
+            }
+        };
+        endpoints.insert(slug.clone(), decision);
+        mark_draft(
+            std::sync::Arc::make_mut(nested),
+            caller,
+            changes,
+            containing,
+            layer,
+        );
     }
     plan.draft = Some(DraftPlanInfo {
         layer,
         instances,
-        endpoints: BTreeMap::new(),
+        endpoints,
     });
-    Ok(Some(plan))
 }
 
 fn differs(changes: &BTreeMap<ObjectKey, ChangeKind>, kind: ObjectKind, slug: &Slug) -> bool {

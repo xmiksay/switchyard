@@ -238,6 +238,7 @@ mod tests {
             instances: Default::default(),
             budgets: crate::model::Budgets::default(),
             description: None,
+            endpoints: Default::default(),
         };
         plan.scripts.insert(script.slug.clone(), script);
         let tool = planned_tool("compose", ToolTarget::Script("compose".parse().unwrap()));

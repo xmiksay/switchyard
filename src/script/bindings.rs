@@ -1,5 +1,6 @@
-//! The script host API (design §5): `api` / `api_many` / `api_try` and `state_get` /
-//! `state_set` / `state_delete` / `state_compare` / `state_cas`. These are the only script-callable
+//! The script host API (design §5): `api` / `api_many` / `api_try`, `endpoint` (a whole endpoint's
+//! tool as a child run, roadmap 2d) and `state_get` / `state_set` / `state_delete` /
+//! `state_compare` / `state_cas`. These are the only script-callable
 //! functions that reach anything outside the VM, and even they do not do so directly: each
 //! marshals its arguments to JSON, sends a [`HostCall`] across the bridge and awaits the reply.
 //! I1 is enforced on the other side ([`super::bridge`], via `runtime::dispatch::resolve`).
@@ -22,7 +23,7 @@ use rune::{ContextError, Module, Value};
 use serde_json::Value as Json;
 use tokio::sync::{mpsc, oneshot};
 
-use super::bridge::{BindingCall, BridgeReply, HostCall};
+use super::bridge::{BindingCall, BridgeReply, EndpointCall, HostCall};
 use super::dates::Span;
 use super::marshal;
 use super::state::{StateCall, StateOp, WriteOpts};
@@ -34,6 +35,7 @@ pub const BINDING_NAMES: &[&str] = &[
     "api",
     "api_many",
     "api_try",
+    "endpoint",
     "state_cas",
     "state_compare",
     "state_delete",
@@ -246,6 +248,38 @@ pub fn register(module: &mut Module, host: Host) -> Result<(), ContextError> {
                     match rune::vm_try!(h.api(instance, method, batch).await) {
                         Ok(entries) => ok(&Json::Array(entries)),
                         Err(e) => err(&e),
+                    }
+                }
+            },
+        )
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function(
+            "endpoint",
+            move |name: String, tool: String, args: Value| {
+                let h = h.clone();
+                let args = to_json("endpoint", &args);
+                async move {
+                    let args = match args {
+                        Ok(Json::Null) => Json::Object(Default::default()),
+                        Ok(a) => a,
+                        Err(e) => return err(&e),
+                    };
+                    let reply = rune::vm_try!(
+                        h.round_trip(|reply| HostCall::Endpoint(EndpointCall {
+                            endpoint: name,
+                            tool,
+                            args,
+                            reply,
+                        }))
+                        .await
+                    );
+                    match reply {
+                        BridgeReply::Value(v) => ok(&v),
+                        BridgeReply::Refused(e) => err(&e),
+                        _ => VmResult::panic("unexpected reply from the script host bridge"),
                     }
                 }
             },

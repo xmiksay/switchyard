@@ -39,6 +39,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "scripts",
     "script_params",
     "script_instances",
+    "script_endpoints",
     "tags",
     "api_call_tags",
     "script_tags",

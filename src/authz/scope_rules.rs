@@ -10,8 +10,10 @@
 //!   (identity §1, path 3).
 //! - **An authorization uses an external app of its own scope.** `delegated` uses the built-in
 //!   `login` app; `federated` client auth is a space-only setting (the schema enforces that).
-//! - Endpoint items and a script's manifest stay in their own scope; personal → space calls go
-//!   through nested endpoints (2d).
+//! - Endpoint items and a script's instance manifest stay in their own scope; personal → space
+//!   calls go through endpoints (roadmap 2d): a personal endpoint may nest, and a personal script
+//!   may `endpoint()`, a space endpoint — checked on the owner's `call` every time — never the
+//!   other way round.
 
 use crate::model::Scope;
 
@@ -46,6 +48,8 @@ pub enum Reference {
     AuthorizationApp,
     /// endpoint → instance / script item, script → manifest instance
     SameScope(&'static str, &'static str),
+    /// endpoint → nested endpoint, script → `endpoint()` manifest entry
+    Endpoint(&'static str),
 }
 
 /// Checks one reference from an object in `referrer` to one in `target`.
@@ -89,6 +93,13 @@ pub fn check(kind: Reference, referrer: Scope, target: Scope) -> Result<(), Scop
         (Reference::SameScope(what, target), Scope::User(_), Scope::Space) => {
             Err(ScopeRuleError::PersonalUsesSpace { what, target })
         }
+        (Reference::Endpoint(what), Scope::Space, Scope::User(_)) => {
+            Err(ScopeRuleError::SpaceUsesPersonal {
+                what,
+                target: "endpoint",
+            })
+        }
+        (Reference::Endpoint(_), Scope::User(_), Scope::Space) => Ok(()),
         // Two different users: never visible to each other.
         (Reference::InstanceService, _, _) => {
             Err(ScopeRuleError::ForeignScope { target: "service" })
@@ -100,6 +111,7 @@ pub fn check(kind: Reference, referrer: Scope, target: Scope) -> Result<(), Scop
             target: "external app",
         }),
         (Reference::SameScope(_, target), _, _) => Err(ScopeRuleError::ForeignScope { target }),
+        (Reference::Endpoint(_), _, _) => Err(ScopeRuleError::ForeignScope { target: "endpoint" }),
     }
 }
 
@@ -109,6 +121,7 @@ mod tests {
     use uuid::Uuid;
 
     const ITEM: Reference = Reference::SameScope("endpoint", "instance");
+    const NESTED: Reference = Reference::Endpoint("endpoint");
 
     #[test]
     fn the_matrix() {
@@ -138,6 +151,11 @@ mod tests {
             (ITEM, a, s, false),
             (ITEM, a, a, true),
             (ITEM, a, b, false),
+            (NESTED, s, s, true),
+            (NESTED, s, a, false),
+            (NESTED, a, s, true),
+            (NESTED, a, a, true),
+            (NESTED, a, b, false),
         ];
         for (kind, referrer, target, allowed) in cases {
             assert_eq!(

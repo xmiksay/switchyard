@@ -10,18 +10,22 @@ use super::budget::Budgets;
 use super::slug::Slug;
 
 /// One `endpoint_items` row. An instance contributes every method of its service (those above
-/// the write ceiling are filtered out); a script contributes itself.
+/// the write ceiling are filtered out); a script contributes itself; a nested endpoint every tool
+/// it has (its own ceiling and aliases applied, roadmap 2d).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EndpointItem {
     Instance(Slug),
     Script(Slug),
+    Endpoint(Slug),
 }
 
-/// What an alias renames: one method of an instance, or a script.
+/// What an alias renames: one method of an instance, a script, or one tool of a nested endpoint
+/// (by its name on that endpoint).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AliasTarget {
     Method { instance: Slug, method: Slug },
     Script(Slug),
+    EndpointTool { endpoint: Slug, tool: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -333,6 +333,7 @@ mod tests {
             instances: BTreeSet::from(["crm".parse().unwrap()]),
             budgets: Budgets::default(),
             description: None,
+            endpoints: Default::default(),
         };
         let plan = EndpointPlan::for_tests(
             "ep",

@@ -122,6 +122,8 @@ impl<C: Conn> ScriptStore<C> {
         replace_params(&txn, id, &script.params).await?;
         self.replace_instances(&txn, script.scope, id, &script.instances)
             .await?;
+        self.replace_endpoints(&txn, script.scope, id, &script.endpoints)
+            .await?;
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
             .await?;
@@ -138,6 +140,8 @@ impl<C: Conn> ScriptStore<C> {
             .map_err(db_err("script::update"))?;
         replace_params(&txn, id, &script.params).await?;
         self.replace_instances(&txn, script.scope, id, &script.instances)
+            .await?;
+        self.replace_endpoints(&txn, script.scope, id, &script.endpoints)
             .await?;
         TagStore::new(self.db.clone())
             .set_script_tags(&txn, id, tags)
@@ -185,7 +189,8 @@ impl<C: Conn> ScriptStore<C> {
         let params = load_script_params(&self.db, id).await?;
         let instances = self.load_instances(id).await?;
         let tags = TagStore::new(self.db.clone()).tags_for_script(id).await?;
-        let script = to_model(row, params, instances)?;
+        let mut script = to_model(row, params, instances)?;
+        script.endpoints = self.load_endpoints(id).await?;
         Ok(TaggedScript { script, tags })
     }
 
@@ -200,6 +205,10 @@ impl<C: Conn> ScriptStore<C> {
             out.insert(self.instances.slug_by_id(row.instance_id).await?);
         }
         Ok(out)
+    }
+
+    pub(super) fn conn(&self) -> &C {
+        &self.db
     }
 
     async fn replace_instances<K: ConnectionTrait>(
@@ -276,6 +285,7 @@ fn to_model(
             max_concurrency: row.max_concurrency.map(|v| v.max(0) as u32),
         },
         description: row.description,
+        endpoints: Default::default(),
     })
 }
 

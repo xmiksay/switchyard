@@ -154,15 +154,20 @@ impl Content {
                     add(ObjectKind::Authorization, a);
                 }
             }
-            Content::Script(s) => s
-                .instances
-                .iter()
-                .for_each(|i| add(ObjectKind::Instance, i)),
+            Content::Script(s) => {
+                s.instances
+                    .iter()
+                    .for_each(|i| add(ObjectKind::Instance, i));
+                s.endpoints
+                    .iter()
+                    .for_each(|e| add(ObjectKind::Endpoint, e));
+            }
             Content::Endpoint(e) => {
                 for item in &e.items {
                     match item {
                         PackEndpointItem::Instance(i) => add(ObjectKind::Instance, i),
                         PackEndpointItem::Script(s) => add(ObjectKind::Script, s),
+                        PackEndpointItem::Endpoint(e) => add(ObjectKind::Endpoint, e),
                     }
                 }
                 for target in e.aliases.values() {
@@ -171,6 +176,9 @@ impl Content {
                             add(ObjectKind::Instance, instance)
                         }
                         PackAliasTarget::Script(s) => add(ObjectKind::Script, s),
+                        PackAliasTarget::EndpointTool { endpoint, .. } => {
+                            add(ObjectKind::Endpoint, endpoint)
+                        }
                     }
                 }
             }

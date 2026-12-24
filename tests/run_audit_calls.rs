@@ -263,6 +263,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
                 instances: BTreeSet::from([common::inst(&service_slug)]),
                 budgets: Budgets::default(),
                 description: None,
+                endpoints: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )

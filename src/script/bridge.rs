@@ -32,6 +32,15 @@ pub const MAX_BATCH: usize = 500;
 pub enum HostCall {
     Api(BindingCall),
     State(StateCall),
+    Endpoint(EndpointCall),
+}
+
+/// One `endpoint(name, tool, args)` crossing the bridge (roadmap 2d).
+pub struct EndpointCall {
+    pub endpoint: String,
+    pub tool: String,
+    pub args: Value,
+    pub reply: oneshot::Sender<BridgeReply>,
 }
 
 /// One `api`/`api_many`/`api_try` invocation crossing the bridge. `batch` has length 1 for
@@ -84,6 +93,29 @@ pub async fn service(
             }
             HostCall::State(call) => {
                 let reply = state.service(call.op).await;
+                let _ = call.reply.send(reply);
+            }
+            HostCall::Endpoint(call) => {
+                let reply = match host.link {
+                    Some(link) => match crate::runtime::child::script_endpoint(
+                        link,
+                        host.plan,
+                        host.meter,
+                        caller_script,
+                        &call.endpoint,
+                        &call.tool,
+                        call.args,
+                    )
+                    .await
+                    {
+                        Ok(value) => BridgeReply::Value(value),
+                        Err(error) => BridgeReply::Refused(error),
+                    },
+                    None => BridgeReply::Refused(error_object::refusal(
+                        "unsupported",
+                        "endpoint() is only available inside a run",
+                    )),
+                };
                 let _ = call.reply.send(reply);
             }
         }

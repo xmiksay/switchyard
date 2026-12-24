@@ -9,11 +9,14 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub endpoint_id: Uuid,
-    /// `method` | `script`.
+    /// `method` | `script` | `endpoint_tool`.
     pub target_kind: String,
     pub instance_id: Option<Uuid>,
     pub api_call_id: Option<Uuid>,
     pub script_id: Option<Uuid>,
+    pub nested_endpoint_id: Option<Uuid>,
+    /// The nested endpoint's tool name, for `endpoint_tool`.
+    pub tool: Option<String>,
     pub alias: String,
 }
 

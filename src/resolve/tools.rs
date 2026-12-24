@@ -1,23 +1,28 @@
 //! Turns the endpoint's items into `tools/list` rows: one [`PlannedTool`] per method of every
 //! listed instance and per listed script, its alias applied, its `inputSchema` generated, its
 //! budget folded — plus the "one name, one owner" check: two instances offering a method of the
-//! same name collide unless one is aliased (design §9).
+//! same name collide unless one is aliased (design §9). A nested endpoint (roadmap 2d) contributes
+//! every tool it has under the name it has there, which an alias here may rename again.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use crate::model::{AliasTarget, Budgets, ScriptDef, Slug};
+use crate::model::{AliasTarget, Budgets, EndpointDef, Scope, ScriptDef, Slug};
 use crate::schema::input_schema;
 
 use super::ResolveError;
-use super::plan::{PlannedInstance, PlannedTool, ToolTarget};
+use super::plan::{EndpointPlan, PlannedInstance, PlannedTool, ToolTarget};
 
 pub(super) fn build_tools(
-    aliases: &BTreeMap<String, AliasTarget>,
-    endpoint_budgets: &Budgets,
+    endpoint: &EndpointDef,
     instances: &BTreeMap<Slug, PlannedInstance>,
     exposed: &BTreeSet<Slug>,
     scripts: &BTreeMap<Slug, ScriptDef>,
+    nested: &BTreeMap<Slug, Arc<EndpointPlan>>,
+    exposed_nested: &BTreeSet<Slug>,
 ) -> Result<Vec<PlannedTool>, ResolveError> {
+    let aliases = &endpoint.aliases;
+    let endpoint_budgets = &endpoint.budgets;
     let alias_by_target = reverse_aliases(aliases)?;
     let mut seen_names: BTreeSet<String> = BTreeSet::new();
     let mut tools = Vec::new();
@@ -32,7 +37,12 @@ pub(super) fn build_tools(
                 instance: instance.clone(),
                 method: method.clone(),
             };
-            let name = name_for(&alias_by_target, &target, method, &mut used_aliases);
+            let name = name_for(
+                &alias_by_target,
+                &target,
+                method.as_str(),
+                &mut used_aliases,
+            );
             claim_name(&mut seen_names, &name)?;
             tools.push(PlannedTool {
                 name,
@@ -46,7 +56,7 @@ pub(super) fn build_tools(
 
     for (slug, script) in scripts {
         let target = ToolTarget::Script(slug.clone());
-        let name = name_for(&alias_by_target, &target, slug, &mut used_aliases);
+        let name = name_for(&alias_by_target, &target, slug.as_str(), &mut used_aliases);
         claim_name(&mut seen_names, &name)?;
         tools.push(PlannedTool {
             name,
@@ -55,6 +65,34 @@ pub(super) fn build_tools(
             budgets: Budgets::fold(*endpoint_budgets, script.budgets),
             gate: Default::default(),
         });
+    }
+
+    for child_slug in exposed_nested {
+        let Some(child) = nested.get(child_slug) else {
+            continue;
+        };
+        // O2: nesting inside the approved space is definer rights; a personal endpoint reaching
+        // a space one is checked on its owner's `call` (the gate) every time.
+        let crossing = endpoint.scope != Scope::Space && child.scope == Scope::Space;
+        for t in &child.tools {
+            let target = ToolTarget::Nested {
+                endpoint: child_slug.clone(),
+                tool: t.name.clone(),
+            };
+            let name = name_for(&alias_by_target, &target, &t.name, &mut used_aliases);
+            claim_name(&mut seen_names, &name)?;
+            let mut gate = t.gate.clone();
+            if crossing {
+                gate.insert(child_slug.clone());
+            }
+            tools.push(PlannedTool {
+                name,
+                input_schema: t.input_schema.clone(),
+                target,
+                budgets: Budgets::fold(*endpoint_budgets, t.budgets),
+                gate,
+            });
+        }
     }
 
     // An alias over a method the write ceiling filtered out, or over something not listed, is a
@@ -73,7 +111,7 @@ pub(super) fn build_tools(
 fn name_for(
     alias_by_target: &BTreeMap<ToolTarget, String>,
     target: &ToolTarget,
-    slug: &Slug,
+    default: &str,
     used: &mut BTreeSet<String>,
 ) -> String {
     match alias_by_target.get(target) {
@@ -81,7 +119,7 @@ fn name_for(
             used.insert(alias.clone());
             alias.clone()
         }
-        None => slug.as_str().to_owned(),
+        None => default.to_owned(),
     }
 }
 
@@ -106,6 +144,10 @@ fn reverse_aliases(
                 method: method.clone(),
             },
             AliasTarget::Script(slug) => ToolTarget::Script(slug.clone()),
+            AliasTarget::EndpointTool { endpoint, tool } => ToolTarget::Nested {
+                endpoint: endpoint.clone(),
+                tool: tool.clone(),
+            },
         };
         if let Some(existing) = by_target.insert(key.clone(), alias.clone()) {
             return Err(ResolveError::AmbiguousAlias {

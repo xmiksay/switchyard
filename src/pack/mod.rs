@@ -32,9 +32,10 @@
 //! a v1 pack's `auth_providers:`, `callable:` or `tag_expr:` into a parse error rather than a
 //! silently half-imported pack.
 //!
-//! **Version 2** (2b): endpoints are an explicit list of `items` (`{instance: x}` / `{script: y}`),
-//! scripts carry their `instances` manifest, and an alias names `{method: {instance, method}}` or
-//! `{script: y}`.
+//! **Version 2** (2b): endpoints are an explicit list of `items` (`{instance: x}` / `{script: y}`
+//! / `{endpoint: z}` since 2d), scripts carry their `instances` (and, since 2d, `endpoints`)
+//! manifest, and an alias names `{method: {instance, method}}`, `{script: y}` or
+//! `{endpoint_tool: {endpoint, tool}}`.
 
 pub(crate) mod convert;
 pub mod export;
@@ -240,6 +241,9 @@ pub struct PackScript {
     /// The manifest: instances the script's `api(instance, method, ..)` may name.
     #[serde(default)]
     pub instances: BTreeSet<String>,
+    /// The endpoints its `endpoint(name, tool, ..)` may name (roadmap 2d).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub endpoints: BTreeSet<String>,
     /// Pack-format-1 keys, accepted only to be refused by [`validate`].
     #[serde(default, flatten, skip_serializing)]
     pub v1: V1ScriptKeys,
@@ -251,20 +255,23 @@ pub struct PackScript {
     pub tags: BTreeSet<String>,
 }
 
-/// One endpoint item: `{instance: x}` or `{script: y}`.
+/// One endpoint item: `{instance: x}`, `{script: y}` or `{endpoint: z}` (nested, roadmap 2d).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackEndpointItem {
     Instance(String),
     Script(String),
+    Endpoint(String),
 }
 
-/// What an alias renames: `{method: {instance, method}}` or `{script: y}`.
+/// What an alias renames: `{method: {instance, method}}`, `{script: y}` or
+/// `{endpoint_tool: {endpoint, tool}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackAliasTarget {
     Method { instance: String, method: String },
     Script(String),
+    EndpointTool { endpoint: String, tool: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

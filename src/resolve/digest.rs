@@ -21,18 +21,17 @@ use crate::store::sha256_hex;
 use super::plan::{PlannedAuth, PlannedInstance, PlannedTool, ToolTarget};
 
 pub fn compute(
-    endpoint_slug: &Slug,
-    write_ceiling: Access,
-    endpoint_budgets: Budgets,
+    endpoint: &crate::model::EndpointDef,
     instances: &BTreeMap<Slug, PlannedInstance>,
     broken_instances: &BTreeSet<Slug>,
     scripts: &BTreeMap<Slug, ScriptDef>,
     tools: &[PlannedTool],
+    nested: &BTreeMap<Slug, std::sync::Arc<super::EndpointPlan>>,
 ) -> String {
-    let snapshot = json!({
-        "endpoint": endpoint_slug.as_str(),
-        "write_ceiling": access_str(write_ceiling),
-        "budgets": budgets_json(&endpoint_budgets),
+    let mut snapshot = json!({
+        "endpoint": endpoint.slug.as_str(),
+        "write_ceiling": access_str(endpoint.write_ceiling),
+        "budgets": budgets_json(&endpoint.budgets),
         "instances": instances
             .iter()
             .map(|(slug, i)| (slug.as_str().to_owned(), instance_json(i)))
@@ -47,6 +46,14 @@ pub fn compute(
             .map(|t| (t.name.clone(), tool_json(t)))
             .collect::<BTreeMap<_, _>>(),
     });
+    // Only plans that nest anything carry the key, so every other plan's digest is unchanged.
+    if !nested.is_empty() {
+        snapshot["nested"] = nested
+            .iter()
+            .map(|(slug, p)| (slug.as_str().to_owned(), json!(p.digest)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
     let canonical = serde_json::to_vec(&snapshot)
         .expect("snapshot is built entirely from json! over already-valid model values");
     sha256_hex(&canonical)
@@ -183,6 +190,7 @@ fn script_json(s: &ScriptDef) -> Value {
         "source": s.source,
         "params": s.params.iter().map(param_json).collect::<Vec<_>>(),
         "instances": s.instances.iter().map(|i| i.as_str()).collect::<Vec<_>>(),
+        "endpoints": s.endpoints.iter().map(|e| e.as_str()).collect::<Vec<_>>(),
         "budgets": budgets_json(&s.budgets),
         "description": s.description,
     })

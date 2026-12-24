@@ -65,6 +65,7 @@ fn script(name: &str, instance: &Slug) -> ScriptDef {
         instances: BTreeSet::from([instance.clone()]),
         budgets: Budgets::default(),
         description: None,
+        endpoints: Default::default(),
     }
 }
 

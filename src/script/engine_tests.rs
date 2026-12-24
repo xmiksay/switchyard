@@ -12,6 +12,7 @@ const PROBES: &[&str] = &[
     "api(\"a\", #{})",
     "api_many(\"a\", [])",
     "api_try(\"a\", #{})",
+    "endpoint(\"a\", \"t\", #{})",
     "state_cas(\"ns\", \"k\", 0, 1, #{})",
     "state_compare(\"ns\", \"k\", \"pin\")",
     "state_delete(\"ns\", \"k\")",

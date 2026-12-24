@@ -176,6 +176,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         instances: manifest.clone(),
         budgets,
         description: Some("aggregates two calls".to_owned()),
+        endpoints: Default::default(),
     };
     stores.script().create(&script, &BTreeSet::new()).await?;
 

@@ -78,6 +78,8 @@ pub struct RunLink<'a> {
     pub run_id: Uuid,
     pub audit: &'a Mutex<Vec<BatchEntry>>,
     pub events: Option<Arc<RunEvents>>,
+    /// What a child run (`endpoint()`) starts from.
+    pub(crate) run: Option<(&'a Executor, &'a RunSpec, &'a Started)>,
 }
 
 impl RunLink<'_> {
@@ -180,6 +182,7 @@ impl Executor {
             run_id: started.id,
             audit: &audit,
             events,
+            run: Some((self, &spec, &started)),
         };
         let ended = tokio::select! {
             body = self.body(&spec, &started, &link) => Ended::Done(body),

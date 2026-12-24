@@ -135,3 +135,100 @@ pub(crate) fn draft_refusal(plan: &EndpointPlan, endpoint: &Slug) -> Option<Stri
         _ => None,
     }
 }
+
+/// One `endpoint(name, tool, args)` from script `script` running on `plan` (roadmap 2d): the
+/// manifest (I1), the rights (O1: an approved space script's manifest is definer rights; a
+/// personal script reaching a space endpoint needs its owner's `call`; a draft follows B1), the
+/// tool as the endpoint exposes it (its ceiling and aliases — an aliased tool is not reachable
+/// under its original name), then a child run. One call and the value's bytes count against the
+/// calling run's budget. `Err` is the error object the script sees.
+pub(crate) async fn script_endpoint(
+    link: &RunLink<'_>,
+    plan: &EndpointPlan,
+    meter: &super::budget::BudgetMeter,
+    script: &Slug,
+    endpoint: &str,
+    tool: &str,
+    args: Value,
+) -> Result<Value, Value> {
+    use super::error_object::refusal;
+    let Some((exec, spec, started)) = link.run else {
+        return Err(refusal(
+            "unsupported",
+            "endpoint() is only available inside a run",
+        ));
+    };
+    let not_declared = || {
+        refusal(
+            "not_declared",
+            &format!("endpoint {endpoint:?} is not in this script's `endpoints` manifest"),
+        )
+    };
+    let slug: Slug = endpoint.parse().map_err(|_| not_declared())?;
+    if !plan
+        .script_endpoints
+        .get(script)
+        .is_some_and(|m| m.contains(&slug))
+    {
+        return Err(not_declared());
+    }
+    let nested = plan.nested.get(&slug).ok_or_else(not_declared)?;
+    if let Some(refused) = draft_refusal(plan, &slug) {
+        return Err(refusal("draft_call_denied", &refused));
+    }
+    let personal_script = plan
+        .scripts
+        .get(script)
+        .is_some_and(|s| s.scope != Scope::Space);
+    if personal_script
+        && nested.scope == Scope::Space
+        && !crate::authz::owner_may_call(&spec.who, &slug)
+    {
+        return Err(refusal(
+            "endpoint_denied",
+            &format!("the script's owner may not call endpoint {endpoint:?}"),
+        ));
+    }
+    if nested.visible_tool(tool, &spec.who).is_none() {
+        return Err(refusal(
+            "unknown_tool",
+            &format!("endpoint {endpoint:?} has no tool {tool:?}"),
+        ));
+    }
+    if meter.reserve_calls(1).is_err() {
+        return Err(refusal(
+            "budget_exceeded",
+            "endpoint(): the run's call budget is exhausted",
+        ));
+    }
+    let child = ChildCall {
+        plan: Arc::clone(nested),
+        tool: tool.to_owned(),
+        args,
+        channel: RunChannel::Script,
+        budgets: Budgets::default(),
+    };
+    let result = match exec.run_child(spec, started, link, child).await {
+        Ok(r) => r,
+        Err(e) => return Err(refusal("internal", &e.to_string())),
+    };
+    if result.succeeded() {
+        let value = result.value.unwrap_or(Value::Null);
+        let bytes = serde_json::to_vec(&value).map_or(0, |b| b.len() as u64);
+        if meter.commit_bytes_in_order(&[(0, bytes)]).is_some() {
+            return Err(refusal(
+                "budget_exceeded",
+                "endpoint(): the value exceeds the run's byte budget",
+            ));
+        }
+        return Ok(value);
+    }
+    Err(serde_json::json!({
+        "kind": "run_failed",
+        "message": result.error.unwrap_or_else(|| "the endpoint run failed".to_owned()),
+        "status": null,
+        "run_id": result.run_id,
+        "run_status": result.status,
+        "outcome": result.outcome,
+    }))
+}

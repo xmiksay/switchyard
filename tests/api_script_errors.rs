@@ -87,6 +87,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
                 instances: BTreeSet::from([inst.clone()]),
                 budgets,
                 description: None,
+                endpoints: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )

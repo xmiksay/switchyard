@@ -29,8 +29,10 @@ fn pack_script_schema() -> Value {
                     `instances`, below. Every declared param is a local variable; an \
                     optional one the caller omitted (with no default) is `()`, so test it with \
                     `match x { () => .., v => .. }`. Passing `()` for an api_call param that is \
-                    optional or has a default omits it. `state_get`/`state_set`/`state_delete`/\
-                    `state_compare`/`state_cas` keep values between runs."
+                    optional or has a default omits it. `endpoint(\"<endpoint>\", \"<tool>\", \
+                    #{..}).await?` calls a tool of an endpoint listed in `endpoints` (a child \
+                    run). `state_get`/`state_set`/`state_delete`/`state_compare`/`state_cas` \
+                    keep values between runs."
             },
             "params": params_array_schema(),
             "instances": {
@@ -39,6 +41,13 @@ fn pack_script_schema() -> Value {
                 "description": "Instances (see instance.list) the script may call with \
                     api(\"<instance>\", \"<method>\", #{..}). Only these, and only methods \
                     within the exposing endpoint's write ceiling, are reachable from this script."
+            },
+            "endpoints": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Endpoints the script may call with endpoint(\"<endpoint>\", \
+                    \"<tool>\", #{..}) — each tool under that endpoint's own ceiling and \
+                    aliases. A personal script may name space endpoints you may call."
             },
             "budgets": budgets_schema(),
             "description": {

@@ -116,6 +116,7 @@ pub fn script_def(source: &str) -> ScriptDef {
         instances: BTreeSet::new(),
         budgets: Budgets::default(),
         description: None,
+        endpoints: Default::default(),
     }
 }
 

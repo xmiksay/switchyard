@@ -1,6 +1,8 @@
 //! Walks one endpoint's items into a self-contained [`Pack`]: its instances (listed, and named by
 //! its scripts' manifests), their services with every api_call (an instance's methods are all of
-//! its service's api_calls), and its scripts. A pack that imports into a plan-resolvable state is
+//! its service's api_calls), its scripts, and every endpoint it reaches in its own scope (nested,
+//! or named by a script's `endpoints`; roadmap 2d). A space endpoint reached from a personal one
+//! stays a slug: importing the pack needs it to exist. A pack that imports into a plan-resolvable state is
 //! the whole point (see [`super::import`]'s highest-value test), so a missing dependency here is
 //! an error, not a warning.
 //!
@@ -39,37 +41,55 @@ pub async fn export_endpoint(
     scope: Scope,
     slug: &Slug,
 ) -> Result<Pack, ExportError> {
-    let endpoint = stores
-        .endpoint()
-        .get(scope, slug)
-        .await
-        .map_err(store_err)?
-        .ok_or_else(|| ExportError::EndpointNotFound(slug.as_str().to_owned()))?;
-
     let mut scripts = BTreeMap::new();
     let mut instance_slugs: BTreeSet<Slug> = BTreeSet::new();
     let mut tags: BTreeSet<String> = BTreeSet::new();
-    for item in &endpoint.items {
-        match item {
-            EndpointItem::Instance(i) => {
-                instance_slugs.insert(i.clone());
-            }
-            EndpointItem::Script(s) => {
-                let tagged = stores
-                    .script()
-                    .get(scope, s)
-                    .await
-                    .map_err(store_err)?
-                    .ok_or_else(|| ExportError::Missing {
-                        kind: "script",
-                        slug: s.as_str().to_owned(),
-                    })?;
-                instance_slugs.extend(tagged.script.instances.iter().cloned());
-                let packed = convert::script_to_pack(&tagged.script, &tagged.tags);
-                tags.extend(packed.tags.iter().cloned());
-                scripts.insert(s.as_str().to_owned(), packed);
+    let mut endpoints = BTreeMap::new();
+    let mut queue = vec![slug.clone()];
+    while let Some(next) = queue.pop() {
+        if endpoints.contains_key(next.as_str()) {
+            continue;
+        }
+        let endpoint = stores
+            .endpoint()
+            .get(scope, &next)
+            .await
+            .map_err(store_err)?
+            .ok_or_else(|| ExportError::EndpointNotFound(next.as_str().to_owned()))?;
+        let mut reached: Vec<Slug> = Vec::new();
+        for item in &endpoint.items {
+            match item {
+                EndpointItem::Instance(i) => {
+                    instance_slugs.insert(i.clone());
+                }
+                EndpointItem::Endpoint(e) => reached.push(e.clone()),
+                EndpointItem::Script(s) => {
+                    let tagged = stores
+                        .script()
+                        .get(scope, s)
+                        .await
+                        .map_err(store_err)?
+                        .ok_or_else(|| ExportError::Missing {
+                            kind: "script",
+                            slug: s.as_str().to_owned(),
+                        })?;
+                    instance_slugs.extend(tagged.script.instances.iter().cloned());
+                    reached.extend(tagged.script.endpoints.iter().cloned());
+                    let packed = convert::script_to_pack(&tagged.script, &tagged.tags);
+                    tags.extend(packed.tags.iter().cloned());
+                    scripts.insert(s.as_str().to_owned(), packed);
+                }
             }
         }
+        for e in reached {
+            if stores.endpoint().scope_of(&e).await.map_err(store_err)? == Some(scope) {
+                queue.push(e);
+            }
+        }
+        endpoints.insert(
+            endpoint.slug.as_str().to_owned(),
+            convert::endpoint_to_pack(&endpoint),
+        );
     }
 
     let mut instances = BTreeMap::new();
@@ -124,11 +144,6 @@ pub async fn export_endpoint(
             api_calls.insert(call.slug.as_str().to_owned(), packed);
         }
     }
-
-    let endpoints = BTreeMap::from([(
-        endpoint.slug.as_str().to_owned(),
-        convert::endpoint_to_pack(&endpoint),
-    )]);
 
     Ok(Pack {
         version: super::PACK_VERSION,

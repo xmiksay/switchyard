@@ -20,6 +20,9 @@ pub struct ScriptDef {
     pub params: Vec<Param>,
     /// The manifest: instances the script's `api()`/`api_many()`/`api_try()` may name.
     pub instances: BTreeSet<Slug>,
+    /// The endpoints its `endpoint()` may name (roadmap 2d): the space ones from a personal
+    /// script too, checked on its owner's `call` each time.
+    pub endpoints: BTreeSet<Slug>,
     /// A script's own budget opinion. Never used standalone — always folded with its endpoint's
     /// via `Budgets::fold` (I6), so it can only narrow, never widen, what the endpoint allows.
     pub budgets: Budgets,

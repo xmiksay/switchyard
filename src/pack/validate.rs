@@ -70,6 +70,7 @@ pub fn validate(pack: &Pack) -> Result<(), Vec<ValidationError>> {
         check_slug(&mut errors, "scripts", slug);
         items::validate_script(&mut errors, pack, slug, script);
     }
+    check_cycles(&mut errors, pack);
     for (slug, endpoint) in &pack.endpoints {
         check_slug(&mut errors, "endpoints", slug);
         if RESERVED_ENDPOINT_SLUGS.contains(&slug.as_str()) {
@@ -171,6 +172,50 @@ fn validate_tag_vocabulary(errors: &mut Vec<ValidationError>, pack: &Pack) {
         errors.push(ValidationError::Tags(format!(
             "declared `tags` does not equal the union of every item's own tags (missing: {missing:?}, extra: {extra:?})"
         )));
+    }
+}
+
+/// A pack's scripts and endpoints (`script:<slug>` / `endpoint:<slug>`), each after the ones it
+/// references — the order import writes them in. `Err` names a cycle.
+pub(crate) fn definition_order(pack: &Pack) -> Result<Vec<String>, Vec<String>> {
+    use std::collections::BTreeMap;
+    let ep = |s: &str| format!("endpoint:{s}");
+    let sc = |s: &str| format!("script:{s}");
+    let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (slug, script) in &pack.scripts {
+        edges
+            .entry(sc(slug))
+            .or_default()
+            .extend(script.endpoints.iter().map(|e| ep(e)));
+    }
+    for (slug, endpoint) in &pack.endpoints {
+        let out = edges.entry(ep(slug)).or_default();
+        for item in &endpoint.items {
+            match item {
+                super::PackEndpointItem::Endpoint(e) => out.insert(ep(e)),
+                super::PackEndpointItem::Script(s) => out.insert(sc(s)),
+                super::PackEndpointItem::Instance(_) => false,
+            };
+        }
+    }
+    // Scripts first, then endpoints, each by slug: the order import used before 2d.
+    let nodes: Vec<String> = edges.keys().cloned().collect::<Vec<_>>();
+    let (mut nodes, endpoints): (Vec<String>, Vec<String>) =
+        nodes.into_iter().partition(|n| n.starts_with("script:"));
+    nodes.extend(endpoints);
+    crate::model::graph::dependency_order(&nodes, &edges)
+}
+
+/// Endpoints nest endpoints and scripts call them (roadmap 2d): no reference may lead back.
+fn check_cycles(errors: &mut Vec<ValidationError>, pack: &Pack) {
+    if let Err(cycle) = definition_order(pack) {
+        errors.push(ValidationError::Endpoint {
+            slug: cycle
+                .first()
+                .map(|n| n.split_once(':').map_or(n.as_str(), |(_, s)| s).to_owned())
+                .unwrap_or_default(),
+            message: format!("references form a cycle: {}", cycle.join(" → ")),
+        });
     }
 }
 

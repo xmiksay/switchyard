@@ -200,6 +200,9 @@ pub(super) fn validate_endpoint(
         let missing = match item {
             PackEndpointItem::Instance(s) => !pack.instances.contains_key(s),
             PackEndpointItem::Script(s) => !pack.scripts.contains_key(s),
+            // A nested endpoint outside the pack is a space one a personal endpoint reaches; it
+            // has to exist where the pack is imported, which the import checks.
+            PackEndpointItem::Endpoint(s) => s == slug,
         };
         if missing {
             errors.push(ValidationError::Endpoint {
@@ -227,6 +230,9 @@ pub(super) fn validate_endpoint(
                     .is_some_and(|c| Some(&c.service) == service)
             }
             PackAliasTarget::Script(s) => !pack.scripts.contains_key(s),
+            PackAliasTarget::EndpointTool { endpoint: e, .. } => !endpoint
+                .items
+                .contains(&PackEndpointItem::Endpoint(e.clone())),
         };
         if missing {
             errors.push(ValidationError::Endpoint {

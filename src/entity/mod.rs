@@ -37,6 +37,7 @@ pub mod oauth_consents;
 pub mod oauth_tokens;
 pub mod run_calls;
 pub mod runs;
+pub mod script_endpoints;
 pub mod script_instances;
 pub mod script_params;
 pub mod script_tags;

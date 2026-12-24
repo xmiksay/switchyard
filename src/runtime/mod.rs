@@ -24,7 +24,7 @@
 //! since a script run can make more than one batch's worth of calls.
 
 pub mod budget;
-mod child;
+pub(crate) mod child;
 pub mod credentials;
 pub mod dispatch;
 pub mod error_object;

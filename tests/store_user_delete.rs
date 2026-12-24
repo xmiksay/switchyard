@@ -96,6 +96,7 @@ async fn deleting_a_user_removes_their_2b_definitions() -> Result<()> {
         instances: BTreeSet::from([inst.clone()]),
         budgets: Budgets::default(),
         description: None,
+        endpoints: Default::default(),
     };
     stores.script().create(&script, &BTreeSet::new()).await?;
     stores

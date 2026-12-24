@@ -183,44 +183,82 @@ pub async fn import(
         report.instances.push((slug_str.clone(), change));
     }
 
-    for (slug_str, script) in &pack.scripts {
-        let slug = convert::parse_slug(slug_str)?;
-        let model = convert::script_from_pack(scope, slug.clone(), script)?;
-        let tags = convert::tags_from_pack(&script.tags)?;
-        let existing = stores.script().get(scope, &slug).await?;
-        let change = match &existing {
-            None => ImportChange::Created,
-            Some(row) if row.script == model && row.tags == tags => ImportChange::Unchanged,
-            Some(_) => ImportChange::Updated,
-        };
-        if !dry_run {
-            match existing {
-                None => stores.script().create(&model, &tags).await?,
-                Some(_) => stores.script().update(&model, &tags).await?,
+    // Scripts and endpoints in dependency order: an endpoint after what it nests and lists, a
+    // script after the endpoints it calls (roadmap 2d).
+    let order = super::validate::definition_order(pack).map_err(|cycle| {
+        ImportError::Store(format!("references form a cycle: {}", cycle.join(" → ")))
+    })?;
+    for key in order {
+        match key.split_once(':') {
+            Some(("script", slug_str)) => {
+                if let Some(script) = pack.scripts.get(slug_str) {
+                    let change = import_script(stores, scope, slug_str, script, dry_run).await?;
+                    report.scripts.push((slug_str.to_owned(), change));
+                }
             }
-        }
-        report.scripts.push((slug_str.clone(), change));
-    }
-
-    for (slug_str, endpoint) in &pack.endpoints {
-        let slug = convert::parse_slug(slug_str)?;
-        let model = convert::endpoint_from_pack(scope, slug.clone(), endpoint)?;
-        let existing = stores.endpoint().get(scope, &slug).await?;
-        let change = match &existing {
-            None => ImportChange::Created,
-            Some(row) if row == &model => ImportChange::Unchanged,
-            Some(_) => ImportChange::Updated,
-        };
-        if !dry_run {
-            match existing {
-                None => stores.endpoint().create(&model).await?,
-                Some(_) => stores.endpoint().update(&model).await?,
+            Some(("endpoint", slug_str)) => {
+                if let Some(endpoint) = pack.endpoints.get(slug_str) {
+                    let change =
+                        import_endpoint(stores, scope, slug_str, endpoint, dry_run).await?;
+                    report.endpoints.push((slug_str.to_owned(), change));
+                }
             }
+            _ => {}
         }
-        report.endpoints.push((slug_str.clone(), change));
     }
+    report.scripts.sort_by(|a, b| a.0.cmp(&b.0));
+    report.endpoints.sort_by(|a, b| a.0.cmp(&b.0));
 
     Ok(report)
+}
+
+async fn import_script(
+    stores: &Stores,
+    scope: Scope,
+    slug_str: &str,
+    script: &super::PackScript,
+    dry_run: bool,
+) -> Result<ImportChange, ImportError> {
+    let slug = convert::parse_slug(slug_str)?;
+    let model = convert::script_from_pack(scope, slug.clone(), script)?;
+    let tags = convert::tags_from_pack(&script.tags)?;
+    let existing = stores.script().get(scope, &slug).await?;
+    let change = match &existing {
+        None => ImportChange::Created,
+        Some(row) if row.script == model && row.tags == tags => ImportChange::Unchanged,
+        Some(_) => ImportChange::Updated,
+    };
+    if !dry_run {
+        match existing {
+            None => stores.script().create(&model, &tags).await?,
+            Some(_) => stores.script().update(&model, &tags).await?,
+        }
+    }
+    Ok(change)
+}
+
+async fn import_endpoint(
+    stores: &Stores,
+    scope: Scope,
+    slug_str: &str,
+    endpoint: &super::PackEndpoint,
+    dry_run: bool,
+) -> Result<ImportChange, ImportError> {
+    let slug = convert::parse_slug(slug_str)?;
+    let model = convert::endpoint_from_pack(scope, slug.clone(), endpoint)?;
+    let existing = stores.endpoint().get(scope, &slug).await?;
+    let change = match &existing {
+        None => ImportChange::Created,
+        Some(row) if row == &model => ImportChange::Unchanged,
+        Some(_) => ImportChange::Updated,
+    };
+    if !dry_run {
+        match existing {
+            None => stores.endpoint().create(&model).await?,
+            Some(_) => stores.endpoint().update(&model).await?,
+        }
+    }
+    Ok(change)
 }
 
 /// The instance a pack entry describes, its origin defaulting to its service's (the pack's

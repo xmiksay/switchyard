@@ -8,6 +8,7 @@ mod api_call;
 mod authorization;
 mod budget;
 mod endpoint;
+pub mod graph;
 mod origin;
 mod param;
 mod projection;

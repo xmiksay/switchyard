@@ -113,7 +113,9 @@ pub async fn propose(
             }
         }
     }
-    heads.recompute(author);
+    heads
+        .recompute(author)
+        .map_err(|cycle| DraftError::Invalid(vec![cycle_message(&cycle)]))?;
     persist(&tx, &heads).await?;
     for (key, secret, expires_at) in sidecars {
         let Some(pending) = heads
@@ -319,11 +321,22 @@ fn delete(
     Ok(changed)
 }
 
+/// "references form a cycle: endpoint:a → script:s → endpoint:a".
+pub(crate) fn cycle_message(cycle: &[ObjectKey]) -> String {
+    let path: Vec<String> = cycle
+        .iter()
+        .map(|(k, s)| format!("{k}:{}", s.as_str()))
+        .collect();
+    format!("references form a cycle: {}", path.join(" → "))
+}
+
 async fn persist<C: Conn>(tx: &Stores<C>, heads: &Heads) -> Result<(), DraftError> {
     let versions = tx.version();
-    // Dependency rank order (the map's key order): a pin only ever names a lower-ranked version,
-    // which is already written.
-    for head in heads.0.values() {
+    // Dependency order: a pin only ever names a version written before it.
+    let order = heads
+        .dependency_order()
+        .map_err(|cycle| DraftError::Invalid(vec![cycle_message(&cycle)]))?;
+    for head in order.iter().filter_map(|k| heads.0.get(k)) {
         match (&head.pending, head.op) {
             (Some(p), Op::Insert) => versions.insert(p).await?,
             (Some(p), Op::Update) => versions.update_pending(p).await?,

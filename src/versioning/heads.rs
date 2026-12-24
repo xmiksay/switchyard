@@ -9,7 +9,7 @@ use chrono::Utc;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::model::{ObjectKey, ObjectKind, VersionRecord, VersionStatus};
+use crate::model::{ObjectKey, VersionRecord, VersionStatus};
 
 use super::content::refs_of;
 use super::graph::{self, Node};
@@ -102,16 +102,30 @@ impl Heads {
         self.change_sets().into_iter().find(|s| s.contains(&id))
     }
 
-    /// Re-pins and re-hashes in dependency rank; an approved object whose dependencies moved
+    /// Every object, each after the objects its current version references (kind rank, then
+    /// slug, breaks ties). Endpoints nest endpoints and scripts call them (roadmap 2d), so kind
+    /// rank alone is no order; `Err` names a reference cycle.
+    pub fn dependency_order(&self) -> Result<Vec<ObjectKey>, Vec<ObjectKey>> {
+        let nodes: Vec<ObjectKey> = self.0.keys().cloned().collect();
+        let edges: BTreeMap<ObjectKey, BTreeSet<ObjectKey>> = self
+            .0
+            .iter()
+            .filter_map(|(k, h)| {
+                let v = h.current().filter(|v| !v.deleted)?;
+                Some((k.clone(), refs_of(v.kind, &v.content)))
+            })
+            .collect();
+        crate::model::graph::dependency_order(&nodes, &edges)
+    }
+
+    /// Re-pins and re-hashes in dependency order; an approved object whose dependencies moved
     /// gets a re-pinned pending version authored by `author` (an existing pending version keeps
-    /// its author, roadmap §4 B3).
-    pub fn recompute(&mut self, author: Option<Uuid>) {
-        for kind in ObjectKind::ALL {
-            let keys: Vec<ObjectKey> = self.0.keys().filter(|k| k.0 == kind).cloned().collect();
-            for key in keys {
-                self.recompute_one(&key, author);
-            }
+    /// its author, roadmap §4 B3). `Err` names a reference cycle, which nothing may approve.
+    pub fn recompute(&mut self, author: Option<Uuid>) -> Result<(), Vec<ObjectKey>> {
+        for key in self.dependency_order()? {
+            self.recompute_one(&key, author);
         }
+        Ok(())
     }
 
     fn recompute_one(&mut self, key: &ObjectKey, author: Option<Uuid>) {

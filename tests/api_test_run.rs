@@ -267,6 +267,7 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
                 instances: BTreeSet::from([common::inst(&service_slug)]),
                 budgets: Budgets::default(),
                 description: None,
+                endpoints: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )
@@ -344,6 +345,7 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
                 instances: BTreeSet::new(),
                 budgets: Budgets::default(),
                 description: None,
+                endpoints: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )
