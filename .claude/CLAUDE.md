@@ -274,8 +274,11 @@ deployment-specific lives here.
   (`Writes::stamp`). Tests create space objects with `tests/common/versions` (`put` = propose +
   approve) or through the API plus `api_support::approve_all`.
 - **A run's body is dropped on cancel or the watchdog** (`runtime::run::drive`): what it already
-  did is in the audit sink (`RunLink::audit`) and still recorded; children it left running are
-  ended with the parent's state (`RunStore::finish_descendants`). A nested plan is an
+  did is in the audit sink (`RunLink::audit`) and still recorded, and a call already handed to
+  `run_batch` (`RunLink::in_flight`, marked before dispatch, cleared as its outcome reaches the
+  sink) becomes a `run_calls` row with error `cancelled`/`timeout` and no status. Children it left
+  running are ended with the parent's state (`RunStore::finish_descendants`); their own audit sink
+  is dropped with them, so a child's calls are not recorded when its parent stops it. A nested plan is an
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
 - **2d tests share `tests/nested_support`** (a space with endpoints `a` nesting `b`, script `via-b`
   calling `endpoint("b", ..)`, a slow upstream) — `world(&[("SY_RUN_MAX_DURATION", "1")])` overrides

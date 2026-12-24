@@ -3,7 +3,7 @@
 //! and finishes the row — whatever happened, the row ends in a terminal state. A body stopped by
 //! either is dropped mid-way: the bridge closes and a Rune VM ends at its next host call or on
 //! its instruction budget (as with the script's own wall clock); a child run left behind is ended
-//! with its parent's state.
+//! with its parent's state. Its own calls still in flight are recorded ([`super::inflight`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -25,6 +25,7 @@ use super::budget::BudgetMeter;
 use super::credentials::RunCredentials;
 use super::dispatch::{CallName, DispatchContext};
 use super::fanout::ConcurrencyLimits;
+use super::inflight::{self, InFlight, InFlightCall};
 use super::partial::{BatchEntry, run_batch};
 use super::recorder::{self, RunStart};
 use super::registry::{RunEvent, RunEvents};
@@ -77,6 +78,8 @@ impl Started {
 pub struct RunLink<'a> {
     pub run_id: Uuid,
     pub audit: &'a Mutex<Vec<BatchEntry>>,
+    /// Calls sent whose outcome is not in `audit` yet.
+    pub in_flight: &'a InFlight,
     pub events: Option<Arc<RunEvents>>,
     /// What a child run (`endpoint()`) starts from.
     pub(crate) run: Option<(&'a Executor, &'a RunSpec, &'a Started)>,
@@ -177,10 +180,11 @@ impl Executor {
         cancel: watch::Receiver<bool>,
         events: Option<Arc<RunEvents>>,
     ) -> RunResult {
-        let audit = Mutex::new(Vec::new());
+        let (audit, in_flight) = (Mutex::new(Vec::new()), InFlight::default());
         let link = RunLink {
             run_id: started.id,
             audit: &audit,
+            in_flight: &in_flight,
             events,
             run: Some((self, &spec, &started)),
         };
@@ -192,6 +196,7 @@ impl Executor {
             }
         };
         let calls = audit.into_inner().unwrap_or_default();
+        let mut stopped_in_flight = Vec::new();
         let (status, outcome, body, extra) = match ended {
             Ended::Done(body) => (
                 RunState::of_outcome(body.outcome),
@@ -217,12 +222,14 @@ impl Executor {
                 {
                     tracing::error!(error = %e, run_id = %started.id, "ending child runs failed");
                 }
+                let next_seq = calls.iter().map(|e| e.index + 1).max().unwrap_or(0);
+                stopped_in_flight = inflight::rows(&in_flight.take(), next_seq, kind);
                 let extra = json!({"kind": kind, "message": message});
                 (state, outcome, None, Some(extra))
             }
         };
         let value = body.as_ref().and_then(|b| b.value.clone());
-        let (finish, rows) = recorder::run_finish(
+        let (finish, mut rows) = recorder::run_finish(
             status,
             outcome,
             value.clone(),
@@ -231,6 +238,7 @@ impl Executor {
             Some(started.started.elapsed()),
             extra.clone(),
         );
+        rows.extend(stopped_in_flight);
         if let Err(e) = self.stores.run().finish(started.id, &finish, &rows).await {
             tracing::error!(error = %e, run_id = %started.id, "finishing the run failed");
         }
@@ -312,17 +320,23 @@ impl Executor {
                 }
             }
             ToolTarget::Method { .. } => {
+                let name = CallName::Tool(spec.tool.clone());
+                let marked = super::dispatch::resolve(plan, None, &name)
+                    .map(|(i, m)| link.in_flight.begin(vec![InFlightCall::of(i, m)]));
                 let batch = run_batch(
                     plan,
                     &ctx,
                     &limits,
                     meter,
                     None,
-                    vec![(CallName::Tool(spec.tool.clone()), spec.args.clone())],
+                    vec![(name, spec.args.clone())],
                 )
                 .await;
                 if let Ok(mut sink) = link.audit.lock() {
                     sink.extend(batch.entries.iter().cloned());
+                }
+                if let Ok(key) = marked {
+                    link.in_flight.end(key);
                 }
                 link.publish_calls(&batch.entries);
                 let outcome = batch_outcome(batch.status);

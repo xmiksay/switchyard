@@ -101,3 +101,43 @@ async fn disabling_the_initiator_cancels_their_running_run() -> Result<()> {
     assert_eq!(status, RunState::Cancelled);
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_call_in_flight_when_the_watchdog_fires_still_has_its_row() -> Result<()> {
+    let Some(w) = world(&[("SY_RUN_MAX_DURATION", "1")]).await? else {
+        return Ok(());
+    };
+    w.fixture.set("/slow", Behavior::Hang);
+    let (_, token) = w.user_token(&["member", "endpoint.b.call"]).await?;
+    let (status, body) = w
+        .json(
+            Method::POST,
+            "/api/v1/b/slow-item?wait=10",
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body["status"], json!("timed_out"), "{body:?}");
+    let id: uuid::Uuid = body["run_id"].as_str().unwrap_or_default().parse()?;
+    let (detail, calls) = w
+        .stores
+        .run()
+        .get(&RunVisibility::All, id)
+        .await?
+        .expect("the run exists");
+    assert_eq!(detail.summary.status, RunState::TimedOut);
+    // The upstream saw the request: the audit trail says so, without an outcome.
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].api_call_slug.as_str(), "slow-item");
+    assert_eq!(calls[0].status_code, None);
+    assert!(
+        calls[0]
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("timeout")),
+        "{calls:?}"
+    );
+    w.db.teardown().await
+}

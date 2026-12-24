@@ -17,6 +17,7 @@ use crate::model::Slug;
 use crate::runtime::budget::BudgetAxis;
 use crate::runtime::dispatch::{self, CallName};
 use crate::runtime::error_object;
+use crate::runtime::inflight::InFlightCall;
 use crate::runtime::partial::{BatchEntry, BatchStatus, ItemOutcome, run_batch};
 use std::sync::Mutex;
 
@@ -144,9 +145,13 @@ async fn service_one(
         instance: call.instance.clone(),
         method: call.method.clone(),
     };
-    if let Err(err) = dispatch::resolve(plan, Some(caller_script), &name) {
-        return BridgeReply::Refused(error_object::of_dispatch_error(&err));
-    }
+    let marker = match dispatch::resolve(plan, Some(caller_script), &name) {
+        Ok((instance, planned)) => InFlightCall::of(instance, planned),
+        Err(err) => return BridgeReply::Refused(error_object::of_dispatch_error(&err)),
+    };
+    let marked = host
+        .link
+        .map(|l| l.in_flight.begin(vec![marker; call.batch.len()]));
 
     let items: Vec<(CallName, Value)> = call
         .batch
@@ -185,6 +190,9 @@ async fn service_one(
             link.publish_calls(&indexed);
         }
         sink.extend(indexed);
+    }
+    if let (Some(link), Some(key)) = (host.link, marked) {
+        link.in_flight.end(key);
     }
 
     // Every item failing on the run's own wall clock (as opposed to one slow call's own
