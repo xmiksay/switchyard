@@ -349,7 +349,7 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
 - Downstream tokeny se cachují **jen v paměti** per (grant, subjekt, app, scope) do
   `exp − 60 s` a nikdy se neukládají. Platnost delegace se ověří před lookupem. Zrušení grantu
   (logout, revoke) smaže jeho záznamy, takže hook ani systémový token nikdy netrefí delegovaný
-  token z cache. Výjimkou je `.mcp.json` runu (sekce 6).
+  token z cache. Výjimkou je `.mcp.json` runu ([`agents.md`](agents.md#externí-mcp)).
 - Všechny secrets (tokeny autorizací, client secrets, klíče, refresh tokeny grantů) jsou v DB
   šifrované AES-256-GCM. Klíče jsou v `SY_SECRET_KEYS` (`kid:key,…`, první aktivní), sloupec
   obsahuje `{kid, nonce, ct}` a AAD je (tabulka, sloupec, id řádku), takže šifrovaný secret

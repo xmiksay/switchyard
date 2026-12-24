@@ -167,8 +167,7 @@ api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 ### Později
 Otázky agenta a odpovědi (`AskUserQuestion`, [`agents.md`](agents.md)), napojení pluginů (Slack, Telegram)
 na rozhraní zpráv session agenta, tool approvals v chatu, další agent runtimes, více replik
-serveru (LISTEN/NOTIFY), git mechanika pro nedůvěryhodné repozitáře ([`identity.md`](identity.md)
-§5), správa rolí v aplikaci (pokud claim nestačí).
+serveru (LISTEN/NOTIFY), git mechanika pro nedůvěryhodné repozitáře ([`agents.md`](agents.md#repozitáře)), správa rolí v aplikaci (pokud claim nestačí).
 
 ### F13 (api2mcp 0.1.x)
 
