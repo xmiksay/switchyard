@@ -37,7 +37,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §11. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
-| Endpointy | Space objekt s explicitním seznamem toolů, zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
+| Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů (`api("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
@@ -196,8 +196,8 @@ Přijato po review:
   runnerem server přijímá.
 - **Runy na jednom space runneru nejsou izolované** (stejný OS uživatel, sdílená cache).
   Větší nasazení řeší oddělenými pody (k8s Job per run).
-- **Server je důvěryhodný celek.** Výběr tools endpointu tagovým výrazem se do hashe schválení
-  nezapočítává. Kdo mění tagy, je editor space.
+- **Server je důvěryhodný celek.** Tagy jsou jen štítky pro hledání, obsah endpointu je
+  explicitní seznam a je součástí schválení.
 
 Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
 

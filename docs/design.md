@@ -31,6 +31,8 @@ fází.
 
 ## 2. Scope a jména
 
+- Tagy jsou jen štítky pro hledání a filtrování v UI. Na práva ani obsah endpointů vliv
+  nemají.
 - Každá definice i run má `scope_kind ∈ {space, user}` a `owner_id` (NULL pro space).
   Slug je unikátní v rámci druhu (`api`, `script`, `agent`, `command`, …) a scope.
 - **Space kontext** vidí jen space a **nikdy nevolá osobní** definice ani instance.
@@ -239,6 +241,13 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
   read/write. Seznam je součást hashe, takže je vždy přesně vidět, co je venku.
 - Skills ze seznamu se přes MCP zveřejní jako `prompts`. Session agenti se nezveřejňují
   (MCP ani HTTP nemají kanál pro dlouhou konverzaci).
+- **Skládání endpointů:** endpoint může obsahovat jiný endpoint, celý jako kolekci. Volání
+  toolu z vnořeného endpointu jde pod jeho právem, limity a auditem, takže volající
+  potřebuje `call` i na vnořený endpoint. Cykly validace odmítne. Space endpoint nesmí
+  obsahovat osobní endpoint.
+- **Volání ze skriptu** vždy pojmenuje endpoint: `api("cyberscore", "crm_obo.get", args)`.
+  Platí právo, limity (rozpočty, strop read/write) a audit toho endpointu. Vlastní definice
+  ve stejném prostoru se volají přímo, bez endpointu.
 - **Endpoint je jednotka přístupu.** `endpoint.<slug>.call` dovolí volat všechny jeho tools,
   `endpoint.<slug>.review` číst jejich runy. Volající bez práva dostane stejnou odpověď jako
   na neexistující endpoint. Obsah endpointu tvoří celé instance API (všechny jejich

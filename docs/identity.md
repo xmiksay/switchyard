@@ -52,8 +52,14 @@ Běh                                volání s krátkodobým tokenem
 
 - **Space → osobní: nikdy.** Space objekty (balíčky, endpointy, hooky, crony) nevolají nic
   z osobního prostoru uživatele.
-- **Osobní → space: ano**, pokud má uživatel na space věc `call`. Jeho osobní rutiny,
-  skripty a agenti tak stojí nad space službami a instancemi.
+- **Osobní → space: ano.** Uživatel má tři cesty:
+  1. **Vlastní definice** v osobním prostoru.
+  2. **Hotový endpoint:** jeho skript nebo osobní endpoint zavolá space endpoint, na který
+     má `call`. Platí právo, limity a audit volaného endpointu.
+  3. **Space definice s vlastní autorizací:** nad space definicí služby (čitelnou pro každého
+     `member`) si založí **osobní instanci** se svou autorizací (např. PAT) a volá ji.
+     K tomu žádné právo nepotřebuje, cílová služba uplatní práva jeho tokenu. Osobní instance
+     sleduje poslední schválenou verzi space definice.
 - **Delegovaná instance (OBO / token exchange) jede vždy na tokenu toho, kdo běh spustil.** Platí pro přímé volání
   toolu z UI nebo MCP, pro space balíček zavolaný uživatelem i pro osobní rutinu. Za jiného
   uživatele nevolá nikdo, ani `admin`.
