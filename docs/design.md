@@ -23,7 +23,7 @@ fází.
 | `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
 | `endpoint` | Explicitní seznam (celé instance API, skripty, commandy, vnořené endpointy), aliasy, rozpočty, strop read/write, který omezuje i api_calls celých instancí; zveřejní se přes MCP i HTTP API (sekce 9). |
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
-| `hook` | Preset ověření a secret (write-only), filtr událostí, cílový balíček, retry policy, limit payloadu. |
+| `hook` | URL, preset ověření a secret (write-only), cílový skript, retry policy, limit payloadu. Žádný filtr ani vlastní logika. |
 | `schedule` | Plánovaná úloha (cron): výraz, časová zóna, cílový balíček, argumenty, overlap policy. Sekce 6. |
 | `runner` | Registrovaný runner: `kind` (`daemon` / `k8s`), labely, scope (space / osobní), token (sha256), poslední heartbeat. |
 
@@ -141,7 +141,7 @@ Každý run vždy skončí v terminálním stavu:
 | `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.read` |
 | `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
 | `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas` | stavová DB (sekce 5, Stav) |
-| `event()` | payload a hlavičky webhooku |
+| `event()` | doručení webhooku: `#{type, delivery_id, received_at, headers, body}`; `headers` jen allowlist presetu (nikdy secret), `body` zparsovaný JSON nebo text |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
 
 - I7 se ruší, zůstává jen pořadí výsledků fan-outu (`run_calls.seq`).
@@ -191,6 +191,11 @@ agentů pro polling, hesla k ověření…).
 ## 6. Triggery: webhooky a cron
 
 ### Webhooky
+
+**Hook je přímo zpracovaný skriptem.** Hook jen ověří podpis, deduplikuje a doručení předá
+cílovému skriptu. Filtrování (typ události, repozitář, akce) i veškerou další logiku dělá
+skript, který prostě skončí, když ho doručení nezajímá. `delivery_id`: hlavička určená
+presetem (u obecného presetu konfigurovatelná), jinak sha256 těla.
 
 `POST /hooks/{slug}` (space i osobní, slug je globálně unikátní). Postup: ověření →
 dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, vždy se sha256 těla) →

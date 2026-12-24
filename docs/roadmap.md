@@ -8,8 +8,7 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0, 1, 2 a 4 jsou připravené k implementaci (4 kola security review). Fáze 3 čeká na otázku v sekci **Otevřené
-otázky** (konec dokumentu). Další krok je **Fáze 0**
+Fáze 0–4 jsou připravené k implementaci (4 kola security review). Další krok je **Fáze 0**
 (přejmenování) na vlastní větvi z `master` po merge tohoto plánu.
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: pluginy
 (jen entita a odkazy, [`plugins.md`](plugins.md)), formát packu, protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
@@ -291,8 +290,3 @@ Otevřená a přijatá rizika:
    hodnota (webhooky) přichází ve Fázi 3, po Rune a právech.
 
 ---
-
-## Otevřené otázky
-
-K Fázi 3:
-1. **Filtr událostí** hooku (jazyk), `delivery_id` u obecného presetu, tvar `event()`.
