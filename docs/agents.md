@@ -81,7 +81,8 @@ Session agenta má jedno obecné rozhraní: **přijmi zprávu** a **odešli zpr�
 čas, vazba na turn). Kdo se na něj napojí, řeší systém, ne agent. Agent ani runner nevědí,
 odkud zpráva přišla.
 
-- v1: chat v UI a `session_send` ze skriptu.
+- v1: chat v UI a `session_send` ze skriptu. Obojí jde přes HTTP API endpointu
+  (`/api/v1/{endpoint}/{agent}/sessions`) se stejnými právy jako jakékoli volání endpointu.
 - Později: plugin (Slack, Telegram…) jako další napojení. Systém zajistí, že externí
   identita (Slack user) je svázaná s uživatelem switchyardu, a uplatní stejná pravidla jako
   u UI: session používá jen její iniciátor, do sdílené space session zasahují ti s `call`.

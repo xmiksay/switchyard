@@ -124,8 +124,9 @@ Každý run vždy skončí v terminálním stavu:
 | `api`, `api_many`, `api_try` | volání vlastní definice (jako dnes) |
 | `endpoint(name, tool, args)` | volání toolu přes endpoint: platí jeho právo, limity a audit |
 | `command(slug, args)` | `#{exit_code, stdout, stderr, duration_ms}` |
-| `agent(slug, #{prompt?, skill?, vars})` | oneshot, JSON validovaný proti `output_schema` |
-| `session(slug, #{prompt?, skill?, vars})` / `session_send(id, text)` | interaktivní session, nečeká |
+| `agent(slug, #{prompt?, skill?, vars})` | vlastní agent, oneshot, JSON validovaný proti `output_schema` |
+| `session(slug, #{prompt?, skill?, vars})` / `session_send(id, text)` | vlastní agent, interaktivní session, nečeká |
+| `endpoint(name, agent, #{…})` / `endpoint_session(name, agent, #{…})` | agent přes endpoint (oneshot / session): platí právo, limity a audit endpointu |
 | `event()` | payload a hlavičky webhooku |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
 
@@ -237,10 +238,16 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 | Popis | `GET /api/v1/{endpoint}/openapi.json` | generování klientů |
 
 - Endpoint je space objekt s verzemi a schvalováním. Obsahuje **explicitní seznam** toolů
-  (instance API, skripty, agenti v režimu oneshot, commandy), aliasy názvů, rozpočty a strop
+  (instance API, skripty, agenti v obou režimech, commandy), aliasy názvů, rozpočty a strop
   read/write. Seznam je součást hashe, takže je vždy přesně vidět, co je venku.
-- Skills ze seznamu se přes MCP zveřejní jako `prompts`. Session agenti se nezveřejňují
-  (MCP ani HTTP nemají kanál pro dlouhou konverzaci).
+- Skills ze seznamu se přes MCP zveřejní jako `prompts`.
+- **Agent se volá stejně jako cokoli jiného v endpointu, se stejnými právy**
+  (`endpoint.<slug>.call`, limity, audit, `review`):
+  - oneshot agent je tool (MCP `tools/call`, HTTP `POST /api/v1/{endpoint}/{agent}`),
+  - session agent se spouští přes HTTP `POST /api/v1/{endpoint}/{agent}/sessions`, zprávy
+    jdou přes `…/sessions/{id}/messages` (rozhraní zpráv, [`agents.md`](agents.md)) a eventy
+    přes SSE. UI používá totéž API. Přes MCP se session nezveřejňuje, protože MCP nemá kanál
+    pro dlouhou konverzaci.
 - **Skládání endpointů:** endpoint může obsahovat jiný endpoint, celý jako kolekci. Volání
   toolu z vnořeného endpointu jde pod jeho právem, limity a auditem, takže volající
   potřebuje `call` i na vnořený endpoint. Cykly validace odmítne. Space endpoint nesmí

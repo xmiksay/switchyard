@@ -115,13 +115,14 @@ heartbeatu → `interrupted`, `queue_ttl` → `expired`, zpráva k cizímu lease
 
 ### Fáze 6 — Agent oneshot, skills, subagenti, setup
 Entity `agent` a `skill`, `AgentRuntime` + `claude_code`, workspace (`.claude/`, `.mcp.json`),
-`setup`, run token a MCP do agenta, `agent()` v Rune, oneshot přes MCP, skills jako MCP
+`setup`, run token a MCP do agenta, `agent()` a `endpoint()` v Rune, oneshot přes MCP a HTTP API, skills jako MCP
 prompty, Claude účet, `total_cost_usd` a limity.
 **Hotovo:** fake `claude` (nahraný stream-json): úspěch, schema violation, `setup_failed`,
 timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele.
 
 ### Fáze 7 — Session a chat UI
-`session()`, `session_send()`, stdin přes WS, `waiting_input`, idle timeout, „Pokračovat“ jako
+`session()`, `endpoint_session()`, `session_send()`, HTTP API session endpointu
+(`/sessions`, `/messages`, SSE), stdin přes WS, `waiting_input`, idle timeout, „Pokračovat“ jako
 nový run s novým resolve, plochý chat se sbalenými subagenty.
 **Hotovo:** fake-claude testy multi-turnu, idle timeoutu, Stopu a pádu uprostřed turnu. Vue
 testy sbalování podle `parent_tool_use_id`.
