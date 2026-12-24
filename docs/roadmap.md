@@ -4,7 +4,7 @@
 na akce (API volání, příkaz, AI agent). Commandy a agenti běží na **runnerech** (PC vývojáře
 nebo k8s Job). Switchyard nahrazuje `projects/personal/agent`.
 
-Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md), agenti: [`agents.md`](agents.md). Původní návrh api2mcp: [`../plan.md`](../plan.md) (historie).
+Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md), agenti: [`agents.md`](agents.md), pluginy: [`plugins.md`](plugins.md). Původní návrh api2mcp: [`../plan.md`](../plan.md) (historie).
 
 ## Stav
 
