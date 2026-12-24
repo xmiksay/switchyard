@@ -139,6 +139,14 @@ impl<C: Conn> ApiCallStore<C> {
                 api_call.service_slug.as_str()
             )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            api_call.scope,
+            super::pending_slug::Held::ApiCall,
+            "api_call",
+            &api_call.slug,
+        )
+        .await?;
         let service_id = self
             .services()
             .id_by_slug(api_call.scope, &api_call.service_slug)

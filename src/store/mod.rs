@@ -27,6 +27,7 @@ mod instance;
 mod meta;
 mod oauth;
 mod oauth_tokens;
+mod pending_slug;
 mod refs;
 mod run;
 mod run_types;

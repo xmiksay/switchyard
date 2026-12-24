@@ -66,6 +66,14 @@ impl<C: Conn> ServiceStore<C> {
                 service.slug.as_str()
             )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            service.scope,
+            super::pending_slug::Held::Object("service"),
+            "service",
+            &service.slug,
+        )
+        .await?;
         let txn = self.db.begin().await.map_err(db_err("service::create"))?;
         to_active_model(service, Uuid::new_v4(), self.w.version_id(service.scope)?)
             .insert(&txn)

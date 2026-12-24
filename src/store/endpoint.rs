@@ -97,6 +97,14 @@ impl<C: Conn> EndpointStore<C> {
                 endpoint.slug.as_str()
             )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            endpoint.scope,
+            super::pending_slug::Held::Object("endpoint"),
+            "endpoint",
+            &endpoint.slug,
+        )
+        .await?;
         let id = Uuid::new_v4();
         let txn = self.db.begin().await.map_err(db_err("endpoint::create"))?;
         to_active_model(endpoint, id, self.w.version_id(endpoint.scope)?)?

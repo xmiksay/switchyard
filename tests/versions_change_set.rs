@@ -316,7 +316,20 @@ async fn an_invalid_switch_rolls_back_entirely() -> Result<()> {
     let mut personal = script("late", &inst);
     personal.scope = Scope::User(mallory);
     personal.instances.clear();
-    stores.script().create(&personal, &BTreeSet::new()).await?;
+    let err = stores
+        .script()
+        .create(&personal, &BTreeSet::new())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("already taken"), "{err}");
+    // Only a row slipped in past the stores (no create path allows it) makes approval fail.
+    use sea_orm::ConnectionTrait;
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO scripts (scope_kind, owner_id, slug, source) \
+             VALUES ('user', '{mallory}', 'late', '()')"
+        ))
+        .await?;
 
     let set = versioning::change_sets(&stores).await?.remove(0);
     let gen_before = generation(&stores).await?;

@@ -105,6 +105,14 @@ impl<C: Conn> ScriptStore<C> {
                 script.slug.as_str()
             )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            script.scope,
+            super::pending_slug::Held::Object("script"),
+            "script",
+            &script.slug,
+        )
+        .await?;
         let id = Uuid::new_v4();
         let txn = self.db.begin().await.map_err(db_err("script::create"))?;
         to_active_model(script, id, self.w.version_id(script.scope)?)

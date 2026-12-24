@@ -176,7 +176,8 @@ async fn upsert<C: Conn>(
     {
         return Ok(()); // nothing to change
     }
-    if head.approved.is_none() {
+    // An approved tombstone holds no live row: a personal object may have taken the slug since.
+    if head.live().is_none() {
         taken_by_personal(tx, kind, &slug).await?;
     }
     let base = head.approved.clone().unwrap_or_else(|| VersionRecord {

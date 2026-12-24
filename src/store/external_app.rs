@@ -94,6 +94,14 @@ impl<C: Conn> ExternalAppStore<C> {
                 app.slug.as_str()
             )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            app.scope,
+            super::pending_slug::Held::Object("external_app"),
+            "external app",
+            &app.slug,
+        )
+        .await?;
         let id = Uuid::new_v4();
         let mut active = to_active_model(app, id, self.w.version_id(app.scope)?);
         active.client_secret = Set(self.seal(id, app.client_secret.as_ref()).await?);

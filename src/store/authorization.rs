@@ -122,6 +122,14 @@ impl<C: Conn> AuthorizationStore<C> {
                 auth.slug.as_str()
             )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            auth.scope,
+            super::pending_slug::Held::Object("authorization"),
+            "authorization",
+            &auth.slug,
+        )
+        .await?;
         let id = Uuid::new_v4();
         let mut active = self.to_active_model(auth, id).await?;
         active.credential = Set(self.seal(id, auth.credential.as_ref()).await?);

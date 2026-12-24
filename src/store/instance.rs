@@ -147,6 +147,14 @@ impl<C: Conn> InstanceStore<C> {
                 instance.slug.as_str()
             )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            instance.scope,
+            super::pending_slug::Held::Object("instance"),
+            "instance",
+            &instance.slug,
+        )
+        .await?;
         let active = self.to_active_model(instance, Uuid::new_v4()).await?;
         let txn = self.db.begin().await.map_err(db_err("instance::create"))?;
         active
