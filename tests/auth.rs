@@ -16,18 +16,8 @@ use switchyard::store::{NewUser, Stores};
 
 fn test_config() -> Config {
     Config {
-        database_url: String::new(),
-        host: "127.0.0.1".into(),
-        port: 8080,
         base_url: "http://test.local:8080".into(),
-        seed_email: None,
-        seed_password: None,
-        run_retention_days: 30,
-        allow_loopback_upstream: false,
-        session_ttl: std::time::Duration::from_secs(3600),
-        max_request_bytes: 1024 * 1024,
-        state: switchyard::model::StateLimits::default(),
-        oidc: None,
+        ..Config::for_tests()
     }
 }
 

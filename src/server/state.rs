@@ -82,22 +82,12 @@ impl AuthContext for AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn cfg(allow_loopback: bool) -> Config {
         Config {
-            database_url: String::new(),
-            host: "127.0.0.1".into(),
-            port: 8080,
             base_url: "http://h:8080".into(),
-            seed_email: None,
-            seed_password: None,
-            run_retention_days: 30,
             allow_loopback_upstream: allow_loopback,
-            session_ttl: Duration::from_secs(3600),
-            max_request_bytes: 1024 * 1024,
-            state: crate::model::StateLimits::default(),
-            oidc: None,
+            ..Config::for_tests()
         }
     }
 

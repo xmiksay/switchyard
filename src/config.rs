@@ -121,6 +121,28 @@ impl Config {
         Ok(())
     }
 
+    /// A complete, valid configuration for tests: every field at its production default, no
+    /// OIDC provider, a placeholder database URL. Tests override what they care about with
+    /// struct-update syntax (`Config { base_url: .., ..Config::for_tests() }`), so adding a
+    /// field touches this one place rather than every test that builds a `Config`.
+    #[doc(hidden)]
+    pub fn for_tests() -> Self {
+        Self {
+            database_url: "postgres://unused/unused".into(),
+            host: "127.0.0.1".into(),
+            port: 8080,
+            base_url: "http://127.0.0.1:8080".into(),
+            seed_email: None,
+            seed_password: None,
+            run_retention_days: 30,
+            allow_loopback_upstream: false,
+            session_ttl: Duration::from_secs(3600),
+            max_request_bytes: 1024 * 1024,
+            oidc: None,
+            state: StateLimits::default(),
+        }
+    }
+
     pub fn bind_addr(&self) -> String {
         format!("{}:{}", self.host, self.port)
     }
