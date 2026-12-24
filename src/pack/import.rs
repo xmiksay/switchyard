@@ -31,14 +31,18 @@
 //!   every structural problem a pack can name before any of these per-row transactions opens —
 //!   which is what keeps a partial import a rare failure mode, not a routine one.
 //!
+//! Slugs are unique per kind across every scope, so a pack slug already held by another scope
+//! (the space, or another user's personal space) is a conflict, never a separate copy. Every
+//! slug is checked up front, before any row is classified or written, so a dry run reports the
+//! same conflict the real import would hit.
+//!
 //! A pack's `path_template`s are imported verbatim and appended to its service's `base_url` path
-//! by `http::bind`. A pack exported before that prepending existed (issue #6, migration `m0010`)
-//! may spell the base path out in its templates; importing it doubles the prefix, because
-//! `m0010` rewrote only rows already in the database. Re-export such a pack after upgrading.
+//! by `http::bind`. A pack exported before that prepending existed (issue #6) may spell the base
+//! path out in its templates; importing it doubles the prefix. Re-export such a pack after
+//! upgrading.
 
 use crate::model::Scope;
-
-use crate::store::{StoreError, Stores};
+use crate::store::{StoreError, Stores, slug_taken};
 
 use super::Pack;
 use super::convert;
@@ -88,11 +92,10 @@ impl ImportReport {
     }
 }
 
-/// Upserts every definition in `pack`, owned by `scope` — "import assigns the importing user
-/// as owner of everything it creates" (Decision). An update to a row that already existed keeps
-/// its existing owner rather than being reassigned: every store lookup below is scoped to
-/// `scope`, so a pack imported by a different user than the one who owns a same-slugged row
-/// simply creates that user's own separate copy instead of colliding with it. `dry_run = true`
+/// Upserts every definition in `pack` into `scope` — the importer's personal space or the
+/// shared space. A slug already in `scope` is updated in place; a slug held by any other scope
+/// fails the whole import before anything is written (slugs are globally unique per kind), in
+/// dry-run and real mode alike. `dry_run = true`
 /// performs every read needed to classify each row as create/update/unchanged, but calls no store
 /// write method at all — see the module doc for why that (not a rolled-back transaction) is what
 /// makes `--dry-run` write nothing.
@@ -102,6 +105,7 @@ pub async fn import(
     dry_run: bool,
     scope: Scope,
 ) -> Result<ImportReport, ImportError> {
+    ensure_slugs_free(stores, pack, scope).await?;
     let mut report = ImportReport::default();
 
     for (slug_str, svc) in &pack.services {
@@ -180,6 +184,37 @@ pub async fn import(
     }
 
     Ok(report)
+}
+
+/// Refuses the import when any pack slug already lives in a scope other than `scope` — the
+/// same `slug_taken` conflict `*Store::create` would raise midway through a real import.
+async fn ensure_slugs_free(stores: &Stores, pack: &Pack, scope: Scope) -> Result<(), ImportError> {
+    let elsewhere = |held: Option<Scope>| held.is_some_and(|h| h != scope);
+    for slug_str in pack.services.keys() {
+        let slug = convert::parse_slug(slug_str)?;
+        if elsewhere(stores.service().scope_of(&slug).await?) {
+            return Err(slug_taken("service", &slug).into());
+        }
+    }
+    for slug_str in pack.api_calls.keys() {
+        let slug = convert::parse_slug(slug_str)?;
+        if elsewhere(stores.api_call().scope_of(&slug).await?) {
+            return Err(slug_taken("api_call", &slug).into());
+        }
+    }
+    for slug_str in pack.scripts.keys() {
+        let slug = convert::parse_slug(slug_str)?;
+        if elsewhere(stores.script().scope_of(&slug).await?) {
+            return Err(slug_taken("script", &slug).into());
+        }
+    }
+    for slug_str in pack.endpoints.keys() {
+        let slug = convert::parse_slug(slug_str)?;
+        if elsewhere(stores.endpoint().scope_of(&slug).await?) {
+            return Err(slug_taken("endpoint", &slug).into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -272,6 +307,42 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+
+        db.teardown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_slug_held_by_another_user_is_a_conflict_even_in_a_dry_run() {
+        let Some(db) = ScratchDb::create().await.expect("scratch db") else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
+        let stores = db.stores();
+        let alice = crate::model::Scope::User(db.create_user().await.unwrap());
+        let bob = crate::model::Scope::User(db.create_user().await.unwrap());
+        let pack = basic_pack();
+        import(&stores, &pack, false, alice).await.unwrap();
+
+        for dry_run in [true, false] {
+            let err = import(&stores, &pack, dry_run, bob).await.unwrap_err();
+            assert!(
+                err.to_string().contains("already taken"),
+                "dry_run={dry_run}: {err}"
+            );
+        }
+        let err = import(&stores, &pack, true, crate::model::Scope::Space)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("already taken"), "{err}");
+        assert!(
+            stores
+                .service()
+                .get_by_slug(bob, &"svc-import".parse().unwrap())
+                .await
+                .unwrap()
+                .is_none(),
+            "nothing was written for bob"
         );
 
         db.teardown().await.unwrap();
