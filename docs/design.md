@@ -55,25 +55,24 @@ fází.
   | Claim | Smí |
   |---|---|
   | `member` | přihlásit se, číst space definice, mít osobní prostor a runner |
-  | `<druh>.<slug>.call` | volat konkrétní API (instanci), skript, agenta nebo command |
-  | `<druh>.<slug>.review` | číst runy dané věci (ladění) |
+  | `endpoint.<slug>.call` | volat všechny tools endpointu |
+  | `endpoint.<slug>.review` | číst runy tools endpointu (ladění) |
   | `editor` | navrhovat a měnit drafty ve space |
   | `approver` | schválit a volat cokoli ve space |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
-  Per-slug jsou jen práva volat (`call`) a číst runy (`review`), ostatní pokrývají obecné role.
-
-  Např. `api.crm_obo.call`, `script.report_weekly.call`. Exact match, bez wildcardů. `admin` a `approver`
-  volají všechno i bez nich. Auth nese
-  slug instance (`crm_obo`). Bez `member` se
-  uživatel nepřihlásí. Space nikdy nevolá osobní objekty, osobní smí volat space. Delegovaná
-  instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
+  Jednotkou přístupu je endpoint (sekce 9). Exact match, bez wildcardů. `admin` a `approver`
+  volají všechno i bez endpoint práv. Bez `member` se uživatel nepřihlásí. Space nikdy
+  nevolá osobní objekty, osobní smí volat space tools z endpointů, na které má `call`.
+  Delegovaná instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
   ([`identity.md`](identity.md) §1).
 - Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování.
-- Jediný kontrolní bod `authz::check(caller, kind, slug, verb)` s `verb ∈ {call, review}`, ostatní akce kontrolují roli.
+- Jediný kontrolní bod `authz::check(caller, tool, verb)` s `verb ∈ {call, review}`: projde,
+  pokud je tool v některém endpointu, na který má volající dané právo. Ostatní akce
+  kontrolují roli.
   `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
   je nikdy neukáže.
-- **Runy** čte jejich iniciátor, `<druh>.<slug>.review` a `admin`. `session_send` funguje jen do session ve stejném
+- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` a `admin`. `session_send` funguje jen do session ve stejném
   stromu runu.
 - Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
@@ -83,7 +82,7 @@ fází.
 | `Session` (OIDC cookie) | snapshot |
 | `Oauth` (MCP klient) | snapshot vlastníka tokenu |
 | `IdpToken` (access token login IdP přímo) | claim tokenu; jen klienti z `SY_OIDC_ALLOWED_CLIENTS` |
-| `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam `*.call` práv |
+| `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam endpointů |
 | `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
 | `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery); delegace jen z trigger grantu U |
 | `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; delegované instance na delegaci iniciátora |
@@ -240,9 +239,10 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
   read/write. Seznam je součást hashe, takže je vždy přesně vidět, co je venku.
 - Skills ze seznamu se přes MCP zveřejní jako `prompts`. Session agenti se nezveřejňují
   (MCP ani HTTP nemají kanál pro dlouhou konverzaci).
-- **Práva zůstávají na toolech.** Endpoint vlastní právo nemá. `tools/list` i OpenAPI
-  ukážou jen tools, na které má volající `.call` (nebo je `approver`/`admin`). Nepovolený
-  tool dostane stejnou odpověď jako neexistující.
+- **Endpoint je jednotka přístupu.** `endpoint.<slug>.call` dovolí volat všechny jeho tools,
+  `endpoint.<slug>.review` číst jejich runy. Volající bez práva dostane stejnou odpověď jako
+  na neexistující endpoint. Obsah endpointu tvoří celé instance API (všechny jejich
+  api_calls) a jednotlivé skripty, agenti a commandy.
 - **Autentizace** je u obou rozhraní stejná: session, OAuth token vlastního AS, access token
   login IdP (OBO pro delegované instance) a systémový token omezený na endpointy.
 - Schémata pro MCP `inputSchema` i OpenAPI vznikají z jednoho zdroje (typované parametry),

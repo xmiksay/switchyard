@@ -97,7 +97,7 @@ osobní rutina uživatele (skript nad cyberscore_obo) ──► stejně, na jeho
 **Systémový token** (`access_token`, nahrazuje dnešní service token) vydává switchyard
 uživateli nebo space. Má životnost, popis a omezení na endpointy. Uživatelský token má
 práva ⊆ snapshot vydavatele (průnik při každém použití). **Space token** vydává `admin`
-s výslovným seznamem `*.call` práv, bez snapshotu. Slouží automatizacím a dlouhým běhům, kde IdP token nestačí. V DB je jen
+s výslovným seznamem endpointů, bez snapshotu. Slouží automatizacím a dlouhým běhům, kde IdP token nestačí. V DB je jen
 sha256, hodnota se ukáže jednou.
 
 Pokud přijde token login IdP přímo, switchyard je resource server: ověří podpis (JWKS),
@@ -241,42 +241,48 @@ běhu se zapíše do `.mcp.json` runu.
 
 ### Práva
 
-Per-slug jsou jen **právo volat** a **právo číst runy** (API, skript, agent, command). Všechno ostatní
-pokrývají obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic
-neschvaluje.
+Jednotkou přístupu je **endpoint** (design §9). Per-slug práva jsou jen dvě a obě na
+endpointu: **volat** jeho tools a **číst** jejich runy. Všechno ostatní pokrývají obecné
+role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic neschvaluje.
 
 | Claim | Smí |
 |---|---|
 | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
-| `<druh>.<slug>.call` | volat konkrétní schválenou věc; `druh` = `api` (instance API), `script`, `agent`, `command` |
-| `<druh>.<slug>.review` | číst všechny runy dané věci (vstupy, výstupy, chyby), i cizí, kvůli ladění |
+| `endpoint.<slug>.call` | volat všechny tools endpointu (přes MCP, HTTP API i z osobních skriptů a rutin) |
+| `endpoint.<slug>.review` | číst všechny runy tools endpointu (vstupy, výstupy, chyby), i cizí, kvůli ladění |
 | `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit cokoli ve space a volat cokoli |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
 
+- **Endpoint je kolekce:** celé instance API (všechny jejich api_calls, např. `crm_obo`) a
+  jednotlivé skripty, agenti a commandy. Jedna IdP role tak pokryje celou kolekci, ne
+  jednotlivé api_calls.
+- Space tool smí uživatel zavolat odkudkoli (MCP, HTTP API, osobní skript, rutina, hook),
+  pokud je v **některém endpointu, na který má `call`**. Jeden mechanismus pro všechny cesty.
+- Přidání toolu do endpointu je nová verze endpointu ke schválení. Rozšíření přístupu tak
+  nikdy neproběhne tiše.
+- Formát je **exact match** bez wildcardů (`endpoint.cyberscore.call`). Slug neobsahuje
+  tečku. Hodnoty odpovídají běžným app roles v Entra (`Task.Read`).
+- `admin` a `approver` smí volat všechno ve space i bez `endpoint.*.call`.
 - Drafty ve space navrhuje a mění jen `editor`. Draft spouští jen jeho autor se svými právy
   a do produkce se dostane až po schválení `approver`em.
-- Externí MCP a repozitáře se přímo nevolají, používají je agenti. Pokrývá je schválení
-  agenta, vlastní `call` nemají.
 - Autorizace (OBO, client credentials, space token…) zakládá `admin`, protože nese secrets.
   Instanci nad ní (služba + autorizace) navrhne `editor`, platí ale až po schválení.
   Zlovolnou instanci (jiný origin) tak nikdo nezavolá, dokud ji neschválí `approver`.
+- Auth je součástí instance, takže slug instance ho nese v názvu (`crm_obo`, `crm_app`).
+  Endpoint s delegovanými instancemi jde udělit široce, protože OBO nepřidává práva.
+  Aplikační instance patří do úzce udělovaných endpointů. Na citlivé operace vzniká
+  samostatná instance (`crm_write_app`) a samostatný endpoint.
+- Externí MCP a repozitáře se přímo nevolají, používají je agenti. Pokrývá je schválení
+  agenta.
 - Za jiného uživatele nevolá nikdo, ani `admin`: tokeny uživatelů nikdo nezná a delegace
   patří vždy tomu, kdo běh spustil.
-- `admin` a `approver` smí volat všechno ve space i bez jednotlivých `*.call` práv.
-- Runy čte jejich iniciátor, držitel `<druh>.<slug>.review` (runy dané věci) a `admin`.
-  `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
+- Runy čte jejich iniciátor, držitel `endpoint.<slug>.review` (runy tools daného endpointu)
+  a `admin`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
+  právo. `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
 - **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
   uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
   `cancel`.
-  Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé právo.
-- Formát `<druh>.<slug>.call`, **exact match**, bez wildcardů: `api.crm_obo.call`,
-  `script.report_weekly.call`, `agent.reviewer.call`, `command.check_dns.call`. Slug neobsahuje
-  tečku. Hodnoty odpovídají běžným app roles v Entra (`Task.Read`).
-- Auth je součástí instance, takže slug instance ho nese v názvu (`crm_obo`, `crm_app`,
-  `crm_token`) a v právu ho není třeba rozlišovat.
-- `call` na delegovanou instanci jde udělit široce, protože OBO nepřidává práva. `call` na aplikační
-  instanci se uděluje úzce. Na citlivé operace vzniká samostatná instance (`crm_write_app`).
 - Externí aplikaci jde přepnout na `delegated_use: restricted`, pokud cílové API kontroluje
   jen scope a cílová app nemá Assignment required. `call` na delegované instance pak jen
   výslovně.

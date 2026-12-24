@@ -24,7 +24,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Osobní stíní space. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
-| Login a práva | Jen OIDC. Claim: `member`, `<druh>.<slug>.call` a `<druh>.<slug>.review` (per-slug, exact match: volat, resp. číst runy API, skriptu, agenta, commandu), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
+| Login a práva | Jen OIDC. Claim: `member`, `endpoint.<slug>.call` a `endpoint.<slug>.review` (jednotkou přístupu je endpoint, exact match), `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Nejdřív příkazy přímo na serveru (jen schválené space commandy). Později runner daemon (odchozí WS) a k8s Job, pak server nic nespouští. |
 | Nasazení | Server v k8s, 1 replika ve v1. |
@@ -37,7 +37,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §11. |
 | Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
-| Endpointy | Space objekt s explicitním seznamem toolů, zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Práva na toolech. HTTP čeká do `wait`, pak vrátí `run_id`. |
+| Endpointy | Space objekt s explicitním seznamem toolů, zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „jak“, nikdy token. Instance (run, připojení) nese identitu a mintuje krátkodobé tokeny až při použití. |
@@ -69,7 +69,7 @@ Modul `script` na Rune, port stdlib, golden test host API, přepis `examples/` a
 síť ani env), nekonečná smyčka skončí na instrukčním budgetu.
 
 ### Fáze 2 — Oprávnění, autorizace, instance, schvalování
-Jen OIDC, claim (`member`, `<druh>.<slug>.call`, `editor`, `approver`, `admin`) se snapshotem a TTL,
+Jen OIDC, claim (`member`, `endpoint.<slug>.call|review`, `editor`, `approver`, `admin`) se snapshotem a TTL,
 `authz`, `owner_id` → scope, stínění. Externí aplikace, autorizace (OBO, token exchange,
 client credentials, token), instance = služba + autorizace, `auth_provider` se ruší.
 Endpointy s explicitním seznamem toolů, HTTP API
@@ -182,7 +182,8 @@ Přijato po review:
 - **Osobní triggery** (hook, cron, skript) smí volat vše, co smí volat jejich vlastník ze
   space. Osobní hook (i s uloženým grantem) nemá žádné povinné zabezpečení navíc: jedná
   jménem uživatele a riziko nese on.
-- **Přístupy řídí IdP.** Každý nový tool (`<druh>.<slug>.call`) znamená app roli v IdP.
+- **Přístupy řídí IdP.** Každý nový endpoint (`endpoint.<slug>.call`) znamená app roli v IdP.
+  Nový tool v existujícím endpointu změnu v IdP nepotřebuje, jen schválení endpointu.
   Switchyard přístupy sám nepřiděluje.
 - **Slugy jsou znovupoužitelné.** Nová věc se starým slugem zdědí práva z IdP, zachytí ji
   ale schválení.

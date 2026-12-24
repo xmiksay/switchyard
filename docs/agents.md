@@ -104,7 +104,7 @@ odkud zpráva přišla.
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
 - Session používá (čte, píše, pokračuje) **jen její iniciátor**. Výjimka je **sdílená
-  session** space agenta, do které smí zasahovat ti s `agent.<slug>.call`. Sdílená smí být jen
+  session** space agenta, do které smí zasahovat ti, kdo smí agenta volat (`endpoint.<slug>.call` endpointu, který ho obsahuje). Sdílená smí být jen
   session agenta bez delegovaných instancí, jinak by ostatní jednali pod delegací iniciátora. Každá zpráva nese autora a náklady se
   počítají autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
   (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
