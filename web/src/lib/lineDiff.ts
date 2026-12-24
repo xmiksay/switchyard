@@ -1,0 +1,62 @@
+// A line diff for the approval screen: the longest common subsequence of two texts' lines, as
+// kept / removed / added rows. Hand-written (no dependency): definitions are small, and the
+// O(n·m) table is fine for the few hundred lines a pretty-printed definition has.
+
+export type DiffOp = "same" | "removed" | "added";
+
+export interface DiffLine {
+  op: DiffOp;
+  text: string;
+}
+
+export function lineDiff(before: string, after: string): DiffLine[] {
+  const a = before === "" ? [] : before.split("\n");
+  const b = after === "" ? [] : after.split("\n");
+  const n = a.length;
+  const m = b.length;
+  // lcs[i][j]: the LCS length of a[i..] and b[j..].
+  const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+    }
+  }
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      out.push({ op: "same", text: a[i]! });
+      i++;
+      j++;
+    } else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) {
+      out.push({ op: "removed", text: a[i]! });
+      i++;
+    } else {
+      out.push({ op: "added", text: b[j]! });
+      j++;
+    }
+  }
+  while (i < n) out.push({ op: "removed", text: a[i++]! });
+  while (j < m) out.push({ op: "added", text: b[j++]! });
+  return out;
+}
+
+/** Canonical pretty JSON with sorted keys, so a diff shows content changes, not key order. */
+export function prettyJson(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return JSON.stringify(sortKeys(value), null, 2);
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((k) => [k, sortKeys(record[k])]),
+    );
+  }
+  return value;
+}

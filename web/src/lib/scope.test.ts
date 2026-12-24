@@ -1,16 +1,31 @@
 import { describe, expect, it } from "vitest";
 import type { MeView } from "@/api";
-import { canWrite, canWriteSpace, displayName } from "./scope";
+import { canApprove, canDiscard, canWrite, canWriteCredentials, canWriteSpace, displayName } from "./scope";
 
 function me(roles: MeView["roles"], id = "u1"): MeView {
   return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc" };
 }
 
 describe("canWrite", () => {
-  it("lets only an admin write the space", () => {
+  it("lets an editor or admin write the space (as drafts), not an approver", () => {
     expect(canWrite(me(["member"]), { scope: "space" })).toBe(false);
-    expect(canWrite(me(["member", "approver", "editor"]), { scope: "space" })).toBe(false);
+    expect(canWrite(me(["member", "approver"]), { scope: "space" })).toBe(false);
+    expect(canWrite(me(["member", "editor"]), { scope: "space" })).toBe(true);
     expect(canWrite(me(["member", "admin"]), { scope: "space" })).toBe(true);
+    expect(canWriteSpace(me(["member", "editor"]))).toBe(true);
+  });
+
+  it("keeps space credentials admin-only", () => {
+    expect(canWriteCredentials(me(["member", "editor"]), { scope: "space" })).toBe(false);
+    expect(canWriteCredentials(me(["member", "admin"]), { scope: "space" })).toBe(true);
+    expect(canWriteCredentials(me(["member"], "u1"), { scope: "personal", owner_id: "u1" })).toBe(true);
+  });
+
+  it("lets approver or admin decide, and editors discard", () => {
+    expect(canApprove(me(["member", "editor"]))).toBe(false);
+    expect(canApprove(me(["member", "approver"]))).toBe(true);
+    expect(canDiscard(me(["member", "editor"]))).toBe(true);
+    expect(canDiscard(me(["member"]))).toBe(false);
   });
 
   it("lets only the owner write a personal object, admin included in everyone else", () => {

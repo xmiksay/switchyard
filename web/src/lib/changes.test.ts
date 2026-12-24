@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import type { ChangeEntry } from "@/api";
+import { objectRoute, splitEntries, toolsDelta } from "./changes";
+
+function entry(slug: string, change: ChangeEntry["change"]): ChangeEntry {
+  return {
+    kind: "script",
+    slug,
+    version_id: slug,
+    approved_version_id: null,
+    hash: "h",
+    change,
+    author: null,
+    updated_at: "",
+  };
+}
+
+describe("splitEntries", () => {
+  it("collapses the cascade's re-pinned versions", () => {
+    const { changed, repinned } = splitEntries([entry("a", "modified"), entry("b", "repinned"), entry("c", "created")]);
+    expect(changed.map((e) => e.slug)).toEqual(["a", "c"]);
+    expect(repinned.map((e) => e.slug)).toEqual(["b"]);
+  });
+});
+
+describe("toolsDelta", () => {
+  it("names gained and lost tools", () => {
+    expect(toolsDelta(["a", "b"], ["b", "c"])).toEqual({ added: ["c"], removed: ["a"] });
+    expect(toolsDelta(null, ["x"])).toEqual({ added: ["x"], removed: [] });
+  });
+});
+
+describe("objectRoute", () => {
+  it("routes every kind", () => {
+    expect(objectRoute("service", "crm")).toBe("/services/crm");
+    expect(objectRoute("external_app", "idp")).toBe("/external-apps/idp/edit");
+  });
+});

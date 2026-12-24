@@ -60,6 +60,17 @@ export type ScopeKind = "space" | "personal";
 export interface ScopeFields {
   scope: ScopeKind;
   owner_id?: string;
+  /** A space object with a pending version (roadmap 2c): the view shows that draft. */
+  pending?: DraftView;
+}
+
+/** What is pending on a space object — `src/server/api/drafts.rs`'s `DraftView`. */
+export interface DraftView {
+  version_id: string;
+  /** `repinned`: only a dependency moved (the cascade). */
+  state: "new" | "modified" | "deleted" | "repinned";
+  author: string | null;
+  updated_at: string;
 }
 
 export interface PackService {
@@ -75,7 +86,7 @@ export interface ServiceView extends PackService, ScopeFields {
   slug: string;
 }
 
-/** A create body: `scope` defaults to `personal`; `space` is admin-only until approvals land. */
+/** A create body: `scope` defaults to `personal`; `space` (editor or admin) proposes a draft. */
 export type Creatable<D> = D & { scope?: ScopeKind };
 
 // --- Instances, authorizations, external apps (roadmap 2b) -------------------------------------

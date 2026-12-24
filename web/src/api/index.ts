@@ -16,3 +16,5 @@ export { runsApi } from "./runs";
 export { healthApi } from "./health";
 export { meApi } from "./me";
 export { tokensApi } from "./tokens";
+export { changesApi } from "./changes";
+export type * from "./changes";

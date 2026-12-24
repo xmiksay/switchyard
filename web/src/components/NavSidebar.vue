@@ -20,7 +20,10 @@ const groups: { heading: string; items: NavItem[] }[] = [
   },
   {
     heading: "activity",
-    items: [{ to: "/runs", label: "runs" }],
+    items: [
+      { to: "/changes", label: "changes" },
+      { to: "/runs", label: "runs" },
+    ],
   },
   {
     heading: "account",
