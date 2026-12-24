@@ -181,7 +181,8 @@ agentů pro polling, hesla k ověření…).
     `expected_version = 0` znamená „založ, jen pokud klíč neexistuje“.
 - **Limity:** `SY_STATE_MAX_VALUE_BYTES` (výchozí 64 KiB), `SY_STATE_MAX_KEYS` na prostor
   (výchozí 10 000). Každá operace `state_*` se počítá do rozpočtu volání (I6),
-  `state_compare` (argon2id) navíc do `SY_STATE_MAX_COMPARES` na run (výchozí 10).
+  `state_compare` a zápis v režimu `hash` (argon2id) navíc do `SY_STATE_MAX_COMPARES` na run
+  (výchozí 10).
 - **UI:** space stav vidí `editor`, `approver` a `admin`. `approver` a `admin` ho mohou ručně
   upravovat a mazat (např. oprava stavu po chybě). Hodnoty `hash` nikdo nevidí, jen že
   existují, a ručně je jde jen přepsat novou hodnotou. Osobní stav vidí a spravuje jeho

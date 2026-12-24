@@ -131,7 +131,8 @@ async fn limits_are_enforced_as_errs_a_script_can_see() -> anyhow::Result<()> {
     let limits = StateLimits {
         max_value_bytes: 16,
         max_keys: 1,
-        max_compares: 1,
+        // The hash-mode write below spends one of these, leaving one compare.
+        max_compares: 2,
     };
     let src = r#"
         fn kind(r) { match r { Ok(_) => "ok", Err(e) => e.kind } }
@@ -154,6 +155,43 @@ async fn limits_are_enforced_as_errs_a_script_can_see() -> anyhow::Result<()> {
             "first_compare": "ok", "second_compare": "compare_limit",
             "bad_opt": "invalid_argument", "hash_not_string": "invalid_argument",
             "empty_ns": "invalid_argument",
+        })
+    );
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn hash_mode_writes_count_against_the_argon2_limit() -> anyhow::Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let owner = db.create_user().await?;
+    let limits = StateLimits {
+        max_compares: 3,
+        ..StateLimits::default()
+    };
+    // A value write does not count; the three hash-mode writes do, and every argon2id operation
+    // after them — set, cas or compare — is refused before any KDF runs.
+    let src = r#"
+        fn kind(r) { match r { Ok(_) => "ok", Err(e) => e.kind } }
+        #{
+            value: kind(state_set("auth", "plain", 1, #{}).await),
+            first: kind(state_set("auth", "pin", "1", #{mode: "hash"}).await),
+            second: kind(state_set("auth", "pin", "2", #{mode: "hash"}).await),
+            third: kind(state_cas("auth", "pin2", 0, "3", #{mode: "hash"}).await),
+            fourth: kind(state_set("auth", "pin", "4", #{mode: "hash"}).await),
+            cas: kind(state_cas("auth", "pin", 1, "5", #{mode: "hash"}).await),
+            compare: kind(state_compare("auth", "pin", "2").await),
+        }
+    "#;
+    let out = eval(&db, owner, limits, Budgets::default(), src).await;
+    assert_eq!(
+        out,
+        json!({
+            "value": "ok", "first": "ok", "second": "ok", "third": "ok",
+            "fourth": "compare_limit", "cas": "compare_limit", "compare": "compare_limit",
         })
     );
     db.teardown().await

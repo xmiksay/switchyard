@@ -51,6 +51,17 @@ enum Guard {
     Expect(i64),
 }
 
+impl Guard {
+    /// Whether a write may proceed over an entry at `old_version` (`live` false: absent/expired).
+    fn allows(self, old_version: i64, live: bool) -> bool {
+        match self {
+            Guard::Always => true,
+            Guard::Expect(0) => !live,
+            Guard::Expect(v) => live && old_version == v,
+        }
+    }
+}
+
 impl StateStore {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
@@ -212,6 +223,14 @@ impl StateStore {
         let (value, hash) = match write {
             StateWrite::Value(v) => (Some(v), None),
             StateWrite::Hash(plain) => {
+                // A `cas` that has already lost its race must not pay for a KDF. This unlocked
+                // pre-read only short-circuits; the guard is re-checked under the lock below.
+                if let Guard::Expect(_) = guard {
+                    let (old_version, live) = version_of(&self.db, owner, namespace, key).await?;
+                    if !guard.allows(old_version, live) {
+                        return Ok(StateWriteOutcome::VersionMismatch);
+                    }
+                }
                 let hashed = tokio::task::spawn_blocking(move || hash_secret(&plain))
                     .await
                     .map_err(|e| StoreError::Internal(format!("argon2 hash task: {e}")))??;
@@ -228,30 +247,9 @@ impl StateStore {
         .await
         .map_err(db_err(ctx))?;
 
-        let existing = txn
-            .query_one(stmt(
-                &format!(
-                    "SELECT version, {LIVE} AS live FROM state_entries \
-                     WHERE owner_id = $1 AND namespace = $2 AND key = $3"
-                ),
-                vec![owner.into(), namespace.into(), key.into()],
-            ))
-            .await
-            .map_err(db_err(ctx))?;
-        let (old_version, live) = match &existing {
-            Some(r) => (
-                r.try_get::<i64>("", "version").map_err(db_err(ctx))?,
-                r.try_get::<bool>("", "live").map_err(db_err(ctx))?,
-            ),
-            None => (0, false),
-        };
+        let (old_version, live) = version_of(&txn, owner, namespace, key).await?;
 
-        let allowed = match guard {
-            Guard::Always => true,
-            Guard::Expect(0) => !live,
-            Guard::Expect(v) => live && old_version == v,
-        };
-        if !allowed {
+        if !guard.allows(old_version, live) {
             return Ok(StateWriteOutcome::VersionMismatch);
         }
 
@@ -323,6 +321,33 @@ fn entry_from_row(row: &QueryResult) -> Result<StateEntry, StoreError> {
         value: if mode == StateMode::Hash { None } else { value },
         version,
     })
+}
+
+/// The entry's version and whether it is live; `(0, false)` when there is no row.
+async fn version_of<C: ConnectionTrait>(
+    conn: &C,
+    owner: Uuid,
+    namespace: &str,
+    key: &str,
+) -> Result<(i64, bool), StoreError> {
+    let ctx = "state::version_of";
+    let row = conn
+        .query_one(stmt(
+            &format!(
+                "SELECT version, {LIVE} AS live FROM state_entries \
+                 WHERE owner_id = $1 AND namespace = $2 AND key = $3"
+            ),
+            vec![owner.into(), namespace.into(), key.into()],
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    match row {
+        Some(r) => Ok((
+            r.try_get::<i64>("", "version").map_err(db_err(ctx))?,
+            r.try_get::<bool>("", "live").map_err(db_err(ctx))?,
+        )),
+        None => Ok((0, false)),
+    }
 }
 
 fn hash_secret(plain: &str) -> Result<String, StoreError> {

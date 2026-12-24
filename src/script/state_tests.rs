@@ -98,6 +98,48 @@ fn hash_mode_needs_a_string() {
         kind(to_write(json!(1234), StateMode::Hash).unwrap_err()),
         "invalid_argument"
     );
+    let hashed = |value: Value| StateOp::Set {
+        ns: "ns".into(),
+        key: "k".into(),
+        value,
+        opts: WriteOpts {
+            ttl_ms: None,
+            mode: StateMode::Hash,
+        },
+    };
+    let limits = StateLimits::default();
+    assert!(validate(&hashed(json!("pin")), &limits).is_ok());
+    assert_eq!(
+        kind(validate(&hashed(json!(1234)), &limits).unwrap_err()),
+        "invalid_argument"
+    );
+}
+
+#[test]
+fn only_compares_and_hash_mode_writes_need_argon2() {
+    let hashed = StateOp::Cas {
+        ns: "ns".into(),
+        key: "k".into(),
+        expected: 0,
+        value: json!("pin"),
+        opts: WriteOpts {
+            ttl_ms: None,
+            mode: StateMode::Hash,
+        },
+    };
+    let compare = StateOp::Compare {
+        ns: "ns".into(),
+        key: "k".into(),
+        candidate: "pin".into(),
+    };
+    let get = StateOp::Get {
+        ns: "ns".into(),
+        key: "k".into(),
+    };
+    assert!(needs_argon2(&hashed));
+    assert!(needs_argon2(&compare));
+    assert!(!needs_argon2(&set("ns", "k", json!("pin"))));
+    assert!(!needs_argon2(&get));
 }
 
 #[tokio::test]

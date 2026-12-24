@@ -198,7 +198,7 @@ the owner of the endpoint plan a script runs on. Every write holds a per-owner
 `pg_advisory_xact_lock`, which makes the `SY_STATE_MAX_KEYS` limit exact and "create only if
 absent" (`expected_version = 0`) race-free. Expired rows are invisible to reads and purged by the
 retention sweep (`server::retention`). Limits: `SY_STATE_MAX_VALUE_BYTES` (64 KiB),
-`SY_STATE_MAX_KEYS` (10 000 per owner), `SY_STATE_MAX_COMPARES` (10 per run); every `state_*` call
+`SY_STATE_MAX_KEYS` (10 000 per owner), `SY_STATE_MAX_COMPARES` (10 argon2id operations per run: `state_compare` and hash-mode writes); every `state_*` call
 also counts against the run's `max_calls`. State is data, not a definition — not versioned, not in
 a pack, and not yet visible in the UI (that waits for Fáze 2's roles).
 

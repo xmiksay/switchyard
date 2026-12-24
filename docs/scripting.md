@@ -194,8 +194,8 @@ if !state_cas("github", "processed", version, ids, #{ttl: days(7)}).await? {
 
 **Limits.** Each `state_*` call counts as one call against the run's `max_calls` budget (I6).
 `SY_STATE_MAX_VALUE_BYTES` (default 65536) caps a value's JSON encoding, `SY_STATE_MAX_KEYS`
-(default 10000) caps live keys per owner, and `SY_STATE_MAX_COMPARES` (default 10) caps
-`state_compare` calls per run — each is an argon2id verification. Namespaces and keys are 1–256
+(default 10000) caps live keys per owner, and `SY_STATE_MAX_COMPARES` (default 10) caps argon2id
+operations per run — every `state_compare` and every `"hash"`-mode `state_set` / `state_cas`. Namespaces and keys are 1–256
 bytes. A refusal is an `Err` with one of these kinds: `invalid_argument`, `value_too_large`,
 `key_limit`, `compare_limit`, `budget_exceeded`, `hash_not_readable`, `not_hash`,
 `state_unavailable` (no database behind the run — unit tests only), `internal`.

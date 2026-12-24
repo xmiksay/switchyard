@@ -6,8 +6,9 @@
 //! - **Partitioning:** every operation is scoped to [`StateAccess::owner_id`] — the owner of the
 //!   endpoint plan the script runs on. A script has no way to name another owner.
 //! - **Budgets (I6):** every operation reserves one call from the run's call budget, exactly as
-//!   one upstream request does; `state_compare` additionally counts against
-//!   `SY_STATE_MAX_COMPARES` per run, because each one is an argon2id verification. A wall-clock
+//!   one upstream request does; every argon2id operation — a `state_compare`, or a `hash`-mode
+//!   `state_set` / `state_cas` — additionally counts against `SY_STATE_MAX_COMPARES` per run,
+//!   because the KDF is far more expensive than the call it rides on. A wall-clock
 //!   deadline already in the past terminates the script instead of answering.
 //! - **Errors** are the same tagged `{kind, message}` object `api()` uses, so a script handles
 //!   both with one idiom.
@@ -83,11 +84,11 @@ pub struct StateCall {
     pub reply: oneshot::Sender<BridgeReply>,
 }
 
-/// Per-run state servicing: the access handle, the run's budget meter and its compare counter.
+/// Per-run state servicing: the access handle, the run's budget meter and its argon2id counter.
 pub struct StateHost<'a> {
     access: Option<&'a StateAccess>,
     meter: &'a BudgetMeter,
-    compares: AtomicU32,
+    argon2_ops: AtomicU32,
 }
 
 impl<'a> StateHost<'a> {
@@ -95,7 +96,7 @@ impl<'a> StateHost<'a> {
         Self {
             access,
             meter,
-            compares: AtomicU32::new(0),
+            argon2_ops: AtomicU32::new(0),
         }
     }
 
@@ -120,6 +121,19 @@ impl<'a> StateHost<'a> {
                 &format!("budget exceeded: {}", trip.axis.as_str()),
             )
         })?;
+
+        if needs_argon2(&op) {
+            let max = access.limits.max_compares;
+            if self.argon2_ops.fetch_add(1, Ordering::Relaxed) >= max {
+                return Err(refusal(
+                    "compare_limit",
+                    &format!(
+                        "state_compare and hash-mode writes are limited to {max} per run \
+                         (SY_STATE_MAX_COMPARES)"
+                    ),
+                ));
+            }
+        }
 
         let store = &access.store;
         let owner = access.owner_id;
@@ -162,13 +176,6 @@ impl<'a> StateHost<'a> {
                 store.delete(owner, &ns, &key).await.map_err(internal)?
             )),
             StateOp::Compare { ns, key, candidate } => {
-                let max = access.limits.max_compares;
-                if self.compares.fetch_add(1, Ordering::Relaxed) >= max {
-                    return Err(refusal(
-                        "compare_limit",
-                        &format!("state_compare is limited to {max} calls per run"),
-                    ));
-                }
                 match store
                     .compare(owner, &ns, &key, &candidate)
                     .await
@@ -221,6 +228,15 @@ fn invalid(message: String) -> Value {
     refusal("invalid_argument", &message)
 }
 
+/// Operations that run an argon2id hash or verification.
+fn needs_argon2(op: &StateOp) -> bool {
+    match op {
+        StateOp::Compare { .. } => true,
+        StateOp::Set { opts, .. } | StateOp::Cas { opts, .. } => opts.mode == StateMode::Hash,
+        StateOp::Get { .. } | StateOp::Delete { .. } => false,
+    }
+}
+
 fn to_write(value: Value, mode: StateMode) -> Result<StateWrite, Value> {
     match (mode, value) {
         (StateMode::Value, v) => Ok(StateWrite::Value(v)),
@@ -270,6 +286,12 @@ pub fn validate(op: &StateOp, limits: &StateLimits) -> Result<(), Value> {
             "ttl must be positive and at most {} seconds",
             MAX_TTL_MS / 1000
         )));
+    }
+    if let StateOp::Set { value, opts, .. } | StateOp::Cas { value, opts, .. } = op
+        && opts.mode == StateMode::Hash
+        && !value.is_string()
+    {
+        return Err(invalid("a hash-mode value must be a string".to_owned()));
     }
     if let StateOp::Cas { expected, .. } = op
         && *expected < 0
