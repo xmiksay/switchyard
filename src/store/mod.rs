@@ -40,6 +40,7 @@ mod script_endpoints;
 mod sealed;
 mod service;
 mod service_token;
+mod service_token_space;
 mod session;
 mod state;
 mod state_sql;

@@ -191,7 +191,7 @@ async fn the_session_cookie_is_refused_on_mcp_and_api_v1() -> Result<()> {
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,
-        "a bearer gets past auth; no routes until 2d"
+        "a bearer gets past auth; no such endpoint"
     );
     // ... and a bearer still never reaches the admin API.
     let (status, _, _) = raw(&h, Method::GET, "/api/me", None, Some(&token), None).await;

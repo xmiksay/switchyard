@@ -152,10 +152,17 @@ pub enum TokenAction {
         /// (which gates `/mcp/{slug}` instead).
         #[arg(long)]
         control_plane: bool,
+        /// Mint a space system token instead (roadmap 2d): no owner, exactly the space
+        /// endpoints named by `--endpoint` (at least one), `--expires-in-days` required.
+        #[arg(long, conflicts_with_all = ["owner", "control_plane"])]
+        space: bool,
     },
     List {
         #[arg(long)]
         owner: Option<String>,
+        /// List the space system tokens instead.
+        #[arg(long, conflicts_with = "owner")]
+        space: bool,
     },
     Revoke {
         id: String,

@@ -17,6 +17,11 @@
 //!
 //! Every token (session cookie, service token, OAuth code/access/refresh) is stored as a sha256
 //! hash: each is 256 bits of CSPRNG output, so a fast hash is enough.
+//!
+//! **`service_tokens`** are the system tokens (roadmap 2d): a user's (`owner_id`, acts with the
+//! owner's current permissions) or the space's (`owner_id NULL`, issued by an `admin` —
+//! `issued_by` — for an explicit list of space endpoints, always expiring, never the control
+//! plane).
 
 use sea_orm_migration::prelude::*;
 
@@ -87,14 +92,19 @@ const UP: &[&str] = &[
         id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
         token_hash    text        NOT NULL,
         token_prefix  text        NOT NULL,
-        owner_id      uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scope_kind    text        NOT NULL DEFAULT 'user' CHECK (scope_kind IN ('space', 'user')),
+        owner_id      uuid        NULL REFERENCES users(id) ON DELETE CASCADE,
+        issued_by     uuid        NULL REFERENCES users(id) ON DELETE SET NULL,
         label         text        NOT NULL,
         restricted    boolean     NOT NULL DEFAULT false,
         control_plane boolean     NOT NULL DEFAULT false,
         last_used_at  timestamptz NULL,
         expires_at    timestamptz NULL,
         revoked_at    timestamptz NULL,
-        created_at    timestamptz NOT NULL DEFAULT now()
+        created_at    timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT ck_service_tokens_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
+        CONSTRAINT ck_service_tokens_space CHECK (scope_kind = 'user'
+            OR (restricted AND NOT control_plane AND expires_at IS NOT NULL))
     )",
     "CREATE UNIQUE INDEX ux_service_tokens_token_hash ON service_tokens (token_hash)",
     "CREATE TABLE meta (key text PRIMARY KEY, value text NOT NULL)",

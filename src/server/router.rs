@@ -83,6 +83,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// type inference for no behavioural difference here, and axum requires the whole layer stack's
 /// `Error` to end up `Infallible` regardless — this version already is one, directly.
 async fn request_timeout(req: Request, next: Next) -> Response {
+    // A run's event stream lives as long as the run (its own watchdog bounds it).
+    let path = req.uri().path();
+    if path.starts_with("/api/v1/runs/") && path.ends_with("/events") {
+        return next.run(req).await;
+    }
     match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {
         Ok(response) => response,
         Err(_) => (StatusCode::REQUEST_TIMEOUT, "request timed out").into_response(),

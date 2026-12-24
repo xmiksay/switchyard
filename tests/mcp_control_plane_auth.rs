@@ -151,6 +151,26 @@ async fn an_api_call_with_no_auth_provider_sends_no_credential_and_records_a_nor
         result["error"].as_str().is_some_and(|e| e.contains("401")),
         "expected the upstream's own 401 to surface: {result:?}"
     );
+    // Issues #9/#10: no `args` is `{}`; the raw body only on request, the status code always.
+    assert!(result["raw"].is_null(), "raw is opt-in: {result:?}");
+    assert_eq!(result["status_code"], json!(401), "{result:?}");
+    let again = rpc(
+        &h.router,
+        &h.control_token,
+        "/mcp",
+        call_tool(
+            5,
+            "api_call.test",
+            json!({"slug": "get-secret", "endpoint": "ep-c", "include_raw": true}),
+        ),
+    )
+    .await;
+    let again = tool_json(&again);
+    assert_eq!(again["status_code"], json!(401), "{again:?}");
+    assert!(
+        again["run_id"].is_string(),
+        "missing args ran as {{}}: {again:?}"
+    );
 
     assert!(
         h.fixture

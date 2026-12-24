@@ -119,7 +119,10 @@ impl Caller {
     pub fn run_caller(&self) -> RunCaller {
         RunCaller {
             kind: RunCallerKind::from(self.kind),
-            id: self.id().to_string(),
+            id: match self.principal.space_token_id() {
+                Some(token) => format!("space-token:{token}"),
+                None => self.id().to_string(),
+            },
             user_id: self.principal.user_id(),
             token_id: self.principal.space_token_id(),
         }

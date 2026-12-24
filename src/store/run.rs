@@ -4,7 +4,7 @@
 //! plain, scalar-only request/response types, same reasoning as `store::user`.
 
 use chrono::{DateTime, Duration, Utc};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Alias, Expr, Func, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
@@ -280,16 +280,14 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
                 .add(runs::Column::OwnerId.eq(*user_id))
                 .add(runs::Column::InitiatorUserId.eq(*user_id));
             if !review_slugs.is_empty() {
-                let placeholders: Vec<String> =
-                    (1..=review_slugs.len()).map(|i| format!("${i}")).collect();
-                // `?|` would read as a placeholder; the function is the same operator.
-                let lineage = Expr::cust_with_values(
-                    format!(
-                        "jsonb_exists_any(review_lineage, ARRAY[{}]::text[])",
-                        placeholders.join(", ")
-                    ),
-                    review_slugs.iter().cloned(),
-                );
+                // `jsonb_exists` is the `?` operator, which a placeholder scheme would misread.
+                let mut lineage = Condition::any();
+                for review in review_slugs {
+                    let exists = Func::cust(Alias::new("jsonb_exists"))
+                        .arg(Expr::col((runs::Entity, runs::Column::ReviewLineage)))
+                        .arg(review.clone());
+                    lineage = lineage.add(SimpleExpr::FunctionCall(exists));
+                }
                 any = any.add(
                     Condition::all().add(runs::Column::OwnerId.is_null()).add(
                         Condition::any()

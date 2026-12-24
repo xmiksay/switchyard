@@ -55,6 +55,11 @@ pub enum Behavior {
     },
     /// Never responds. The client's own deadline/timeout is what ends this.
     Hang,
+    /// Sleeps `delay`, then behaves like `then` — a slow but healthy upstream.
+    Delayed {
+        delay: Duration,
+        then: Box<Behavior>,
+    },
     /// Streams `chunks` copies of `chunk_bytes`, sleeping `delay` before each — a slowloris that
     /// trickles bytes just fast enough to avoid looking dead, slow enough to trip a read timeout.
     SlowlorisTrickle {
@@ -219,6 +224,10 @@ async fn render(behavior: Behavior) -> Response {
             .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
             .body(Body::from(gzip_bomb::gzip_repeated_byte(byte, repeats)))
             .expect("building a gzip response"),
+        Behavior::Delayed { delay, then } => {
+            tokio::time::sleep(delay).await;
+            Box::pin(render(*then)).await
+        }
         Behavior::Hang => {
             // Long enough to never legitimately elapse in a test; the client's own
             // deadline/read-timeout is what's actually under test here.

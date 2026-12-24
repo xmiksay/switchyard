@@ -11,7 +11,8 @@
 //! **A service token carries its owner's snapshot ∩ its own endpoint grants** (identity §2): the
 //! owner's current permissions, re-read and re-gated on every use, narrowed by
 //! `service_token_endpoints`. A disabled owner's tokens stop working at once and work again
-//! after `user enable`.
+//! after `user enable`. **A space system token** (no owner, roadmap 2d) reaches exactly its space
+//! endpoints and nothing else: no account gate, no control plane, no delegation.
 //!
 //! Tokens and session cookies are 256-bit CSPRNG output, so they are stored as sha256
 //! ([`hash_token`]); human passwords get argon2id instead (`store::user`).
@@ -81,13 +82,25 @@ pub async fn authenticate_bearer(
     }
 
     match stores.service_token().resolve(token).await {
+        // A space system token (roadmap 2d): no person behind it, so no account gate, no
+        // permission snapshot and no delegation — exactly the space endpoints it names.
+        Ok(Some(record)) if record.owner_id.is_none() => Ok(ResolvedCredential {
+            caller: Caller::new(
+                CallerKind::ServiceToken,
+                crate::authz::Principal::space_token(record.id, record.endpoints),
+            ),
+            control_plane: false,
+        }),
         Ok(Some(record)) => {
+            let Some(owner_id) = record.owner_id else {
+                return Err(challenge(&state.cfg));
+            };
             let grants = if record.restricted {
                 EndpointGrants::Only(record.endpoints.clone())
             } else {
                 EndpointGrants::All
             };
-            match principal(&stores, &state.cfg, record.owner_id, grants).await {
+            match principal(&stores, &state.cfg, owner_id, grants).await {
                 Some(p) => Ok(ResolvedCredential {
                     caller: Caller::new(CallerKind::ServiceToken, p),
                     control_plane: record.control_plane,

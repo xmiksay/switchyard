@@ -19,3 +19,20 @@ fn nonzero_retention_days_cuts_off_that_many_days_ago() {
     // than an exact instant.
     assert!(cutoff >= before && cutoff <= after);
 }
+
+#[test]
+fn review_visibility_reaches_the_lineage_with_one_bound_value_per_slug() {
+    use sea_orm::QueryTrait;
+    let vis = RunVisibility::For {
+        user_id: uuid::Uuid::nil(),
+        review_slugs: vec!["a".to_owned(), "b".to_owned()],
+    };
+    let sql = runs::Entity::find()
+        .filter(visibility_cond(&vis))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(
+        sql.contains(r#"jsonb_exists("runs"."review_lineage", 'a') OR jsonb_exists("runs"."review_lineage", 'b')"#),
+        "{sql}"
+    );
+}

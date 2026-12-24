@@ -17,7 +17,12 @@ pub struct Model {
     pub id: Uuid,
     pub token_hash: String,
     pub token_prefix: String,
-    pub owner_id: Uuid,
+    /// `user` | `space` (a space system token, roadmap 2d).
+    pub scope_kind: String,
+    /// `NULL` for a space token.
+    pub owner_id: Option<Uuid>,
+    /// The admin who issued a space token.
+    pub issued_by: Option<Uuid>,
     pub label: String,
     /// Whether the token is confined to [`super::service_token_endpoints`]. Distinct from
     /// "has no grant rows": deleting the last granted endpoint cascades those rows away, and a

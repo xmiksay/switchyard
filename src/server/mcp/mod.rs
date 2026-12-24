@@ -44,6 +44,9 @@ mod invoke;
 mod registry;
 mod rpc;
 
+/// A tool's description as `tools/list` shows it — OpenAPI (`/api/v1`) says the same.
+pub(crate) use registry::describe as describe_tool;
+
 use std::sync::Arc;
 
 use axum::body::Bytes;

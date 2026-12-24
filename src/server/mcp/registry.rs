@@ -41,7 +41,7 @@ fn tool_descriptor(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
 /// whether and how to call the resulting tool — worth far more than a restatement of the route,
 /// so it wins whenever the definer set one. The synthesised (api_call) / generic-label (script)
 /// forms below are only the fallback for a definition nobody has documented yet.
-fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
+pub(crate) fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
     match &tool.target {
         ToolTarget::Method { instance, method } => plan
             .method(instance, method)

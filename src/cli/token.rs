@@ -26,10 +26,18 @@ pub async fn run(action: TokenAction) -> Result<()> {
     match action {
         TokenAction::Mint {
             label,
+            endpoints,
+            expires_in_days,
+            space: true,
+            ..
+        } => mint_space(&stores, label, endpoints, expires_in_days).await,
+        TokenAction::Mint {
+            label,
             owner,
             endpoints,
             expires_in_days,
             control_plane,
+            space: false,
         } => {
             mint(
                 &stores,
@@ -41,7 +49,16 @@ pub async fn run(action: TokenAction) -> Result<()> {
             )
             .await
         }
-        TokenAction::List { owner } => list(&stores, owner).await,
+        TokenAction::List { space: true, .. } => {
+            let tokens = stores
+                .service_token()
+                .list_space()
+                .await
+                .context("listing space tokens")?;
+            print_tokens("the space", tokens);
+            Ok(())
+        }
+        TokenAction::List { owner, .. } => list(&stores, owner).await,
         TokenAction::Revoke { id } => revoke(&stores, &id).await,
     }
 }
@@ -55,13 +72,7 @@ async fn mint(
     control_plane: bool,
 ) -> Result<()> {
     let owner = resolve_owner(stores, owner.as_deref()).await?;
-    let endpoints: BTreeSet<Slug> = endpoints
-        .iter()
-        .map(|s| {
-            s.parse()
-                .with_context(|| format!("{s:?} is not a valid endpoint slug"))
-        })
-        .collect::<Result<_>>()?;
+    let endpoints = parse_endpoints(&endpoints)?;
     let expires_at = expires_in_days
         .map(|days| {
             Duration::try_days(days)
@@ -90,6 +101,45 @@ async fn mint(
     Ok(())
 }
 
+async fn mint_space(
+    stores: &Stores,
+    label: String,
+    endpoints: Vec<String>,
+    expires_in_days: Option<i64>,
+) -> Result<()> {
+    let Some(days) = expires_in_days else {
+        bail!("a space token must expire: pass --expires-in-days");
+    };
+    let endpoints = parse_endpoints(&endpoints)?;
+    let expires_at = Duration::try_days(days)
+        .map(|d| Utc::now() + d)
+        .ok_or_else(|| anyhow::anyhow!("{days} days is out of range"))?;
+    let minted = stores
+        .service_token()
+        .mint_space(None, label, expires_at, endpoints)
+        .await
+        .context("minting space token")?;
+    println!("space token minted — this plaintext is shown once and cannot be recovered:");
+    println!();
+    println!("  {}", minted.plaintext);
+    println!();
+    println!("id:         {}", minted.record.id);
+    println!("label:      {}", minted.record.label);
+    println!("endpoints:  {}", format_endpoints(&minted.record.endpoints));
+    println!("expires_at: {}", expires_at.to_rfc3339());
+    Ok(())
+}
+
+fn parse_endpoints(endpoints: &[String]) -> Result<BTreeSet<Slug>> {
+    endpoints
+        .iter()
+        .map(|s| {
+            s.parse()
+                .with_context(|| format!("{s:?} is not a valid endpoint slug"))
+        })
+        .collect()
+}
+
 async fn list(stores: &Stores, owner: Option<String>) -> Result<()> {
     let owner = resolve_owner(stores, owner.as_deref()).await?;
     let tokens = stores
@@ -97,10 +147,14 @@ async fn list(stores: &Stores, owner: Option<String>) -> Result<()> {
         .list_for_owner(owner.id)
         .await
         .context("listing service tokens")?;
+    print_tokens(&owner.label(), tokens);
+    Ok(())
+}
 
+fn print_tokens(whose: &str, tokens: Vec<crate::store::ServiceTokenRecord>) {
     if tokens.is_empty() {
-        println!("no service tokens for {}", owner.label());
-        return Ok(());
+        println!("no service tokens for {whose}");
+        return;
     }
 
     println!(
@@ -126,7 +180,6 @@ async fn list(stores: &Stores, owner: Option<String>) -> Result<()> {
             t.created_at.to_rfc3339(),
         );
     }
-    Ok(())
 }
 
 /// `"*"` for an unrestricted token (the empty-grant-list default), else a comma-joined slug

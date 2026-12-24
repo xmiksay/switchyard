@@ -52,7 +52,10 @@ pub struct MintedServiceToken {
 pub struct ServiceTokenRecord {
     pub id: Uuid,
     pub token_prefix: String,
-    pub owner_id: Uuid,
+    /// `None`: a space system token (roadmap 2d) — no person, exactly [`Self::endpoints`].
+    pub owner_id: Option<Uuid>,
+    /// The admin who issued a space token.
+    pub issued_by: Option<Uuid>,
     pub label: String,
     pub last_used_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
@@ -77,7 +80,7 @@ pub struct ServiceTokenRecord {
 
 #[derive(Clone)]
 pub struct ServiceTokenStore {
-    db: DatabaseConnection,
+    pub(super) db: DatabaseConnection,
 }
 
 impl ServiceTokenStore {
@@ -111,7 +114,9 @@ impl ServiceTokenStore {
             id: Set(id),
             token_hash: Set(sha256_hex(plaintext.as_bytes())),
             token_prefix: Set(display_prefix(&plaintext)),
-            owner_id: Set(owner_id),
+            scope_kind: Set("user".to_owned()),
+            owner_id: Set(Some(owner_id)),
+            issued_by: Set(None),
             label: Set(label),
             // Recorded at mint time from what the caller asked for, so it survives the grant rows
             // being cascaded away by an endpoint deletion.
@@ -226,7 +231,10 @@ impl ServiceTokenStore {
         Ok(Some(to_model(row, endpoints)))
     }
 
-    async fn load_endpoint_grants(&self, token_id: Uuid) -> Result<BTreeSet<Slug>, StoreError> {
+    pub(super) async fn load_endpoint_grants(
+        &self,
+        token_id: Uuid,
+    ) -> Result<BTreeSet<Slug>, StoreError> {
         let rows = service_token_endpoints::Entity::find()
             .filter(service_token_endpoints::Column::ServiceTokenId.eq(token_id))
             .all(&self.db)
@@ -269,15 +277,19 @@ pub(crate) fn generate_plaintext() -> String {
     URL_SAFE_NO_PAD.encode(raw)
 }
 
-fn display_prefix(plaintext: &str) -> String {
+pub(super) fn display_prefix(plaintext: &str) -> String {
     plaintext.chars().take(8).collect()
 }
 
-fn to_model(row: service_tokens::Model, endpoints: BTreeSet<Slug>) -> ServiceTokenRecord {
+pub(super) fn to_model(
+    row: service_tokens::Model,
+    endpoints: BTreeSet<Slug>,
+) -> ServiceTokenRecord {
     ServiceTokenRecord {
         id: row.id,
         token_prefix: row.token_prefix,
         owner_id: row.owner_id,
+        issued_by: row.issued_by,
         label: row.label,
         last_used_at: row.last_used_at.map(|d| d.with_timezone(&Utc)),
         expires_at: row.expires_at.map(|d| d.with_timezone(&Utc)),

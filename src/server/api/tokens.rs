@@ -10,6 +10,10 @@
 //! [`ApiError::Forbidden`], so a caller probing ids learns nothing about which ones exist for
 //! another user.
 //!
+//! **Space system tokens** (`scope: "space"`, roadmap 2d) are an `admin`'s: minted for an explicit
+//! list of space endpoints with a mandatory expiry (`422` otherwise), listed with
+//! `?scope=space`, revoked by any admin — at once, like a credential (they are not versioned).
+//!
 //! **The plaintext appears exactly once**, in [`create`]'s own response — see
 //! `store::service_token`'s module doc. Nothing here logs it, and [`TokenView`] (used by
 //! [`list`]) has no field to put it in, mirroring `store::ServiceTokenRecord`'s own shape.
@@ -41,6 +45,9 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Deserialize)]
 struct TokenCreate {
     label: String,
+    /// `space` mints a space system token (admin only, roadmap 2d); omitted: the caller's own.
+    #[serde(default)]
+    scope: Option<crate::model::ScopeKind>,
     expires_in_days: Option<i64>,
     #[serde(default)]
     endpoints: Vec<String>,
@@ -61,9 +68,17 @@ struct TokenMinted {
     control_plane: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct TokenQuery {
+    scope: Option<crate::model::ScopeKind>,
+}
+
 #[derive(Debug, Serialize)]
 struct TokenView {
     id: Uuid,
+    /// `space` for a space system token, else `personal`.
+    scope: &'static str,
+    issued_by: Option<Uuid>,
     token_prefix: String,
     label: String,
     created_at: String,
@@ -85,6 +100,12 @@ fn endpoint_slugs(endpoints: &BTreeSet<Slug>) -> Vec<String> {
 fn to_view(record: ServiceTokenRecord) -> TokenView {
     TokenView {
         id: record.id,
+        scope: if record.owner_id.is_none() {
+            "space"
+        } else {
+            "personal"
+        },
+        issued_by: record.issued_by,
         token_prefix: record.token_prefix,
         label: record.label,
         created_at: rfc3339(record.created_at),
@@ -126,18 +147,38 @@ async fn create(
     };
     let endpoints = parse_endpoints(&body.endpoints)?;
 
-    let minted = state
-        .stores()
-        .service_token()
-        .mint(
-            caller.id(),
-            body.label,
-            expires_at,
-            endpoints,
-            body.control_plane,
-        )
-        .await
-        .map_err(ApiError::from_store)?;
+    let store = state.stores().service_token();
+    let minted = if body.scope == Some(crate::model::ScopeKind::Space) {
+        let issuer = space_admin(&caller)?;
+        let Some(expires_at) = expires_at else {
+            return Err(ApiError::Unprocessable(vec![
+                "a space token must expire (expires_in_days)".into(),
+            ]));
+        };
+        if body.control_plane {
+            return Err(ApiError::Unprocessable(vec![
+                "a space token never reaches the control plane".into(),
+            ]));
+        }
+        store
+            .mint_space(Some(issuer), body.label, expires_at, endpoints)
+            .await
+            .map_err(|e| match e {
+                crate::store::StoreError::Conflict(m) => ApiError::Unprocessable(vec![m]),
+                other => ApiError::from_store(other),
+            })?
+    } else {
+        store
+            .mint(
+                caller.id(),
+                body.label,
+                expires_at,
+                endpoints,
+                body.control_plane,
+            )
+            .await
+            .map_err(ApiError::from_store)?
+    };
 
     Ok((
         StatusCode::CREATED,
@@ -153,16 +194,29 @@ async fn create(
     ))
 }
 
+/// Space tokens are `admin`'s: they are credentials of the space (identity §2, T7).
+fn space_admin(caller: &Caller) -> Result<Uuid, ApiError> {
+    match caller.principal.user_id() {
+        Some(id) if caller.principal.perms.has(crate::authz::Role::Admin) => Ok(id),
+        _ => Err(ApiError::Forbidden(
+            "space tokens are issued and managed by an admin".into(),
+        )),
+    }
+}
+
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
+    axum::extract::Query(q): axum::extract::Query<TokenQuery>,
 ) -> Result<Json<Vec<TokenView>>, ApiError> {
-    let tokens = state
-        .stores()
-        .service_token()
-        .list_for_owner(caller.id())
-        .await
-        .map_err(ApiError::from_store)?;
+    let store = state.stores().service_token();
+    let tokens = if q.scope == Some(crate::model::ScopeKind::Space) {
+        space_admin(&caller)?;
+        store.list_space().await
+    } else {
+        store.list_for_owner(caller.id()).await
+    }
+    .map_err(ApiError::from_store)?;
     Ok(Json(tokens.into_iter().map(to_view).collect()))
 }
 
@@ -172,11 +226,15 @@ async fn revoke(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let store = state.stores().service_token();
+    let is_admin = space_admin(&caller).is_ok();
     let record = store
         .get_by_id(id)
         .await
         .map_err(ApiError::from_store)?
-        .filter(|r| r.owner_id == caller.id())
+        .filter(|r| match r.owner_id {
+            Some(owner) => owner == caller.id(),
+            None => is_admin,
+        })
         .ok_or_else(|| ApiError::NotFound("not found".into()))?;
     store
         .revoke(record.id)
