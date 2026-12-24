@@ -19,11 +19,13 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
-use crate::entity::users;
+use crate::entity::{authorizations, endpoints, external_apps, instances, scripts, users};
 
+use super::meta::MetaStore;
 use super::{StoreError, db_err, json_string_array, strings_to_json};
 
 #[derive(Debug, Clone)]
@@ -261,15 +263,48 @@ impl UserStore {
         rows.into_iter().map(to_model).collect()
     }
 
+    /// Deletes the account and everything it owns. The personal definitions go first, in
+    /// dependency order: `endpoint_items`/`script_instances` → instances, instances →
+    /// authorizations and authorizations → external apps are `ON DELETE RESTRICT`, which Postgres
+    /// checks immediately — the `owner_id` cascade alone would hit them before it reached the
+    /// referencing rows.
     pub async fn delete(&self, id: Uuid) -> Result<(), StoreError> {
-        let res = users::Entity::delete_by_id(id)
-            .exec(&self.db)
+        let err = db_err("user::delete");
+        let txn = self.db.begin().await.map_err(&err)?;
+        endpoints::Entity::delete_many()
+            .filter(endpoints::Column::OwnerId.eq(id))
+            .exec(&txn)
             .await
-            .map_err(db_err("user::delete"))?;
+            .map_err(&err)?;
+        scripts::Entity::delete_many()
+            .filter(scripts::Column::OwnerId.eq(id))
+            .exec(&txn)
+            .await
+            .map_err(&err)?;
+        instances::Entity::delete_many()
+            .filter(instances::Column::OwnerId.eq(id))
+            .exec(&txn)
+            .await
+            .map_err(&err)?;
+        authorizations::Entity::delete_many()
+            .filter(authorizations::Column::OwnerId.eq(id))
+            .exec(&txn)
+            .await
+            .map_err(&err)?;
+        external_apps::Entity::delete_many()
+            .filter(external_apps::Column::OwnerId.eq(id))
+            .exec(&txn)
+            .await
+            .map_err(&err)?;
+        let res = users::Entity::delete_by_id(id)
+            .exec(&txn)
+            .await
+            .map_err(&err)?;
         if res.rows_affected == 0 {
             return Err(StoreError::NotFound);
         }
-        Ok(())
+        MetaStore::bump_generation_in(&txn).await?;
+        txn.commit().await.map_err(err)
     }
 
     /// Replaces a password user's hash. [`StoreError::NotFound`] when no password user has it.
