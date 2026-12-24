@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* api2mcp admin — "schematic" theme: a dark, monospace-set instrument panel. This is a curation
+/* switchyard admin — "schematic" theme: a dark, monospace-set instrument panel. This is a curation
  * tool, not a marketing surface, so the whole UI typesets in one monospace family (hierarchy
  * comes from weight/size/color, not font pairing) and color is reserved for meaning: cyan for
  * read, amber for write, and a fixed status palette for run outcomes. Listed webfonts are not

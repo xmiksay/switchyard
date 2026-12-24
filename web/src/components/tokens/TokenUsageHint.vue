@@ -35,7 +35,7 @@ const secret = computed(() => props.token || "<token>");
 
 function command(slug: string): string {
   return (
-    `claude mcp add --transport http api2mcp ${base}/mcp/${slug} \\\n` +
+    `claude mcp add --transport http switchyard ${base}/mcp/${slug} \\\n` +
     `  --header "Authorization: Bearer ${secret.value}"`
   );
 }

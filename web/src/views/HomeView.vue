@@ -39,7 +39,7 @@ const cards = [
 <template>
   <div>
     <div class="mb-8">
-      <h1 class="text-lg font-semibold tracking-wide text-ink">api2mcp admin</h1>
+      <h1 class="text-lg font-semibold tracking-wide text-ink">switchyard admin</h1>
       <p class="mt-1 max-w-xl text-sm text-ink-dim">
         This is a rendering of what's curated, not a place where the API becomes less narrow. Every
         screen here shows a definition already in effect, plus the run log and resolved endpoint

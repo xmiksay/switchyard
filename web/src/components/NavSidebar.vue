@@ -34,7 +34,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
 <template>
   <nav class="flex h-full w-48 shrink-0 flex-col gap-6 border-r border-border bg-surface px-3 py-5">
     <RouterLink to="/" class="px-1 text-sm font-semibold tracking-[0.15em] text-ink uppercase">
-      api2mcp
+      switchyard
     </RouterLink>
     <div v-for="group in groups" :key="group.heading" class="flex flex-col gap-1">
       <div class="px-1 text-[10px] tracking-[0.2em] text-ink-faint uppercase">{{ group.heading }}</div>

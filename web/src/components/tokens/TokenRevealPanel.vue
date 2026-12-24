@@ -25,7 +25,7 @@ function selectAll(ev: FocusEvent): void {
     <h2 class="mb-1 text-sm font-semibold tracking-wide text-write uppercase">token generated — shown once</h2>
     <p class="mb-3 max-w-2xl text-xs text-ink-dim">
       Copy <span class="font-mono text-ink">{{ token.label }}</span> now. This is the only time the full value is
-      shown — api2mcp keeps only its prefix (<span class="font-mono text-ink">{{ token.token_prefix }}</span
+      shown — switchyard keeps only its prefix (<span class="font-mono text-ink">{{ token.token_prefix }}</span
       >) from here on, and it cannot be recovered if lost.
     </p>
 
