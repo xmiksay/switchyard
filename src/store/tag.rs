@@ -7,15 +7,15 @@
 use std::collections::BTreeSet;
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    QueryFilter, QuerySelect, QueryTrait, Set,
 };
 use uuid::Uuid;
 
-use crate::entity::{api_call_tags, script_tags, tags};
-use crate::model::Tag;
+use crate::entity::{api_call_tags, api_calls, script_tags, scripts, tags};
+use crate::model::{Scope, Tag};
 
-use super::{StoreError, db_err, parse_slug};
+use super::{StoreError, db_err, in_scope, parse_slug};
 
 #[derive(Clone)]
 pub struct TagStore {
@@ -27,11 +27,42 @@ impl TagStore {
         Self { db }
     }
 
-    pub async fn list(&self) -> Result<BTreeSet<Tag>, StoreError> {
+    /// The tags attached to at least one api_call or script in `scopes`. The vocabulary is a
+    /// global table, but a tag used only by another user's personal objects is metadata about
+    /// them, so it is listed only to a caller who can see one of those objects.
+    pub async fn list_in(&self, scopes: &[Scope]) -> Result<BTreeSet<Tag>, StoreError> {
+        if scopes.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let call_ids = api_calls::Entity::find()
+            .select_only()
+            .column(api_calls::Column::Id)
+            .filter(in_any_scope(api_calls::Column::OwnerId, scopes))
+            .into_query();
+        let script_ids = scripts::Entity::find()
+            .select_only()
+            .column(scripts::Column::Id)
+            .filter(in_any_scope(scripts::Column::OwnerId, scopes))
+            .into_query();
+        let call_tag_ids = api_call_tags::Entity::find()
+            .select_only()
+            .column(api_call_tags::Column::TagId)
+            .filter(api_call_tags::Column::ApiCallId.in_subquery(call_ids))
+            .into_query();
+        let script_tag_ids = script_tags::Entity::find()
+            .select_only()
+            .column(script_tags::Column::TagId)
+            .filter(script_tags::Column::ScriptId.in_subquery(script_ids))
+            .into_query();
         let rows = tags::Entity::find()
+            .filter(
+                Condition::any()
+                    .add(tags::Column::Id.in_subquery(call_tag_ids))
+                    .add(tags::Column::Id.in_subquery(script_tag_ids)),
+            )
             .all(&self.db)
             .await
-            .map_err(db_err("tag::list"))?;
+            .map_err(db_err("tag::list_in"))?;
         rows.into_iter()
             .map(|r| parse_slug(&r.name).map(Tag))
             .collect()
@@ -172,4 +203,10 @@ impl TagStore {
             .map(|r| r.id)
             .ok_or(StoreError::Db)
     }
+}
+
+fn in_any_scope<C: ColumnTrait>(owner_col: C, scopes: &[Scope]) -> Condition {
+    scopes
+        .iter()
+        .fold(Condition::any(), |c, s| c.add(in_scope(owner_col, *s)))
 }

@@ -32,7 +32,7 @@ mod packs;
 pub(crate) mod runs;
 pub(crate) mod scripts;
 pub(crate) mod services;
-mod tags;
+pub(crate) mod tags;
 pub(crate) mod test_run;
 mod tokens;
 mod v1;

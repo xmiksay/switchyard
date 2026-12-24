@@ -271,3 +271,45 @@ async fn me_reports_roles_and_raw_perms() -> Result<()> {
     );
     h.db.teardown().await
 }
+
+#[tokio::test]
+async fn tag_vocabulary_hides_tags_only_on_another_users_personal_objects() -> Result<()> {
+    let Some(h) = setup().await? else {
+        return Ok(());
+    };
+    let (_, alice) = h.cookie_for(&["member"]).await?;
+    let (_, bob) = h.cookie_for(&["member"]).await?;
+    assert_eq!(
+        post(
+            &h,
+            &alice,
+            "/api/services",
+            service("alice-svc", "personal")
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    let call = json!({
+        "slug": "alice-call",
+        "service": "alice-svc",
+        "method": "GET",
+        "path_template": "/x",
+        "access": "read",
+        "tags": ["alice-secret"]
+    });
+    let (status, body) = post(&h, &alice, "/api/api_calls", call).await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+
+    let tags = |body: Value| body.as_array().cloned().unwrap_or_default();
+    let (_, mine) = as_cookie(&h, &alice, Method::GET, "/api/tags", None).await;
+    assert!(tags(mine).contains(&json!("alice-secret")));
+    let (_, theirs) = as_cookie(&h, &bob, Method::GET, "/api/tags", None).await;
+    assert!(!tags(theirs).contains(&json!("alice-secret")));
+    let (_, all) = admin(&h, Method::GET, "/api/tags", None).await;
+    assert!(
+        tags(all).contains(&json!("alice-secret")),
+        "admin reads all"
+    );
+    h.db.teardown().await
+}

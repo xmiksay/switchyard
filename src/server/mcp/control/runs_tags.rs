@@ -14,7 +14,7 @@ use crate::server::state::AppState;
 use crate::store::RunFilter;
 
 use super::ToolOutcome;
-use super::support::{api_error_outcome, ok_value, outcome_of, parse_args};
+use super::support::{api_error_outcome, outcome_of, parse_args};
 
 #[derive(Deserialize, Default)]
 struct RunListArgs {
@@ -67,8 +67,8 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "tag.list",
-            "description": "List every tag name in use — the vocabulary a tag_expr can \
-                reference and an api_call's/script's own `tags` can be drawn from.",
+            "description": "List the tag names in use by the api_calls and scripts you can \
+                see — the vocabulary a tag_expr can reference and an api_call's/script's own `tags` can be drawn from.",
             "inputSchema": {"type": "object", "properties": {}, "required": []}
         }),
     ]
@@ -89,13 +89,7 @@ pub(super) async fn dispatch(
             Ok(a) => outcome_of(runs::get_visible(state, caller, a.id).await),
             Err(o) => o,
         },
-        "tag.list" => match state.stores().tag().list().await {
-            Ok(tags) => {
-                let names: Vec<String> = tags.into_iter().map(|t| t.0.into_string()).collect();
-                ok_value(names)
-            }
-            Err(e) => api_error_outcome(crate::server::error::ApiError::from_store(e)),
-        },
+        "tag.list" => outcome_of(crate::server::api::tags::list_visible(state, caller).await),
         _ => return None,
     })
 }
