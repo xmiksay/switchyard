@@ -1,7 +1,8 @@
 // `GET/POST/PUT/DELETE /api/api_calls[/{slug}]` and `POST /api/api_calls/{slug}/test` — mirrors
 // `src/server/api/api_calls.rs`.
 import { api } from "./client";
-import type { Creatable, ApiCallTestResult, ApiCallView, PackApiCall } from "./types";
+import type { Creatable, ApiCallView, PackApiCall } from "./types";
+import type { ApiCallTestResult } from "./types_runs_tokens";
 
 export const apiCallsApi = {
   list: (): Promise<ApiCallView[]> => api.get("/api/api_calls"),

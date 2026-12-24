@@ -1,7 +1,8 @@
 // `GET/POST/PUT/DELETE /api/scripts[/{slug}]` and `POST /api/scripts/{slug}/test` — mirrors
 // `src/server/api/scripts.rs`.
 import { api } from "./client";
-import type { Creatable, PackScript, ScriptTestResult, ScriptView } from "./types";
+import type { Creatable, PackScript, ScriptView } from "./types";
+import type { ScriptTestResult } from "./types_runs_tokens";
 
 export const scriptsApi = {
   list: (): Promise<ScriptView[]> => api.get("/api/scripts"),
