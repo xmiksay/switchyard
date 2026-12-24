@@ -1,0 +1,397 @@
+# switchyard — návrh
+
+Cílový návrh. Pořadí implementace a rozhodnutí jsou v [`roadmap.md`](roadmap.md).
+Současný stav kódu popisuje [`architecture.md`](architecture.md). Ten se aktualizuje s každou
+fází.
+
+```
+ webhook ─┐                                      ┌─► api_call ──► upstream HTTP (server)
+ MCP     ─┼─► switchyard server ── Rune skript ──┼─► command ──┐
+ UI      ─┘   (k8s, 1 replika, nic nespouští)    └─► agent   ──┴─► runner (PC daemon | k8s Job)
+```
+
+---
+
+## 1. Definice
+
+| Entita | Obsah |
+|---|---|
+| `service`, `api_call` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
+| `script` | Rune zdroj, manifest (použité instance API, endpointy, commandy, agenti), budgety. |
+| `command` | argv šablona (žádný shell), typované parametry (hodnota nesmí začínat `-`, pokud to parametr výslovně nepovolí), `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z autorizace), `max_duration`, limity výstupu. |
+| `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `account` (autorizace s Claude účtem, povinné), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (členové balíčku agenta), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
+| `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
+| `endpoint` | Explicitní seznam (celé instance API, skripty, commandy, vnořené endpointy), aliasy, rozpočty, strop read/write, který omezuje i api_calls celých instancí; zveřejní se přes MCP i HTTP API (sekce 9). |
+| `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
+| `hook` | URL, preset ověření a secret (write-only), cílový skript, retry policy, limit payloadu. Žádný filtr ani vlastní logika. |
+| `schedule` | Plánovaná úloha (cron): výraz, časová zóna, cílový balíček, argumenty, overlap policy. Sekce 6. |
+| `runner` | Registrovaný runner: `kind` (`daemon` / `k8s`), labely, scope (space / osobní), token (sha256), poslední heartbeat. |
+
+---
+
+## 2. Scope a jména
+
+- **Stávající plochy api2mcp zůstávají:** MCP control plane (bare `/mcp`, `control_plane`
+  tokeny), pack import/export a `make seed`, testovací běhy
+  `POST /api/{api_calls,scripts}/{slug}/test`. Vše, co mění space věci, vytvoří jen
+  **čekající verzi** (draft). **Schvaluje se výhradně v UI** (session `approver`a), nikdy přes
+  MCP, token ani CLI. Testovací běh je draft běh se všemi jeho pravidly.
+- **Rezervované slugy endpointů:** `agents`, `runs`, `openapi`. Správní `/api/*` (SPA) přijímá
+  jen session cookie. Veřejné `/api/v1/*` a `/mcp/*` přijímají **jen bearer tokeny**,
+  session cookie ne (žádné CSRF).
+- Tagy jsou jen štítky pro hledání a filtrování v UI. Na práva ani obsah endpointů vliv
+  nemají.
+- Každá definice i run má `scope_kind ∈ {space, user}` a `owner_id` (NULL pro space).
+- **Slug je unikátní per druh v celém systému** (`api`, `script`, `agent`, `command`,
+  `endpoint`, …), napříč space i všemi osobními prostory. **Stínění neexistuje**, každé jméno
+  určuje právě jednu věc.
+- **Space** nikdy nevolá osobní definice ani instance. **Osobní** prostor smí space věci
+  používat (endpointy, na které má `call`, a space definice pro osobní instance).
+- Credential se nevybírá podle kontextu. Určuje ho instance API, na kterou se odkazuje
+  ([`identity.md`](identity.md) §3). Žádný fallback osobní → space.
+- Run zaznamenává verze a scope každé použité definice (viz [`identity.md`](identity.md) §7,
+  Verze).
+
+---
+
+## 3. Oprávnění
+
+- Zdroj: OIDC claim (`SY_OIDC_PERMS_CLAIM`, default `perms`) = pole stringů. Entra ID / xmiksay
+  oauth: app roles. Keycloak: client roles. Při každém loginu a každém obnovení
+  refresh tokenu grantu (session, MCP, trigger grant, [`identity.md`](identity.md) §2) se ukládá jako snapshot
+  `users.permissions`, který používají MCP OAuth tokeny, systémové tokeny a osobní triggery.
+- Hodnoty claimu (podrobně [`identity.md`](identity.md) §7):
+
+  | Claim | Smí |
+  |---|---|
+  | `member` | přihlásit se, číst space definice, mít osobní prostor a runner |
+  | `endpoint.<slug>.call` | volat všechny tools endpointu |
+  | `endpoint.<slug>.review` | číst runy tools endpointu (ladění) |
+  | `agent.<slug>.call` | spustit agenta |
+  | `agent.<slug>.read` | číst instance a runy agenta |
+  | `agent.<slug>.write` | komunikovat s běžící instancí agenta |
+  | `editor` | navrhovat a měnit drafty ve space |
+  | `approver` | schválit a volat cokoli ve space (runy čte jen s výslovným `review`) |
+  | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
+
+  Jednotkou přístupu je endpoint (sekce 9). Exact match, bez wildcardů. `admin` a `approver`
+  volají všechno i bez endpoint práv. Bez `member` se uživatel nepřihlásí. Space nikdy
+  nevolá osobní objekty, osobní smí volat space tools z endpointů, na které má `call`.
+  Delegovaná instance jede vždy na tokenu toho, kdo běh spustil, za jiného nevolá nikdo
+  ([`identity.md`](identity.md) §1).
+- Na vše ve svém osobním prostoru má uživatel plné právo bez schvalování. **Claimy platí jen
+  pro space objekty.** Osobní objekt (endpoint, agent, skript) volá výhradně jeho vlastník,
+  i kdyby v IdP existovala role se stejným slugem.
+- Jediný kontrolní bod `authz::check(caller, endpoint, tool, verb)` s `verb ∈ {call, review}`
+  vždy pro **konkrétní endpoint**, po uplatnění jeho stropu a aliasů. Žádná cesta „tool je
+  v některém endpointu“. Ve schváleném space skriptu platí manifest (definer rights), ne
+  volající. Ostatní akce kontrolují roli.
+  `resolve` vyřadí neschválené a nepovolené věci před sestavením planu, takže `tools/list`
+  je nikdy neukáže.
+- **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.read` a `admin`.
+  `approver` jen s výslovným `review`.
+  Do běžící instance agenta píše jen držitel `agent.<slug>.write` (sekce 9, Agenti).
+- Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu i bez obnovy grantu → prázdná práva) a jde zneplatnit
+  přes `switchyard user disable`.
+
+| Volající | Práva |
+|---|---|
+| `Session` (OIDC cookie) | snapshot |
+| `Oauth` (MCP klient) | snapshot vlastníka tokenu |
+| `IdpToken` (access token login IdP přímo) | claim tokenu; jen klienti z `SY_OIDC_ALLOWED_CLIENTS` |
+| `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam endpointů |
+| `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
+| `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery); delegace jen z trigger grantu U |
+| `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; jen systémové (aplikační) instance, žádná práva uživatele |
+| `Cli` | vše kromě schvalování |
+
+---
+
+## 4. Runy
+
+Jedna tabulka `runs` pro všechny druhy. `parent_run_id` tvoří strom hook → skript →
+command/agent → pokračování session. UI ho ukazuje jako odsazený seznam.
+
+Stavy: `queued → dispatched → running ⇄ waiting_input → succeeded | failed | timed_out |
+cancelled | interrupted | expired`.
+
+Každý run vždy skončí v terminálním stavu:
+
+- **Povinné limity.** `max_duration` musí mít každý skript, command i agent, `queue_ttl`
+  každý command i agent. Bez nich nejde definici uložit.
+- **Lease.** Runner drží lease na run a obnovuje ho heartbeatem. Když lease vyprší (runner
+  zmizel), run přejde na `interrupted`. Když run ve frontě přeleze `queue_ttl`, přejde na
+  `expired`.
+- **Vynucení na runneru.** Runner zabíjí procesní skupinu (`setsid`, `SIGTERM`, po grace
+  `SIGKILL`) při `max_duration` nebo `idle_timeout`, na Stop ze serveru a při vlastním
+  ukončení.
+- **Restart serveru** runy nepřeruší: runner se znovu připojí a pokračuje. Rune skripty běží
+  na serveru, takže ty se při startu označí `interrupted`.
+
+---
+
+## 5. Rune
+
+- Sandbox bez fs, sítě, procesů a env. Ven vede jen host API. Instrukční budget, wall clock
+  hlídá watchdog, počet volání a bajty (I6) jako dnes.
+
+| Host API | |
+|---|---|
+| `api(instance, metoda, args)`, `api_many`, `api_try` | volání metody (api_call) instance API, např. `api("cyberscore", "tasklist", args)` |
+| `endpoint(name, tool, args)` | volání toolu přes endpoint, např. `endpoint("cyberscore", "tasklist", args)`: platí jeho právo, strop, aliasy, limity a audit |
+| `command(slug, args)` | `#{exit_code, stdout, stderr, duration_ms}` |
+| `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space) a **nečeká**. Vrátí id instance (string, jde uložit a použít v jiném běhu). Právo `agent.<slug>.call` |
+| `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.read` |
+| `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
+| `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas` | stavová DB (sekce 5, Stav) |
+| `event()` | doručení webhooku: `#{type, delivery_id, received_at, headers, body}`; `headers` jen allowlist presetu (nikdy secret), `body` zparsovaný JSON nebo text |
+| `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
+
+- I7 se ruší, zůstává jen pořadí výsledků fan-outu (`run_calls.seq`).
+
+### Stav
+
+Key-value databáze, kam si skripty ukládají proměnné mezi běhy (zpracovaná id, id instancí
+agentů pro polling, hesla k ověření…).
+
+- **Oddělení:** space a každý uživatel mají vlastní úložiště. Klíč = základní klíč
+  (namespace) + klíč. Space skript nesáhne do osobního úložiště a osobní skript do space
+  úložiště. **V rámci prostoru je přístup volný**, každý schválený skript prostoru čte a
+  píše cokoli v jeho úložišti.
+- **Draft a stav:** každá verze má vlastní id verze (objekt má stálé id, viz
+  [`identity.md`](identity.md) §7, Verze). Draft běh space skriptu čte
+  produkční stav, ale **zapisuje do vrstvy svého draftu** (klíčované id verze). Vrstva
+  zaniká se schválením nebo zahozením verze. Neschválený kód tak nikdy nepřepíše stav, ze
+  kterého čtou schválené běhy.
+- **Režimy:**
+  - `value`: JSON hodnota, čtení i zápis,
+  - `hash`: uloží se jen hash (argon2id), jde jen zapsat a porovnat (`state_compare` → bool),
+    nikdy přečíst. Pro hesla a PINy.
+- **TTL** na záznamu (`expires_at`), expirované záznamy maže úklid na pozadí a čtení je
+  ignoruje.
+- **Souběh:** každý záznam má verzi. `state_cas(ns, key, expected_version, value)` zapíše jen
+  při shodě verze, takže dva běhy stejného hooku si stav nepřepíšou.
+- **Rune:**
+  - `state_set(ns, key, value, #{ttl?, mode?})` → nová verze (číslo),
+  - `state_get(ns, key)` → `#{value, version}`, chybějící nebo expirovaný klíč `()`, záznam
+    v režimu `hash` chyba `hash_not_readable`,
+  - `state_delete(ns, key)`,
+  - `state_compare(ns, key, candidate)` → bool, chybějící nebo expirovaný klíč `false`,
+  - `state_cas(ns, key, expected_version, value, #{ttl?, mode?})` → bool;
+    `expected_version = 0` znamená „založ, jen pokud klíč neexistuje“.
+- **Limity:** `SY_STATE_MAX_VALUE_BYTES` (výchozí 64 KiB), `SY_STATE_MAX_KEYS` na prostor
+  (výchozí 10 000). Každá operace `state_*` se počítá do rozpočtu volání (I6),
+  `state_compare` (argon2id) navíc do `SY_STATE_MAX_COMPARES` na run (výchozí 10).
+- **UI:** space stav vidí `editor`, `approver` a `admin`. `approver` a `admin` ho mohou ručně
+  upravovat a mazat (např. oprava stavu po chybě). Hodnoty `hash` nikdo nevidí, jen že
+  existují, a ručně je jde jen přepsat novou hodnotou. Osobní stav vidí a spravuje jeho
+  vlastník.
+- Stav není verzovaný ani schvalovaný, je to data, ne definice.
+- Host API je za vlastní tenkou vrstvou, aby šel Rune vyměnit.
+
+---
+
+## 6. Triggery: webhooky a cron
+
+### Webhooky
+
+**Hook je přímo zpracovaný skriptem.** Hook jen ověří podpis, deduplikuje a doručení předá
+cílovému skriptu. Filtrování (typ události, repozitář, akce) i veškerou další logiku dělá
+skript, který prostě skončí, když ho doručení nezajímá. `delivery_id`: hlavička určená
+presetem (u obecného presetu konfigurovatelná), jinak sha256 těla.
+
+`POST /hooks/{slug}` (space i osobní, slug je globálně unikátní). Postup: ověření →
+dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE) →
+uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
+algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
+Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) budou dodávat pluginy
+([`plugins.md`](plugins.md)), zatím se nastavují ručně nad `hmac` a `token`.
+Hook bez secretu nejde uložit. **Přehrát doručení:** uložené doručení (nebo vložený
+payload) jde spustit proti draftu cílového balíčku, jen autorem draftu a s jeho právy.
+Tak se hook otestuje end-to-end před schválením. Secret je write-only (UI ani API ho nevrátí). Retry jen při
+selhání před prvním krokem se zápisem (api_call `write`, command, agent). Jinak `failed` a
+ruční spuštění.
+
+### Plánované úlohy (cron)
+
+`schedule` spouští balíček podle cron výrazu (`0 7 * * 1-5`, časová zóna v definici).
+Space schedule zakládá a mění `admin` a cílem je jen schválený space balíček. Osobní schedule
+má každý `member` nad svými balíčky.
+
+- Space cron nemá delegaci, cíl s delegovanou instancí (i tranzitivně) ohlásí statická
+  kontrola při uložení.
+  Osobní cron jede na trigger grantu vlastníka, pokud ho povolil ([`identity.md`](identity.md)
+  §4), jinak platí stejná kontrola.
+- **Overlap:** pokud předchozí run ještě běží, nový se přeskočí (`skipped`, viditelné v
+  historii). Volitelně `overlap: queue`.
+- **Výpadek:** zmeškané běhy se nedohánějí. Po startu se naplánuje jen nejbližší další.
+  Volitelně `catch_up: last` spustí jeden zmeškaný.
+- Scheduler běží v serveru (1 replika). Termíny drží v Postgresu (`next_run_at`), takže
+  restart nic neztratí ani nezdvojí.
+- Argumenty jsou statické v definici, šablona může použít jen `{schedule.fired_at}`.
+
+---
+
+## 7. Runnery
+
+**První fáze:** commandy běží přímo na serveru (backend `server` za traitem `Executor`) a
+jen schválené space commandy. Proces commandu má prázdné env, ale běží pod stejným uid jako
+server, takže se přes `/proc` může dostat k prostředí serveru, a to i přes parametr od
+volajícího (`curl {url}`). Je to známé a přijaté riziko do doby runnerů. Nástroje pro commandy (`curl`, `dig`, vlastní skripty) dodá **odvozený
+image** (`FROM ghcr.io/xmiksay/switchyard`), který si provozovatel sestaví sám. Ten se později
+stane základem image runneru. S runnery přibude backend `runner` a server pak nic nespouští.
+
+**Cílový stav:** commandy i agenti běží na runnerech, jedna binárka `switchyard-runner` má
+dva režimy:
+
+- **daemon**: dlouho běží (PC vývojáře, VPS) a sám se připojí odchozím WebSocketem na
+  `/runner/connect`, takže funguje i za NATem. Autentizuje se runner tokenem.
+- **k8s**: server přes k8s API založí Job s `image` z definice. Binárku runneru dodá init
+  container do sdíleného volume. Job dostane **job token** (`sy_job_…`, jiný než MCP run
+  token agenta), který se spotřebuje prvním `hello`. Provede jeden run a skončí.
+
+Dispatch: definice má `runner` selektor (labely, např. `claude`, `kubectl`). Server vybere
+online daemon s odpovídajícími labely ve scope definice, jinak založí k8s Job, pokud to
+definice dovoluje (`image` je vyplněné), jinak run čeká ve frontě do `queue_ttl`.
+
+- **Space runner** registruje jen `admin`. Spouští jen schválené space věci. `image` k8s
+  Jobu jen z allowlistu space.
+- **Osobní runner** si zaregistruje kdokoli s `member`. Spouští **jen osobní definice svého
+  vlastníka**: vlastní setup, rutiny a login. Space balíčky na něj nikdy nejdou, ani když je
+  spustí vlastník.
+- Osobní runnery jde pro celý space vypnout (`SY_PERSONAL_RUNNERS=false`). Osobní commandy a
+  agenti pak nejsou dostupné.
+- Labely runneru přiděluje server při registraci, runner je nehlásí sám. Scope (space /
+  osobní) není label, plyne z registrace. Runner token má expiraci a jde revokovat v UI.
+- **Přijatá důvěra:** runner, jeho provozovatel a schvalovatelé jsou důvěryhodní. Provozovatel
+  vidí do runů na runneru (credentialy z `env_from`, tokeny v `.mcp.json`). Výsledek,
+  `exit_code` a cenu hlášené runnerem server přijímá.
+- **Identita runneru ≠ identita agenta:** daemon spouští commandy a agenty pod jiným uid,
+  než pod kterým má svou konfiguraci a runner token (požadavek v dokumentaci runneru).
+  Na jeden runner token smí být jedno živé spojení, druhé `hello` se odmítne a zaloguje.
+- Runner dostává jen data potřebná pro run: definici, parametry, credentialy z `env_from`
+  (jen commandy a setup kroky) a **run-scoped MCP token** pro agenta. Do DB ani k secrets
+  serveru se nedostane.
+- Výstup (stdout, stderr, stream-json eventy) streamuje runner na server po řádcích. Server
+  ukládá `run_events` a přeposílá je do UI přes `/ws`.
+- Protokol: JSON zprávy přes WebSocket (`hello`, `lease`, `heartbeat`, `event`, `stdin`,
+  `cancel`, `finish`, `token_refresh`) s verzí protokolu v `hello`. Nekompatibilní runner se
+  odmítne. **Každá zpráva se autorizuje proti dvojici (runner, lease)**, zprávu k cizímu
+  runu server odmítne.
+- Runner maskuje hodnoty z `env_from` ve streamovaném výstupu (jako GitHub Actions).
+
+---
+
+## 8. Agent
+
+Workspace, setup, Claude Code runtime, účet, rozhraní zpráv a zobrazení session:
+[`agents.md`](agents.md).
+
+---
+
+## 9. Endpointy (MCP a HTTP API)
+
+Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
+
+| Rozhraní | Cesta | Pro |
+|---|---|---|
+| MCP | `POST /mcp/{endpoint}` (`tools/list`, `tools/call`, `prompts/*`) | AI klienty (Claude, agenti) |
+| HTTP API | `POST /api/v1/{endpoint}/{tool}` s JSON argumenty | systémy bez MCP (interní aplikace, CI) |
+| Popis | `GET /api/v1/{endpoint}/openapi.json` | generování klientů |
+
+- Endpoint existuje ve space (s verzemi a schvalováním) i v osobním prostoru (bez
+  schvalování). Osobní endpoint smí obsahovat vlastní věci a space endpointy, na které má
+  vlastník `call`. Obsahuje **explicitní seznam** toolů
+  (instance API, skripty, commandy), aliasy názvů, rozpočty a strop
+  read/write. Seznam je součást hashe, takže je vždy přesně vidět, co je venku.
+- Skills ze seznamu se přes MCP zveřejní jako `prompts`.
+- **Endpoint obsahuje jen deterministické věci** (API, skripty, commandy). Agent není
+  deterministický, a proto má vlastní práva a vlastní API (sekce Agenti níže).
+- **Skládání endpointů:** endpoint může obsahovat jiný endpoint, celý jako kolekci. Volání
+  toolu z vnořeného endpointu jde pod jeho právem, limity a auditem, takže volající
+  potřebuje `call` i na vnořený endpoint. Cykly validace odmítne. Space endpoint nesmí
+  obsahovat osobní endpoint.
+- **Volání ze skriptu:** skript volá buď instanci API (`api("cyberscore", "tasklist", args)`),
+  nebo endpoint (`endpoint("cyberscore", "tasklist", args)`). U endpointu platí jeho právo,
+  strop, aliasy, limity a audit.
+- **Jméno toolu** v endpointu je jméno metody (api_call), skriptu nebo commandu. Kolize mezi
+  instancemi validace odmítne, dokud ji neřeší alias.
+- **Endpoint je jednotka přístupu.** `endpoint.<slug>.call` dovolí volat všechny jeho tools,
+  `endpoint.<slug>.review` číst runy, které **vznikly přes tento endpoint** (run si endpoint
+  pamatuje). Volající bez práva dostane stejnou odpověď jako
+  na neexistující endpoint. Obsah endpointu tvoří celé instance API (všechny jejich
+  api_calls) a jednotlivé skripty a commandy.
+- **Autentizace** je u obou rozhraní stejná: session, OAuth token vlastního AS, access token
+  login IdP (OBO pro delegované instance) a systémový token omezený na endpointy.
+- Schémata pro MCP `inputSchema` i OpenAPI vznikají z jednoho zdroje (typované parametry),
+  takže se nerozjedou.
+- **Dlouhé běhy přes HTTP:** volání čeká do `wait` (výchozí 30 s, max. omezený serverem).
+  Pokud běh skončí, vrátí výsledek. Jinak vrátí `202` s `run_id` a výsledek jde přes
+  `GET /api/v1/runs/{id}` nebo SSE stream `GET /api/v1/runs/{id}/events`. Run čte jen
+  jeho iniciátor, `review` a `admin`.
+- MCP volání dlouhých běhů používá standardní progress notifikace MCP.
+- Agent dostane přes `.mcp.json` endpoint ze své definice s run tokenem. Token platí jen po
+  dobu runu a jeho práva jsou manifest agenta ∩ endpoint, jen systémové instance.
+
+### Agenti
+
+| Akce | HTTP | Rune | Právo |
+|---|---|---|---|
+| spustit | `POST /api/v1/agents/{agent}` (`202` s id instance, volitelně `wait` jako u endpointu) | `agent(name, args)` | `agent.<slug>.call` |
+| stav, přepis | `GET /api/v1/agents/{agent}/instances/{id}` | `agent_status(id)` | `agent.<slug>.read` |
+| komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
+
+- **Agent je autonomní a nemá žádná práva uživatele.** Používá jen systémové (aplikační)
+  instance a autorizace space: žádné OBO, token exchange, trigger grant ani osobní
+  autorizace toho, kdo ho spustil. Validace odmítne agenta s delegovanou nebo osobní
+  instancí v manifestu (API, externí MCP, repozitáře, Claude účet). Kdo agenta spustí, mu
+  tedy své oprávnění nikdy nepůjčí.
+- `read` a `write` jsou potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často
+  spustí automaticky schválený skript a člověk do něj pak zasahuje.
+- Schválený skript, který agenta spustil, s ním komunikuje na své schválení (definer
+  rights), `write` volajícího nepotřebuje.
+- **Rune na agenta aktivně nečeká.** `agent()` jen spustí a vrátí id. Výsledek si skript
+  zjistí pollováním přes `agent_status(id)`, typicky v pozdějším běhu (cron, další hook),
+  protože id jde uložit. Skript tak nedrží běh otevřený po dobu práce agenta a nenarazí na
+  `max_duration`.
+- UI chat používá totéž API. Přes MCP se agenti nezveřejňují.
+
+### Skills
+
+- Skills a agenti jsou v DB a mají scope. Skill je člen balíčku agenta, takže se
+  mění s agentem a schvaluje ho `approver`. Packy je přenášejí. Verze použitých skills a
+  subagentů se ukládají na run.
+
+## 10. Pluginy
+
+Plugin jako verzovaný pack, instalace, konfigurace a zdroj: [`plugins.md`](plugins.md).
+
+## 11. Vyměnitelné vrstvy
+
+| Vrstva | Rozhraní | Vyměnitelná implementace |
+|---|---|---|
+| exekuce | `Executor` | server → runner daemon → k8s Job |
+| agent | `AgentRuntime` | Claude Code → další CLI |
+| skripty | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rune → jiný engine |
+| autorizace | druh autorizace | nové toky a IdP |
+| vstupy | hook, cron, MCP, HTTP API, rozhraní zpráv | další kanály a pluginy |
+
+**Kontrakty, které se mění jen vědomě:** datový model jádra (objekty, verze, piny, `authz`),
+formát claimů v IdP, HTTP API `/api/v1`, jména MCP toolů a host API skriptů.
+
+## 12. Invarianty
+
+I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na argv), I5 a I6 (rozšířeno
+o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: Claude `token`
+v env agenta, token externího MCP v `.mcp.json`, git token z credential helperu a soubory
+po setupu. Výstup commandů chrání maskování `env_from`.
+Veřejné `service` default headers nesmí obsahovat citlivé názvy (`Authorization`, `*-Key`, `*-Token`,
+`Cookie`). Credential a citlivé vlastní hlavičky patří do autorizace
+([`identity.md`](identity.md) §7).
+I7 je zrušený, zůstává jen pořadí fan-outu. I8 (verzované definice) se zavádí pro space
+věci: schválená verze je neměnná a úpravy vznikají jako čekající verze.
+
+---
+
+Identita, externí aplikace, repozitáře, externí MCP a rozlišení definice/instance:
+[`identity.md`](identity.md).
