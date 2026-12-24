@@ -32,8 +32,6 @@
 //! [`create_session`]/[`resolve_session`]/[`delete_session`] are thin wrappers over
 //! [`crate::store::SessionStore`], which is where the queries live.
 
-use std::collections::BTreeSet;
-
 use axum::http::{HeaderMap, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -45,7 +43,6 @@ use uuid::Uuid;
 use anyhow::{Context, Result};
 
 use crate::config::Config;
-use crate::model::Slug;
 use crate::store::OauthStore;
 use crate::store::ServiceTokenStore;
 use crate::store::UserStore;
@@ -64,28 +61,7 @@ pub struct BearerChallenge {
     pub www_authenticate: String,
 }
 
-/// Which endpoints a caller may reach.
-///
-/// Deliberately an enum rather than a `BTreeSet` where empty means "all". Those are different
-/// things and conflating them is a privilege escalation: a token granted exactly one endpoint has
-/// its grant rows cascaded away when that endpoint is deleted, and under the empty-means-all
-/// reading it would silently widen to *every* endpoint as a side effect of an unrelated edit.
-/// `Only(empty)` reaches nothing, which is the safe reading, and this shape makes the unsafe one
-/// impossible to write by accident.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EndpointGrants {
-    All,
-    Only(BTreeSet<Slug>),
-}
-
-impl EndpointGrants {
-    pub fn allows(&self, slug: &Slug) -> bool {
-        match self {
-            Self::All => true,
-            Self::Only(allowed) => allowed.contains(slug),
-        }
-    }
-}
+pub use crate::authz::EndpointGrants;
 
 /// The result of resolving a bearer credential against `/mcp`: who is calling, which endpoints
 /// (`/mcp/{slug}`) they may reach, and whether they may reach the control plane (bare `/mcp`,

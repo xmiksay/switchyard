@@ -11,6 +11,7 @@ mod endpoint;
 mod origin;
 mod param;
 mod projection;
+mod scope;
 mod script;
 mod service;
 mod slug;
@@ -27,6 +28,7 @@ pub use param::{
     ParamType, is_header_param_name_allowed,
 };
 pub use projection::{Cardinality, Projection, ProjectionField};
+pub use scope::{Scope, ScopeKind};
 pub use script::ScriptDef;
 pub use service::Service;
 pub use slug::{Slug, SlugError};

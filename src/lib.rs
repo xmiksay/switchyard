@@ -61,6 +61,7 @@
 //! Definitions are mutable and last-write-wins; the history lives in the run log, where each
 //! run stores a complete snapshot of the definition that actually executed.
 
+pub mod authz;
 pub mod cli;
 pub mod config;
 pub mod db;
