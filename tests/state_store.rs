@@ -1,0 +1,271 @@
+//! `StateStore` against a scratch Postgres (skipped when `TEST_DATABASE_URL` is unset): owner
+//! separation, TTL, compare-and-swap under concurrency (creation included), hash entries and the
+//! key limit. The script-facing half (`state_*` host functions) is covered in
+//! `tests/script/state_tests.rs`.
+
+mod common;
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use sea_orm::{ConnectionTrait, Statement};
+use serde_json::json;
+
+use common::ScratchDb;
+use switchyard::model::{StateCompareOutcome, StateMode, StateWrite, StateWriteOutcome};
+use switchyard::store::StateStore;
+
+const KEYS: u64 = 100;
+
+fn value(v: serde_json::Value) -> StateWrite {
+    StateWrite::Value(v)
+}
+
+#[tokio::test]
+async fn owners_never_see_each_others_state() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let (a, b) = (db.create_user().await?, db.create_user().await?);
+    let store = StateStore::new(db.conn.clone());
+
+    assert_eq!(
+        store.set(a, "ns", "k", value(json!(1)), None, KEYS).await?,
+        StateWriteOutcome::Written(1)
+    );
+    assert_eq!(store.get(b, "ns", "k").await?, None);
+    assert!(!store.delete(b, "ns", "k").await?);
+    store.set(b, "ns", "k", value(json!(2)), None, KEYS).await?;
+
+    let entry = store.get(a, "ns", "k").await?.expect("a's entry survives");
+    assert_eq!((entry.value, entry.version), (Some(json!(1)), 1));
+    assert_eq!(
+        store.get(b, "ns", "k").await?.and_then(|e| e.value),
+        Some(json!(2))
+    );
+
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn an_expired_entry_is_invisible_revivable_and_purged() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let owner = db.create_user().await?;
+    let store = StateStore::new(db.conn.clone());
+
+    store
+        .set(owner, "ns", "short", value(json!("x")), Some(60_000), KEYS)
+        .await?;
+    store
+        .set(
+            owner,
+            "ns",
+            "pin",
+            StateWrite::Hash("1234".into()),
+            Some(60_000),
+            KEYS,
+        )
+        .await?;
+    store
+        .set(owner, "ns", "forever", value(json!("y")), None, KEYS)
+        .await?;
+    assert!(store.get(owner, "ns", "short").await?.is_some());
+
+    // Age the two TTL'd rows past their expiry instead of sleeping through a real TTL.
+    db.conn
+        .execute(Statement::from_string(
+            db.conn.get_database_backend(),
+            "UPDATE state_entries SET expires_at = now() - interval '1 second' \
+             WHERE expires_at IS NOT NULL",
+        ))
+        .await?;
+
+    assert_eq!(store.get(owner, "ns", "short").await?, None);
+    assert_eq!(
+        store.compare(owner, "ns", "pin", "1234").await?,
+        StateCompareOutcome::Missing
+    );
+    // Expired counts as absent for "create only if absent", and the version keeps counting up.
+    assert_eq!(
+        store
+            .cas(owner, "ns", "short", 0, value(json!("z")), None, KEYS)
+            .await?,
+        StateWriteOutcome::Written(2)
+    );
+
+    assert_eq!(
+        store.purge_expired().await?,
+        1,
+        "only the expired pin row is left to purge"
+    );
+    assert!(store.get(owner, "ns", "forever").await?.is_some());
+    assert_eq!(
+        store.get(owner, "ns", "short").await?.and_then(|e| e.value),
+        Some(json!("z"))
+    );
+
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn concurrent_cas_lets_exactly_one_writer_win_including_creation() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let owner = db.create_user().await?;
+    let store = Arc::new(StateStore::new(db.conn.clone()));
+
+    let race = |expected: i64| {
+        let store = Arc::clone(&store);
+        async move {
+            let tasks: Vec<_> = (0..8)
+                .map(|i| {
+                    let store = Arc::clone(&store);
+                    tokio::spawn(async move {
+                        store
+                            .cas(
+                                owner,
+                                "ns",
+                                "counter",
+                                expected,
+                                value(json!(i)),
+                                None,
+                                KEYS,
+                            )
+                            .await
+                    })
+                })
+                .collect();
+            let mut wins = 0;
+            for t in tasks {
+                if matches!(t.await??, StateWriteOutcome::Written(_)) {
+                    wins += 1;
+                }
+            }
+            anyhow::Ok(wins)
+        }
+    };
+
+    assert_eq!(race(0).await?, 1, "exactly one creation wins");
+    assert_eq!(race(1).await?, 1, "exactly one update from version 1 wins");
+    assert_eq!(race(1).await?, 0, "a stale version never wins");
+    assert_eq!(
+        store.get(owner, "ns", "counter").await?.map(|e| e.version),
+        Some(2)
+    );
+
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn a_hash_entry_is_compared_but_never_read_back() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let owner = db.create_user().await?;
+    let store = StateStore::new(db.conn.clone());
+
+    store
+        .set(
+            owner,
+            "auth",
+            "pin",
+            StateWrite::Hash("1234".into()),
+            None,
+            KEYS,
+        )
+        .await?;
+    let entry = store.get(owner, "auth", "pin").await?.expect("exists");
+    assert_eq!((entry.mode, entry.value), (StateMode::Hash, None));
+    assert_eq!(
+        store.compare(owner, "auth", "pin", "1234").await?,
+        StateCompareOutcome::Match
+    );
+    assert_eq!(
+        store.compare(owner, "auth", "pin", "0000").await?,
+        StateCompareOutcome::NoMatch
+    );
+
+    let raw = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT hash FROM state_entries WHERE key = 'pin'",
+        ))
+        .await?
+        .expect("row");
+    let stored: String = raw.try_get("", "hash")?;
+    assert!(stored.starts_with("$argon2id$") && !stored.contains("1234"));
+
+    store
+        .set(owner, "auth", "plain", value(json!("1234")), None, KEYS)
+        .await?;
+    assert_eq!(
+        store.compare(owner, "auth", "plain", "1234").await?,
+        StateCompareOutcome::NotHash
+    );
+
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn the_key_limit_refuses_new_keys_but_not_overwrites() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let (owner, other) = (db.create_user().await?, db.create_user().await?);
+    let store = StateStore::new(db.conn.clone());
+
+    store
+        .set(owner, "ns", "a", value(json!(1)), None, 2)
+        .await?;
+    store
+        .set(owner, "ns", "b", value(json!(1)), None, 2)
+        .await?;
+    assert_eq!(
+        store
+            .set(owner, "ns", "c", value(json!(1)), None, 2)
+            .await?,
+        StateWriteOutcome::KeyLimit
+    );
+    assert_eq!(
+        store
+            .cas(owner, "ns", "c", 0, value(json!(1)), None, 2)
+            .await?,
+        StateWriteOutcome::KeyLimit
+    );
+    assert_eq!(
+        store
+            .set(owner, "ns", "a", value(json!(2)), None, 2)
+            .await?,
+        StateWriteOutcome::Written(2)
+    );
+    // The limit is per owner.
+    assert_eq!(
+        store
+            .set(other, "ns", "c", value(json!(1)), None, 2)
+            .await?,
+        StateWriteOutcome::Written(1)
+    );
+    assert!(store.delete(owner, "ns", "b").await?);
+    assert_eq!(
+        store
+            .set(owner, "ns", "c", value(json!(1)), None, 2)
+            .await?,
+        StateWriteOutcome::Written(1)
+    );
+
+    db.teardown().await
+}

@@ -27,6 +27,7 @@ mod script;
 mod service;
 mod service_token;
 mod session;
+mod state;
 mod tag;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -49,6 +50,7 @@ pub use script::{ScriptStore, TaggedScript};
 pub use service::ServiceStore;
 pub use service_token::{MintedServiceToken, ServiceTokenRecord, ServiceTokenStore};
 pub use session::{SessionStore, SessionUser};
+pub use state::StateStore;
 pub use tag::TagStore;
 pub use user::{NewUser, UserRecord, UserStore};
 
@@ -257,6 +259,10 @@ impl Stores {
 
     pub fn script(&self) -> ScriptStore {
         ScriptStore::new(self.db.clone())
+    }
+
+    pub fn state(&self) -> StateStore {
+        StateStore::new(self.db.clone())
     }
 
     pub fn tag(&self) -> TagStore {

@@ -96,6 +96,7 @@ mod tests {
             allow_loopback_upstream: allow_loopback,
             session_ttl: Duration::from_secs(3600),
             max_request_bytes: 1024 * 1024,
+            state: crate::model::StateLimits::default(),
             oidc: None,
         }
     }

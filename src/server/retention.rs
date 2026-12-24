@@ -1,6 +1,7 @@
 //! Background data-retention sweep: deletes `runs` older than `Config::run_retention_days`
 //! (its `run_calls` cascade automatically, see `RunStore::purge_expired`'s own doc) and purges
-//! expired `sessions` via `SessionStore::purge_expired`. Started by `cli::serve::run` and
+//! expired `sessions` via `SessionStore::purge_expired` and expired script state entries via
+//! `StateStore::purge_expired` (reads already ignore them; this only reclaims the rows). Started by `cli::serve::run` and
 //! stopped with the server rather than left detached — see [`spawn`].
 
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 
 use crate::config::Config;
-use crate::store::{RunStore, SessionStore};
+use crate::store::{RunStore, SessionStore, StateStore};
 
 /// How often the sweep runs after its first pass. Retention is configured in whole days, so
 /// anything finer than an hour buys no real precision — it would just be idle-DB round trips.
@@ -57,5 +58,11 @@ pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged expired sessions"),
         Err(e) => tracing::error!(error = %e, "retention: failed to purge expired sessions"),
+    }
+
+    match StateStore::new(db.clone()).purge_expired().await {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged expired state entries"),
+        Err(e) => tracing::error!(error = %e, "retention: failed to purge expired state entries"),
     }
 }

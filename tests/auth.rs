@@ -26,6 +26,7 @@ fn test_config() -> Config {
         allow_loopback_upstream: false,
         session_ttl: std::time::Duration::from_secs(3600),
         max_request_bytes: 1024 * 1024,
+        state: switchyard::model::StateLimits::default(),
         oidc: None,
     }
 }

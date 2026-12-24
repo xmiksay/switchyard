@@ -2,8 +2,7 @@
 //! that a unit test can build by hand. [`crate::store`] converts rows into these.
 //!
 //! Every map/set in this module is `BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet` — iteration
-//! order here is observable downstream (generated JSON Schema, fan-out slot assignment), and I7
-//! requires it to be stable.
+//! order here is observable downstream (generated JSON Schema, fan-out slot assignment).
 
 mod api_call;
 mod auth;
@@ -15,6 +14,7 @@ mod projection;
 mod script;
 mod service;
 mod slug;
+mod state;
 mod tag;
 
 pub use api_call::{Access, ApiCall, Pagination};
@@ -30,4 +30,7 @@ pub use projection::{Cardinality, Projection, ProjectionField};
 pub use script::ScriptDef;
 pub use service::Service;
 pub use slug::{Slug, SlugError};
+pub use state::{
+    StateCompareOutcome, StateEntry, StateLimits, StateMode, StateWrite, StateWriteOutcome,
+};
 pub use tag::{Tag, TagExpr, eval as eval_tag_expr};

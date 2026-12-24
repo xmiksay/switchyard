@@ -18,6 +18,7 @@ mod m0007_seed_first_user;
 mod m0008_control_plane_tokens;
 mod m0009_stored_credentials;
 mod m0010_base_url_path;
+mod m0011_state;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -37,6 +38,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0008_control_plane_tokens::Migration),
             Box::new(m0009_stored_credentials::Migration),
             Box::new(m0010_base_url_path::Migration),
+            Box::new(m0011_state::Migration),
         ]
     }
 }

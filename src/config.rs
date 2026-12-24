@@ -7,6 +7,7 @@
 use anyhow::{Context, Result, bail};
 use std::time::Duration;
 
+use crate::model::StateLimits;
 use crate::secret::Secret;
 
 /// Prefix for upstream credential env vars. An `auth_provider` row either names one of these
@@ -60,6 +61,8 @@ pub struct Config {
     /// `None` when no provider is configured — `/login` then offers only the local password
     /// form. See [`OidcConfig`] and this module's own doc.
     pub oidc: Option<OidcConfig>,
+    /// `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES`.
+    pub state: StateLimits,
 }
 
 impl Config {
@@ -99,6 +102,7 @@ impl Config {
                 "SY_MAX_REQUEST_BYTES",
             )?,
             oidc,
+            state: state_limits(&get)?,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -214,6 +218,23 @@ pub fn redact_db_url(url: &str) -> String {
 
 /// An empty value falls back to the default; a malformed one is an error. A typo must never
 /// silently become the default — that is how a production box ends up on a dev setting.
+fn state_limits(get: &impl Fn(&str) -> Option<String>) -> Result<StateLimits> {
+    let d = StateLimits::default();
+    Ok(StateLimits {
+        max_value_bytes: parse_or(
+            get("SY_STATE_MAX_VALUE_BYTES"),
+            d.max_value_bytes,
+            "SY_STATE_MAX_VALUE_BYTES",
+        )?,
+        max_keys: parse_or(get("SY_STATE_MAX_KEYS"), d.max_keys, "SY_STATE_MAX_KEYS")?,
+        max_compares: parse_or(
+            get("SY_STATE_MAX_COMPARES"),
+            d.max_compares,
+            "SY_STATE_MAX_COMPARES",
+        )?,
+    })
+}
+
 fn parse_or<T>(v: Option<String>, default: T, key: &str) -> Result<T>
 where
     T: std::str::FromStr,

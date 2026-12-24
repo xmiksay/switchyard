@@ -1,0 +1,99 @@
+//! The script state store's domain types (design §5, *Stav*): a key-value store partitioned by
+//! owner, keyed by `(namespace, key)`, with an optional TTL, a monotonically increasing version
+//! per entry for compare-and-swap, and two modes — `value` (readable JSON) and `hash` (an argon2id
+//! hash that can only be written and compared, never read back).
+
+use serde_json::Value;
+
+/// How an entry is stored. Serialized as the `state_entries.mode` column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateMode {
+    Value,
+    Hash,
+}
+
+impl StateMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Value => "value",
+            Self::Hash => "hash",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "value" => Some(Self::Value),
+            "hash" => Some(Self::Hash),
+            _ => None,
+        }
+    }
+}
+
+/// A live (unexpired) entry. `value` is `None` exactly when `mode` is [`StateMode::Hash`] — the
+/// store never hands a hash back, not even to the layer above it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StateEntry {
+    pub mode: StateMode,
+    pub value: Option<Value>,
+    pub version: i64,
+}
+
+/// What a write stores. `Hash` carries the plaintext; the store hashes it before it touches the
+/// database.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StateWrite {
+    Value(Value),
+    Hash(String),
+}
+
+impl StateWrite {
+    pub fn mode(&self) -> StateMode {
+        match self {
+            Self::Value(_) => StateMode::Value,
+            Self::Hash(_) => StateMode::Hash,
+        }
+    }
+}
+
+/// The result of a `set` or `cas`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateWriteOutcome {
+    /// Written; carries the entry's new version.
+    Written(i64),
+    /// `cas` only: the entry's version did not match `expected_version` (or, for `0`, the key
+    /// already exists).
+    VersionMismatch,
+    /// Creating the key would exceed `SY_STATE_MAX_KEYS` for this owner.
+    KeyLimit,
+}
+
+/// The result of a `compare`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateCompareOutcome {
+    Match,
+    NoMatch,
+    /// No live entry under that key.
+    Missing,
+    /// The entry is a readable `value`, not a `hash`.
+    NotHash,
+}
+
+/// Operator-configured ceilings (`SY_STATE_*`). `max_keys` counts live keys per owner;
+/// `max_compares` counts `state_compare` calls per run, on top of the run's call budget, because
+/// each one costs an argon2id verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StateLimits {
+    pub max_value_bytes: usize,
+    pub max_keys: u64,
+    pub max_compares: u32,
+}
+
+impl Default for StateLimits {
+    fn default() -> Self {
+        Self {
+            max_value_bytes: 64 * 1024,
+            max_keys: 10_000,
+            max_compares: 10,
+        }
+    }
+}
