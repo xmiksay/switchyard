@@ -65,7 +65,7 @@ věci a jak se verzují. Odkaz „identity §7, Verze“ míří sem.
   schválení se zapečetí do živého řádku. Revokace autorizace je okamžitá.
 - **Výjimka pro autora s právem schvalovat (2c, O2):** neschválenou instanci s aplikační
   autorizací smí draft volat, je-li autor `approver` nebo `admin` (sadu by si stejně mohl
-  schválit). Nikdy neschválená autorizace se nepoužije nikdy.
+  schválit), i když instanci ve stejné sadě změnil někdo jiný. Nikdy neschválená autorizace se nepoužije nikdy.
 
 ## Rozhodnutí 2c
 
@@ -80,25 +80,38 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   čekající verzi s novým pinem, takže přidání toolu do endpointu je vždy jeho nová verze ke
   schválení. **Sada změn** = souvislá komponenta čekajících verzí propojených referencemi
   (ze schváleného i čekajícího obsahu), počítá se při čtení a schválení.
-- **Smazání** je čekající tombstone. Space službu se space instancí smazat nejde (2b), osobní
+- **Smazání** je čekající tombstone. Space službu, na kterou odkazuje space instance (schválená
+  i čekající), smazat nejde: draft delete skončí `400` s názvem instance a instanci je nutné
+  smazat napřed (2b; **rozhodnuto ve 2c**: služba space instance s sebou nebere). Osobní
   instance se odpojí až při schválení.
 - **Schválení** jen session v UI (`approver` / `admin`), nese hash sady, který UI ukázalo
   (jiný → `409`). Sada se materializuje přes běžné store v **jedné transakci**, ověří
   (pack pravidla + plán každého space endpointu; chyba → `422`, nic se nezapíše) a generace
   se zvedne jednou. Zamítnutí a zahození (editor) uzavřou celou sadu.
 - **Čtyři oči:** `SY_APPROVAL_FOUR_EYES`, výchozí vypnuto; zapnuté = autor žádné verze sady ji
-  nesmí schválit.
+  nesmí schválit. **Autor = poslední editor** (rozhodnuto ve 2c, B3): skutečná úprava cizí
+  čekající verze převezme autorství a dřívější autor pak sadu schválit smí; verze z CLI
+  (`author = NULL`) nikoho neblokuje. Uložení beze změny (obsah shodný s čekající verzí) je
+  no-op: nevznikne nová verze a nezmění se autor ani `updated_at`, takže si autorství nikdo
+  nepřevezme opětovným uložením.
 - **Zápis:** `editor` a `admin` navrhují space drafty (API, MCP control plane, `import
   --space`, `make seed`); autorizace, externí aplikace a credentialy dál jen `admin`.
   Credential, client secret a expirace nejsou součást verze (T7): u schváleného objektu se
   zapíší hned do živého řádku, u neschváleného jedou s draftem zapečetěné
-  (`versions.sealed`) a při schválení se přepečetí. Revokace je okamžitá. CLI nikdy
+  (`versions.sealed`) a při schválení se přepečetí. Revokace je okamžitá. **Hash verze ani
+  sady nekryje `versions.sealed` ani `versions.expires_at`** (rozhodnuto ve 2c): admin smí
+  secret či expiraci nové autorizace / aplikace změnit i poté, co schvalovatel sadu viděl,
+  a hash zůstane stejný. Credentialy jsou mimo verzi a mění je jen `admin` (T7). CLI nikdy
   neschvaluje; v testech schvaluje pomocník přes `authz::Approver::for_tests`.
 - **Draft běh** (test-run nad čekající verzí cíle nebo endpointu) smí jen autor aktuální
   verze. Plán vzniká nad sadou zmaterializovanou do vrácené transakce. Instance, která (nebo
   její služba, autorizace či externí aplikace té autorizace) se liší od schválené, jede jen s `delegated` / `none`, jinak
   `unapproved_instance`; **výjimka O2:** autor s rolí `approver` / `admin` smí i aplikační
-  autorizaci (`app`, space `token`). Nikdy neschválená autorizace ani externí aplikace se nepoužije. Schválená
+  autorizaci (`app`, space `token`). O2 rozhoduje **role spouštějícího, ne autorství**
+  (rozhodnuto ve 2c, `server::api::draft_run::classify`): autor kontroluje jen verzi, kterou
+  spouští, kdežto plán pokrývá celou sadu. Aplikační credential tak může dojít i na instanci
+  (a její origin), kterou ve stejné sadě změnil jiný editor; přijato, protože takový autor by
+  sadu stejně mohl schválit. Nikdy neschválená autorizace ani externí aplikace se nepoužije. Schválená
   space instance se volá jako volání autora (B1): `approver` / `admin`, nebo `call` na
   schválený endpoint, který ji pod svým stropem obsahuje, jinak `draft_call_denied`.
 - **Stav draft běhu (O1):** vrstva draftu klíčovaná id čekající verze (design §5). Čtení

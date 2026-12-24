@@ -170,7 +170,14 @@ s 2c): dokud nebylo schvalování, zapisoval do space jen `admin`. Podfáze se n
   jen v UI, čtyři oči `SY_APPROVAL_FOUR_EYES` (výchozí vypnuto); credentialy mimo verzi.
   Draft běh smí jen autor; neschválená instance jen s `delegated` / `none`, aplikační
   autorizace jen pro autora `approver` / `admin` (**O2**); volání schválených space věcí
-  jako autor (B1). **O1:** testovací běh píše do vrstvy draftu klíčované id verze (čtení
+  jako autor (B1).
+  **Rozhodnuté otázky z review 2c:** (1) smazání space služby, na kterou odkazuje space
+  instance, zůstává odmítnuté (`400` s názvem instance), nic se nekaskáduje; (2) čtyři oči
+  drží „autor = poslední editor“, uložení beze změny je no-op (autor ani `updated_at` se
+  nezmění, nová verze nevznikne); (3) hash nekryje `versions.sealed` / `expires_at` (T7,
+  credentialy mimo verzi, jen `admin`); (4) O2 stačí role spouštějícího `approver` / `admin`,
+  aplikační credential tak může dojít i na instanci, kterou ve stejné sadě změnil jiný
+  editor. **O1:** testovací běh píše do vrstvy draftu klíčované id verze (čtení
   propadá do ostrého stavu, vrstva zaniká rozhodnutím o verzi).
 - **2d – Endpointy, HTTP API, runy:** sjednocené `runs` (stavy `queued` / `running` /
   terminální, `parent_run_id`, watchdog `max_duration`, endpoint, přes který run vznikl),
@@ -322,7 +329,7 @@ Přijato po review:
 - **Drafty sdílí editoři.** Dokud čekající verze není schválená, mohou ji upravovat všichni
   editoři a kaskáda může měnit piny v cizím draftu (B3). Editoři jsou pro drafty důvěryhodní.
   Autorem verze je její poslední editor; kaskádou vzniklá verze má autora změny, která ji
-  vyvolala, a pro čtyři oči se počítá jako autor.
+  vyvolala, a pro čtyři oči se počítá jako autor. Uložení beze změny autorství nepřevezme.
 - **Odebrání role v IdP** se projeví při příští obnově grantu nebo po `SY_PERMS_TTL`. Okamžité
   zablokování řeší `user disable` (B4).
 - **Hypotetické nálezy B6–B8** (`/proc` serveru, replay bez timestampu, hádání

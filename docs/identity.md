@@ -49,8 +49,9 @@ Běh                                volání s krátkodobým tokenem
   tooly, resolve ji toleruje a volání ze skriptu skončí typovanou chybou `service_deleted`
   (jen slug instance, nic o smazané službě). API a UI ji ukazují jako `broken`; vlastník ji
   opraví (`PUT` s novou službou) nebo smaže. Space instance se neodpojují
-  (`ck_instances_space_service`): smazání space služby dál odmítne, dokud ji používají space
-  objekty (api_calls, instance), a smazaná služba bere své space instance s sebou.
+  (`ck_instances_space_service`): smazání space služby dál odmítne (`400` s názvem instance),
+  dokud na ni odkazuje space instance; služba space instance s sebou nebere, nejdřív se smaže
+  instance (potvrzeno ve 2c, [`approvals.md`](approvals.md#rozhodnutí-2c)).
 - Endpoint, agent i skript odkazují na **instance**, nikdy na definici. Identita je tak vždy
   pevně daná spotřebitelem a nikdy ji nevolí volající ani model.
 - Běh při startu **zmrazí snapshot** použitých definic a instancí, nese **iniciátora**

@@ -135,6 +135,8 @@ fn classify(
             planned.auth,
             PlannedAuth::App { .. } | PlannedAuth::Token { .. }
         );
+        // O2 (decided in 2c): the runner's role is enough, whoever edited this instance in the
+        // set — an approver/admin could approve the set anyway.
         if application && !authz::may_run_unapproved_application(p) {
             return DraftInstance::Refused(DraftRefusal::UnapprovedApplication);
         }
