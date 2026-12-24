@@ -191,7 +191,8 @@ fan-out, never the completion index — the ordering guarantee that survived I7'
 
 **`state_entries`** (migration `m0011_state`) is the script state store (design §5, *Stav*): one row
 per `(owner_id, namespace, key)` with a `mode` (`value` — JSONB, readable; `hash` — an argon2id PHC
-string, write and compare only), a `version` that grows on every write (compare-and-swap via
+string, write and compare only), a `version` taken from the global `state_entry_version` sequence on every
+write, so it never repeats for an address even after a delete or purge (compare-and-swap via
 `state_cas`), and an optional `expires_at`. Until Fáze 2 introduces spaces, state is partitioned by
 the owner of the endpoint plan a script runs on. Every write holds a per-owner
 `pg_advisory_xact_lock`, which makes the `SY_STATE_MAX_KEYS` limit exact and "create only if

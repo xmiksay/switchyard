@@ -64,7 +64,8 @@ async fn set_get_cas_and_delete_round_trip_through_a_script() -> anyhow::Result<
         json!({
             "missing": null, "created": true, "again": false,
             "cur": {"value": [1], "version": 1},
-            "updated": true, "v": 1, "gone": true,
+            // Versions come from one sequence per database, so "other" gets the third.
+            "updated": true, "v": 3, "gone": true,
             "last": {"value": [1, 2], "version": 2},
         })
     );

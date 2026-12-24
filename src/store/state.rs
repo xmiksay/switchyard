@@ -8,7 +8,12 @@
 //! `expected_version = 0` a true "create only if absent" under concurrency. Reads take no lock.
 //!
 //! An expired row is treated as absent everywhere (`get`, `compare`, `cas`, the key count) until
-//! [`StateStore::purge_expired`] removes it. Reviving one keeps counting its version upward.
+//! [`StateStore::purge_expired`] removes it.
+//!
+//! **Versions come from the global `state_entry_version` sequence**, never `old + 1`: a row that
+//! was deleted or purged and then recreated would otherwise restart at 1, and a run still holding
+//! the old entry's version 1 would win a `cas` against the new one (ABA). Versions are therefore
+//! strictly increasing per address but not contiguous.
 //!
 //! `hash` entries are argon2id PHC strings, hashed and verified on the blocking pool — a KDF on
 //! an async worker would stall every other task on it.
@@ -269,28 +274,30 @@ impl StateStore {
             }
         }
 
-        let new_version = old_version + 1;
-        txn.execute(stmt(
-            "INSERT INTO state_entries (owner_id, namespace, key, mode, value, hash, version, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, \
-                     CASE WHEN $8::bigint IS NULL THEN NULL \
-                          ELSE now() + ($8::bigint * interval '1 millisecond') END) \
-             ON CONFLICT (owner_id, namespace, key) DO UPDATE SET \
-                mode = EXCLUDED.mode, value = EXCLUDED.value, hash = EXCLUDED.hash, \
-                version = EXCLUDED.version, expires_at = EXCLUDED.expires_at, updated_at = now()",
-            vec![
-                owner.into(),
-                namespace.into(),
-                key.into(),
-                mode.as_str().into(),
-                value.into(),
-                hash.into(),
-                new_version.into(),
-                ttl_ms.into(),
-            ],
-        ))
-        .await
-        .map_err(db_err(ctx))?;
+        let row = txn
+            .query_one(stmt(
+                "INSERT INTO state_entries (owner_id, namespace, key, mode, value, hash, version, expires_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, nextval('state_entry_version'), \
+                         CASE WHEN $7::bigint IS NULL THEN NULL \
+                              ELSE now() + ($7::bigint * interval '1 millisecond') END) \
+                 ON CONFLICT (owner_id, namespace, key) DO UPDATE SET \
+                    mode = EXCLUDED.mode, value = EXCLUDED.value, hash = EXCLUDED.hash, \
+                    version = EXCLUDED.version, expires_at = EXCLUDED.expires_at, updated_at = now() \
+                 RETURNING version",
+                vec![
+                    owner.into(),
+                    namespace.into(),
+                    key.into(),
+                    mode.as_str().into(),
+                    value.into(),
+                    hash.into(),
+                    ttl_ms.into(),
+                ],
+            ))
+            .await
+            .map_err(db_err(ctx))?
+            .ok_or_else(|| StoreError::Internal("state upsert returned no row".into()))?;
+        let new_version: i64 = row.try_get("", "version").map_err(db_err(ctx))?;
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(StateWriteOutcome::Written(new_version))
     }

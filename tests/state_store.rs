@@ -1,6 +1,6 @@
 //! `StateStore` against a scratch Postgres (skipped when `TEST_DATABASE_URL` is unset): owner
-//! separation, TTL, compare-and-swap under concurrency (creation included), hash entries and the
-//! key limit. The script-facing half (`state_*` host functions) is covered in
+//! separation, TTL, compare-and-swap under concurrency (creation included), hash entries, the
+//! key limit, and versions never repeating after a delete or purge. The script-facing half (`state_*` host functions) is covered in
 //! `tests/script/state_tests.rs`.
 
 mod common;
@@ -59,9 +59,12 @@ async fn an_expired_entry_is_invisible_revivable_and_purged() -> Result<()> {
     let owner = db.create_user().await?;
     let store = StateStore::new(db.conn.clone());
 
-    store
+    let StateWriteOutcome::Written(first) = store
         .set(owner, "ns", "short", value(json!("x")), Some(60_000), KEYS)
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("the first write must succeed");
+    };
     store
         .set(
             owner,
@@ -92,12 +95,10 @@ async fn an_expired_entry_is_invisible_revivable_and_purged() -> Result<()> {
         StateCompareOutcome::Missing
     );
     // Expired counts as absent for "create only if absent", and the version keeps counting up.
-    assert_eq!(
-        store
-            .cas(owner, "ns", "short", 0, value(json!("z")), None, KEYS)
-            .await?,
-        StateWriteOutcome::Written(2)
-    );
+    let revived = store
+        .cas(owner, "ns", "short", 0, value(json!("z")), None, KEYS)
+        .await?;
+    assert!(matches!(revived, StateWriteOutcome::Written(v) if v > first));
 
     assert_eq!(
         store.purge_expired().await?,
@@ -246,26 +247,78 @@ async fn the_key_limit_refuses_new_keys_but_not_overwrites() -> Result<()> {
             .await?,
         StateWriteOutcome::KeyLimit
     );
-    assert_eq!(
+    assert!(matches!(
         store
             .set(owner, "ns", "a", value(json!(2)), None, 2)
             .await?,
-        StateWriteOutcome::Written(2)
-    );
+        StateWriteOutcome::Written(_)
+    ));
     // The limit is per owner.
-    assert_eq!(
+    assert!(matches!(
         store
             .set(other, "ns", "c", value(json!(1)), None, 2)
             .await?,
-        StateWriteOutcome::Written(1)
-    );
+        StateWriteOutcome::Written(_)
+    ));
     assert!(store.delete(owner, "ns", "b").await?);
-    assert_eq!(
+    assert!(matches!(
         store
             .set(owner, "ns", "c", value(json!(1)), None, 2)
             .await?,
-        StateWriteOutcome::Written(1)
-    );
+        StateWriteOutcome::Written(_)
+    ));
+
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn a_stale_version_never_matches_a_recreated_entry() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let owner = db.create_user().await?;
+    let store = StateStore::new(db.conn.clone());
+
+    // Recreated through `delete`, then through an expiry and the retention purge.
+    for purge in [false, true] {
+        let ttl = purge.then_some(60_000);
+        store
+            .set(owner, "ns", "k", value(json!("old")), ttl, KEYS)
+            .await?;
+        let stale = store.get(owner, "ns", "k").await?.expect("exists").version;
+        if purge {
+            db.conn
+                .execute(Statement::from_string(
+                    db.conn.get_database_backend(),
+                    "UPDATE state_entries SET expires_at = now() - interval '1 second'",
+                ))
+                .await?;
+            assert_eq!(store.purge_expired().await?, 1);
+        } else {
+            assert!(store.delete(owner, "ns", "k").await?);
+        }
+        let StateWriteOutcome::Written(fresh) = store
+            .cas(owner, "ns", "k", 0, value(json!("new")), None, KEYS)
+            .await?
+        else {
+            anyhow::bail!("recreating the key must succeed");
+        };
+        assert_ne!(fresh, stale, "purge = {purge}");
+        assert_eq!(
+            store
+                .cas(owner, "ns", "k", stale, value(json!("lost")), None, KEYS)
+                .await?,
+            StateWriteOutcome::VersionMismatch,
+            "purge = {purge}"
+        );
+        assert_eq!(
+            store.get(owner, "ns", "k").await?.and_then(|e| e.value),
+            Some(json!("new"))
+        );
+        assert!(store.delete(owner, "ns", "k").await?);
+    }
 
     db.teardown().await
 }
