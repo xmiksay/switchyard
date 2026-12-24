@@ -194,7 +194,7 @@ per `(owner_id, namespace, key)` with a `mode` (`value` — JSONB, readable; `ha
 string, write and compare only), a `version` taken from the global `state_entry_version` sequence on every
 write, so it never repeats for an address even after a delete or purge (compare-and-swap via
 `state_cas`), and an optional `expires_at`. Until Fáze 2 introduces spaces, state is partitioned by
-the owner of the endpoint plan a script runs on. Every write holds a per-owner
+the owner of the endpoint plan a script runs on. Every write (`delete` included) holds a per-owner
 `pg_advisory_xact_lock`, which makes the `SY_STATE_MAX_KEYS` limit exact and "create only if
 absent" (`expected_version = 0`) race-free. Expired rows are invisible to reads and purged by the
 retention sweep (`server::retention`). Limits: `SY_STATE_MAX_VALUE_BYTES` (64 KiB),

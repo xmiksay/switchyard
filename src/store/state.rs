@@ -22,7 +22,8 @@ use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
+    TransactionTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -136,8 +137,10 @@ impl StateStore {
         namespace: &str,
         key: &str,
     ) -> Result<bool, StoreError> {
-        let row = self
-            .db
+        let ctx = "state::delete";
+        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        lock_owner(&txn, owner, ctx).await?;
+        let row = txn
             .query_one(stmt(
                 &format!(
                     "WITH gone AS (DELETE FROM state_entries \
@@ -147,11 +150,12 @@ impl StateStore {
                 vec![owner.into(), namespace.into(), key.into()],
             ))
             .await
-            .map_err(db_err("state::delete"))?;
+            .map_err(db_err(ctx))?;
         let live: i64 = match row {
-            Some(r) => r.try_get("", "live").map_err(db_err("state::delete"))?,
+            Some(r) => r.try_get("", "live").map_err(db_err(ctx))?,
             None => 0,
         };
+        txn.commit().await.map_err(db_err(ctx))?;
         Ok(live > 0)
     }
 
@@ -240,12 +244,7 @@ impl StateStore {
 
         let ctx = "state::write";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
-        txn.execute(stmt(
-            "SELECT pg_advisory_xact_lock($1, hashtext($2))",
-            vec![LOCK_CLASS.into(), owner.to_string().into()],
-        ))
-        .await
-        .map_err(db_err(ctx))?;
+        lock_owner(&txn, owner, ctx).await?;
 
         let (old_version, live) = version_of(&txn, owner, namespace, key).await?;
 
@@ -321,6 +320,23 @@ fn entry_from_row(row: &QueryResult) -> Result<StateEntry, StoreError> {
         value: if mode == StateMode::Hash { None } else { value },
         version,
     })
+}
+
+/// Takes the per-owner write lock until `txn` ends. Every write — `delete` included — must call
+/// this first: a lock-free write can interleave with a locked `cas` between its version read and
+/// its upsert, so both report success with no serial order to explain the result.
+async fn lock_owner(
+    txn: &DatabaseTransaction,
+    owner: Uuid,
+    ctx: &'static str,
+) -> Result<(), StoreError> {
+    txn.execute(stmt(
+        "SELECT pg_advisory_xact_lock($1, hashtext($2))",
+        vec![LOCK_CLASS.into(), owner.to_string().into()],
+    ))
+    .await
+    .map_err(db_err(ctx))?;
+    Ok(())
 }
 
 /// The entry's version and whether it is live; `(0, false)` when there is no row.

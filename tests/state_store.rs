@@ -1,5 +1,5 @@
 //! `StateStore` against a scratch Postgres (skipped when `TEST_DATABASE_URL` is unset): owner
-//! separation, TTL, compare-and-swap under concurrency (creation included), hash entries, the
+//! separation, TTL, compare-and-swap under concurrency (creation included, and racing a delete), hash entries, the
 //! key limit, and versions never repeating after a delete or purge. The script-facing half (`state_*` host functions) is covered in
 //! `tests/script/state_tests.rs`.
 
@@ -162,6 +162,41 @@ async fn concurrent_cas_lets_exactly_one_writer_win_including_creation() -> Resu
         store.get(owner, "ns", "counter").await?.map(|e| e.version),
         Some(2)
     );
+
+    db.teardown().await
+}
+
+#[tokio::test]
+async fn a_delete_racing_a_cas_never_lets_the_key_come_back() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let owner = db.create_user().await?;
+    let store = Arc::new(StateStore::new(db.conn.clone()));
+
+    // Either serial order ends with the key absent: delete-then-cas loses the cas, and
+    // cas-then-delete removes what the cas wrote. Many rounds give the interleaving a chance.
+    for round in 0..40 {
+        let key = format!("lease-{round}");
+        let StateWriteOutcome::Written(v) = store
+            .set(owner, "ns", &key, value(json!(0)), None, KEYS)
+            .await?
+        else {
+            anyhow::bail!("seeding {key} must succeed");
+        };
+        let (s1, s2) = (Arc::clone(&store), Arc::clone(&store));
+        let (k1, k2) = (key.clone(), key.clone());
+        let del = tokio::spawn(async move { s1.delete(owner, "ns", &k1).await });
+        let cas = tokio::spawn(async move {
+            s2.cas(owner, "ns", &k2, v, value(json!(1)), None, KEYS)
+                .await
+        });
+        assert!(del.await??, "the delete always removes a live entry");
+        cas.await??;
+        assert_eq!(store.get(owner, "ns", &key).await?, None, "round {round}");
+    }
 
     db.teardown().await
 }
