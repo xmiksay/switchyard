@@ -95,7 +95,9 @@ pub async fn post_login(state: &AppState, form: LoginForm) -> Response {
         .verify_password(&form.email, &form.password)
         .await
     {
-        Ok(Some(user)) if principal::gate(&user, cfg.perms_ttl).is_some() => user,
+        Ok(Some(user)) if principal::gate(&user, cfg.perms_ttl, cfg.password_login).is_some() => {
+            user
+        }
         Ok(_) => {
             return (
                 StatusCode::UNAUTHORIZED,

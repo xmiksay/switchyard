@@ -86,7 +86,6 @@ async fn off_by_default_post_is_404_and_no_form_is_rendered() -> Result<()> {
         return Ok(());
     };
     db.migrate_up().await?;
-    assert!(!Config::for_tests().password_login, "the default is off");
     user(&db, "member@example.com", &["member"]).await?;
     let router = router(&db, false);
 
@@ -138,6 +137,82 @@ async fn on_the_account_gate_still_refuses_disabled_and_non_members() -> Result<
             page.contains("invalid email or password"),
             "{email}: {page}"
         );
+    }
+    db.teardown().await
+}
+
+/// With `SY_PASSWORD_LOGIN` off a password account is inert: whatever session, OAuth token or
+/// service token it already holds gets the same `401` as a disabled account (`principal::gate`).
+#[tokio::test]
+async fn off_every_credential_of_a_password_account_is_refused() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        return Ok(());
+    };
+    db.migrate_up().await?;
+    let user_id = user(&db, "member@example.com", &["member"]).await?;
+    let stores = switchyard::store::Stores::for_tests(db.conn.clone());
+    let cookie = db.session_cookie(user_id).await?;
+    let service_token = stores
+        .service_token()
+        .mint(user_id, "t".into(), None, Default::default(), true)
+        .await?
+        .plaintext;
+    let (client, _) = stores
+        .oauth()
+        .register_client(
+            switchyard::store::NewOauthClient {
+                client_name: "c".into(),
+                redirect_uris: vec!["http://client.example/cb".into()],
+                grant_types: vec!["authorization_code".into()],
+                token_endpoint_auth_method: "none".into(),
+                scope: None,
+            },
+            false,
+        )
+        .await?;
+    let oauth_token = stores
+        .oauth()
+        .issue_token(
+            switchyard::store::TokenGrant {
+                client_id: client.id,
+                user_id,
+                scope: Some("mcp".into()),
+                resource: None,
+            },
+            std::time::Duration::from_secs(300),
+            None,
+        )
+        .await?
+        .access_token;
+
+    for (password_login, expected) in [(true, StatusCode::OK), (false, StatusCode::UNAUTHORIZED)] {
+        let router = router(&db, password_login);
+        let req = Request::builder()
+            .uri("/api/tokens")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .expect("valid request");
+        let (status, _, body) = send(&router, req).await;
+        assert_eq!(
+            status, expected,
+            "session, password_login={password_login}: {body}"
+        );
+        for (kind, token) in [("oauth", &oauth_token), ("service", &service_token)] {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+                ))
+                .expect("valid request");
+            let (status, _, body) = send(&router, req).await;
+            assert_eq!(
+                status, expected,
+                "{kind} token, password_login={password_login}: {body}"
+            );
+        }
     }
     db.teardown().await
 }

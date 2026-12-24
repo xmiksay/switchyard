@@ -4,7 +4,8 @@
 //! entry point (session, OAuth token, service token): the account exists, is not disabled, its
 //! permission snapshot carries `member` (design §3: no `member`, no login) and — for an OIDC
 //! account — the snapshot is younger than `SY_PERMS_TTL_HOURS`. A password account's list is
-//! stored locally and authoritative, so it has no TTL.
+//! stored locally and authoritative, so it has no TTL; but with `SY_PASSWORD_LOGIN` off a password
+//! account is inert — refused like a disabled one, whatever session or token it already holds.
 
 use std::sync::Arc;
 
@@ -21,8 +22,12 @@ use super::identity::{Caller, CallerKind};
 use super::state::AppState;
 
 /// Whether `user` passes the gate right now, and with which permissions.
-pub fn gate(user: &UserRecord, perms_ttl: std::time::Duration) -> Option<Perms> {
-    if user.disabled_at.is_some() {
+pub fn gate(
+    user: &UserRecord,
+    perms_ttl: std::time::Duration,
+    password_login: bool,
+) -> Option<Perms> {
+    if user.disabled_at.is_some() || (user.has_password && !password_login) {
         return None;
     }
     if user.oidc_issuer.is_some() {
@@ -37,8 +42,8 @@ pub fn gate(user: &UserRecord, perms_ttl: std::time::Duration) -> Option<Perms> 
     perms.has(Role::Member).then_some(perms)
 }
 
-/// Loads `user_id` through [`gate`]. `Ok(None)` for a missing, disabled, expired or non-member
-/// account alike.
+/// Loads `user_id` through [`gate`]. `Ok(None)` for a missing, disabled, expired, non-member or
+/// (password login off) password account alike.
 pub async fn load_principal(
     stores: &Stores,
     cfg: &Config,
@@ -53,7 +58,8 @@ pub async fn load_principal(
     else {
         return Ok(None);
     };
-    Ok(gate(&user, cfg.perms_ttl).map(|perms| Principal::user(user.id, Arc::new(perms), grants)))
+    Ok(gate(&user, cfg.perms_ttl, cfg.password_login)
+        .map(|perms| Principal::user(user.id, Arc::new(perms), grants)))
 }
 
 /// Creates a session for `user_id` (bound to `grant_id` for an OIDC login) and returns the
@@ -133,25 +139,33 @@ mod tests {
 
     #[test]
     fn member_is_required() {
-        assert!(gate(&user(&["member"], true, 0), WEEK).is_some());
-        assert!(gate(&user(&["admin"], true, 0), WEEK).is_none());
-        assert!(gate(&user(&[], false, 0), WEEK).is_none());
+        assert!(gate(&user(&["member"], true, 0), WEEK, true).is_some());
+        assert!(gate(&user(&["admin"], true, 0), WEEK, true).is_none());
+        assert!(gate(&user(&[], false, 0), WEEK, true).is_none());
     }
 
     #[test]
     fn a_disabled_account_never_passes() {
         let mut u = user(&["member", "admin"], false, 0);
         u.disabled_at = Some(Utc::now());
-        assert!(gate(&u, WEEK).is_none());
+        assert!(gate(&u, WEEK, true).is_none());
     }
 
     #[test]
     fn an_oidc_snapshot_expires_after_the_ttl_but_a_local_list_does_not() {
-        assert!(gate(&user(&["member"], true, 24 * 7 + 1), WEEK).is_none());
-        assert!(gate(&user(&["member"], true, 24 * 7 - 1), WEEK).is_some());
-        assert!(gate(&user(&["member"], false, 24 * 365), WEEK).is_some());
+        assert!(gate(&user(&["member"], true, 24 * 7 + 1), WEEK, true).is_none());
+        assert!(gate(&user(&["member"], true, 24 * 7 - 1), WEEK, true).is_some());
+        assert!(gate(&user(&["member"], false, 24 * 365), WEEK, true).is_some());
         let mut never = user(&["member"], true, 0);
         never.permissions_updated_at = None;
-        assert!(gate(&never, WEEK).is_none());
+        assert!(gate(&never, WEEK, true).is_none());
+    }
+
+    #[test]
+    fn a_password_account_is_inert_without_password_login() {
+        let password = user(&["member", "admin"], false, 0);
+        assert!(gate(&password, WEEK, false).is_none());
+        assert!(gate(&password, WEEK, true).is_some());
+        assert!(gate(&user(&["member"], true, 0), WEEK, false).is_some());
     }
 }

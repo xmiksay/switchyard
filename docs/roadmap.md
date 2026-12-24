@@ -111,9 +111,13 @@ není 2c (schvalování), zapisuje do space jen `admin`. Podfáze se nevydávaj�
     stejnými stringy jako claim) zakládá jen CLI (`switchyard user add <email> --perms
     member,admin`, `make dev-user`). Produkční login je OIDC. Skutečný IdP se testuje ručně proti
     instanci oauth.cz, CI používá mock IdP. Jednotná brána (`member`, `disabled_at`) platí i pro
-    heslové uživatele; jejich seznam je lokální a autoritativní, TTL na něj neplatí.
+    heslové uživatele; jejich seznam je lokální a autoritativní, TTL na něj neplatí. S vypnutým
+    `SY_PASSWORD_LOGIN` je heslový účet zcela neaktivní: brána (`principal::gate`) ho odmítne
+    stejným 401 jako zablokovaný účet pro session, OAuth token i service token.
   - **O2 – zdroj práv:** validovaný ID token (`iss`, `aud`/`azp`, `exp`, `nonce` při loginu).
     Refresh bez `id_token` se počítá jako neúspěšná obnova práv: snapshot zůstává a běží TTL.
+    ID token bez claimu `SY_OIDC_PERMS_CLAIM` znamená prázdná práva: snapshot se přepíše na `[]`
+    a uživatel okamžitě ztrácí přístup.
   - **O3 – kadence obnovy:** líně při použití session, když vypršel `access_expires_at` grantu.
     Bez sweeperu na pozadí.
   - **O4 – holý token login IdP na `/mcp`:** odloženo do 2b (spolu s OBO).

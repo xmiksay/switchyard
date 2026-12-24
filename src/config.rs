@@ -133,8 +133,9 @@ impl Config {
         Ok(())
     }
 
-    /// A complete, valid configuration for tests: every field at its production default, no
-    /// OIDC provider, a placeholder database URL. Tests override what they care about with
+    /// A complete, valid configuration for tests: every field at its production default except
+    /// `password_login`, which is on because test users are password accounts (inert with it
+    /// off), no OIDC provider, a placeholder database URL. Tests override what they care about with
     /// struct-update syntax (`Config { base_url: .., ..Config::for_tests() }`), so adding a
     /// field touches this one place rather than every test that builds a `Config`.
     #[doc(hidden)]
@@ -148,7 +149,7 @@ impl Config {
             allow_loopback_upstream: false,
             session_ttl: Duration::from_secs(3600),
             perms_ttl: Duration::from_secs(7 * 24 * 3600),
-            password_login: false,
+            password_login: true,
             max_request_bytes: 1024 * 1024,
             oidc: None,
             state: StateLimits::default(),

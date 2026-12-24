@@ -87,7 +87,8 @@ email offline_access` plus `SY_OIDC_EXTRA_SCOPES`, validates the ID token (`iss`
 session is used after the grant's access token expired, `server::grant` refreshes it under a row
 lock (exactly one `/token` call however many requests race) and re-reads the claim from the new ID
 token. `invalid_grant` deletes the grant and with it the session; a refresh without an ID token
-keeps the snapshot, and `SY_PERMS_TTL_HOURS` (7 days) bounds how old a snapshot may get.
+keeps the snapshot, an ID token without the claim empties it (`[]`, access ends at once), and
+`SY_PERMS_TTL_HOURS` (7 days) bounds how old a snapshot may get.
 
 **Password login is a dev/test option only** (roadmap O1): `SY_PASSWORD_LOGIN=true` shows the form
 and serves `POST /login`; users come from `switchyard user add <email> --perms …`, their list is
@@ -95,7 +96,8 @@ stored locally and never expires. `serve` refuses to start with neither login co
 
 **One gate, every entry point** (`server::principal::load_principal`): the user exists, is not
 disabled (`users.disabled_at`, `switchyard user disable|enable`), the snapshot carries `member`
-and — for an OIDC user — is younger than the TTL. Session, OAuth token and service token all pass
+and — for an OIDC user — is younger than the TTL; a password user passes only while
+`SY_PASSWORD_LOGIN` is on (off, its existing sessions and tokens get the same `401` as disabled). Session, OAuth token and service token all pass
 through it on every request; the result is an `authz::Principal`.
 
 **Authorization is one pure module, `authz`** — the claim × scope matrix is unit-tested there:

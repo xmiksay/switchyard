@@ -73,6 +73,8 @@ pub async fn setup() -> Result<Option<Harness>> {
         "SY_SECRET_KEYS" => Some(switchyard::secret::TEST_SECRET_KEYS.to_owned()),
         "SY_BASE_URL" => Some("http://test.local".to_owned()),
         "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
+        // Test users are password accounts, inert with password login off.
+        "SY_PASSWORD_LOGIN" => Some("true".to_owned()),
         _ => None,
     })?;
     let state = AppState::new(

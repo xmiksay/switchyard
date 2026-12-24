@@ -119,14 +119,17 @@ authorization server vlastní AS i login IdP.
 
 - Práva se čtou z **validovaného ID tokenu** (`iss`, `aud`/`azp`, `exp`, při loginu `nonce`) z
   claimu `SY_OIDC_PERMS_CLAIM`. Refresh bez `id_token` je neúspěšná obnova práv: snapshot zůstává
-  a běží TTL (`SY_PERMS_TTL_HOURS`, 7 dní).
+  a běží TTL (`SY_PERMS_TTL_HOURS`, 7 dní). Obnovený ID token **bez claimu** znamená prázdná
+  práva: snapshot se přepíše na `[]` a uživatel (bez `member`) okamžitě ztrácí přístup.
 - Grant session se obnovuje **líně při použití session** po vypršení `access_expires_at`, pod
   zámkem řádku, takže souběžné požadavky udělají jediné volání `/token`. `invalid_grant` smaže
   grant i session.
 - **Holý token login IdP na `/mcp`** (resource server výše) přijde až ve 2b spolu s OBO.
 - **Heslový login** je jen pro vývoj a testy, ve výchozím stavu vypnutý. Heslové uživatele a
   jejich lokální seznam práv zakládá CLI (`switchyard user add --perms`). Projde stejnou bránou
-  (`member`, `disabled_at`), TTL se na lokální seznam nevztahuje.
+  (`member`, `disabled_at`), TTL se na lokální seznam nevztahuje. S vypnutým `SY_PASSWORD_LOGIN`
+  je heslový účet **zcela neaktivní**: brána ho odmítne stejným 401 jako zablokovaný účet na
+  každém vstupu (session, OAuth token, service token), i s dříve vydanými přihlašovacími údaji.
 
 ### Delegace přes vlastní OAuth server
 

@@ -77,6 +77,8 @@ async fn setup_with_initial_pair() -> Result<Option<(Harness, String, String)>> 
         "DATABASE_URL" => Some("postgres://unused/unused".to_owned()),
         "SY_SECRET_KEYS" => Some(switchyard::secret::TEST_SECRET_KEYS.to_owned()),
         "SY_BASE_URL" => Some("http://test.local".to_owned()),
+        // Test users are password accounts, inert with password login off.
+        "SY_PASSWORD_LOGIN" => Some("true".to_owned()),
         _ => None,
     })?;
     let state = AppState::new(

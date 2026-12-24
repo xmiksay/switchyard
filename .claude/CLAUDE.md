@@ -49,14 +49,15 @@ account is created by the first sign-in, matched on `(issuer, subject)`, never e
 named by `SY_OIDC_PERMS_CLAIM`, stored as the **permission snapshot** `users.permissions`. The
 refresh token is a sealed **session grant** (`grants`), refreshed lazily on session use after its
 access token expired (`server::grant`, row-locked so racing requests make one `/token` call);
-`invalid_grant` ends the session, a refresh without an ID token keeps the snapshot, and
-`SY_PERMS_TTL_HOURS` bounds its age. **Password login is dev/test only** — `SY_PASSWORD_LOGIN=true`,
-users from `switchyard user add <email> --perms member,admin`, local list, no TTL.
+`invalid_grant` ends the session, a refresh without an ID token keeps the snapshot, an ID token
+without the claim empties it (`[]`, access ends at once), and `SY_PERMS_TTL_HOURS` bounds its age.
+**Password login is dev/test only** — `SY_PASSWORD_LOGIN=true`, users from `switchyard user add <email> --perms member,admin`, local list, no TTL.
 
 **One gate for every entry point:** `server::principal::load_principal` — exists, not
-`disabled_at`, `member` in the snapshot, TTL — for sessions, OAuth tokens and service tokens alike,
-on every request. `switchyard user disable` deletes sessions, grants and OAuth tokens and blocks
-service tokens; `enable` reverses the block.
+`disabled_at`, `member` in the snapshot, TTL, and no password account unless `SY_PASSWORD_LOGIN`
+is on (off, it is inert: same 401 as disabled) — for sessions, OAuth tokens and service tokens
+alike, on every request. `switchyard user disable` deletes sessions, grants and OAuth tokens and
+blocks service tokens; `enable` reverses the block.
 
 **Authorization lives in `src/authz` and nowhere else** — pure, unit-tested as a claim × scope
 matrix. Claims (`member`, `editor`, `approver`, `admin`, `endpoint.<slug>.call|review`,
@@ -173,8 +174,8 @@ deployment-specific lives here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_runs_state`) that the Fáze 2 sub-phases may still edit; append-only applies from the
   first switchyard release.
-- **Tests:** `Config::for_tests()`, `Stores::for_tests(db)` and `Keyring::for_tests()` (a public
-  key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
+- **Tests:** `Config::for_tests()` (with `password_login: true`, unlike production),
+  `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
   list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`.
 
 ## Conventions & invariants
