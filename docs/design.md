@@ -194,7 +194,7 @@ agentů pro polling, hesla k ověření…).
 dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE, id z presetu, vždy se sha256 těla) →
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
 algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
-Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) dodávají pluginy (sekce 10).
+Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) dodávají pluginy ([`plugins.md`](plugins.md)).
 Hook bez secretu nejde uložit. **Přehrát doručení:** uložené doručení (nebo vložený
 payload) jde spustit proti draftu cílového balíčku, jen autorem draftu a s jeho právy.
 Tak se hook otestuje end-to-end před schválením. Secret je write-only (UI ani API ho nevrátí). Retry jen při
@@ -353,42 +353,7 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 
 ## 10. Pluginy
 
-Plugin je **verzovaný pack** (YAML, stejný formát jako dnes) s manifestem. Nový druh
-entity nevzniká, plugin jen balí existující věci:
-
-```yaml
-plugin: slack
-version: 1.2.0
-config:                              # vyplní instalující
-  bot_token: { kind: app_instance, app: slack, type: token }
-  signing_secret: { kind: hook_secret }
-definitions:
-  service: slack                     # https://slack.com/api
-  api_calls: [chat_post_message, conversations_history]
-  hook_preset: slack                 # parametrizace obecného `hmac` (v0 + timestamp)
-packages:
-  notify:                            # notify(channel, text)
-  on_message:                        # Slack event → #{user, channel, text, thread}
-```
-
-- **Výstup** (poslat zprávu) je balíček pluginu, který ostatní balíčky volají jako jakýkoli
-  jiný schválený balíček.
-- **Vstup** jde přes hook s presetem z pluginu → normalizační balíček → balíček uživatele.
-  Jen veřejný webhook, žádný polling.
-- **Instalace** je import packu do space nebo do osobního prostoru. Všechny věci vzniknou
-  jako **draft** a schvalují se jako cokoli jiného. Plugin nemá žádnou výjimku. Instalace do
-  space smí `admin` (pluginy nesou hooky a autorizace). Kolize s existující věcí, která
-  nepochází z téhož pluginu, je chyba. Hook a cron z packu založí jen `admin`.
-- **Konfigurace:** instalující vyplní autorizace a secret hooku. Secrets nikdy nejsou
-  součástí packu.
-- **Aktualizace** na novou verzi mění hashe, takže dotčené věci jdou znovu do draftu.
-- První pluginy: GitHub, GitLab (místo dřívějších vestavěných presetů), Slack, Telegram.
-- **Zdroj:** pluginy žijí v tomto repozitáři jako YAML ve složce `plugins/<name>/plugin.yaml`
-  a do binárky se zabalí při buildu (jako SPA přes `rust-embed`). UI a CLI
-  (`switchyard plugin list|install`) nabízí jen tyto vestavěné. Import odjinud (URL, git,
-  registr) zatím není.
-- **Později:** chat s agentem přes Slack nebo Telegram jako napojení na rozhraní zpráv session
-  ([`agents.md`](agents.md)).
+Plugin jako verzovaný pack, instalace, konfigurace a zdroj: [`plugins.md`](plugins.md).
 
 ## 11. Invarianty
 
