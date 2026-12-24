@@ -1,4 +1,4 @@
-# api2mcp — project brief
+# switchyard — project brief
 
 **MCP Tool Factory.** Turns curated HTTP API calls into MCP tools. A human defines a service, at
 most one auth provider for it, api_calls and scripts; an endpoint selects a subset of them by tag
@@ -11,10 +11,13 @@ every time, with a bounded blast radius and a record of what happened.
 See [`../plan.md`](../plan.md) for the design document and [`../docs/architecture.md`](../docs/architecture.md)
 for the module-level map.
 
-**Direction:** the project is becoming **switchyard** (webhooks, Rune scripts, runners for commands
-and Claude Code agents, IdP permissions). Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md) , [`../docs/agents.md`](../docs/agents.md) and [`../docs/plugins.md`](../docs/plugins.md);
-phases and decisions: [`../docs/roadmap.md`](../docs/roadmap.md). Until a phase lands, this brief
-and `architecture.md` describe the current code, not the target.
+**Direction:** this is **switchyard** (renamed from its predecessor in roadmap Phase 0), growing
+towards webhooks, Rune scripts, runners for commands and Claude Code agents, and IdP permissions.
+Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md),
+[`../docs/agents.md`](../docs/agents.md) and [`../docs/plugins.md`](../docs/plugins.md); phases and
+decisions: [`../docs/roadmap.md`](../docs/roadmap.md). The layers and contracts that must stay
+replaceable are in [`architecture.md`](../docs/architecture.md#replaceable-layers-and-contracts).
+Until a phase lands, this brief and `architecture.md` describe the current code, not the target.
 
 ## Build & run
 
@@ -28,7 +31,7 @@ make dev          # vite on :5173 proxying /api, /mcp, /oauth, /login to :8080
 make db-create    # create the role and database (idempotent)
 make migrate      # apply migrations
 make seed         # import examples/demo.pack.yaml
-make image        # container image api2mcp:dev (same Dockerfile the release workflow pushes)
+make image        # container image switchyard:dev (same Dockerfile the release workflow pushes)
 ```
 
 `DATABASE_URL` is required; copy `.env.example` to `.env`. The database is a **Postgres you run
@@ -45,11 +48,11 @@ exclusively from the session cookie and never inspects `Authorization` at all �
 property of the router, not a per-route check).
 
 **Human login is a password form, an external OIDC provider, or both** (`server::login`,
-`server::login_oidc`, `server::oidc`), configured entirely through `A2M_OIDC_ISSUER` /
-`A2M_OIDC_CLIENT_ID` / `A2M_OIDC_CLIENT_SECRET` — all three or none. No client secret ever lives in
+`server::login_oidc`, `server::oidc`), configured entirely through `SY_OIDC_ISSUER` /
+`SY_OIDC_CLIENT_ID` / `SY_OIDC_CLIENT_SECRET` — all three or none. No client secret ever lives in
 the database. A returning OIDC user is matched on `(issuer, subject)`, **never** on email (email is
 mutable, provider-side); an account with no identity bound yet (a password account, or one
-pre-provisioned with `api2mcp user add --oidc-only`) is claimed on first sign-in only when the
+pre-provisioned with `switchyard user add --oidc-only`) is claimed on first sign-in only when the
 provider asserts `email_verified: true` and the email matches exactly.
 
 **Auth belongs to the service, not the api_call.** `auth_providers.service_id` is `UNIQUE` — a
@@ -80,13 +83,13 @@ signed-in session is the only way to create, change or delete one; there is no C
 `scripts`, `endpoints`, `runs` and `service_tokens`. Slugs are unique **per owner**
 (`ux_*_owner_slug`), not globally — two different people's `demo` endpoints coexist fine.
 Sharing between owners is out-of-band, via a YAML pack, never a shared row — export/import is
-both a CLI pair (`api2mcp export`/`api2mcp import`) and an HTTP pair
+both a CLI pair (`switchyard export`/`switchyard import`) and an HTTP pair
 (`GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`), both calling the identical
 `pack::{export_endpoint,validate,import}` functions: one format, several entry points.
 
 **Self-service tokens.** `service_tokens.scopes` is gone — a resolved, unrevoked, unexpired token
 may call tools, full stop. `POST/GET /api/tokens`, `DELETE /api/tokens/{id}` let a signed-in user
-mint/list/revoke their own tokens (mirrors `api2mcp token mint/list/revoke` on the CLI), with
+mint/list/revoke their own tokens (mirrors `switchyard token mint/list/revoke` on the CLI), with
 per-endpoint grants (`service_token_endpoints`): empty means every endpoint, non-empty means
 exactly those. `restricted` is a real column, not inferred from an empty grant set — deleting a
 granted endpoint cascades its grant rows away, and inferring "restricted" from "has grants" would
@@ -96,10 +99,11 @@ The read-write admin JSON API and its test-run routes (`POST /api/api_calls/{slu
 `POST /api/scripts/{slug}/test`) live under `server::api`; see
 [`docs/architecture.md`](../docs/architecture.md) for the full route table.
 
-**Releases** are a container image, `ghcr.io/xmiksay/api2mcp:X.Y.Z`, pushed by
+**Releases** are a container image, `ghcr.io/xmiksay/switchyard:X.Y.Z`, pushed by
 `.github/workflows/release.yml` on a `vX.Y.Z` tag — only after the `ci.yml` gate passes (reused via
 `workflow_call`) and only if the tag equals `Cargo.toml`'s version. F13 runs it via Argo CD from
-the f13 `deploy` repo (chart `charts/api2mcp`); nothing deployment-specific lives here.
+the f13 `deploy` repo, which still runs the pre-rename image until it migrates by hand; nothing
+deployment-specific lives here.
 
 ## Gotchas
 
@@ -112,7 +116,7 @@ the f13 `deploy` repo (chart `charts/api2mcp`); nothing deployment-specific live
 - **The compiler is pinned in `rust-toolchain.toml`** — CI, `make verify` and the image all build
   with it (trybuild's `tests/ui/*.stderr` snapshots change wording between releases). Bumping it
   means `TRYBUILD=overwrite` for those snapshots and nothing else.
-- **The image build has no `.git`.** `build.rs` takes the commit from `A2M_COMMIT` when set (the
+- **The image build has no `.git`.** `build.rs` takes the commit from `SY_COMMIT` when set (the
   Dockerfile's `GIT_COMMIT` build arg), else `git rev-parse`, else `unknown`. The image runs as
   UID 10001 on a read-only root FS — the server must never need to write outside `/tmp`.
 - **`rust-embed` reads from disk in debug builds**, so after `make ui` the new assets are served

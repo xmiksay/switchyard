@@ -32,7 +32,7 @@ rows (or an imported YAML pack)
         │
         ├──► server::mcp     tools/list, tools/call, invoke
         ├──► script          Rhai, api() / api_many() / api_try()
-        └──► cli             api2mcp call / script run
+        └──► cli             switchyard call / script run
                  │
                  ▼
             runtime::Executor ──► http:: bind → guard → auth → send → body → project
@@ -82,10 +82,10 @@ admin/non-admin distinction among any of them** — `users.is_admin`, `assert_ad
 
 | Kind | Resolved from | Can reach |
 |---|---|---|
-| `Session` | the `a2m_session` cookie (`server::login`, `server::login_oidc`), via `Caller`'s `FromRequestParts` impl | every route under `/api/*`, scoped to definitions it **owns** — full read/write, no narrower role |
+| `Session` | the `sy_session` cookie (`server::login`, `server::login_oidc`), via `Caller`'s `FromRequestParts` impl | every route under `/api/*`, scoped to definitions it **owns** — full read/write, no narrower role |
 | `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_mcp`'s OAuth branch), *not* through the extractor above | `/mcp/*` only — built by hand inside the MCP handler, never surfaced to `/api/*` |
-| `ServiceToken` | a bearer token minted by `api2mcp token mint` or `POST /api/tokens` | `/mcp/*` only, restricted to its granted endpoints (or every endpoint, if unrestricted) — never `/api/*` |
-| `Cli` | running the `api2mcp` binary directly | everything; a process that can run it already has full DB and credential access |
+| `ServiceToken` | a bearer token minted by `switchyard token mint` or `POST /api/tokens` | `/mcp/*` only, restricted to its granted endpoints (or every endpoint, if unrestricted) — never `/api/*` |
+| `Cli` | running the `switchyard` binary directly | everything; a process that can run it already has full DB and credential access |
 
 An OAuth-authenticated caller has its own `CallerKind::Oauth` tag rather than borrowing
 `Session`. It briefly did share it, and that turned out to matter: every run recorded through
@@ -101,11 +101,11 @@ handler performs — and so not something a route added later can forget.
 
 **Human login** is a server-rendered password form (`GET`/`POST /login`), an external OIDC provider
 (`GET /login/oidc/start` / `.../callback`), or both — configured entirely through
-`A2M_OIDC_ISSUER`/`A2M_OIDC_CLIENT_ID`/`A2M_OIDC_CLIENT_SECRET` (all three or none; no client secret
+`SY_OIDC_ISSUER`/`SY_OIDC_CLIENT_ID`/`SY_OIDC_CLIENT_SECRET` (all three or none; no client secret
 ever lives in the database). A returning OIDC user is matched on `(issuer, subject)`, never email —
 email is mutable provider-side data, so matching a *linked* account on it would let a changed email
 hijack it. An account with no identity bound yet (a plain password account, or one pre-provisioned
-with `api2mcp user add --oidc-only`) is claimed on the first OIDC sign-in whose asserted email is
+with `switchyard user add --oidc-only`) is claimed on the first OIDC sign-in whose asserted email is
 `email_verified: true` and matches exactly — safe specifically because that row has no identity to
 take over yet. Login and OAuth consent are server-rendered, not SPA views (see
 [Deliberate non-obvious choices](#deliberate-non-obvious-choices)).
@@ -186,6 +186,28 @@ differently. Without it the log could only be filtered by matching prose.
 `run_calls.seq` is the **input** index of a
 fan-out, never the completion index — invariant I7 made durable.
 
+## Replaceable layers and contracts
+
+Each layer below sits behind one interface so its implementation can be swapped without touching
+the rest (design §11). The right-hand column is what the code has today; later roadmap phases fill
+in the rest behind the same interface, never by widening it.
+
+| Layer | Interface | Today | Replaceable by |
+|---|---|---|---|
+| execution | `Executor` | `runtime::Executor`, in-process on the server | runner daemon → k8s Job |
+| agent | `AgentRuntime` | — (not built yet) | Claude Code first, other CLIs later |
+| scripts | host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | Rhai, `api` / `api_many` / `api_try` (`script`) | Rune, then any other engine |
+| authorization | authorization kind | `auth_providers` per service (`http::auth`) | new flows and IdPs |
+| inputs | hook, cron, MCP, HTTP API, message channels | MCP (`server::mcp`) and the session-only admin API (`server::api`) | more channels and plugins |
+
+**Contracts that change only deliberately** — each change is a conscious, documented decision,
+never a side effect of an implementation swap:
+
+- the core data model (objects, versions, pins, `authz`);
+- the claim format in the IdP;
+- the HTTP API under `/api/v1`;
+- MCP tool names and the script host API.
+
 ## Invariants
 
 The seven invariants and the exact function enforcing each are in the crate-level doc comment in
@@ -242,7 +264,7 @@ write path, and pushes the entire audit burden onto the run log.
 - **Tokens are stored as sha256 hashes**, not argon2 — a token is 244 bits of randomness, so a fast
   hash is safe and a KDF on every MCP call is not. Passwords are argon2id.
 - **Self-service tokens** (`POST/GET /api/tokens`, `DELETE /api/tokens/{id}`) let a signed-in user
-  mint their own MCP bearer token — the same lifecycle `api2mcp token mint/list/revoke` has always
+  mint their own MCP bearer token — the same lifecycle `switchyard token mint/list/revoke` has always
   had on the CLI, now reachable from the SPA. A token's `endpoints` grant list (`service_token_
   endpoints`) works like a GitHub PAT: empty means every endpoint, non-empty means exactly those.
   The restriction is enforced where an endpoint slug is resolved per MCP request

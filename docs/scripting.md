@@ -412,7 +412,7 @@ Its `callable` map (`get: get-item`, `list: list-items`) is what lets `api("list
 `api("get", ...)` resolve at all — try it against `examples/demo.pack.yaml` with:
 
 ```bash
-api2mcp script run item-summary --endpoint demo
+switchyard script run item-summary --endpoint demo
 ```
 
 ## Debugging a failing script
@@ -420,7 +420,7 @@ api2mcp script run item-summary --endpoint demo
 A syntax error, an uncaught exception, a termination (wall-clock or an uncatchable resource limit),
 or a panic in the engine all come back as the same shape: a `kind`
 (`compile`/`runtime`/`terminated`/`panic`), a `message`, and — when Rhai had a position for it — a
-`line`, `column`, and a source snippet with a `^` caret under the offending column. `api2mcp script
+`line`, `column`, and a source snippet with a `^` caret under the offending column. `switchyard script
 run` prints this to stderr; `POST /api/scripts/{slug}/test` returns it in the response body as
 `failure`.
 
