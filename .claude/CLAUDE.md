@@ -13,7 +13,8 @@ for the module-level map.
 
 **Direction:** this is **switchyard** (renamed from its predecessor in roadmap Phase 0), growing
 towards webhooks, runners for commands and Claude Code agents, and IdP permissions. Roadmap Fáze 1
-(Rune scripts and the script state store) has landed.
+(Rune scripts and the script state store) and Fáze 2a (identity, permissions, scopes, encrypted
+secrets) have landed.
 Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md),
 [`../docs/agents.md`](../docs/agents.md) and [`../docs/plugins.md`](../docs/plugins.md); phases and
 decisions: [`../docs/roadmap.md`](../docs/roadmap.md). The layers and contracts that must stay
@@ -31,30 +32,51 @@ make run          # server on :8080
 make dev          # vite on :5173 proxying /api, /mcp, /oauth, /login to :8080
 make db-create    # create the role and database (idempotent)
 make migrate      # apply migrations
-make seed         # import examples/demo.pack.yaml
+make seed         # import examples/demo.pack.yaml into the shared space
+make dev-user     # local password admin for SY_PASSWORD_LOGIN=true (dev only)
 make image        # container image switchyard:dev (same Dockerfile the release workflow pushes)
 ```
 
-`DATABASE_URL` is required; copy `.env.example` to `.env`. The database is a **Postgres you run
+`DATABASE_URL` and `SY_SECRET_KEYS` are required; copy `.env.example` to `.env`. The database is a **Postgres you run
 locally** — there is no container for it. `make db-create` sets up the role and database
 idempotently; `make db-reset` drops and recreates it.
 
-## Auth & ownership
+## Auth, permissions & scopes
 
-**There is no admin.** `users.is_admin`, `assert_admin` and `SCOPE_ADMIN` do not exist. A signed-in
-session can read and write every definition *it owns*, full stop — see `server::identity`'s
-module doc. A service token or an OAuth-authenticated MCP client can only call tools over `/mcp`;
-neither can construct a `Caller` that reaches `/api/*` (`Caller`'s `FromRequestParts` impl resolves
-exclusively from the session cookie and never inspects `Authorization` at all — a structural
-property of the router, not a per-route check).
+**Login is OIDC; permissions are the IdP's claim** (`server::login_oidc`, `server::oidc`). The
+account is created by the first sign-in, matched on `(issuer, subject)`, never email. The ID token
+(validated `iss`/`aud`/`azp`/`exp`/`nonce`, unsigned-check per OIDC Core §3.1.3.7) carries the claim
+named by `SY_OIDC_PERMS_CLAIM`, stored as the **permission snapshot** `users.permissions`. The
+refresh token is a sealed **session grant** (`grants`), refreshed lazily on session use after its
+access token expired (`server::grant`, row-locked so racing requests make one `/token` call);
+`invalid_grant` ends the session, a refresh without an ID token keeps the snapshot, and
+`SY_PERMS_TTL_HOURS` bounds its age. **Password login is dev/test only** — `SY_PASSWORD_LOGIN=true`,
+users from `switchyard user add <email> --perms member,admin`, local list, no TTL.
 
-**Human login is a password form, an external OIDC provider, or both** (`server::login`,
-`server::login_oidc`, `server::oidc`), configured entirely through `SY_OIDC_ISSUER` /
-`SY_OIDC_CLIENT_ID` / `SY_OIDC_CLIENT_SECRET` — all three or none. No client secret ever lives in
-the database. A returning OIDC user is matched on `(issuer, subject)`, **never** on email (email is
-mutable, provider-side); an account with no identity bound yet (a password account, or one
-pre-provisioned with `switchyard user add --oidc-only`) is claimed on first sign-in only when the
-provider asserts `email_verified: true` and the email matches exactly.
+**One gate for every entry point:** `server::principal::load_principal` — exists, not
+`disabled_at`, `member` in the snapshot, TTL — for sessions, OAuth tokens and service tokens alike,
+on every request. `switchyard user disable` deletes sessions, grants and OAuth tokens and blocks
+service tokens; `enable` reverses the block.
+
+**Authorization lives in `src/authz` and nowhere else** — pure, unit-tested as a claim × scope
+matrix. Claims (`member`, `editor`, `approver`, `admin`, `endpoint.<slug>.call|review`,
+`agent.<slug>.call|read|write`) match **exactly**. Space objects: every `member` reads, only
+`admin` writes (until 2c), calling a space endpoint takes `admin`, `approver` or
+`endpoint.<slug>.call`. Personal objects: the owner only; claims never apply; an `admin` may *read*
+another user's metadata and runs, nothing else. A refusal on someone else's object looks exactly
+like a missing one (`404` / MCP `-32001`). `server::api::access` applies it to every API route and
+the MCP control plane (which writes personal by default, `scope: space` for admin only).
+
+**The session cookie works only on `/api/*` (the SPA's admin API).** `Caller`'s extractor reads
+only the cookie and refuses `/api/v1/*`; `/mcp*` and the `/api/v1/*` stub (2d) authenticate bearer
+only (`server::auth::authenticate_bearer`) and never read the cookie. A service token carries its
+owner's current permissions ∩ its endpoint grants (`EndpointGrants`, empty = nothing).
+
+**Every definition has a scope** — the shared space or one user's personal space (`model::Scope`;
+`scope_kind` + nullable `owner_id` on `services`, `auth_providers`, `api_calls`, `scripts`,
+`endpoints`, `runs`, `state_entries`). **Slugs are unique per kind across every scope**; endpoint
+slugs `agents`, `runs`, `openapi` are reserved. A definition references only definitions in its own
+scope. Create defaults to `personal` (`scope` in the body; `?scope=` on lists).
 
 **Auth belongs to the service, not the api_call.** `auth_providers.service_id` is `UNIQUE` — a
 service has at most one provider, and every api_call on that service uses it automatically; an
@@ -66,11 +88,11 @@ per api_call.
 
 **A credential is either an env var name or a stored value.** `auth_providers` names exactly one
 source: `credential_env_key` (a variable the server reads at send time — only `SY_CRED_*`, checked
-on write and again in `Secret::load`, so a user cannot point it at `DATABASE_URL`) or `credential_value` (the
-credential itself, in **plaintext**, for the per-owner case — each owner needs their own token for
-the same upstream, which a process-wide variable cannot express). The accepted trade is that a
-database dump carries every stored credential. I4 is unaffected: it forbids a credential reaching
-a model-visible surface, not persistence — the API returns only `has_stored_credential`, and no
+on write and again in `Secret::load`; **space providers only**, a user never uses a process-wide
+credential) or `credential_value` (a personal provider's own credential, **sealed** with the
+keyring). **Secrets are AES-256-GCM-sealed** (`secret::Keyring`, `SY_SECRET_KEYS` = `kid:base64,…`,
+first active) as `{kid, nonce, ct}` with AAD `(table, column, row id)`; `Keyring::seal` is the only
+way a `Secret` reaches the database. I4: the API returns only `has_stored_credential`, and no
 MCP control-plane tool can read, create or modify an auth provider or any credential (endpoint
 views expose only the slugs of the providers an endpoint is scoped to).
 
@@ -81,14 +103,11 @@ ignoring it). Importing a pack never creates or touches a credential; a provider
 afterwards, per service, through `/api/auth_providers` (the web UI's auth-provider screens) — a
 signed-in session is the only way to create, change or delete one; there is no CLI command for it.
 
-**Every definition is owned.** `owner_id` sits on `services`, `auth_providers`, `api_calls`,
-`scripts`, `endpoints`, `runs` and `service_tokens` (and on `state_entries`, the script state
-store). Slugs are unique **per owner**
-(`ux_*_owner_slug`), not globally — two different people's `demo` endpoints coexist fine.
-Sharing between owners is out-of-band, via a YAML pack, never a shared row — export/import is
-both a CLI pair (`switchyard export`/`switchyard import`) and an HTTP pair
-(`GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`), both calling the identical
-`pack::{export_endpoint,validate,import}` functions: one format, several entry points.
+**Sharing is via packs.** Export/import is a CLI pair (`switchyard export --endpoint <slug>`,
+`switchyard import --space|--user <email|id> <pack>`) and an HTTP pair (`GET
+/api/endpoints/{slug}/pack`, `POST /api/packs/import?scope=`), both calling the identical
+`pack::{export_endpoint,validate,import}` functions. A pack slug already taken in another scope is
+a conflict — there is no shadowing.
 
 **Self-service tokens.** `service_tokens.scopes` is gone — a resolved, unrevoked, unexpired token
 may call tools, full stop. `POST/GET /api/tokens`, `DELETE /api/tokens/{id}` let a signed-in user
@@ -140,17 +159,23 @@ deployment-specific lives here.
   only through the bridge channel; Rune values are `!Send`, so nothing but JSON and
   `ScriptFailure` crosses back. A CPU loop is stopped by the instruction budget, not the
   wall-clock watchdog (which only fires at an `.await`).
-- **Script state is partitioned by the plan owner** (`state_entries`, `store::StateStore`) until
-  Fáze 2's spaces. Every write takes a per-owner advisory lock; keep it that way, or the key limit
-  and `state_cas(.., 0, ..)` stop being race-free.
+- **Script state is partitioned by the plan's scope** (`state_entries`, `store::StateStore`; the
+  space is `owner_id IS NULL`). Every write takes a per-scope advisory lock; keep it that way, or
+  the key limit and `state_cas(.., 0, ..)` stop being race-free.
 - **`serde_json` must never enable `preserve_order`.** Output JSON objects are key-sorted
   everywhere (packs, digests, schemas) — the surviving half of the retired I7.
 - **Never run `vue-tsc --noEmit` directly against `web/`.** The project is `composite: true`
   (project references), so a bare `--noEmit` invocation can exit `0` while silently checking
   nothing. Always go through `npm run typecheck` (`vue-tsc -b --force`) or `make lint`.
-- **Slugs are unique per owner, not globally.** `ux_*_owner_slug` on `services`/`auth_providers`/
-  `api_calls`/`scripts`/`endpoints` — a lookup or a pack import must always scope by `owner_id`,
-  never assume a bare slug is globally unique.
+- **Slugs are unique per kind across every scope** (`ux_*_slug`). Authorization starts from
+  `Store::scope_of(slug)`; every other lookup still filters by scope (`store::in_scope`) so a
+  reference can never cross scopes.
+- **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
+  `m0003_runs_state`) that the Fáze 2 sub-phases may still edit; append-only applies from the
+  first switchyard release.
+- **Tests:** `Config::for_tests()`, `Stores::for_tests(db)` and `Keyring::for_tests()` (a public
+  key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
+  list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`.
 
 ## Conventions & invariants
 

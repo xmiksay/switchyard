@@ -95,6 +95,7 @@ osobní rutina uživatele (skript nad cyberscore_obo) ──► stejně, na jeho
 | Způsob | Co přinese | Delegace |
 |---|---|---|
 | OIDC login do UI | session cookie | grant vázaný na session (refresh token login IdP, šifrovaně) |
+| heslový login (jen vývoj a testy, `SY_PASSWORD_LOGIN`, ve výchozím stavu vypnutý) | session cookie | žádná |
 | MCP přes vlastní AS | OAuth token switchyardu | grant vázaný na MCP grant (refresh token z consentu) |
 | MCP / API s tokenem login IdP | JWT od login IdP, `aud` = switchyard | jen ten token, **krátká instance** |
 | **systémový token** | token vydaný switchyardem s životností | žádná, jen nedelegované autorizace |
@@ -113,6 +114,19 @@ je v `SY_OIDC_ALLOWED_CLIENTS`. Uživatele najde podle `(iss, sub)`. Neznámý s
 Práva čte přímo z claimu tokenu.
 Protected resource metadata (`/.well-known/oauth-protected-resource`) uvádí jako
 authorization server vlastní AS i login IdP.
+
+**Rozhodnutí 2a** (roadmap, Fáze 2a):
+
+- Práva se čtou z **validovaného ID tokenu** (`iss`, `aud`/`azp`, `exp`, při loginu `nonce`) z
+  claimu `SY_OIDC_PERMS_CLAIM`. Refresh bez `id_token` je neúspěšná obnova práv: snapshot zůstává
+  a běží TTL (`SY_PERMS_TTL_HOURS`, 7 dní).
+- Grant session se obnovuje **líně při použití session** po vypršení `access_expires_at`, pod
+  zámkem řádku, takže souběžné požadavky udělají jediné volání `/token`. `invalid_grant` smaže
+  grant i session.
+- **Holý token login IdP na `/mcp`** (resource server výše) přijde až ve 2b spolu s OBO.
+- **Heslový login** je jen pro vývoj a testy, ve výchozím stavu vypnutý. Heslové uživatele a
+  jejich lokální seznam práv zakládá CLI (`switchyard user add --perms`). Projde stejnou bránou
+  (`member`, `disabled_at`), TTL se na lokální seznam nevztahuje.
 
 ### Delegace přes vlastní OAuth server
 
@@ -288,7 +302,11 @@ role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic nes
   právo. `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
 - **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
   uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
-  `cancel`.
+  `cancel`. Je **vratný** (rozhodnutí 2a/O5): `disable` smaže sessions, granty a OAuth tokeny,
+  systémové tokeny jen blokuje; `user enable` vrátí login a systémové tokeny znovu fungují.
+  (`cancel` běžících runů přijde se sjednocenými runy ve 2d.)
+- **MCP control plane** (holé `/mcp`) zapisuje do osobního prostoru volajícího; `admin` smí
+  parametrem `scope` i do space (rozhodnutí 2a/O6).
 - Pokud cílové API kontroluje jen scope a cílová app nemá Assignment required, OBO dá
   přístup každému. Endpointy s takovými delegovanými instancemi se pak udělují úzce stejně
   jako aplikační.

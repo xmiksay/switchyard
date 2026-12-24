@@ -158,10 +158,10 @@ Every element `api_many` returns, and everything `api_try` returns:
 ## State: `state_get`, `state_set`, `state_delete`, `state_compare`, `state_cas`
 
 A key-value store that keeps values between runs — processed ids, an agent instance id to poll
-later, a PIN to verify. An entry is addressed by **namespace + key** and belongs to the **owner**
-of the endpoint the script runs on; a script cannot name another owner's state, and within one
-owner every script reads and writes freely. (Fáze 2 replaces the owner partition with space /
-personal scopes.) All five are `async` and return a `Result`.
+later, a PIN to verify. An entry is addressed by **namespace + key** and belongs to the **scope**
+of the endpoint the script runs on — the shared space, or one user's personal space; a script
+cannot name another scope's state, and within one scope every script reads and writes freely. All
+five are `async` and return a `Result`.
 
 | Function | `Ok` value |
 |---|---|
@@ -194,7 +194,7 @@ if !state_cas("github", "processed", version, ids, #{ttl: days(7)}).await? {
 
 **Limits.** Each `state_*` call counts as one call against the run's `max_calls` budget (I6).
 `SY_STATE_MAX_VALUE_BYTES` (default 65536) caps a value's JSON encoding, `SY_STATE_MAX_KEYS`
-(default 10000) caps live keys per owner, and `SY_STATE_MAX_COMPARES` (default 10) caps argon2id
+(default 10000) caps live keys per scope, and `SY_STATE_MAX_COMPARES` (default 10) caps argon2id
 operations per run — every `state_compare` and every `"hash"`-mode `state_set` / `state_cas`. Namespaces and keys are 1–256
 bytes. A refusal is an `Err` with one of these kinds: `invalid_argument`, `value_too_large`,
 `key_limit`, `compare_limit`, `budget_exceeded`, `hash_not_readable`, `not_hash`,
@@ -333,7 +333,7 @@ A termination is kind `terminated`; no script code runs after it.
 | `eval` | Rune has none. |
 | `timestamp()` | Time enters only through `execution_start()`/`now()`, visibly. |
 | HTTP beyond `api`/`api_many`/`api_try` | I1: those are the only path to `runtime::dispatch`, and only to api_calls the endpoint exposes to this script. |
-| Database access beyond `state_*` | Only the owner's `state_entries`, through the bridge. |
+| Database access beyond `state_*` | Only its scope's `state_entries`, through the bridge. |
 
 ## A complete example
 

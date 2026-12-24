@@ -63,7 +63,8 @@ fast and the integration suite small, and it is worth defending against convenie
 | `model` | Domain types. No `sea_orm`, no clock, no I/O. |
 | `schema` | Generates the MCP `inputSchema` from the typed param list, and binds caller arguments against that list — never against the generated schema. |
 | `http` | The upstream client. Where I2, I3 and I4 are physically enforced. |
-| `secret` | `Secret`: no `Debug`/`Display`/`Serialize`, one `pub(crate)` exit into a sensitive `HeaderValue`. |
+| `secret` | `Secret`: no `Debug`/`Display`/`Serialize`, `pub(crate)` exits only into a sensitive `HeaderValue` or an IdP token request; `Keyring` seals every stored secret (AES-256-GCM, AAD per row). |
+| `authz` | Pure authorization: the permission claim parser (`Perms`), `Principal`, `check(caller, endpoint, tool, verb)`, `can_read`/`can_write`/`can_test_run`/`can_read_run`. |
 | `project` | Declarative JSONPath projection. |
 | `resolve` | Rows → validated `EndpointPlan`. The invariant chokepoint. |
 | `runtime` | Budgets, dispatch, fan-out, partial failure, the tagged `{kind, message, status}` error object (`error_object`) every failed call is described by, the audit record. |
@@ -71,64 +72,70 @@ fast and the integration suite small, and it is worth defending against convenie
 | `store` | Per-aggregate façades over the database, including `StateStore` for the script state store. |
 | `entity`, `migration` | SeaORM entities and in-crate migrations. |
 | `pack` | Portable YAML export/import — carries no auth providers at all (an api_call names none of its own, and a pack has no `auth_providers` map either). |
-| `server` | MCP data plane, OAuth 2.1 AS, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`), embedded SPA. |
+| `server` | Login (OIDC, `server::grant` refresh; dev password form), the account gate (`server::principal`), MCP data plane, OAuth 2.1 AS, the `/api/v1` bearer-only stub, the read-write admin JSON API (CRUD over every definition plus `POST /api/{api_calls,scripts}/{slug}/test`, `GET /api/endpoints/{slug}/plan`, `GET /api/endpoints/{slug}/pack`, `POST /api/packs/import`), embedded SPA. |
 | `cli` | Local-process entry points, including everything an agent must never be able to do. |
 
 ## Auth model
 
-Three `CallerKind` variants ([`Caller`](../src/server/identity.rs)), resolved four ways, and **no
-admin/non-admin distinction among any of them** — `users.is_admin`, `assert_admin` and
-`SCOPE_ADMIN` do not exist:
+**Identity comes from the login IdP (OIDC), permissions from its claim** (roadmap Fáze 2a,
+[`identity.md`](identity.md) §2/§7, [`design.md`](design.md) §3). The account is created by the
+first sign-in and matched on `(issuer, subject)`, never on email. The login asks for `openid profile
+email offline_access` plus `SY_OIDC_EXTRA_SCOPES`, validates the ID token (`iss`, `aud`/`azp`, `exp`,
+`nonce`; no signature check — the token comes straight from the token endpoint over TLS, OIDC Core
+§3.1.3.7) and stores the claim named by `SY_OIDC_PERMS_CLAIM` as the user's **permission snapshot**
+(`users.permissions`). The refresh token becomes a **session grant** (`grants`, sealed); when a
+session is used after the grant's access token expired, `server::grant` refreshes it under a row
+lock (exactly one `/token` call however many requests race) and re-reads the claim from the new ID
+token. `invalid_grant` deletes the grant and with it the session; a refresh without an ID token
+keeps the snapshot, and `SY_PERMS_TTL_HOURS` (7 days) bounds how old a snapshot may get.
+
+**Password login is a dev/test option only** (roadmap O1): `SY_PASSWORD_LOGIN=true` shows the form
+and serves `POST /login`; users come from `switchyard user add <email> --perms …`, their list is
+stored locally and never expires. `serve` refuses to start with neither login configured.
+
+**One gate, every entry point** (`server::principal::load_principal`): the user exists, is not
+disabled (`users.disabled_at`, `switchyard user disable|enable`), the snapshot carries `member`
+and — for an OIDC user — is younger than the TTL. Session, OAuth token and service token all pass
+through it on every request; the result is an `authz::Principal`.
+
+**Authorization is one pure module, `authz`** — the claim × scope matrix is unit-tested there:
+
+| | space object | own personal object | another user's personal object |
+|---|---|---|---|
+| read | every `member` | owner | `admin` only (metadata, never secrets) |
+| write | `admin` only (until 2c) | owner | nobody |
+| call an endpoint | `admin`, `approver`, `endpoint.<slug>.call` | owner | nobody |
+| review its runs | `admin`, `endpoint.<slug>.review` | owner | `admin` |
+| test-run | `approver`, `admin` | owner | nobody |
+
+Claims match exactly (`endpoint.<slug>.call`, no wildcards; a near miss grants nothing). A refusal
+on another user's object answers exactly like a missing one (`404`, MCP `-32001`); a space write by
+a member is `403`. Runs are visible to their initiator, the owner of a personal run, `admin`, and —
+for space runs — the holder of that endpoint's `review`.
 
 | Kind | Resolved from | Can reach |
 |---|---|---|
-| `Session` | the `sy_session` cookie (`server::login`, `server::login_oidc`), via `Caller`'s `FromRequestParts` impl | every route under `/api/*`, scoped to definitions it **owns** — full read/write, no narrower role |
-| `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_mcp`'s OAuth branch), *not* through the extractor above | `/mcp/*` only — built by hand inside the MCP handler, never surfaced to `/api/*` |
-| `ServiceToken` | a bearer token minted by `switchyard token mint` or `POST /api/tokens` | `/mcp/*` only, restricted to its granted endpoints (or every endpoint, if unrestricted) — never `/api/*` |
-| `Cli` | running the `switchyard` binary directly | everything; a process that can run it already has full DB and credential access |
+| `Session` | the `sy_session` cookie, via `Caller`'s `FromRequestParts` impl | `/api/*` (the SPA's admin API) only — refused on `/api/v1/*` |
+| `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_bearer`) | `/mcp*`, `/api/v1/*` — with the granting user's permissions |
+| `ServiceToken` | a bearer minted by `switchyard token mint` or `POST /api/tokens` | `/mcp*`, `/api/v1/*` — the owner's current permissions ∩ the token's endpoint grants |
+| `Cli` | running the `switchyard` binary directly | everything; a process that can run it already has full DB and key access |
 
-An OAuth-authenticated caller has its own `CallerKind::Oauth` tag rather than borrowing
-`Session`. It briefly did share it, and that turned out to matter: every run recorded through
-`/mcp` is stamped with a `RunCallerKind` derived from the caller, and with OAuth indistinguishable
-from a cookie session at that point, the audit trail could not say which credential was actually
-used. "Who invoked this" is one of the few questions a run log exists to answer.
+The cookie/bearer split is structural (design §2): `Caller`'s extractor never inspects
+`Authorization`, and the bearer paths never read the cookie. `/api/v1/*` exists only as a
+bearer-authenticated stub until Fáze 2d. Tokens and session cookies are 256-bit CSPRNG output stored
+as sha256; passwords get argon2id.
 
-The two are in any case never interchangeable: `Caller`'s `FromRequestParts` impl (what every
-`/api/*` handler uses) resolves *exclusively* from the session cookie and never inspects
-`Authorization`, so neither an OAuth bearer token nor a service token can construct an
-`/api/*`-usable `Caller`. That is a structural property of the extractor rather than a check any
-handler performs — and so not something a route added later can forget.
-
-**Human login** is a server-rendered password form (`GET`/`POST /login`), an external OIDC provider
-(`GET /login/oidc/start` / `.../callback`), or both — configured entirely through
-`SY_OIDC_ISSUER`/`SY_OIDC_CLIENT_ID`/`SY_OIDC_CLIENT_SECRET` (all three or none; no client secret
-ever lives in the database). A returning OIDC user is matched on `(issuer, subject)`, never email —
-email is mutable provider-side data, so matching a *linked* account on it would let a changed email
-hijack it. An account with no identity bound yet (a plain password account, or one pre-provisioned
-with `switchyard user add --oidc-only`) is claimed on the first OIDC sign-in whose asserted email is
-`email_verified: true` and matches exactly — safe specifically because that row has no identity to
-take over yet. Login and OAuth consent are server-rendered, not SPA views (see
-[Deliberate non-obvious choices](#deliberate-non-obvious-choices)).
-
-**MCP clients authenticate two ways**, both resolved by `server::auth::authenticate_mcp`: an
-OAuth 2.1 access token (this crate's own authorization server, `server::oauth` — RFC 9728/8414
-discovery, RFC 7591 dynamic client registration, PKCE-S256-only authorization code grant, a
-server-rendered consent screen, refresh with rotation and family-reuse detection) stands in for its
-granting user's full session; a service token stands in only for itself, restricted to whatever
-endpoints it was granted. Both are hashed at rest with sha256, never argon2 — a token is 244+ bits
-of server-generated randomness, so a fast hash costs an attacker exactly as much as it costs the
-server, and a KDF on every MCP call would tax every request for a property tokens already have for
-free. Passwords go through argon2id instead, precisely because a human-chosen password lacks that
-entropy floor.
+The MCP control plane (bare `/mcp`) writes the caller's personal space by default; `scope: space`
+works for an `admin` only (roadmap O6).
 
 ## Data model
 
-Five definition entities, each independently owned, plus identity, tokens and audit.
+Five definition entities, each in one scope, plus identity, grants, tokens and audit.
 
 | Entity | Holds |
 |---|---|
 | `service` | Base URL, origin allowlist, rate limit, default headers, timeouts, concurrency. The thing that changes when a pack is shared. A path on the base URL (`https://host/api/v1`) is a prefix every api_call's `path_template` is appended to; a query string or fragment is rejected at write time. |
-| `auth_provider` | Kind (bearer / api key / OAuth), the credential source — either the env **key name** or the value itself, held on the row for the per-owner case — declared scopes, and the origin it is bound to. `service_id` is `UNIQUE`: a service has at most one, and every api_call on it uses it — an api_call carries no auth reference of its own. |
+| `auth_provider` | Kind (bearer / api key / OAuth), the credential source — either the env **key name** (space only) or the value itself, sealed on the row (a personal provider) — declared scopes, and the origin it is bound to. `service_id` is `UNIQUE`: a service has at most one, and every api_call on it uses it — an api_call carries no auth reference of its own. |
 | `api_call` | One operation: method, path template, typed params, projection, read/write class, idempotency, tags. |
 | `script` | A Rune composition, its declared api_calls, its budgets. |
 | `endpoint` | What an agent sees: a tag expression over api_calls and scripts, aliases, budgets, a read/write ceiling. |
@@ -136,30 +143,28 @@ Five definition entities, each independently owned, plus identity, tokens and au
 Grouping is by **tags, many-to-many** — not a tree. A tag comes from the service, the domain and
 the read/write class; an endpoint selects with an expression over them.
 
-**`owner_id` is a real column** on `service`, `auth_provider`, `api_call`, `script`, `endpoint`,
-`run` and `service_token` — not something inferred through a join. Each aggregate is independently
-owned, so every store method filters on it directly. Slugs (`auth_provider.slug`, `api_call.slug`,
-`script.slug`, `service.slug`, `endpoint.slug`) are `UNIQUE` **per owner** (`ux_*_owner_slug`), not
-globally: two different people defining an endpoint called `demo` must both succeed. `tags` and its
-two membership joins deliberately get **no** `owner_id` — a tag is a shared vocabulary, and
-membership hangs off an already-owned row, so selecting by tag is scoped the moment the item it's
-attached to is.
+**Scope** (design §2): every definition — `service`, `auth_provider`, `api_call`, `script`,
+`endpoint` — and every `run` and `state_entries` row carries `scope_kind` (`space` | `user`) and a
+nullable `owner_id`, kept consistent by a `CHECK`. Slugs are `UNIQUE` per kind **across every
+scope** — no shadowing; endpoint slugs `agents`, `runs`, `openapi` are reserved. A definition
+references only definitions in its own scope (the space never calls a personal one); stores filter
+every lookup through `store::in_scope`. `tags` and their membership joins have no scope — a tag is
+a shared vocabulary hanging off already-scoped rows. Writes to the space are `admin`-only until 2c.
 
-Identity and tokens: `users` (password hash and/or `oidc_issuer`/`oidc_subject`, no role column),
-`sessions` (hashed browser session cookies), `service_tokens` + `service_token_endpoints` (a
-token's per-endpoint grants — see [Deliberate non-obvious choices](#deliberate-non-obvious-choices)),
-and the OAuth AS's own `oauth_clients`/`oauth_codes`/`oauth_tokens`/`oauth_consents`/
-`oauth_consent_requests`.
+Identity: `users` (an OIDC identity *or* a dev password — `ck_users_one_login` —, the permission
+snapshot, `disabled_at`), `grants` (sealed IdP refresh tokens: `session` now, `mcp`/`trigger` in
+2b/Fáze 3), `sessions` (hashed cookies, bound to their grant), `service_tokens` +
+`service_token_endpoints`, and the OAuth AS's `oauth_*` tables. The schema is a squashed baseline
+(`m0001_identity`, `m0002_definitions`, `m0003_runs_state`); Fáze 2 recreates the database, and the
+sub-phases may edit the baseline until the first switchyard release.
 
-**Exactly one column can hold a usable credential: `auth_providers.credential_value`** (migration
-`m0009_stored_credentials`), the alternative to `credential_env_key` for the per-owner case — each
-owner needs their own token for the same upstream, which a process-wide env var cannot express.
-`credential_env_key` may only name an `SY_CRED_*` variable (`config::CREDENTIAL_PREFIX`): the
-API rejects anything else on write and `Secret::load` refuses it at send time, so no user can
-have the server send `DATABASE_URL` or the OIDC client secret upstream.
-It is plaintext, so a database dump carries every stored upstream credential; that is an accepted
-trade. Everything else credential-shaped is a hash (`users`, `sessions`, `service_tokens`,
-`oauth_clients`, `oauth_codes`, `oauth_tokens`) or never touches the database (the OIDC client
+**Secrets are sealed** (identity §8, `secret::keyring`): AES-256-GCM with keys from
+`SY_SECRET_KEYS` (`kid:base64,…`, the first active), stored as `{kid, nonce, ct}` JSONB with AAD
+`(table, column, row id)` so a ciphertext cannot be moved to another row. Two columns hold one:
+`auth_providers.credential_value` (a personal provider's own credential) and
+`grants.refresh_token`. A `credential_env_key` (`SY_CRED_*` only, checked on write and at send
+time) is a space-only source — a user never uses a process-wide credential (identity §3).
+Everything else credential-shaped is a hash or never touches the database (the OIDC client
 secret).
 
 I4 forbids a credential reaching a model-visible surface, not persistence, and a stored value is
@@ -189,16 +194,16 @@ differently. Without it the log could only be filtered by matching prose.
 `run_calls.seq` is the **input** index of a
 fan-out, never the completion index — the ordering guarantee that survived I7's retirement.
 
-**`state_entries`** (migration `m0011_state`) is the script state store (design §5, *Stav*): one row
-per `(owner_id, namespace, key)` with a `mode` (`value` — JSONB, readable; `hash` — an argon2id PHC
+**`state_entries`** (migration `m0003_runs_state`) is the script state store (design §5, *Stav*): one row
+per `(scope, namespace, key)` (`UNIQUE NULLS NOT DISTINCT`, the space being `owner_id IS NULL`) with a `mode` (`value` — JSONB, readable; `hash` — an argon2id PHC
 string, write and compare only), a `version` taken from the global `state_entry_version` sequence on every
 write, so it never repeats for an address even after a delete or purge (compare-and-swap via
-`state_cas`), and an optional `expires_at`. Until Fáze 2 introduces spaces, state is partitioned by
-the owner of the endpoint plan a script runs on. Every write (`delete` included) holds a per-owner
+`state_cas`), and an optional `expires_at`. State is partitioned by the scope of the endpoint plan
+a script runs on. Every write (`delete` included) holds a per-scope
 `pg_advisory_xact_lock`, which makes the `SY_STATE_MAX_KEYS` limit exact and "create only if
 absent" (`expected_version = 0`) race-free. Expired rows are invisible to reads and purged by the
 retention sweep (`server::retention`). Limits: `SY_STATE_MAX_VALUE_BYTES` (64 KiB),
-`SY_STATE_MAX_KEYS` (10 000 per owner), `SY_STATE_MAX_COMPARES` (10 argon2id operations per run: `state_compare` and hash-mode writes); every `state_*` call
+`SY_STATE_MAX_KEYS` (10 000 per scope), `SY_STATE_MAX_COMPARES` (10 argon2id operations per run: `state_compare` and hash-mode writes); every `state_*` call
 also counts against the run's `max_calls`. State is data, not a definition — not versioned, not in
 a pack, and not yet visible in the UI (that waits for Fáze 2's roles).
 
@@ -237,17 +242,9 @@ path to equal the intended one and to start with the base path. `Url::parse` nor
 dot-segment — including the percent-encoded `%2e%2e` a template literal may legally contain — so
 any attempt to climb out of `/api/v1` shows up as a mismatch and fails the call. A `base_url` with a
 query or fragment is refused by `pack::validate` at write time and by `bind` at call time, rather
-than silently dropped. Data migration `m0010_base_url_path` brought rows written before this
-behaviour in line: it stripped the query and fragment from stored base URLs, and stripped the base
-path from any `path_template` that already spelled it out, so it is not prepended twice. Three
-things it could not preserve:
-
-- A template equal to the base path (`/api/v1`) became `/`, which now requests `/api/v1/` with a
-  trailing slash. The migration logs each such api_call at `warn`.
-- Only a byte-for-byte prefix was matched. A template spelling it differently (a placeholder like
-  `/api/{ver}/x`, other percent-encoding or case) was left alone and now gets the prefix twice.
-- Packs live outside the database. Importing one exported before this change, whose templates
-  spell out the base path, doubles the prefix; re-export packs after upgrading.
+than silently dropped. (The api2mcp data migration that rewrote older rows went with the
+squashed baseline: switchyard starts from an empty database. Packs exported by api2mcp whose
+templates spell out the base path get the prefix twice; fix them before importing.)
 
 **I7 is retired** (roadmap Fáze 1). Rune objects have no stable iteration order, and a script may
 read the clock and the state store, so a script's output is no longer promised to be reproducible.

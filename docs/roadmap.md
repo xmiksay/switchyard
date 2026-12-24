@@ -8,8 +8,9 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0 (přejmenování) a Fáze 1 (Rune a stav) jsou hotové. Další krok je **Fáze 2a** (identita a
-práva). Fáze 2–4 jsou připravené k implementaci (4 kola security review).
+Fáze 0 (přejmenování), Fáze 1 (Rune a stav) a **Fáze 2a** (identita a práva) jsou hotové. Další
+krok je **Fáze 2b** (autorizace a instance). Fáze 2–4 jsou připravené k implementaci (4 kola
+security review).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
 pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
@@ -35,7 +36,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
 | Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Slug je unikátní per druh v celém systému, stínění neexistuje. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
-| Login a práva | Jen OIDC. Claim: `member`, `endpoint.<slug>.call|review` (deterministické věci), `agent.<slug>.call|read|write` (agenti, jen systémová práva), exact match, `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
+| Login a práva | OIDC (produkce). Heslový login jen pro vývoj a testy, ve výchozím stavu vypnutý (`SY_PASSWORD_LOGIN`, 2a/O1). Claim: `member`, `endpoint.<slug>.call|review` (deterministické věci), `agent.<slug>.call|read|write` (agenti, jen systémová práva), exact match, `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Nejdřív příkazy přímo na serveru (jen schválené space commandy). Později runner daemon (odchozí WS) a k8s Job, pak server nic nespouští. |
 | Nasazení | Server v k8s, 1 replika ve v1. |
@@ -104,6 +105,22 @@ není 2c (schvalování), zapisuje do space jen `admin`. Podfáze se nevydávaj�
   v integračních testech), obnova claimu z grantu session, `user disable`, claim nikdy
   nedá přístup k osobnímu objektu jiného uživatele, session cookie na `/mcp/*` a `/api/v1/*`
   odmítnuta.
+  **Rozhodnutí 2a** (otevřené body cíleného návrhu):
+  - **O1 – heslový login:** zůstává jen jako volba pro vývoj a testy, ve výchozím stavu vypnutá
+    (`SY_PASSWORD_LOGIN=true` ji zapne). Heslové uživatele a jejich práva (lokální seznam se
+    stejnými stringy jako claim) zakládá jen CLI (`switchyard user add <email> --perms
+    member,admin`, `make dev-user`). Produkční login je OIDC. Skutečný IdP se testuje ručně proti
+    instanci oauth.cz, CI používá mock IdP. Jednotná brána (`member`, `disabled_at`) platí i pro
+    heslové uživatele; jejich seznam je lokální a autoritativní, TTL na něj neplatí.
+  - **O2 – zdroj práv:** validovaný ID token (`iss`, `aud`/`azp`, `exp`, `nonce` při loginu).
+    Refresh bez `id_token` se počítá jako neúspěšná obnova práv: snapshot zůstává a běží TTL.
+  - **O3 – kadence obnovy:** líně při použití session, když vypršel `access_expires_at` grantu.
+    Bez sweeperu na pozadí.
+  - **O4 – holý token login IdP na `/mcp`:** odloženo do 2b (spolu s OBO).
+  - **O5 – `user disable` je vratný:** `disable` smaže sessions, granty a OAuth tokeny a service
+    tokeny jen blokuje; `enable` vrátí login i service tokeny.
+  - **O6 – MCP control plane:** zapisuje do osobního prostoru, `admin` smí parametrem `scope`
+    i do space.
 - **2b – Autorizace a instance:** externí aplikace, autorizace (`none`, `delegated` OBO /
   token exchange, `app` client credentials, `token`), instance = služba + autorizace,
   `auth_provider` se ruší, `secrets rotate`, delegace přes vlastní OAuth server (identity §2).
