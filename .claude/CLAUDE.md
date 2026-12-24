@@ -226,9 +226,10 @@ deployment-specific lives here.
 - **Never run `vue-tsc --noEmit` directly against `web/`.** The project is `composite: true`
   (project references), so a bare `--noEmit` invocation can exit `0` while silently checking
   nothing. Always go through `npm run typecheck` (`vue-tsc -b --force`) or `make lint`.
-- **Slugs are unique per kind across every scope** (`ux_*_slug`). Authorization starts from
-  `Store::scope_of(slug)`; every other lookup still filters by scope (`store::in_scope`) so a
-  reference can never cross scopes.
+- **Slugs are unique per kind across every scope** (`ux_*_slug`) — a pending space version holds
+  its slug too: every store's personal create checks `store::pending_slug` (an api_call against
+  pending services' `api_calls`). Authorization starts from `Store::scope_of(slug)`; every other
+  lookup still filters by scope (`store::in_scope`) so a reference can never cross scopes.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`) that the Fáze 2 sub-phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
@@ -254,9 +255,10 @@ The invariants (I1–I6; I7 is retired) and their physical enforcement points ar
 crate-level doc comment in `src/lib.rs` — read it before touching `http/`, `resolve/`, `runtime/`
 or `script/`.
 
-`plan.md`'s I8 (versioned, immutable definitions) is deliberately **not** implemented. Definitions
-are mutable and last-write-wins; history lives in the run log, where every run stores a complete
-snapshot of the definition that actually executed.
+`plan.md`'s I8 (versioned, immutable definitions) holds for the **shared space** (roadmap 2c,
+`versioning`): live tables hold only approved versions, a change is a pending version pinned to its
+dependencies' versions, and a run records the version ids it ran on. Personal definitions stay
+mutable and last-write-wins; each run's complete definition snapshot is their history.
 
 - **Layering.** `sea_orm` is a dependency of exactly three modules: `entity/`, `migration/`,
   `store/`. Stores return `model::` types — an `entity::Model` must never escape `store/`, or the

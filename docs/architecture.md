@@ -158,8 +158,10 @@ stores in one transaction, validates the space (pack rules + a plan per space en
 nothing written), and bumps the generation once. `SY_APPROVAL_FOUR_EYES` keeps a set's authors
 from approving it. A test run over a pending version is a **draft run**: only the current
 version's author, a plan built over the set inside a rolled-back transaction, and
-`runtime::dispatch` refuses an unapproved instance on an application authorization
-(`unapproved_instance`; an approver/admin author may, O2), a never-approved authorization, and an
+`runtime::dispatch` refuses an unapproved instance (it, its service, its authorization or that
+authorization's external app differs from the approved state) on an application authorization
+(`unapproved_instance`; an approver/admin author may, O2), a never-approved authorization or
+external app, and an
 approved space instance the author could not call through an approved endpoint
 (`draft_call_denied`, B1) — before anything is minted or sent.
 
@@ -189,7 +191,8 @@ service never waits on users' personal instances over it: they are detached
 
 **Scope** (design §2): every definition and every `run` and `state_entries` row carries
 `scope_kind` (`space` | `user`) and a nullable `owner_id`, kept consistent by a `CHECK`. Slugs are
-`UNIQUE` per kind **across every scope** — no shadowing; endpoint slugs `agents`, `runs`, `openapi`
+`UNIQUE` per kind **across every scope** — no shadowing, and a pending space version holds its
+slug against personal creates (`store::pending_slug`); endpoint slugs `agents`, `runs`, `openapi`
 are reserved. `authz::scope_rules` decides references, enforced by the stores on write and again by
 `resolve` over the rows it loads: the space never uses anything personal; a personal instance uses
 only its owner's authorization (a space service is fine); an authorization uses an external app of
