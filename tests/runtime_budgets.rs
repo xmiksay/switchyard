@@ -1,6 +1,7 @@
 //! One test per `Budgets` axis (calls, bytes, wall clock, pages), against the hermetic fixture
 //! upstream — plus a full `Executor::run_tool` round trip through a scratch Postgres, proving a
-//! run actually gets recorded with a complete snapshot, a digest, and no credential anywhere.
+//! run actually gets recorded with a complete snapshot, a digest, and no credential anywhere
+//! (a sealed `token` authorization's value really goes upstream, and never into the audit rows).
 //!
 //! No test here builds an `EndpointPlan` through `resolve::build_plan` — that would need rows in
 //! a database this crate doesn't own the schema/store layer for touching directly in a way that's
@@ -18,7 +19,7 @@ use switchyard::entity::{run_calls, runs};
 use switchyard::http::{SsrfPolicy, UrlTemplate};
 use switchyard::model::{Access, ApiCall, Budgets, Origin, Pagination, Scope, Slug};
 use switchyard::resolve::EndpointPlan;
-use switchyard::resolve::plan::{PlannedApiCall, PlannedInstance};
+use switchyard::resolve::plan::{PlannedApiCall, PlannedAuth, PlannedInstance};
 use switchyard::runtime::budget::{BudgetAxis, BudgetMeter};
 use switchyard::runtime::credentials::RunCredentials;
 use switchyard::runtime::dispatch::{CallName, DispatchContext};
@@ -220,6 +221,39 @@ async fn pages_axis_trips_once_the_run_wide_page_cap_is_reached() {
     assert_eq!(meter.pages_fetched(), 0);
 }
 
+/// A personal `token` authorization holding `sh-super-secret-token`, bound the only way a
+/// credential can be (a signed-in session, I5), planned as a [`PlannedAuth::Token`].
+async fn sealed_token_authorization(db: &ScratchDb, owner_id: uuid::Uuid) -> PlannedAuth {
+    use tower::ServiceExt;
+    let router =
+        switchyard::server::build_router(db.app_state(switchyard::config::Config::for_tests()));
+    let cookie = db.session_cookie(owner_id).await.expect("session");
+    let body = serde_json::json!({"slug": "budget-tok", "kind": "token", "credential": "sh-super-secret-token"});
+    let request = ::http::Request::builder()
+        .method(::http::Method::POST)
+        .uri("/api/authorizations")
+        .header(::http::header::COOKIE, cookie)
+        .header(::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .expect("request");
+    let response = router.oneshot(request).await.expect("router");
+    assert_eq!(response.status(), ::http::StatusCode::CREATED);
+    let row = sea_orm::ConnectionTrait::query_one(
+        &db.conn,
+        sea_orm::Statement::from_string(
+            sea_orm::DatabaseBackend::Postgres,
+            "SELECT id FROM authorizations WHERE slug = 'budget-tok'".to_owned(),
+        ),
+    )
+    .await
+    .expect("db read")
+    .expect("authorization row");
+    PlannedAuth::Token {
+        authorization: slug("budget-tok"),
+        id: row.try_get("", "id").expect("id"),
+    }
+}
+
 /// Not an axis test: proves the whole `Executor::run_tool` path — auth loading, dispatch,
 /// recording — writes exactly one `runs` row and one `run_calls` row, with a complete snapshot,
 /// the plan's digest, and no credential anywhere in what got persisted.
@@ -231,11 +265,8 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     };
     db.migrate_up().await.expect("migrate");
 
-    unsafe {
-        std::env::set_var("SY_CRED_TEST_RUNTIME_BUDGETS_CRED", "sh-super-secret-token");
-    }
-
     let owner_id = db.create_user().await.expect("create user");
+    let token = sealed_token_authorization(&db, owner_id).await;
 
     let f = Fixture::start().await;
     f.set("/call-a", Behavior::Json(serde_json::json!({"value": 42})));
@@ -243,6 +274,9 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     plan.digest = "digest-for-persistence-test".to_owned();
     // A personal plan, as `resolve::build_plan` would have scoped it from a real endpoint row.
     plan.scope = Scope::User(owner_id);
+    for instance in plan.instances.values_mut() {
+        instance.auth = token.clone();
+    }
 
     let pool = std::sync::Arc::new(switchyard::http::UpstreamPool::new(
         std::sync::Arc::new(switchyard::http::StaticDns::new()),
@@ -275,6 +309,12 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
 
     assert_eq!(result.status, RunStatusView::Ok);
     assert_eq!(result.value, Some(serde_json::json!({"value": 42})));
+    // The credential really went out — otherwise the "not persisted" check below is vacuous.
+    let sent = f
+        .seen()
+        .last()
+        .and_then(|r| r.headers.get("authorization").cloned());
+    assert_eq!(sent.as_deref(), Some("Bearer sh-super-secret-token"));
 
     let stores = Stores::for_tests(db.conn.clone());
     let (summary, calls) = stores
@@ -318,8 +358,5 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
     let raw = format!("{run_row:?} {call_rows:?}");
     assert!(!raw.contains("sh-super-secret-token"));
 
-    unsafe {
-        std::env::remove_var("SY_CRED_TEST_RUNTIME_BUDGETS_CRED");
-    }
     db.teardown().await.expect("teardown");
 }
