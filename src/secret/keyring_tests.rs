@@ -46,7 +46,7 @@ fn a_different_row_table_or_column_fails_to_open() {
     let sealed = ring.seal(&aad(row), &Secret::from_raw("v".into())).unwrap();
     let other_row = aad(Uuid::new_v4());
     let other_table = Aad {
-        table: "auth_providers",
+        table: "authorizations",
         ..aad(row)
     };
     let other_column = Aad {

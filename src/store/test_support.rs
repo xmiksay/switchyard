@@ -1,5 +1,5 @@
 //! A minimal scratch-Postgres harness for `#[cfg(test)]` unit tests *inside* this crate —
-//! needed because `store::auth_provider`'s write methods are `pub(crate)` (I5): an
+//! needed because `store::instance`'s write methods are `pub(crate)` (I5): an
 //! integration test under `tests/` is a separate crate and can't see them at all, so the
 //! only place they can be exercised is a unit test here. Deliberately a smaller duplicate of
 //! `tests/common::ScratchDb` rather than a shared dependency between the two — `tests/` is a
@@ -60,7 +60,7 @@ impl ScratchDb {
     }
 
     /// Creates a throwaway user and returns its id — every owned aggregate (`services`,
-    /// `auth_providers`, `api_calls`, `scripts`, `endpoints`, `runs`) needs a real
+    /// `instances`, `api_calls`, `scripts`, `endpoints`, `runs`) needs a real
     /// `owner_id` FK target, and unit tests in this crate have no session/CLI caller to
     /// derive one from.
     pub(crate) async fn create_user(&self) -> Result<Uuid> {

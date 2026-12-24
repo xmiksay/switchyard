@@ -17,8 +17,9 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 (Rune scripts and the script state store), Fáze 2a (identity, permissions, scopes, encrypted
 secrets) and Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`) have
 landed.
-Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md),
-[`../docs/agents.md`](../docs/agents.md) and [`../docs/plugins.md`](../docs/plugins.md); phases and
+Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md)
+(+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
+[`../docs/plugins.md`](../docs/plugins.md); phases and
 decisions: [`../docs/roadmap.md`](../docs/roadmap.md). The layers and contracts that must stay
 replaceable are in [`architecture.md`](../docs/architecture.md#replaceable-layers-and-contracts).
 Until a phase lands, this brief and `architecture.md` describe the current code, not the target.
@@ -129,7 +130,8 @@ cannot create or change either; only a signed-in session (`/api/authorizations`,
 `/api/instances`, `/api/external_apps`) binds a credential to an origin — there is no CLI for it.
 
 **A pack carries no authorization at all** (format 2): `instances` travel as service + origin and
-import as `none` (re-importing never touches an existing binding), endpoints as `items`, scripts
+import as `none` (re-importing never touches an existing binding and refuses to move an
+authorized instance — or its service — to another origin, I5), endpoints as `items`, scripts
 with their `instances` manifest. A format-1 `callable`, `tag_expr` or `auth_providers` is refused
 by `pack::validate`.
 

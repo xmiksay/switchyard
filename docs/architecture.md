@@ -119,7 +119,7 @@ for space runs — the holder of that endpoint's `review`.
 | Kind | Resolved from | Can reach |
 |---|---|---|
 | `Session` | the `sy_session` cookie, via `Caller`'s `FromRequestParts` impl | `/api/*` (the SPA's admin API) only — refused on `/api/v1/*` |
-| `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_bearer`) | `/mcp*`, `/api/v1/*` — with the granting user's permissions |
+| `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_bearer`) | `/mcp*`, `/api/v1/*` — with the granting user's permissions; one bound by RFC 8707 `resource` to `/mcp/{slug}` reaches only that endpoint, never the control plane |
 | `ServiceToken` | a bearer minted by `switchyard token mint` or `POST /api/tokens` | `/mcp*`, `/api/v1/*` — the owner's current permissions ∩ the token's endpoint grants |
 | `Cli` | running the `switchyard` binary directly | everything; a process that can run it already has full DB and key access |
 
@@ -132,8 +132,10 @@ service token and the CLI carry none, so a delegated instance fails `no_user_ass
 falling back to an app identity. Approving an MCP client as an OIDC user runs a separate OIDC round
 (`prompt=none`, then interactive) that stores an `mcp` grant of that client; its OAuth tokens
 point at it (`grant_id`), refresh it lazily (re-reading the claim) and die with it. A token issued
-for `{base}/mcp/{slug}` (RFC 8707 `resource`) reaches only that endpoint. Minted downstream tokens
-live in memory only, keyed (grant or raw token, subject, app, scope), until `exp − 60 s`; logout,
+for `{base}/mcp/{slug}` (RFC 8707 `resource`) reaches only that endpoint (not the control plane),
+and its consent screen describes only an endpoint the user may call. Minted downstream tokens
+live in memory only, keyed (grant or raw token, subject, app, scope), until `exp − 60 s` (expired
+entries dropped on the next insert); logout,
 revoke and `invalid_grant` purge them, and the grant is checked live before any lookup.
 
 The cookie/bearer split is structural (design §2): `Caller`'s extractor never inspects

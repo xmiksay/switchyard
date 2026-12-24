@@ -164,8 +164,8 @@ fn api_call_json(c: &ApiCall) -> Value {
     })
 }
 
-/// `Service` structurally can't carry a credential (I4) — the credential source lives on
-/// `AuthProvider`, not here — so serializing every field verbatim is safe.
+/// `Service` structurally can't carry a credential (I4) — the credential source is the
+/// instance's `Authorization`, not here — so serializing every field verbatim is safe.
 fn service_json(s: &Service) -> Value {
     json!({
         "slug": s.slug.as_str(),

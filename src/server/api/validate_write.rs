@@ -1,23 +1,23 @@
-//! The pre-write gate every CRUD route in `server::api` funnels through, **except**
-//! `auth_providers.rs`: build a [`Pack`] snapshot of *every* definition currently in the
+//! The pre-write gate every definition CRUD route in `server::api` funnels through, **except**
+//! `authorizations.rs`, `instances.rs` and `external_apps.rs`: build a [`Pack`] snapshot of *every* definition currently in the
 //! database, apply the one pending change this request wants to make, and run
 //! [`crate::pack::validate`] over the result — the same function `switchyard import` runs, so a
 //! hand-authored YAML pack and a form submission are held to identical rules (URL templates
-//! compile, projections compile, tag expressions parse, a script's declared api_calls exist, a
+//! compile, projections compile, endpoint items and a script's `instances` manifest exist, a
 //! service's own origin is in its allowlist — see that module's own doc for the full list).
 //! Reporting *every* failure in one pass, not just the first, is the entire reason this
 //! revalidates the whole definition set instead of just the one item being written: someone
 //! fixing a form should see everything wrong with it at once.
 //!
-//! **Auth providers don't go through here** because a pack carries no auth providers at all (see
-//! `pack`'s own module doc) — there is no `Pack::auth_providers` field left for a
-//! `PendingChange` to edit or for [`crate::pack::validate`] to check. `auth_providers.rs` does
-//! its own direct, live check instead (bound_origin against the service's own row, fetched from
-//! the database, not reconstructed into a `Pack`).
+//! **Authorizations and instance bindings don't go through here** because a pack carries no
+//! authorization at all (see `pack`'s own module doc) — there is nothing in a `Pack` for a
+//! `PendingChange` to edit or for [`crate::pack::validate`] to check. Those routes check live
+//! instead (the stores' scope rules; `resolve::instance_bind` compares `bound_origin` against
+//! the service's own row).
 //!
 //! A useful side effect: because the snapshot always includes every *other* definition unchanged,
 //! removing an entity (a `Remove*` variant) and revalidating catches a now-dangling reference
-//! (a script whose declared api_call just disappeared, an endpoint alias pointing at nothing)
+//! (a script whose manifest instance just disappeared, an endpoint alias pointing at nothing)
 //! *before* the delete ever reaches the database, as a clean [`crate::server::error::ApiError::Validation`]
 //! rather than a raw foreign-key violation.
 //!

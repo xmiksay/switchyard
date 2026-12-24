@@ -1,5 +1,5 @@
 //! `store` round-trips through the public API against a scratch Postgres (skipped without
-//! `TEST_DATABASE_URL`). `auth_provider` writes are `pub(crate)` (I5): unit-tested in `src/store`.
+//! `TEST_DATABASE_URL`). Instance writes are `pub(crate)` (I5): unit-tested in `src/store`.
 
 mod common;
 

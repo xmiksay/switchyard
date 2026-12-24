@@ -43,7 +43,7 @@ impl ToolCallOutcome {
 
 /// Everything that keeps a `tools/call` from even reaching [`ToolCallOutcome`] — a protocol-level
 /// problem (an unknown tool name, a malformed `invoke` wrapper) or a genuine internal failure
-/// (the executor couldn't load auth providers or persist the run). Both are the caller's
+/// (the executor couldn't load an authorization or persist the run). Both are the caller's
 /// [`super::handlers::tools_call`]'s job to turn into a JSON-RPC `error`, never a `200` with
 /// `isError: true` — that envelope is for a tool that ran and didn't succeed, not for one that
 /// was never identifiable in the first place.
@@ -90,7 +90,7 @@ async fn run_named_tool(
     // `Executor::run_tool` already resolves `name` against the plan and returns
     // `ExecutorError::ToolNotFound` when it isn't there; checked again here so the "unknown tool
     // name" case (a caller typo, or a plan the client's cached tool list has drifted from) never
-    // needs to build an `Executor`/`AuthProviders` first just to say so.
+    // needs to build an `Executor` first just to say so.
     if plan.tool(name).is_none() {
         return Err(DispatchError::UnknownTool(name.to_owned()));
     }

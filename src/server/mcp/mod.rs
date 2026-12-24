@@ -1,7 +1,7 @@
 //! MCP server: two hand-rolled JSON-RPC 2.0 endpoints.
 //!
 //! **`POST /mcp/{endpoint_slug}`** is the data plane, unchanged from before this module split:
-//! a curated set of api_calls/scripts, tag-selected by one `endpoint` row, served as MCP tools
+//! the methods of the instances and the scripts one `endpoint` row lists, served as MCP tools
 //! to whatever agent consumes them.
 //!
 //! **Bare `POST /mcp`** is the control plane ([`control`]): the factory an authoring agent

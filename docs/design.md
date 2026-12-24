@@ -49,8 +49,7 @@ fází.
   používat (endpointy, na které má `call`, a space definice pro osobní instance).
 - Credential se nevybírá podle kontextu. Určuje ho instance API, na kterou se odkazuje
   ([`identity.md`](identity.md) §3). Žádný fallback osobní → space.
-- Run zaznamenává verze a scope každé použité definice (viz [`identity.md`](identity.md) §7,
-  Verze).
+- Run zaznamenává verze a scope každé použité definice (viz [`approvals.md`](approvals.md#verze)).
 
 ---
 
@@ -159,7 +158,7 @@ agentů pro polling, hesla k ověření…).
   úložiště. **V rámci prostoru je přístup volný**, každý schválený skript prostoru čte a
   píše cokoli v jeho úložišti.
 - **Draft a stav:** každá verze má vlastní id verze (objekt má stálé id, viz
-  [`identity.md`](identity.md) §7, Verze). Draft běh space skriptu čte
+  [`approvals.md`](approvals.md#verze)). Draft běh space skriptu čte
   produkční stav, ale **zapisuje do vrstvy svého draftu** (klíčované id verze). Vrstva
   zaniká se schválením nebo zahozením verze. Neschválený kód tak nikdy nepřepíše stav, ze
   kterého čtou schválené běhy.
@@ -334,34 +333,7 @@ Endpoint zveřejní vybrané věci pod jednou adresou přes **dvě rozhraní**:
 - Agent dostane přes `.mcp.json` endpoint ze své definice s run tokenem. Token platí jen po
   dobu runu a jeho práva jsou manifest agenta ∩ endpoint, jen systémové instance.
 
-### Agenti
-
-| Akce | HTTP | Rune | Právo |
-|---|---|---|---|
-| spustit | `POST /api/v1/agents/{agent}` (`202` s id instance, volitelně `wait` jako u endpointu) | `agent(name, args)` | `agent.<slug>.call` |
-| stav, přepis | `GET /api/v1/agents/{agent}/instances/{id}` | `agent_status(id)` | `agent.<slug>.read` |
-| komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
-
-- **Agent je autonomní a nemá žádná práva uživatele.** Používá jen systémové (aplikační)
-  instance a autorizace space: žádné OBO, token exchange, trigger grant ani osobní
-  autorizace toho, kdo ho spustil. Validace odmítne agenta s delegovanou nebo osobní
-  instancí v manifestu (API, externí MCP, repozitáře, Claude účet). Kdo agenta spustí, mu
-  tedy své oprávnění nikdy nepůjčí.
-- `read` a `write` jsou potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často
-  spustí automaticky schválený skript a člověk do něj pak zasahuje.
-- Schválený skript, který agenta spustil, s ním komunikuje na své schválení (definer
-  rights), `write` volajícího nepotřebuje.
-- **Rune na agenta aktivně nečeká.** `agent()` jen spustí a vrátí id. Výsledek si skript
-  zjistí pollováním přes `agent_status(id)`, typicky v pozdějším běhu (cron, další hook),
-  protože id jde uložit. Skript tak nedrží běh otevřený po dobu práce agenta a nenarazí na
-  `max_duration`.
-- UI chat používá totéž API. Přes MCP se agenti nezveřejňují.
-
-### Skills
-
-- Skills a agenti jsou v DB a mají scope. Skill je člen balíčku agenta, takže se
-  mění s agentem a schvaluje ho `approver`. Packy je přenášejí. Verze použitých skills a
-  subagentů se ukládají na run.
+Akce nad agenty (spustit, stav, komunikovat) a skills: [`agents.md`](agents.md#akce-nad-agenty).
 
 ## 10. Pluginy
 
