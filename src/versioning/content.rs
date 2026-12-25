@@ -52,6 +52,9 @@ pub struct AuthorizationContent {
     pub app: Option<String>,
     pub header_name: String,
     pub value_template: String,
+    /// `path_prefix` (Rozhodnutí 5/O3); absent is `header`, so older hashes stay put.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

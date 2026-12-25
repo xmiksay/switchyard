@@ -58,6 +58,8 @@ impl fmt::Debug for Secret {
 pub enum CredError {
     #[error("credential value cannot be represented as an HTTP header value")]
     InvalidHeaderValue,
+    #[error("the path prefix template is not usable: {0}")]
+    InvalidPathPrefix(&'static str),
 }
 
 impl Secret {
@@ -122,6 +124,19 @@ impl Secret {
             ::http::HeaderValue::from_str(&rendered).map_err(|_| CredError::InvalidHeaderValue)?;
         value.set_sensitive(true);
         Ok(value)
+    }
+
+    /// Renders a path-prefix template (`/bot{token}`, Rozhodnutí 5/O3) with the credential
+    /// percent-encoded as one path segment, straight into a [`crate::http::PathPrefix`] — which,
+    /// like a sensitive header value, has no `Display` and only ever reaches the wire URL.
+    pub(crate) fn into_path_prefix(
+        self,
+        template: &str,
+    ) -> Result<crate::http::PathPrefix, CredError> {
+        if let Some(problem) = crate::model::CredentialPlacement::path_template_problem(template) {
+            return Err(CredError::InvalidPathPrefix(problem));
+        }
+        Ok(crate::http::PathPrefix::render(template, self.0))
     }
 
     /// Renders `Basic base64(client_id:secret)` (RFC 6749 §2.3.1, `client_secret_basic`)

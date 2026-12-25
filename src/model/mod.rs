@@ -24,8 +24,8 @@ mod version;
 
 pub use api_call::{Access, ApiCall, Pagination};
 pub use authorization::{
-    Authorization, AuthorizationKind, AuthorizationStatus, ClientAuth, DelegatedFlow, ExternalApp,
-    Instance, LOGIN_APP,
+    Authorization, AuthorizationKind, AuthorizationStatus, ClientAuth, CredentialPlacement,
+    DelegatedFlow, ExternalApp, Instance, LOGIN_APP,
 };
 pub use budget::Budgets;
 pub use command::{CommandDef, CommandParam, limits as command_limits};

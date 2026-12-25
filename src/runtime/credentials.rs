@@ -19,10 +19,12 @@ use crate::credential::{
     ClientCredentials, Delegation, DelegationError, ExchangeError, SourceKey, TokenGrant, TokenKey,
     exchange,
 };
-use crate::http::AppliedAuth;
+use crate::http::{AppliedAuth, Placement};
 
 pub use super::minter::{LoginApp, Minter, NoSubjectTokens};
-use crate::model::{AuthorizationStatus, ClientAuth, DelegatedFlow, LOGIN_APP};
+use crate::model::{
+    AuthorizationStatus, ClientAuth, CredentialPlacement, DelegatedFlow, LOGIN_APP,
+};
 use crate::resolve::plan::{PlannedAuth, PlannedInstance};
 use crate::secret::Secret;
 use crate::store::{StoredAuthorization, Stores};
@@ -183,21 +185,31 @@ impl RunCredentials {
             }
         };
         let auth = &stored.authorization;
+        let transient = |e: crate::secret::CredError| DelegationError::Transient {
+            message: e.to_string(),
+        };
+        if auth.placement == CredentialPlacement::PathPrefix {
+            let prefix = token
+                .into_path_prefix(&auth.value_template)
+                .map_err(transient)?;
+            return Ok(Some(AppliedAuth {
+                bound_origin: instance.origin.clone(),
+                placement: Placement::PathPrefix(prefix),
+            }));
+        }
         let name = ::http::HeaderName::try_from(auth.header_name.as_str()).map_err(|_| {
             DelegationError::Transient {
                 message: format!("{:?} is not a valid header name", auth.header_name),
             }
         })?;
-        let value = token.into_header_value(&auth.value_template).map_err(|e| {
-            DelegationError::Transient {
-                message: e.to_string(),
-            }
-        })?;
-        Ok(Some(AppliedAuth {
-            bound_origin: instance.origin.clone(),
+        let value = token
+            .into_header_value(&auth.value_template)
+            .map_err(transient)?;
+        Ok(Some(AppliedAuth::header(
+            instance.origin.clone(),
             name,
             value,
-        }))
+        )))
     }
 
     async fn app_token(

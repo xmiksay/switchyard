@@ -33,6 +33,7 @@ async fn delegated(w: &TWorld) -> Result<()> {
         credential: None,
         header_name: "Authorization".into(),
         value_template: "Bearer {token}".into(),
+        placement: Default::default(),
         expires_at: None,
         revoked_at: None,
     };

@@ -96,6 +96,11 @@ impl AuthorizationContent {
             ("token", None) => AuthorizationKind::Token,
             (k, f) => return Err(bad(format!("unsupported kind/flow {k:?}/{f:?}"))),
         };
+        let placement = match self.placement.as_deref() {
+            None => crate::model::CredentialPlacement::Header,
+            Some(p) => crate::model::CredentialPlacement::parse(p)
+                .ok_or_else(|| bad(format!("unknown placement {p:?}")))?,
+        };
         Ok(Authorization {
             scope: Scope::Space,
             slug: slug.clone(),
@@ -103,6 +108,7 @@ impl AuthorizationContent {
             credential: None,
             header_name: self.header_name.clone(),
             value_template: self.value_template.clone(),
+            placement,
             expires_at: None,
             revoked_at: None,
         })
@@ -124,6 +130,7 @@ impl AuthorizationContent {
             app,
             header_name: a.header_name.clone(),
             value_template: a.value_template.clone(),
+            placement: (!a.placement.is_header()).then(|| a.placement.as_str().to_owned()),
         }
     }
 

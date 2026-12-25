@@ -44,7 +44,9 @@ pub async fn read_capped(response: Response, cap: u64) -> Result<Vec<u8>, BodyEr
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| BodyError::Transport {
-            message: super::redact::redact_message(&e.to_string()),
+            // The URL a body error names is the wire URL, which may carry a path-prefix
+            // credential (O3); the call's URL is recorded elsewhere, so drop it here.
+            message: super::redact::redact_message(&e.without_url().to_string()),
         })?;
         if buf.len() as u64 + chunk.len() as u64 > cap {
             return Err(BodyError::StreamExceedsCap { cap });

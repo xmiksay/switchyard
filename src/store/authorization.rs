@@ -290,6 +290,18 @@ impl<C: Conn> AuthorizationStore<C> {
                 ("app", Some("client_credentials"), Some(app_id))
             }
         };
+        if !auth.placement.is_header() {
+            if !matches!(auth.kind, AuthorizationKind::Token) {
+                return Err(StoreError::Conflict(
+                    "only a token authorization may place its credential in the path".into(),
+                ));
+            }
+            if let Some(problem) =
+                crate::model::CredentialPlacement::path_template_problem(&auth.value_template)
+            {
+                return Err(StoreError::Conflict(problem.into()));
+            }
+        }
         if auth.credential.is_some() && !matches!(auth.kind, AuthorizationKind::Token) {
             return Err(StoreError::Conflict(
                 "only a token authorization stores a credential".into(),
@@ -306,6 +318,7 @@ impl<C: Conn> AuthorizationStore<C> {
             external_app_id: Set(app_id),
             header_name: Set(auth.header_name.clone()),
             value_template: Set(auth.value_template.clone()),
+            placement: Set(auth.placement.as_str().to_owned()),
             expires_at: Set(auth.expires_at.map(Into::into)),
             revoked_at: Set(auth.revoked_at.map(Into::into)),
             ..Default::default()
@@ -385,6 +398,14 @@ impl<C: Conn> AuthorizationStore<C> {
                 credential,
                 header_name: row.header_name,
                 value_template: row.value_template,
+                placement: crate::model::CredentialPlacement::parse(&row.placement).ok_or_else(
+                    || {
+                        StoreError::Malformed(format!(
+                            "authorizations.placement {:?}",
+                            row.placement
+                        ))
+                    },
+                )?,
                 expires_at: row.expires_at.map(|t| t.with_timezone(&Utc)),
                 revoked_at: row
                     .revoked_at

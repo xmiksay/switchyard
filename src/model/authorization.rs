@@ -96,6 +96,53 @@ impl AuthorizationKind {
     }
 }
 
+/// Where a request carries the credential (Rozhodnutí 5/O3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CredentialPlacement {
+    /// In the header `header_name`, rendered from `value_template`.
+    #[default]
+    Header,
+    /// As a prefix of the request path, rendered from `value_template` (`/bot{token}`,
+    /// Telegram) — `token` authorizations only. The recorded URL never carries it.
+    PathPrefix,
+}
+
+impl CredentialPlacement {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CredentialPlacement::Header => "header",
+            CredentialPlacement::PathPrefix => "path_prefix",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "header" => Some(CredentialPlacement::Header),
+            "path_prefix" => Some(CredentialPlacement::PathPrefix),
+            _ => None,
+        }
+    }
+
+    pub fn is_header(&self) -> bool {
+        *self == CredentialPlacement::Header
+    }
+
+    /// Why `template` cannot be a path prefix: it starts with `/`, holds `{token}` exactly once
+    /// and nothing that would end the path (`?`, `#`).
+    pub fn path_template_problem(template: &str) -> Option<&'static str> {
+        if !template.starts_with('/') {
+            return Some("a path prefix template starts with '/'");
+        }
+        if template.matches("{token}").count() != 1 {
+            return Some("a path prefix template holds {token} exactly once");
+        }
+        if template.contains(['?', '#', ' ']) {
+            return Some("a path prefix template holds no '?', '#' or space");
+        }
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authorization {
     pub scope: Scope,
@@ -106,6 +153,8 @@ pub struct Authorization {
     /// The header the minted or stored token goes into, and its template (`{token}`).
     pub header_name: String,
     pub value_template: String,
+    /// Header (the default) or path prefix (`token` only).
+    pub placement: CredentialPlacement,
     pub expires_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
 }
@@ -179,9 +228,20 @@ mod tests {
             credential: None,
             header_name: "Authorization".into(),
             value_template: "Bearer {token}".into(),
+            placement: CredentialPlacement::Header,
             expires_at,
             revoked_at: revoked.then(Utc::now),
         }
+    }
+
+    #[test]
+    fn a_path_prefix_template_is_one_leading_segment_with_the_token() {
+        let p = CredentialPlacement::path_template_problem;
+        assert_eq!(p("/bot{token}"), None);
+        assert!(p("bot{token}").is_some());
+        assert!(p("/bot").is_some());
+        assert!(p("/{token}/{token}").is_some());
+        assert!(p("/bot{token}?x=1").is_some());
     }
 
     #[test]

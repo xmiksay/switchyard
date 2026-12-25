@@ -197,11 +197,8 @@ async fn a_redirect_to_a_different_allowlisted_origin_does_not_carry_the_first_o
 
     let mut value = ::http::HeaderValue::from_static("Bearer top-secret");
     value.set_sensitive(true);
-    let applied = switchyard::http::AppliedAuth {
-        bound_origin: origin_a_id,
-        name: ::http::header::AUTHORIZATION,
-        value,
-    };
+    let applied =
+        switchyard::http::AppliedAuth::header(origin_a_id, ::http::header::AUTHORIZATION, value);
 
     let policy = SsrfPolicy {
         allow_loopback: true,

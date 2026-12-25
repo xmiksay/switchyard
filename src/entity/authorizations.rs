@@ -18,6 +18,8 @@ pub struct Model {
     pub credential: Option<Json>,
     pub header_name: String,
     pub value_template: String,
+    /// `header` | `path_prefix` (Rozhodnutí 5/O3, `token` only).
+    pub placement: String,
     pub expires_at: Option<DateTimeWithTimeZone>,
     pub revoked_at: Option<DateTimeWithTimeZone>,
     /// The approved version this space row was materialized from; `NULL` for a personal row.

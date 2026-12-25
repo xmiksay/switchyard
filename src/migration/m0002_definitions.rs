@@ -117,6 +117,8 @@ const UP: &[&str] = &[
         credential       jsonb       NULL,
         header_name      text        NOT NULL DEFAULT 'Authorization',
         value_template   text        NOT NULL DEFAULT 'Bearer {token}',
+        placement        text        NOT NULL DEFAULT 'header'
+                                     CHECK (placement IN ('header', 'path_prefix')),
         expires_at       timestamptz NULL,
         revoked_at       timestamptz NULL,
         source_plugin_id uuid        NULL REFERENCES plugins(id) ON DELETE RESTRICT,
@@ -129,6 +131,7 @@ const UP: &[&str] = &[
             CHECK (kind <> 'app' OR (flow IN ('client_credentials', 'app_installation')
                                      AND external_app_id IS NOT NULL)),
         CONSTRAINT ck_authorizations_token CHECK (kind <> 'token' OR flow IS NULL),
+        CONSTRAINT ck_authorizations_placement CHECK (placement = 'header' OR kind = 'token'),
         CONSTRAINT ck_authorizations_credential
             CHECK (credential IS NULL OR kind IN ('token', 'oauth'))
     )",

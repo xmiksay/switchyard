@@ -89,6 +89,13 @@ pub async fn send(
 
     loop {
         check_url(&request.url, params.allowlist, params.policy)?;
+        // A path-prefix credential lives only in the URL put on the wire (O3); the guard checks
+        // that one too, so the URL actually sent is always the one that passed.
+        let wire = match params.auth {
+            Some(auth) => auth.wire_url(&request.url),
+            None => request.url.clone(),
+        };
+        check_url(&wire, params.allowlist, params.policy)?;
 
         let remaining = params
             .deadline
@@ -101,14 +108,17 @@ pub async fn send(
         }
 
         let mut builder = client
-            .request(request.method.clone(), request.url.clone())
+            .request(request.method.clone(), wire)
             .headers(headers)
             .timeout(remaining);
         if let Some(body) = &request.body {
             builder = builder.json(body);
         }
 
-        let response = builder.send().await.map_err(map_transport_err)?;
+        let response = builder
+            .send()
+            .await
+            .map_err(|e| map_transport_err(e, params.auth))?;
         let status = response.status();
 
         if is_redirect(status) {
@@ -132,6 +142,10 @@ pub async fn send(
                 .map_err(|e| CallError::InvalidLocation {
                     reason: e.to_string(),
                 })?;
+            let next_url = match params.auth {
+                Some(auth) => auth.clean_url(next_url),
+                None => next_url,
+            };
             let (next_method, next_body) = downgrade(&request.method, request.body, status);
             request = BoundRequest {
                 method: next_method,
@@ -186,12 +200,17 @@ fn header_map(
     Ok(out)
 }
 
-fn map_transport_err(err: reqwest::Error) -> CallError {
+fn map_transport_err(err: reqwest::Error, auth: Option<&AppliedAuth>) -> CallError {
     if err.is_timeout() {
         return CallError::Timeout;
     }
+    let chain = error_chain(&err);
+    let chain = match auth {
+        Some(auth) => auth.mask(&chain),
+        None => chain,
+    };
     CallError::Transport {
-        message: redact_message(&error_chain(&err)),
+        message: redact_message(&chain),
     }
 }
 

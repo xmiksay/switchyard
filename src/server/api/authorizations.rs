@@ -53,6 +53,9 @@ pub struct AuthorizationBody {
     pub header_name: String,
     #[serde(default = "default_template")]
     pub value_template: String,
+    /// `header` (default) | `path_prefix` (`token` only, Rozhodnutí 5/O3).
+    #[serde(default)]
+    pub placement: Option<String>,
     #[serde(default)]
     pub expires_at: Option<DateTime<Utc>>,
 }
@@ -84,6 +87,7 @@ pub struct AuthorizationView {
     pub app: Option<String>,
     pub header_name: String,
     pub value_template: String,
+    pub placement: &'static str,
     pub expires_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
     /// `active` | `expired` | `revoked`.
@@ -111,6 +115,7 @@ pub(crate) fn to_view(a: &Authorization) -> AuthorizationView {
         app,
         header_name: a.header_name.clone(),
         value_template: a.value_template.clone(),
+        placement: a.placement.as_str(),
         expires_at: a.expires_at,
         revoked_at: a.revoked_at,
         status: a.status(Utc::now()).as_str(),
@@ -162,10 +167,17 @@ pub(crate) fn from_body(
             "a delegated authorization always uses the built-in {LOGIN_APP:?} app"
         )));
     }
+    let placement = match body.placement.as_deref() {
+        None => crate::model::CredentialPlacement::Header,
+        Some(p) => crate::model::CredentialPlacement::parse(p).ok_or_else(|| {
+            ApiError::BadRequest("placement must be header or path_prefix".into())
+        })?,
+    };
     Ok(Authorization {
         scope,
         slug,
         kind,
+        placement,
         credential: body
             .credential
             .filter(|c| !c.is_empty())
