@@ -155,7 +155,8 @@ async fn a_restart_requeues_a_delivery_whose_run_never_wrote() -> Result<()> {
             })
             .await?;
     }
-    // Both claimed as a dying server would have; the "dirty" one's run had written.
+    // Both claimed as a dying server would have; the "dirty" one's run had written, and the
+    // server died before linking it (`run_id` NULL): its `trigger_event_id` still finds it.
     let runs = w.stores.run();
     for _ in 0..2 {
         let d = deliveries
@@ -163,16 +164,17 @@ async fn a_restart_requeues_a_delivery_whose_run_never_wrote() -> Result<()> {
             .await?
             .expect("due");
         let run = runs
-            .start(&NewRun::for_tests(
-                switchyard::model::Scope::Space,
-                None,
-                "a",
-            ))
+            .start(&NewRun {
+                channel: RunChannel::Hook,
+                trigger_event_id: Some(d.id),
+                ..NewRun::for_tests(switchyard::model::Scope::Space, None, "a")
+            })
             .await?;
         if d.delivery_id == "dirty" {
             runs.mark_write(&[run]).await?;
+        } else {
+            deliveries.set_run(d.id, run).await?;
         }
-        deliveries.set_run(d.id, run).await?;
     }
     switchyard::server::runs_supervisor::interrupt_leftovers(&runs).await;
     triggers::recover(&w.stores).await;
@@ -185,6 +187,12 @@ async fn a_restart_requeues_a_delivery_whose_run_never_wrote() -> Result<()> {
     let all = w.deliveries("gh").await;
     assert_eq!(status_of(&all, "clean"), "pending");
     assert_eq!(status_of(&all, "dirty"), "failed");
+    assert_eq!(
+        all.iter()
+            .find(|d| d.delivery_id == "dirty")
+            .map(|d| d.run_id),
+        Some(None)
+    );
     assert_eq!(drain(&w.state).await, 1);
     assert_eq!(status_of(&w.deliveries("gh").await, "clean"), "succeeded");
     Ok(())

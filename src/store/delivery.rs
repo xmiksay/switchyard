@@ -212,7 +212,10 @@ impl DeliveryStore {
     }
 
     /// At start, after the leftover runs were interrupted: a delivery left `running` goes back to
-    /// the queue if its run never wrote and it has attempts left, else it failed (T7).
+    /// the queue if none of its runs wrote and it has attempts left, else it failed (T7). Its runs
+    /// are found by `runs.trigger_event_id`, stored with the run row before any dispatch — not by
+    /// `run_id`, which is linked only after the run already started and may be missing after a
+    /// crash.
     pub async fn recover(&self) -> Result<u64, StoreError> {
         let res = self
             .db
@@ -224,7 +227,9 @@ impl DeliveryStore {
                    finished_at = CASE WHEN r.again THEN NULL ELSE now() END, \
                    error = 'interrupted by a server restart' \
                  FROM (SELECT x.id, \
-                         (SELECT first_write_at FROM runs WHERE id = x.run_id) IS NULL \
+                         NOT EXISTS (SELECT 1 FROM runs \
+                           WHERE trigger_event_id = x.id AND channel = 'hook' \
+                             AND first_write_at IS NOT NULL) \
                            AND x.attempts < h.max_attempts AS again \
                        FROM hook_deliveries x JOIN hooks h ON h.id = x.hook_id \
                        WHERE x.status = 'running') r \
