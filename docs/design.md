@@ -214,7 +214,8 @@ skript, který prostě skončí, když ho doručení nezajímá. `delivery_id`: 
 presetem (u obecného presetu konfigurovatelná), jinak sha256 těla.
 
 `POST /hooks/{slug}` (space i osobní, slug je globálně unikátní). Postup: ověření →
-dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE) →
+dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE; bez podepsaného timestampu i
+`(hook_id, body_sha256)`, [`approvals.md`](approvals.md#rozhodnutí-3) O5) →
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
 algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
 Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) budou dodávat pluginy

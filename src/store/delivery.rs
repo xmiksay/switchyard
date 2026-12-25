@@ -6,8 +6,8 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QueryResult, QuerySelect, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QueryResult, QuerySelect, Statement,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -46,6 +46,8 @@ pub struct NewDelivery {
     pub event_type: Option<String>,
     pub headers: Value,
     pub body: Value,
+    /// `trigger::delivery::body_fingerprint`: deduped on besides `delivery_id` when set.
+    pub body_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,22 +77,25 @@ impl DeliveryStore {
         Self { db }
     }
 
-    /// Accepts a delivery, due at once. `None`: the hook already has this delivery id (dedupe).
+    /// Accepts a delivery, due at once. `None`: the hook already has this delivery id or, when
+    /// `body_sha256` is set, this body (dedupe — either unique key, so concurrent intakes of one
+    /// delivery insert it once).
     pub async fn insert(&self, new: &NewDelivery) -> Result<Option<Uuid>, StoreError> {
         let row = self
             .db
             .query_one(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "INSERT INTO hook_deliveries \
-                 (hook_id, delivery_id, event_type, headers, body, next_attempt_at) \
-                 VALUES ($1, $2, $3, $4, $5, now()) \
-                 ON CONFLICT (hook_id, delivery_id) DO NOTHING RETURNING id",
+                 (hook_id, delivery_id, event_type, headers, body, body_sha256, next_attempt_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, now()) \
+                 ON CONFLICT DO NOTHING RETURNING id",
                 [
                     new.hook_id.into(),
                     new.delivery_id.clone().into(),
                     new.event_type.clone().into(),
                     new.headers.clone().into(),
                     new.body.clone().into(),
+                    new.body_sha256.clone().into(),
                 ],
             ))
             .await
@@ -100,11 +105,21 @@ impl DeliveryStore {
             .map_err(db_err("delivery::insert"))
     }
 
-    /// Whether the hook already has delivery `delivery_id`, whatever its status.
-    pub async fn exists(&self, hook_id: Uuid, delivery_id: &str) -> Result<bool, StoreError> {
+    /// Whether the hook already has delivery `delivery_id` — or, when `body_sha256` is set, a
+    /// delivery with that body — whatever its status.
+    pub async fn exists(
+        &self,
+        hook_id: Uuid,
+        delivery_id: &str,
+        body_sha256: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        let mut same = Condition::any().add(hook_deliveries::Column::DeliveryId.eq(delivery_id));
+        if let Some(h) = body_sha256 {
+            same = same.add(hook_deliveries::Column::BodySha256.eq(h));
+        }
         let n = hook_deliveries::Entity::find()
             .filter(hook_deliveries::Column::HookId.eq(hook_id))
-            .filter(hook_deliveries::Column::DeliveryId.eq(delivery_id))
+            .filter(same)
             .count(&self.db)
             .await
             .map_err(db_err("delivery::exists"))?;

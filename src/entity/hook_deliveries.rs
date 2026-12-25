@@ -25,6 +25,8 @@ pub struct Model {
     pub run_id: Option<Uuid>,
     pub error: Option<String>,
     pub finished_at: Option<DateTimeWithTimeZone>,
+    /// `sha256(body)` for a hook without a signed timestamp (deduped on, Rozhodnutí 3/O5), else `NULL`.
+    pub body_sha256: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

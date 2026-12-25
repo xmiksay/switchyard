@@ -8,7 +8,8 @@
 //! 3. Verified over the raw bytes (`401 {"error":"invalid_signature"}`, nothing written, only
 //!    the hook and the reason logged).
 //! 4. `max_pending` deliveries already waiting: `503` + `Retry-After`.
-//! 5. Stored before answering (dedupe on `(hook, delivery_id)`): `202 accepted`, or `200
+//! 5. Stored before answering (dedupe on `(hook, delivery_id)`, and on `(hook, sha256(body))`
+//!    when the signature covers no timestamp — Rozhodnutí 3/O5): `202 accepted`, or `200
 //!    duplicate` with no new run.
 
 use axum::Json;
@@ -24,7 +25,9 @@ use crate::model::{HookDef, Scope, Slug};
 use crate::server::principal::load_principal;
 use crate::server::state::AppState;
 use crate::store::NewDelivery;
-use crate::trigger::delivery::{BodyError, delivery_id, event_type, kept_headers, parse_body};
+use crate::trigger::delivery::{
+    BodyError, body_fingerprint, delivery_id, event_type, kept_headers, parse_body,
+};
 use crate::trigger::verify::verify;
 
 /// How long a sender over `max_pending` is asked to wait.
@@ -81,9 +84,13 @@ pub async fn intake(
     }
     let deliveries = stores.delivery();
     let id = delivery_id(&hook.verify, &headers, &raw);
+    let body_sha256 = body_fingerprint(&hook.verify, &raw);
     // Dedupe before backpressure: a sender re-sending what is already stored must hear
     // `duplicate`, not `503`, or it keeps retrying exactly while the queue is full.
-    match deliveries.exists(hook.id, &id).await {
+    match deliveries
+        .exists(hook.id, &id, body_sha256.as_deref())
+        .await
+    {
         Ok(true) => return duplicate(&id),
         Ok(false) => {}
         Err(e) => {
@@ -115,6 +122,7 @@ pub async fn intake(
         event_type: event_type(&hook.verify, &headers, &body),
         headers: kept,
         body,
+        body_sha256,
     };
     match deliveries.insert(&new).await {
         Ok(Some(_)) => {

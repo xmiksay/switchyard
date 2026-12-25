@@ -152,6 +152,7 @@ async fn a_restart_requeues_a_delivery_whose_run_never_wrote() -> Result<()> {
                 event_type: None,
                 headers: json!({}),
                 body: Value::Null,
+                body_sha256: None,
             })
             .await?;
     }

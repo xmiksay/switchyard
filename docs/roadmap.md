@@ -200,7 +200,8 @@ trigger nevede k delegované instanci.
 **Rozhodnutí 3:** [`approvals.md`](approvals.md#rozhodnutí-3) (O1 cíl = schválený skript bez
 stropu, runy čte `admin` a `hook|schedule.<slug>.review`, osobní trigger smí space skript s
 `script.<slug>.call`; O2 rozbitý trigger dostane `problems`, schválení projde; O3 uložené
-doručení přehraje jen jeho čtenář; O4 `state_*` není zápis pro retry).
+doručení přehraje jen jeho čtenář; O4 `state_*` není zápis pro retry; O5 hook bez podepsaného
+timestampu deduplikuje i na sha256 těla, ne jen na nepodepsané `delivery_id`).
 
 ### Fáze 4 — Příkazy na serveru
 Entita `command`, backend `server` za traitem `Executor` (později přibude `runner`): argv bez
@@ -350,7 +351,8 @@ Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
   uložené doručení přehraje jen ten, kdo ho smí číst; ostatní jen vložený payload.
 - **S8:** globálně unikátní slug prozradí existenci cizích osobních objektů a dovolí squatting.
 
-- **Webhooky:** dedupe klíč = `delivery_id` z hlavičky presetu, jinak sha256 těla, `hmac` s podepsaným timestampem a oknem,
+- **Webhooky:** dedupe klíč = `delivery_id` z hlavičky presetu, jinak sha256 těla (bez podepsaného
+  timestampu vždy i sha256 těla, Rozhodnutí 3/O5), `hmac` s podepsaným timestampem a oknem,
   retence dedupe ≥ okno, hlavičky do `event()` a úložiště jen přes allowlist (secret hooku
   nesmí do skriptu ani logu), porovnání v konstantním čase.
 - **OAuth / MCP:** token vázaný na endpoint (RFC 8707), consent ukazuje hostitele redirect URI

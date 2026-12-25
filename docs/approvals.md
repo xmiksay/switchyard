@@ -204,6 +204,17 @@ Cílený návrh Fáze 3 (hooky a cron) nad kódem 2d; rozhodnutí uživatele maj
 - **O4 — `state_*` se jako zápis pro retry nepočítá.** Retry hooku jen před prvním dispatchem
   api_callu s `access = write` kdekoli ve stromu runu (`runs.first_write_at`); idempotenci
   stavu řeší skript (`scripting.md`).
+- **O5 — dedupe i na tělo, když podpis nekryje timestamp.** Hlavička `delivery_id` (např.
+  `X-GitHub-Delivery`) podepsaná není: zachycené doručení by šlo poslat znovu s novým id a spustit
+  nový run. Hook bez podepsaného timestampu (`hmac` bez `timestamp`, `token`) proto deduplikuje na
+  `(hook, delivery_id)` **i** na `(hook, sha256(body))` po celou retenci doručení: stejné tělo
+  s novým id je `200 duplicate` bez runu. Oba klíče jsou unikátní indexy
+  (`hook_deliveries.body_sha256`, částečný), takže souběžná doručení téhož těla uloží jedno.
+  Hook s podepsaným timestampem deduplikuje jen na `delivery_id` — replay omezuje okno (retence
+  ≥ okno) a stejné tělo smí legitimně přijít znovu. Cena: odesílatel bez timestampu, který
+  posílá opakovaně identické tělo (např. stejný `ping`), dostane v retenci jen první. Ruční
+  redelivery (`POST /api/hooks/{slug}/deliveries/{id}/redeliver`) znovu zařadí uložené
+  doručení a dedupe příjmu neprochází.
 - **Odloženo:** `overlap: queue`, `catch_up: last`, sekundové pole cronu, hooky a crony v
   packu / pluginu (F5, sloupec `source_plugin_id` existuje), hooky v MCP control plane a CLI
   (nesou secret, I4), globální rate limit, víc replik.

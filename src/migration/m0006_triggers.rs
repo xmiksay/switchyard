@@ -13,7 +13,10 @@
 //!
 //! **Deliveries are the dispatcher's queue** (T12): a delivery is written before `202` goes out,
 //! `pending` with its `next_attempt_at` until a run takes it; `UNIQUE (hook_id, delivery_id)` is
-//! the dedupe. **Firings** record every due time of a schedule once (`UNIQUE (schedule_id,
+//! the dedupe, and for a hook whose signature covers no timestamp also the partial
+//! `UNIQUE (hook_id, body_sha256)` (Rozhodnutí 3/O5: its id header is unsigned, so a captured
+//! body re-sent under a new id is the same delivery). Both are unique keys, so the intake's
+//! `ON CONFLICT DO NOTHING` is race-free. **Firings** record every due time of a schedule once (`UNIQUE (schedule_id,
 //! scheduled_for)`): `started` / `manual` with their run, `skipped` (overlap), `missed` (the
 //! server was down), `refused` (a broken trigger, a gate that did not pass).
 
@@ -69,8 +72,11 @@ const UP: &[&str] = &[
         run_id          uuid        NULL REFERENCES runs(id) ON DELETE SET NULL,
         error           text        NULL,
         finished_at     timestamptz NULL,
+        body_sha256     text        NULL,
         CONSTRAINT ux_hook_deliveries_id UNIQUE (hook_id, delivery_id)
     )",
+    "CREATE UNIQUE INDEX ux_hook_deliveries_body ON hook_deliveries (hook_id, body_sha256)
+        WHERE body_sha256 IS NOT NULL",
     "CREATE INDEX ix_hook_deliveries_due ON hook_deliveries (next_attempt_at)
         WHERE status = 'pending'",
     "CREATE INDEX ix_hook_deliveries_received ON hook_deliveries (hook_id, received_at)",

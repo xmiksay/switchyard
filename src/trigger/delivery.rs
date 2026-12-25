@@ -1,7 +1,7 @@
 //! What a hook keeps of a request and what its script sees (roadmap Fáze 3, T4/T5): the body
 //! (JSON when sent as JSON, else the UTF-8 text), the delivery id (the preset's header, else
-//! `sha256(body)` — so an identical body without an id is a duplicate too), the event type and
-//! the allowlisted headers. Never the signature or the token (`Verify::secret_headers`).
+//! `sha256(body)` — so an identical body without an id is a duplicate too), the body fingerprint
+//! deduped on besides the id ([`body_fingerprint`]), the event type and the allowlisted headers. Never the signature or the token (`Verify::secret_headers`).
 
 use std::collections::BTreeMap;
 
@@ -10,6 +10,7 @@ use http::HeaderMap;
 use serde_json::{Value, json};
 
 use crate::model::Verify;
+use crate::model::trigger::{HmacSpec, Preset};
 use crate::store::sha256_hex;
 
 /// The longest delivery id taken from a header; a longer one is hashed instead.
@@ -54,6 +55,19 @@ pub fn delivery_id(spec: &Verify, headers: &HeaderMap, raw: &[u8]) -> String {
         .filter(|v| v.len() <= MAX_DELIVERY_ID)
         .map(str::to_owned)
         .unwrap_or_else(|| sha256_hex(raw))
+}
+
+/// What a delivery is deduped on besides its id (Rozhodnutí 3/O5): `sha256(body)` when the
+/// signature covers no timestamp — the id header is not signed, so a captured delivery re-sent
+/// under a new id must still be a duplicate. `None` with a signed timestamp: its window bounds a
+/// replay, and the same body may legitimately arrive again later.
+pub fn body_fingerprint(spec: &Verify, raw: &[u8]) -> Option<String> {
+    match &spec.preset {
+        Preset::Hmac(HmacSpec {
+            timestamp: Some(_), ..
+        }) => None,
+        Preset::Hmac(_) | Preset::Token(_) => Some(sha256_hex(raw)),
+    }
 }
 
 /// `event().type`: the type header, else the JSON pointer into the body, else `None`.
@@ -158,6 +172,20 @@ mod tests {
         let none = delivery_id(&github(), &HeaderMap::new(), b"{}");
         assert_eq!(none, sha256_hex(b"{}"));
         assert_ne!(none, delivery_id(&github(), &HeaderMap::new(), b"{ }"));
+    }
+
+    #[test]
+    fn the_body_is_fingerprinted_unless_a_timestamp_is_signed() {
+        assert_eq!(body_fingerprint(&github(), b"{}"), Some(sha256_hex(b"{}")));
+        let token: Verify =
+            serde_json::from_value(json!({"preset": "token", "header": "x-token"})).unwrap();
+        assert_eq!(body_fingerprint(&token, b"x"), Some(sha256_hex(b"x")));
+        let slack: Verify = serde_json::from_value(json!({
+            "preset": "hmac", "header": "x-sig", "algorithm": "sha256", "encoding": "hex",
+            "timestamp": {"header": "x-ts", "window_secs": 300, "signed": "v0:{timestamp}:{body}"}
+        }))
+        .unwrap();
+        assert_eq!(body_fingerprint(&slack, b"x"), None);
     }
 
     #[test]

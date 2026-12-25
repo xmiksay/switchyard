@@ -7,7 +7,9 @@ no `.await` — returns what started it, or `()` outside a trigger run (an MCP c
 
 - hook: `#{type, delivery_id, received_at, headers, body}` — `type` from the preset's type header
   or JSON pointer, `headers` only the allowlist (never the signature or token), `body` the parsed
-  JSON or the text; a replay has `delivery_id` `replay:…`;
+  JSON or the text; a replay has `delivery_id` `replay:…`; a hook without a signed timestamp never sees
+  the same body twice within the delivery retention (a re-send under a new id is a duplicate,
+  Rozhodnutí 3/O5), but a manual redelivery runs it again;
 - schedule: `#{type: "schedule", delivery_id, received_at, scheduled_for, headers: #{}, body: ()}`.
 
 A hook passes no arguments (the script must accept `#{}`); a schedule passes its static `args`.
