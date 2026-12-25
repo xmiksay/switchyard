@@ -15,6 +15,7 @@ pub mod oidc;
 pub mod principal;
 pub mod retention;
 pub mod router;
+mod run_token;
 pub mod runners;
 pub mod runs_supervisor;
 pub mod state;
