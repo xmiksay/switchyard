@@ -12,7 +12,9 @@ Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b auto
 2c schvalování a verze, 2d endpointy, HTTP API a runy), **Fáze 3** (hooky a cron), **Fáze 4**
 (commandy), **Fáze 5** (pluginy GitHub, GitLab, Slack, Telegram), **Fáze 6** (runnery;
 commandy od ní běží jen na runnerech) a **Fáze 7** (agent oneshot, skills, subagenti, setup,
-`$SY_RESULT`; [Rozhodnutí 7](#rozhodnutí-7)) jsou hotové. Další krok je **Fáze 8**.
+`$SY_RESULT`; [Rozhodnutí 7](#rozhodnutí-7)) jsou hotové. Další krok je **Fáze H**
+(hardening, [Rozhodnutí H](#rozhodnutí-h)), po ní **Fáze 8**. Po Fázi 10 přijde **Fáze 11**
+(review celého kódu).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 
@@ -171,6 +173,68 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
   sloupců a `agent_params`; skript smí jen agenty vlastního scope; `agent()` z draftového runu je
   `draft_call_denied`; draft agent vidí schválené (ne draftové) endpointy.
 
+### Fáze H — Hardening
+Zpevnění po F7, před F8: zúžení osobního scope, zkratka schválení bez čtyř očí, provozní
+slabá místa a úklid zbytečné abstrakce. Žádná nová funkce pro koncové uživatele.
+- **Osobní scope:** osobní zůstávají služby, instance, autorizace `token`/`delegated`, skripty,
+  endpointy, commandy, agenti, skills a runnery. **Jen space:** hooky, plány (cron), externí
+  aplikace a autorizace `app` (a rezervovaná `oauth`). Trigger grant odpadá úplně, trigger
+  jedná vždy jako space (`Subject::SpaceTrigger`).
+- **„Uložit a schválit“:** při `SY_APPROVAL_FOUR_EYES=false` smí approver/admin svou změnu
+  space objektu navrhnout a schválit v jedné transakci (`?apply=true`, jen v UI/session).
+- **Provoz:** leader lock (jediná instance), migrační zámek na jedné session, SIGTERM,
+  `/healthz`, `/metrics`, server-side limit živého výstupu, otisky těl hooků po retenci,
+  provozní dokument [`operations.md`](operations.md).
+- **Testy:** `TEST_DATABASE_URL` povinné, scratch DB ze šablony, integrační testy v jedné
+  binárce (`tests/it`), test celé tabulky rout.
+- **Úklid:** jeden Pack slice pro digest i snapshot runu, `DispatchError::kind`, konkrétní
+  `OAuthTokenEndpoint` a `JwksValidator` místo traitů, jeden retention knob, schémata control
+  plane přes `schemars` (go/no-go), kvalifikované popisky rozhodnutí v kódu.
+
+**Hotovo:**
+1. `make verify` je zelené; `make test-int` bez `TEST_DATABASE_URL` skončí nenulovým kódem
+   s jasnou hláškou.
+2. Integrační testy běží ze 3 binárek, každá scratch DB vzniká z migrované šablony, čas
+   `make test-int` je změřený před a po (v PR).
+3. V kódu ani DB není trigger grant, `GrantKind::Trigger` ani `script.<slug>.call`;
+   `grants.kind` a `runs.delegation` nepřijmou `trigger`; hooky a plány nemají scope; osobní
+   externí app nebo osobní `app` autorizace selže na CHECK a API vrátí `403`.
+4. Při vypnutých čtyřech očích approver uloží space objekt s `?apply=true` a ten je živý
+   v jedné transakci (`change_sets.applied_directly = true`, verze a piny zaznamenané); se
+   zapnutými čtyřmi očima `403`, s cizí verzí v sadě `409`, s nevalidní sadou `422` a nic se
+   nezapíše.
+5. Druhá instance `serve` proti stejné DB nebinduje, dokud první drží leader lock; ztráta
+   zámku server ukončí; SIGTERM provede graceful shutdown s `cancel_all`; migrační zámek je
+   po migraci uvolněný (`pg_locks`).
+6. `/healthz` bez auth vrací `200`/`503`; `/metrics` jen s `SY_METRICS_TOKEN`.
+7. Tělo hooku bez podepsaného timestampu je i po retenci `duplicate`.
+8. Server neuloží víc než `max_output_bytes` na stream do `run_events` a označí
+   `exec.truncated.events`.
+9. Test tabulky rout pokrývá všechny routy a selže na nové routě bez řádku.
+10. `docs/operations.md` existuje.
+11. `digest.rs` + `snapshot.rs` ≤ 300 ř., `error_object_leaves.rs` ≤ 90 ř., žádné holé
+    O/B/T/Q popisky v kódu (guard test), `TokenExchanger` a `AccessTokenValidator` nejsou
+    traity, jeden retention knob, schemars hotové nebo zapsané jako no-go.
+
+#### Rozhodnutí H
+
+- **Zúžený osobní scope:** hooky, plány, externí aplikace a autorizace `app` jsou jen space
+  (`admin`). Osobní runnery, commandy, agenti, skripty, endpointy, instance a služby zůstávají
+  (osobní command/agent má kde běžet). Trigger grant a osobní triggery jsou pryč; baseline
+  migrací se upravuje na místě (nic není nasazené, `make db-reset`).
+- **Zkratka schválení:** jen při `SY_APPROVAL_FOUR_EYES=false`, jen approver/admin, jen sada,
+  jejíž verze jsou všechny volajícího (jinak `409`), jen přes session API (`?apply=true`);
+  MCP control plane, CLI a `plugin apply` dál jen navrhují. Audit: `change_sets.applied_directly`.
+- **Jediná instance:** session `pg_try_advisory_lock` (leader) před bindem portu, hlídaný
+  každých 5 s; ztráta = ukončení a restart. Nasazení `replicas: 1`, `strategy: Recreate`.
+- **Replay hooků:** štíhlý trvalý otisk `(hook, sha256 těla, datum)` v `hook_seen_bodies`
+  přežije retenci doručení; rotace secretu hooku otisky maže.
+- **`/metrics` bez závislosti:** ruční Prometheus text exposition (pár gauge a counter).
+- **Testy:** sloučené do `tests/it` (zvlášť jen trybuild a `http_upstream`, který mění
+  proces-globální proxy); `make test-int TEST=<modul>` filtruje modul.
+- **`SecretBackend` zůstává traitem** (místo pro Vault/OpenBao); **režim stavu `hash`
+  a `state_compare` zůstávají**.
+
 ### Fáze 8 — Session a chat UI
 `agent_send()`, `agent_status()` (polling, Rune nečeká), právo `agent.<slug>.write`, HTTP API instancí
 (`/instances/{id}/messages`, SSE), stdin přes WS, `waiting_input`, idle timeout, „Pokračovat“ jako
@@ -186,6 +250,13 @@ spotřebovaný prvním `hello`), ServiceAccount a RBAC, úklid Jobů.
 ### Fáze 10 — Náhrada `agent`
 Plugin GitHub/GitLab: hook → balíček → session agent se setup checkoutem → komentář přes
 api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
+
+### Fáze 11 — Review (security, KISS, DRY)
+Celkové review celého kódu se zaměřením na bezpečnost, jednoduchost (KISS) a duplicity (DRY).
+Nálezy se opravují, dokud review není čisté. Běží **lokálně** (žádné cloud ultra review),
+agenti klidně na modelu Fable, nástroje `/security-review`, `/simplify` a `/code-review`.
+**Hotovo:** poslední kolo všech tří nástrojů bez nálezu, který by stál za opravu; odmítnuté
+nálezy zapsané s důvodem v PR.
 
 ### Později
 Otázky agenta a odpovědi (`AskUserQuestion`, [`agents.md`](agents.md)), napojení pluginů (Slack, Telegram)
