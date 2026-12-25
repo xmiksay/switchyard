@@ -61,6 +61,7 @@ test-unit: ## Rust unit tests (lib), no database needed
 # `make test-int TEST=runners_e2e` runs one integration test binary.
 TEST ?= *
 test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<file> for one
+	@test -n "$$TEST_DATABASE_URL" || { echo "TEST_DATABASE_URL is required (make test-int)"; exit 1; }
 	$(NOUI) cargo test --test '$(TEST)'
 
 test-ui: ## Frontend unit tests

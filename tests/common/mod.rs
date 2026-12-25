@@ -9,9 +9,8 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use switchyard::db;
 use uuid::Uuid;
 
-/// A scratch Postgres database created for one test. Every test using this harness must
-/// check [`ScratchDb::create`]'s `None` case and return early — that's what keeps `cargo
-/// test` green on a machine with no `TEST_DATABASE_URL`/Postgres.
+/// A scratch Postgres database created for one test. `TEST_DATABASE_URL` is required: a test
+/// that silently skipped without it would read as passed (`make test-int` checks it up front).
 pub struct ScratchDb {
     pub conn: DatabaseConnection,
     admin_url: String,
@@ -20,14 +19,12 @@ pub struct ScratchDb {
 
 impl ScratchDb {
     /// Reads `TEST_DATABASE_URL`, creates `switchyard_test_<uuid>` on the same server and
-    /// connects to it. Returns `Ok(None)` when the env var is unset or blank.
+    /// connects to it. Fails when the env var is unset or blank.
     pub async fn create() -> Result<Option<Self>> {
-        let Some(base_url) = std::env::var("TEST_DATABASE_URL")
+        let base_url = std::env::var("TEST_DATABASE_URL")
             .ok()
             .filter(|v| !v.trim().is_empty())
-        else {
-            return Ok(None);
-        };
+            .context("TEST_DATABASE_URL is required for the integration tests")?;
 
         let admin_url = with_db_name(&base_url, "postgres")?;
         let name = format!("switchyard_test_{}", Uuid::new_v4().simple());

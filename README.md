@@ -146,6 +146,7 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 |---|---|
 | `make check` | fast typecheck, no SPA build |
 | `make verify` | lint + all tests — the pre-"done" gate |
+| `make test-int [TEST=<name>]` | integration tests; **`TEST_DATABASE_URL` is required** (a Postgres role with `CREATEDB`) — it fails without it |
 | `make run` / `make dev` / `make runner` | server on :8080 / vite on :5173 proxying to it / a runner daemon against it (`SY_RUNNER_TOKEN_FILE`) |
 | `make db-create` / `make migrate` / `make db-reset` | create the DB / apply the schema / recreate and migrate |
 | `make image` | build the container image `switchyard:dev` |

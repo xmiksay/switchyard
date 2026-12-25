@@ -359,9 +359,9 @@ deployment-specific lives here.
   `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
   list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`
   (+ `idp_grants.rs`: RS256 access tokens, `/jwks`, `/authorize`, OBO / token exchange / client
-  credentials); `tests/delegation_support` drives the OAuth dance and delegated test runs. Set
-  `TEST_DATABASE_URL` (e.g. `postgres://switchyard:switchyard@localhost:5432/switchyard`) or the
-  integration tests skip themselves.
+  credentials); `tests/delegation_support` drives the OAuth dance and delegated test runs.
+  `TEST_DATABASE_URL` (e.g. `postgres://switchyard:switchyard@localhost:5432/switchyard`) is
+  **required**: `make test-int` refuses to start without it and `ScratchDb::create` fails.
 
 ## Conventions & invariants
 
@@ -391,7 +391,7 @@ mutable and last-write-wins; each run's complete definition snapshot is their hi
   Transit is an optional later `SecretBackend`, not built.
 - **`BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet`,** anywhere iteration order can be observed.
 - Tests ship with the change: inline `#[cfg(test)]` for pure logic, `tests/` for HTTP/DB flows.
-  Integration tests skip themselves when `TEST_DATABASE_URL` is unset.
+  Integration tests need `TEST_DATABASE_URL` and fail without it.
 
 ## Commits
 
