@@ -80,8 +80,35 @@ fn a_lease_is_the_runners_not_the_connections() {
         assigned.msgs.try_recv(),
         Ok(LeaseMsg::Lost("runner_lost"))
     ));
+    assert_eq!(hub.route(a, lease, LeaseMsg::Started), Route::Ended);
     assert_eq!(
-        hub.route(a, lease, LeaseMsg::Started),
+        hub.route(b, lease, LeaseMsg::Started),
+        Route::Unknown { foreign: false },
+        "ended for its own runner only"
+    );
+}
+
+#[test]
+fn a_cancelled_lease_is_ended_for_a_while_then_unknown() {
+    let hub = Hub::new(std::time::Duration::from_millis(50));
+    let (tx, mut conn_rx) = mpsc::unbounded_channel();
+    let a = Uuid::new_v4();
+    hub.connect(a, info("a", &[], 1), tx).unwrap();
+    let (_, mut rx) = hub.enqueue(job(&[]));
+    let lease = rx.try_recv().unwrap().runner.lease;
+    hub.release(lease, true);
+    assert!(matches!(
+        conn_rx.try_recv(),
+        Ok(ConnMsg::Frame(ServerFrame::Cancel { lease: l })) if l == lease
+    ));
+    let event = || LeaseMsg::Event {
+        stream: crate::exec::Stream::Stdout,
+        line: "late".into(),
+    };
+    assert_eq!(hub.route(a, lease, event()), Route::Ended);
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    assert_eq!(
+        hub.route(a, lease, event()),
         Route::Unknown { foreign: false }
     );
 }

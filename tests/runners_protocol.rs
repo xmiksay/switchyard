@@ -12,87 +12,20 @@ mod nested_support;
 mod trigger_support;
 
 use std::collections::BTreeSet;
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use axum::http::{Method, StatusCode};
+use axum::http::Method;
 use serde_json::json;
 use uuid::Uuid;
 
 use switchyard::exec::Stream;
-use switchyard::model::{Access, EndpointItem, Scope};
-use switchyard::runner::protocol::{ErrorCode, JobResult, RunnerFrame, ServerFrame, StreamResult};
+use switchyard::model::Scope;
+use switchyard::runner::protocol::{ErrorCode, RunnerFrame, ServerFrame};
 
-use command_support::raw::{Raw, refused_status};
+use command_support::raw::{Raw, exited, raw_world, refused_status, start_held, take_lease};
 use command_support::runner::{LEASE_TTL, register};
-use command_support::{command, wait_run, world_runner};
-use common::versions;
-use nested_support::{World, endpoint, slug};
-
-/// The world with command `held` (labels `raw`) on endpoint `raws`; returns a caller token.
-async fn raw_world() -> Result<Option<(World, SocketAddr, String)>> {
-    let Some((w, addr)) = world_runner(None, &[]).await? else {
-        return Ok(None);
-    };
-    let mut held = command("held", &["true"], Vec::new());
-    held.runner.labels = ["raw".to_owned()].into();
-    let mut ep = endpoint(
-        Scope::Space,
-        "raws",
-        vec![EndpointItem::Command(slug("held"))],
-    );
-    ep.write_ceiling = Access::Write;
-    versions::put(
-        &w.stores,
-        w.admin_id,
-        vec![versions::command(&held), versions::endpoint(&ep)],
-    )
-    .await?;
-    let (_, token) = w.user_token(&["member", "endpoint.raws.call"]).await?;
-    Ok(Some((w, addr, token)))
-}
-
-async fn start_held(w: &World, token: &str) -> String {
-    let (status, body) = w
-        .json(
-            Method::POST,
-            "/api/v1/raws/held?wait=0",
-            Some(token),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{body:?}");
-    body["run_id"].as_str().unwrap_or_default().to_owned()
-}
-
-async fn take_lease(raw: &mut Raw) -> Result<Uuid> {
-    match raw
-        .until(|f| matches!(f, ServerFrame::Lease { .. }))
-        .await?
-    {
-        ServerFrame::Lease { lease, .. } => Ok(lease),
-        other => bail!("{other:?}"),
-    }
-}
-
-fn exited(stdout: &str) -> JobResult {
-    let s = |t: &str| StreamResult {
-        text: t.into(),
-        bytes: t.len() as u64,
-        truncated: false,
-    };
-    JobResult::Exited {
-        exit_code: Some(0),
-        signal: None,
-        timed_out: false,
-        duration_ms: 1,
-        queued_ms: 0,
-        stdout: s(stdout),
-        stderr: s(""),
-    }
-}
+use command_support::wait_run;
 
 #[tokio::test]
 async fn a_frame_about_another_runners_lease_is_refused() -> Result<()> {

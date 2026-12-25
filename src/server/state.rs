@@ -70,7 +70,7 @@ impl AppState {
             .build()
             .unwrap_or_default();
         let tokens = Arc::new(TokenCache::new());
-        let hub = Arc::new(crate::runner::Hub::default());
+        let hub = Arc::new(crate::runner::Hub::new(cfg.runners.lease_ttl));
         let commands: Arc<dyn crate::exec::CommandExecutor> =
             Arc::new(crate::exec::RunnerExecutor::new(
                 Arc::clone(&hub),

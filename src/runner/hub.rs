@@ -5,9 +5,14 @@
 //! A lease is bound to its **runner**, not to a connection: after a network drop the runner
 //! takes it over with its next connection. A frame about a lease passes only when the lease is
 //! this runner's (T12); anything else is `unknown_lease`.
+//!
+//! A lease the server ended on purpose (a cancel, a lost heartbeat, a kick) is remembered for a
+//! lease TTL: the runner may still send the frames it queued before it saw the end, and those
+//! are [`Route::Ended`], not a misbehaving runner.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -78,6 +83,17 @@ struct Inner {
     conns: BTreeMap<Uuid, Conn>,
     queue: VecDeque<Waiting>,
     leases: BTreeMap<Uuid, LeaseEntry>,
+    /// Leases this server ended while their runner may still run them: lease → (runner, when).
+    ended: BTreeMap<Uuid, (Uuid, Instant)>,
+}
+
+impl Inner {
+    fn remember_ended(&mut self, lease: Uuid, runner_id: Uuid, keep: Duration) {
+        let now = Instant::now();
+        self.ended
+            .retain(|_, (_, at)| now.duration_since(*at) < keep);
+        self.ended.insert(lease, (runner_id, now));
+    }
 }
 
 /// How a frame about a lease was routed.
@@ -88,14 +104,30 @@ pub enum Route {
     Unknown {
         foreign: bool,
     },
+    /// This runner's lease that the server ended lately (frames it sent before it saw the end).
+    Ended,
 }
 
-#[derive(Default)]
 pub struct Hub {
     inner: Mutex<Inner>,
+    /// How long an ended lease is remembered ([`Route::Ended`]): a lease TTL.
+    ended_for: Duration,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new(Duration::from_secs(30))
+    }
 }
 
 impl Hub {
+    pub fn new(ended_for: Duration) -> Self {
+        Self {
+            inner: Mutex::default(),
+            ended_for,
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         // A poisoned lock only means a panic elsewhere; the maps are still consistent.
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
@@ -154,6 +186,7 @@ impl Hub {
         for id in &leases {
             if let Some(l) = inner.leases.remove(id) {
                 let _ = l.to_waiter.send(LeaseMsg::Lost(kind));
+                inner.remember_ended(*id, runner_id, self.ended_for);
             }
         }
         leases
@@ -190,11 +223,11 @@ impl Hub {
     /// The lease is over: forgotten, its slot free. With `cancel` its runner is told to stop.
     pub fn release(&self, lease: Uuid, cancel: bool) {
         let mut inner = self.lock();
-        if let Some(l) = inner.leases.remove(&lease)
-            && cancel
-            && let Some(conn) = inner.conns.get(&l.runner_id)
-        {
-            let _ = conn.tx.send(ConnMsg::Frame(ServerFrame::Cancel { lease }));
+        if let Some(l) = inner.leases.remove(&lease) {
+            inner.remember_ended(lease, l.runner_id, self.ended_for);
+            if cancel && let Some(conn) = inner.conns.get(&l.runner_id) {
+                let _ = conn.tx.send(ConnMsg::Frame(ServerFrame::Cancel { lease }));
+            }
         }
         dispatch(&mut inner);
     }
@@ -204,6 +237,7 @@ impl Hub {
         let mut inner = self.lock();
         if let Some(l) = inner.leases.remove(&lease) {
             let _ = l.to_waiter.send(LeaseMsg::Lost(kind));
+            inner.remember_ended(lease, l.runner_id, self.ended_for);
         }
         dispatch(&mut inner);
     }
@@ -212,7 +246,17 @@ impl Hub {
     pub fn route(&self, runner_id: Uuid, lease: Uuid, msg: LeaseMsg) -> Route {
         let mut inner = self.lock();
         match inner.leases.get(&lease) {
-            None => return Route::Unknown { foreign: false },
+            None => {
+                let ended = inner
+                    .ended
+                    .get(&lease)
+                    .is_some_and(|(r, at)| *r == runner_id && at.elapsed() < self.ended_for);
+                return if ended {
+                    Route::Ended
+                } else {
+                    Route::Unknown { foreign: false }
+                };
+            }
             Some(l) if l.runner_id != runner_id => return Route::Unknown { foreign: true },
             Some(_) => {}
         }

@@ -69,7 +69,9 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 **Autorizace rámců:** lease je vázaný na **runner**, ne na spojení — po výpadku sítě ho runner
 převezme novým spojením. Rámec `started`/`event`/`finish` projde, jen když lease drží tento
 runner; jinak `error unknown_lease` (rámec se zahodí, spojení zůstane, cizí lease se zaloguje).
-Tři odmítnutí za minutu spojení zavřou. Na runner smí být **jedno živé spojení**: druhé dostane
+Tři odmítnutí za minutu spojení zavřou. Rámce k leasu, který server sám ukončil (cancel, ztracený
+lease, revokace), server po dobu lease TTL tiše zahazuje a nepočítá je: runner je mohl odeslat,
+než `cancel` zpracoval. Heartbeat zapisuje `last_seen_at` nejvýš jednou za šest heartbeatů. Na runner smí být **jedno živé spojení**: druhé dostane
 `already_connected` a zaloguje se. Spojení bez rámce déle než lease TTL server zavře. Velikost
 rámce nejvýš `64 KiB + 12 × SY_COMMAND_MAX_OUTPUT_BYTES`.
 
@@ -108,7 +110,8 @@ serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback), `SY_RUNNER
   4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý
   výsledek `finish` se maskuje vcelku).
 - Reconnect s exponenciálním backoffem 1–60 s s jitterem; rámce vzniklé bez spojení (`finish`)
-  odejdou po dalším `hello`. SIGTERM: přestane brát leasy a zabije své skupiny procesů; server
+  odejdou po dalším `hello`. Fronta drží nejvýš 1024 rámců `event` (další se zahodí a spočítají);
+  `started` a `finish` se nezahazují nikdy. SIGTERM: přestane brát leasy a zabije své skupiny procesů; server
   leasy ukončí po TTL.
 - Image `ghcr.io/xmiksay/switchyard` obsahuje i `/usr/local/bin/switchyard-runner`; nástroje
   pro commandy přidá odvozený image (`examples/Dockerfile.commands`). Samostatný image runneru

@@ -1,6 +1,6 @@
 //! A hand-driven protocol client (roadmap Fáze 6) for the negative cases: it speaks frames
 //! exactly as told, so a test can take a lease and stop heartbeating, send another runner's
-//! lease, or connect twice.
+//! lease, or connect twice. Plus the world of those tests: command `held` on endpoint `raws`.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -10,7 +10,15 @@ use futures::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-use switchyard::runner::protocol::{RunnerFrame, ServerFrame};
+use axum::http::{Method, StatusCode};
+use uuid::Uuid;
+
+use switchyard::model::{Access, EndpointItem, Scope};
+use switchyard::runner::protocol::{JobResult, RunnerFrame, ServerFrame, StreamResult};
+
+use super::{command, world_runner};
+use crate::common::versions;
+use crate::nested_support::{World, endpoint, slug};
 
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -92,5 +100,69 @@ impl Raw {
                 return Ok(f);
             }
         }
+    }
+}
+
+/// The world with command `held` (labels `raw`) on endpoint `raws`; returns a caller token.
+pub async fn raw_world() -> Result<Option<(World, SocketAddr, String)>> {
+    let Some((w, addr)) = world_runner(None, &[]).await? else {
+        return Ok(None);
+    };
+    let mut held = command("held", &["true"], Vec::new());
+    held.runner.labels = ["raw".to_owned()].into();
+    let mut ep = endpoint(
+        Scope::Space,
+        "raws",
+        vec![EndpointItem::Command(slug("held"))],
+    );
+    ep.write_ceiling = Access::Write;
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![versions::command(&held), versions::endpoint(&ep)],
+    )
+    .await?;
+    let (_, token) = w.user_token(&["member", "endpoint.raws.call"]).await?;
+    Ok(Some((w, addr, token)))
+}
+
+pub async fn start_held(w: &World, token: &str) -> String {
+    let (status, body) = w
+        .json(
+            Method::POST,
+            "/api/v1/raws/held?wait=0",
+            Some(token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body:?}");
+    body["run_id"].as_str().unwrap_or_default().to_owned()
+}
+
+pub async fn take_lease(raw: &mut Raw) -> Result<Uuid> {
+    match raw
+        .until(|f| matches!(f, ServerFrame::Lease { .. }))
+        .await?
+    {
+        ServerFrame::Lease { lease, .. } => Ok(lease),
+        other => bail!("{other:?}"),
+    }
+}
+
+pub fn exited(stdout: &str) -> JobResult {
+    let s = |t: &str| StreamResult {
+        text: t.into(),
+        bytes: t.len() as u64,
+        truncated: false,
+    };
+    JobResult::Exited {
+        exit_code: Some(0),
+        signal: None,
+        timed_out: false,
+        duration_ms: 1,
+        queued_ms: 0,
+        stdout: s(stdout),
+        stderr: s(""),
     }
 }
