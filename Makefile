@@ -21,7 +21,7 @@ NOUI := SKIP_UI_BUILD=1
 
 .DEFAULT_GOAL := help
 .PHONY: help deps ui build run runner dev check fmt lint test test-unit test-int test-ui \
-        coverage db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image clean
+        coverage test-db-clean db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
@@ -63,6 +63,16 @@ TEST ?= *
 test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<file> for one
 	@test -n "$$TEST_DATABASE_URL" || { echo "TEST_DATABASE_URL is required (make test-int)"; exit 1; }
 	$(NOUI) cargo test --test '$(TEST)'
+
+# Every scratch database is a copy of a migrated template named after the migrations' content
+# (tests/common/template.rs); a changed baseline leaves the old template behind.
+TEST_ADMIN_URL = $(shell echo "$(TEST_DATABASE_URL)" | sed 's|/[^/]*$$|/postgres|')
+test-db-clean: ## Drop test templates and leftover scratch databases (TEST_DATABASE_URL)
+	@test -n "$$TEST_DATABASE_URL" || { echo "TEST_DATABASE_URL is required"; exit 1; }
+	@psql "$(TEST_ADMIN_URL)" -tAc "SELECT datname FROM pg_database WHERE datname LIKE 'switchyard\_tpl\_%' OR datname LIKE 'switchyard\_test\_%' OR datname LIKE 'switchyard\_store\_test\_%'" \
+	  | while read -r db; do \
+	      psql "$(TEST_ADMIN_URL)" -q -c "ALTER DATABASE \"$$db\" WITH IS_TEMPLATE false" -c "DROP DATABASE IF EXISTS \"$$db\" WITH (FORCE)" && echo "dropped $$db"; \
+	    done
 
 test-ui: ## Frontend unit tests
 	cd web && $(NVM) npm run test

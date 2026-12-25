@@ -20,8 +20,9 @@ pub struct ScratchDb {
 }
 
 impl ScratchDb {
-    /// Reads `TEST_DATABASE_URL`, creates `switchyard_test_<uuid>` on the same server and
-    /// connects to it. Fails when the env var is unset or blank.
+    /// Reads `TEST_DATABASE_URL`, creates `switchyard_test_<uuid>` on the same server as a copy
+    /// of the migrated template ([`template`]) and connects to it. Fails when the env var is
+    /// unset or blank.
     pub async fn create() -> Result<Option<Self>> {
         let base_url = std::env::var("TEST_DATABASE_URL")
             .ok()
@@ -30,6 +31,7 @@ impl ScratchDb {
 
         let admin_url = with_db_name(&base_url, "postgres")?;
         let name = format!("switchyard_test_{}", Uuid::new_v4().simple());
+        let template = template::name(&base_url).await?;
 
         let admin = db::connect(&admin_url)
             .await
@@ -37,7 +39,7 @@ impl ScratchDb {
         admin
             .execute(Statement::from_string(
                 admin.get_database_backend(),
-                format!(r#"CREATE DATABASE "{name}""#),
+                format!(r#"CREATE DATABASE "{name}" TEMPLATE "{template}""#),
             ))
             .await
             .with_context(|| format!("creating scratch database {name}"))?;
@@ -59,7 +61,8 @@ impl ScratchDb {
         }))
     }
 
-    /// Runs every migration, exactly the path the server takes at startup.
+    /// Runs every migration, exactly the path the server takes at startup — a no-op on a copy
+    /// of the template, kept so a test states the schema it relies on.
     pub async fn migrate_up(&self) -> Result<()> {
         let session = db::connect_session(&self.url).await?;
         let migrated = db::run_migrations_locked(&session).await;
@@ -221,4 +224,5 @@ mod tests {
     }
 }
 
+mod template;
 pub mod versions;
