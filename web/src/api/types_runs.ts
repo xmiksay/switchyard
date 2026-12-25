@@ -16,14 +16,15 @@ export type RunStatus =
   | "cancelled"
   | "interrupted"
   | "expired";
-export type RunChannel = "mcp" | "http" | "test" | "cli" | "nested" | "script";
+export type RunChannel = "mcp" | "http" | "test" | "cli" | "nested" | "script" | "hook" | "schedule";
 export type RunTargetKind = "api_call" | "script" | "endpoint";
 
 export interface RunSummaryView extends ScopeFields {
   id: string;
   /** Who started the run; null for the CLI. */
   initiator_user_id: string | null;
-  endpoint_slug: string;
+  /** Null for a hook's or schedule's run, which targets a script directly (Fáze 3). */
+  endpoint_slug: string | null;
   tool_name: string;
   target_kind: RunTargetKind;
   target_slug: string;
@@ -56,7 +57,14 @@ export interface RunCallView {
   raw: unknown | null;
 }
 
-export type RunCallerKind = "session" | "oauth" | "service_token" | "cli";
+export type RunCallerKind =
+  | "session"
+  | "oauth"
+  | "idp_token"
+  | "service_token"
+  | "cli"
+  | "hook"
+  | "schedule";
 
 /** The tagged, structured error one failed batch item carries — built by
  * `runtime::partial::ItemOutcome::error_object`, the single place that also builds a script's
@@ -116,6 +124,10 @@ export interface RunDetailView extends RunSummaryView {
   timings: RunTimings | null;
   deadline_at: string;
   cancel_requested_at: string | null;
+  /** The hook delivery or schedule firing the run served (Fáze 3). */
+  trigger_event_id: string | null;
+  /** The first `write` dispatch in its tree — a hook delivery is not retried past it. */
+  first_write_at: string | null;
   calls: RunCallView[];
   /** Child runs this caller may read, oldest first. */
   children: RunSummaryView[];

@@ -55,6 +55,14 @@ async function stop(): Promise<void> {
   stopping.value = false;
 }
 
+const triggerPath = computed(() => {
+  const r = run.value;
+  if (!r) return null;
+  if (r.caller_kind === "hook") return `/hooks/${r.caller_id}`;
+  if (r.caller_kind === "schedule") return `/schedules/${r.caller_id}`;
+  return null;
+});
+
 const targetPath = computed(() => {
   const r = run.value;
   if (!r) return "#";
@@ -106,10 +114,17 @@ const showSnapshot = ref(false);
             if the script never called now() instead
           </span>
         </FieldRow>
-        <FieldRow label="endpoint">
+        <FieldRow v-if="run.endpoint_slug" label="endpoint">
           <RouterLink :to="`/endpoints/${run.endpoint_slug}`" class="text-read hover:underline">
             {{ run.endpoint_slug }}
           </RouterLink>
+        </FieldRow>
+        <FieldRow v-if="triggerPath" label="trigger">
+          <RouterLink :to="triggerPath" class="text-read hover:underline">{{ run.caller_kind }} {{ run.caller_id }}</RouterLink>
+          <span v-if="run.trigger_event_id" class="ml-2 font-mono text-[11px] text-ink-faint">event {{ run.trigger_event_id }}</span>
+          <span v-if="run.first_write_at" class="ml-2 text-[11px] text-ink-faint">
+            first write {{ formatDateTime(run.first_write_at) }} — not retried past it
+          </span>
         </FieldRow>
         <FieldRow label="target">
           <RouterLink :to="targetPath" class="text-read hover:underline">{{ run.target_slug }}</RouterLink>

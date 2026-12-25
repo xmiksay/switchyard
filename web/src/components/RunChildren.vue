@@ -14,7 +14,7 @@ defineProps<{ runs: RunSummaryView[] }>();
     <li v-for="child in runs" :key="child.id" class="flex items-center gap-3 text-sm">
       <StatusPill :label="child.status" :tone="runTone(child.status, child.outcome)" />
       <RouterLink :to="`/runs/${child.id}`" class="font-mono text-xs text-read hover:underline">
-        {{ child.endpoint_slug }} · {{ child.tool_name }}
+        {{ child.endpoint_slug ?? child.channel }} · {{ child.tool_name }}
       </RouterLink>
       <span class="text-[11px] text-ink-faint">{{ child.channel }} · {{ formatDateTime(child.created_at) }}</span>
     </li>

@@ -273,7 +273,7 @@ export interface MeView {
 /** An MCP client's delegation grant (2b): consented once, revocable here. Never a token. */
 export interface GrantView {
   id: string;
-  kind: "session" | "mcp";
+  kind: "session" | "mcp" | "trigger";
   client_name: string | null;
   created_at: string;
   last_refreshed_at: string | null;

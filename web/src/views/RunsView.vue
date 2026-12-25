@@ -84,9 +84,15 @@ function open(row: RunSummaryView): void {
         <span class="font-mono text-xs text-ink-dim">{{ formatDateTime(row.created_at) }}</span>
       </template>
       <template #cell-endpoint_slug="{ row }">
-        <RouterLink :to="`/endpoints/${row.endpoint_slug}`" class="text-read hover:underline" @click.stop>
+        <RouterLink
+          v-if="row.endpoint_slug"
+          :to="`/endpoints/${row.endpoint_slug}`"
+          class="text-read hover:underline"
+          @click.stop
+        >
           {{ row.endpoint_slug }}
         </RouterLink>
+        <span v-else class="text-[11px] tracking-wide text-ink-faint uppercase">{{ row.channel }}</span>
       </template>
       <template #cell-tool_name="{ row }">
         <span class="font-mono text-xs text-ink">{{ row.tool_name }}</span>

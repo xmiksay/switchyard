@@ -19,6 +19,13 @@ const groups: { heading: string; items: NavItem[] }[] = [
     ],
   },
   {
+    heading: "triggers",
+    items: [
+      { to: "/hooks", label: "hooks" },
+      { to: "/schedules", label: "schedules" },
+    ],
+  },
+  {
     heading: "activity",
     items: [
       { to: "/changes", label: "changes" },
@@ -29,7 +36,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
     heading: "account",
     items: [
       { to: "/tokens", label: "tokens" },
-      { to: "/mcp-clients", label: "mcp clients" },
+      { to: "/mcp-clients", label: "delegation" },
     ],
   },
   {

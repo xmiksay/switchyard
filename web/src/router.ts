@@ -156,6 +156,45 @@ const routes: RouteRecordRaw[] = [
   { path: '/health', name: 'health', component: () => import('@/views/HealthView.vue') },
 
   { path: '/tokens', name: 'tokens', component: () => import('@/views/TokensListView.vue') },
+
+  { path: '/hooks', name: 'hooks', component: () => import('@/views/HooksListView.vue') },
+  {
+    path: '/hooks/new',
+    name: 'hook-new',
+    component: () => import('@/views/HookFormView.vue'),
+    props: { mode: 'create' },
+  },
+  {
+    path: '/hooks/:slug',
+    name: 'hook-detail',
+    component: () => import('@/views/HookDetailView.vue'),
+    props: true,
+  },
+  {
+    path: '/hooks/:slug/edit',
+    name: 'hook-edit',
+    component: () => import('@/views/HookFormView.vue'),
+    props: (route) => ({ mode: 'edit', slug: route.params.slug }),
+  },
+  { path: '/schedules', name: 'schedules', component: () => import('@/views/SchedulesListView.vue') },
+  {
+    path: '/schedules/new',
+    name: 'schedule-new',
+    component: () => import('@/views/ScheduleFormView.vue'),
+    props: { mode: 'create' },
+  },
+  {
+    path: '/schedules/:slug',
+    name: 'schedule-detail',
+    component: () => import('@/views/ScheduleDetailView.vue'),
+    props: true,
+  },
+  {
+    path: '/schedules/:slug/edit',
+    name: 'schedule-edit',
+    component: () => import('@/views/ScheduleFormView.vue'),
+    props: (route) => ({ mode: 'edit', slug: route.params.slug }),
+  },
 ]
 
 export const router = createRouter({ history: createWebHistory(), routes })
