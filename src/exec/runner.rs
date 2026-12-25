@@ -100,7 +100,7 @@ impl CommandExecutor for RunnerExecutor {
                 .unwrap_or_else(|_| chrono::Duration::zero());
         match self
             .runs
-            .lease(job.run_id, runner.id, runner.lease, expires)
+            .lease(job.run_id, (runner.id, &runner.name), runner.lease, expires)
             .await
         {
             Ok(true) => {}

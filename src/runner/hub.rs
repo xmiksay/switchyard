@@ -127,6 +127,17 @@ impl Hub {
         }
     }
 
+    /// The runner was renamed or relabelled: its live connection dispatches by the new values at
+    /// once (leases it already holds keep running).
+    pub fn update(&self, runner_id: Uuid, name: &str, labels: &BTreeSet<String>) {
+        let mut inner = self.lock();
+        if let Some(conn) = inner.conns.get_mut(&runner_id) {
+            conn.info.name = name.to_owned();
+            conn.info.labels = labels.clone();
+        }
+        dispatch(&mut inner);
+    }
+
     /// Ends the runner's trust: closes its connection with `code` and loses every lease it holds
     /// (`kind`, e.g. `runner_revoked`). Returns those leases.
     pub fn kick(&self, runner_id: Uuid, code: ErrorCode, kind: &'static str) -> Vec<Uuid> {

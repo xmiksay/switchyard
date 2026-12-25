@@ -2,7 +2,8 @@
 //! on a runner (lease, masked live output, the runner on the run), a dead daemon's run ends
 //! `interrupted` and its process is gone, `queue_ttl` → `expired` when no eligible runner is
 //! online (wrong labels, wrong scope, someone else's personal runner), revoking a busy runner
-//! interrupts its run, and personal runners can be turned off. Skipped without
+//! interrupts its run (its identity survives the runner's deletion), relabelling a connected
+//! runner counts at once, and personal runners can be turned off. Skipped without
 //! `TEST_DATABASE_URL`.
 
 mod command_support;
@@ -222,16 +223,23 @@ async fn revoking_a_busy_runner_interrupts_its_run() -> Result<()> {
     };
     let (_, token) = w.user_token(&["member", "endpoint.cmds.call"]).await?;
     let run_id = start(&w, &token, "cmds", "sleepy", json!({})).await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    let (_, list) = w
-        .json(
-            Method::GET,
-            "/api/runners?scope=space",
-            None,
-            Some(&w.admin_cookie),
-            None,
-        )
-        .await;
+    // Under load the lease may take a while: wait for it rather than for a fixed time.
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let list = loop {
+        let (_, list) = w
+            .json(
+                Method::GET,
+                "/api/runners?scope=space",
+                None,
+                Some(&w.admin_cookie),
+                None,
+            )
+            .await;
+        if list[0]["active_leases"] == json!(1) || std::time::Instant::now() > until {
+            break list;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     let id = list[0]["id"].as_str().unwrap_or_default().to_owned();
     assert_eq!(list[0]["online"], json!(true), "{list:?}");
     assert_eq!(list[0]["active_leases"], json!(1), "{list:?}");
@@ -247,6 +255,84 @@ async fn revoking_a_busy_runner_interrupts_its_run() -> Result<()> {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let done = wait_run(&w, &token, &run_id, Duration::from_secs(5)).await;
     assert_eq!(done["status"], json!("interrupted"), "{done:?}");
+    // Deleting the runner nulls `runs.runner_id`; its identity stays on the run.
+    let (status, _) = w
+        .json(
+            Method::DELETE,
+            &format!("/api/runners/{id}"),
+            None,
+            Some(&w.admin_cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(runner_of(&w, &run_id).await?, None);
+    let exec = exec_of(&w, &run_id).await?;
+    assert_eq!(exec["runner"]["id"], json!(id), "{exec:?}");
+    assert_eq!(exec["runner"]["name"], json!("test-runner"), "{exec:?}");
+    assert!(exec["lease_id"].is_string(), "{exec:?}");
+    assert_eq!(exec["error_kind"], json!("runner_revoked"), "{exec:?}");
+    w.db.teardown().await
+}
+
+async fn exec_of(w: &World, run_id: &str) -> Result<Value> {
+    use sea_orm::{ConnectionTrait, Statement};
+    let row =
+        w.db.conn
+            .query_one(Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Postgres,
+                "SELECT exec FROM runs WHERE id = $1",
+                [run_id.parse::<Uuid>()?.into()],
+            ))
+            .await?
+            .context("run row")?;
+    Ok(row
+        .try_get::<Option<Value>>("", "exec")?
+        .unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn relabelling_a_connected_runner_counts_at_once() -> Result<()> {
+    let Some((w, addr)) = world_runner(None, &[]).await? else {
+        return Ok(());
+    };
+    let mut on_b = command("on-b", &["true"], Vec::new());
+    on_b.queue_ttl = Duration::from_secs(1);
+    on_b.runner.labels = ["b".to_owned()].into();
+    let mut quick = on_b.clone();
+    quick.slug = slug("quick");
+    quick.runner.labels = ["test".to_owned()].into();
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![versions::command(&on_b), versions::command(&quick)],
+    )
+    .await?;
+    let daemon = runner::runner(&w, addr, "lab", Scope::Space, &["test", "b"], 2).await?;
+    let admin = w.admin_cookie.clone();
+    let (_, body) = test_run(&w, &admin, "on-b", json!({})).await;
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+
+    let (status, body) = w
+        .json(
+            Method::PUT,
+            &format!("/api/runners/{}", daemon.id),
+            None,
+            Some(&admin),
+            Some(json!({"name": "lab-2", "labels": ["test"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body["online"], json!(true), "still connected: {body:?}");
+    let (_, body) = test_run(&w, &admin, "on-b", json!({})).await;
+    assert_eq!(
+        body["status"],
+        json!("expired"),
+        "label b is gone: {body:?}"
+    );
+    let (_, body) = test_run(&w, &admin, "quick", json!({})).await;
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert_eq!(body["exec"]["runner"]["name"], json!("lab-2"), "{body:?}");
     w.db.teardown().await
 }
 

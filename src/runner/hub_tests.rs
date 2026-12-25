@@ -122,3 +122,26 @@ fn kicking_a_runner_loses_its_leases_and_closes_it() {
     ));
     assert_eq!(hub.status(a), (false, 0));
 }
+
+#[test]
+fn a_relabelled_runner_dispatches_by_its_new_labels_and_name() {
+    let hub = Hub::default();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let runner = Uuid::new_v4();
+    hub.connect(runner, info("old", &["a", "b"], 2), tx)
+        .unwrap();
+    hub.update(runner, "new", &BTreeSet::from(["a".to_owned()]));
+    let (_, mut on_b) = hub.enqueue(job(&["b"]));
+    assert!(on_b.try_recv().is_err(), "label b is gone");
+    let (_, mut on_a) = hub.enqueue(job(&["a"]));
+    assert_eq!(on_a.try_recv().unwrap().runner.name, "new");
+    hub.update(
+        runner,
+        "new",
+        &BTreeSet::from(["a".to_owned(), "b".to_owned()]),
+    );
+    assert!(
+        on_b.try_recv().is_ok(),
+        "a waiting job is dispatched at once"
+    );
+}

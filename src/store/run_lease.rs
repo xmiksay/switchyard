@@ -11,26 +11,32 @@ use super::{RunStore, StoreError, db_err};
 
 impl RunStore {
     /// `queued → dispatched` on `runner_id`'s lease. `false`: the run is no longer queued (it
-    /// was cancelled meanwhile).
+    /// was cancelled meanwhile). The runner's identity goes into `exec` now: a run the sweep or a
+    /// revoke ends never gets a `finish`, and `runner_id` is nulled when the runner is deleted.
     pub async fn lease(
         &self,
         run_id: Uuid,
-        runner_id: Uuid,
+        runner: (Uuid, &str),
         lease_id: Uuid,
         expires_at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
+        let (runner_id, runner_name) = runner;
         let res = self
             .db
             .execute(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "UPDATE runs SET status = 'dispatched', runner_id = $2, lease_id = $3, \
-                   lease_expires_at = $4 \
+                   lease_expires_at = $4, \
+                   exec = COALESCE(exec, '{}'::jsonb) || jsonb_build_object( \
+                     'runner', jsonb_build_object('id', $2::uuid, 'name', $5::text), \
+                     'lease_id', $3::uuid) \
                  WHERE id = $1 AND status = 'queued'",
                 [
                     run_id.into(),
                     runner_id.into(),
                     lease_id.into(),
                     expires_at.into(),
+                    runner_name.into(),
                 ],
             ))
             .await

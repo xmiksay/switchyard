@@ -163,8 +163,8 @@ async fn create(
         .await
         .map_err(ApiError::from_store)?;
     let command = format!(
-        "install -m 600 /dev/stdin ~/.config/switchyard-runner/token <<< '<token>' && \
-         switchyard-runner daemon --server {}",
+        "printf '%s\\n' '<token>' | install -D -m 600 /dev/stdin \
+         ~/.config/switchyard-runner/token && switchyard-runner daemon --server {}",
         state.cfg.base_url
     );
     Ok((
@@ -212,6 +212,7 @@ async fn update(
         .update(id, &body.name, &body.labels)
         .await
         .map_err(ApiError::from_store)?;
+    state.hub.update(id, &body.name, &body.labels);
     let runner = store
         .get(id)
         .await
