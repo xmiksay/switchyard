@@ -16,6 +16,7 @@ pub struct Model {
     pub script_id: Option<Uuid>,
     pub nested_endpoint_id: Option<Uuid>,
     pub command_id: Option<Uuid>,
+    pub skill_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -96,7 +96,8 @@ pub(crate) async fn draft_package_plan(
         crate::model::EndpointItem::Command(s) => (ObjectKind::Command, s),
         crate::model::EndpointItem::Script(s)
         | crate::model::EndpointItem::Instance(s)
-        | crate::model::EndpointItem::Endpoint(s) => (ObjectKind::Script, s),
+        | crate::model::EndpointItem::Endpoint(s)
+        | crate::model::EndpointItem::Skill(s) => (ObjectKind::Script, s),
     };
     let tgt = drafts::object(state, kind, slug).await?;
     let Some(current) = tgt.pending.as_ref() else {

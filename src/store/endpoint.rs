@@ -64,6 +64,10 @@ impl<C: Conn> EndpointStore<C> {
         commands.id_by_slug(target, slug).await
     }
 
+    fn skills(&self) -> super::SkillStore<C> {
+        super::SkillStore::new(self.db.clone())
+    }
+
     pub(super) fn scripts(&self) -> ScriptStore<C> {
         ScriptStore::new(self.db.clone(), self.instances.clone())
     }
@@ -217,6 +221,14 @@ impl<C: Conn> EndpointStore<C> {
                     ("command", None, None, None, Some(id)) => {
                         EndpointItem::Command(self.commands().slug_by_id(id).await?)
                     }
+                    ("skill", None, None, None, None) => match row.skill_id {
+                        Some(id) => EndpointItem::Skill(self.skills().slug_by_id(id).await?),
+                        None => {
+                            return Err(StoreError::Malformed(
+                                "endpoint_items: a skill item without skill_id".into(),
+                            ));
+                        }
+                    },
                     (kind, ..) => {
                         return Err(StoreError::Malformed(format!(
                             "endpoint_items.kind: unsupported value {kind:?}"
@@ -266,7 +278,7 @@ impl<C: Conn> EndpointStore<C> {
                     "endpoint item {item:?} is listed twice"
                 )));
             }
-            let mut command_id = None;
+            let (mut command_id, mut skill_id) = (None, None);
             let (kind, instance_id, script_id, nested) = match item {
                 EndpointItem::Instance(slug) => (
                     "instance",
@@ -283,6 +295,16 @@ impl<C: Conn> EndpointStore<C> {
                 EndpointItem::Command(slug) => {
                     command_id = Some(self.command_id(scope, slug).await?);
                     ("command", None, None, None)
+                }
+                EndpointItem::Skill(slug) => {
+                    let skills = self.skills();
+                    let target = check_reference(
+                        Reference::SameScope("endpoint", "skill"),
+                        scope,
+                        skills.scope_of(slug).await?,
+                    )?;
+                    skill_id = Some(skills.id_by_slug(target, slug).await?);
+                    ("skill", None, None, None)
                 }
                 EndpointItem::Endpoint(slug) => {
                     let id = self.nested_id(conn, scope, slug).await?;
@@ -304,6 +326,7 @@ impl<C: Conn> EndpointStore<C> {
                 script_id: Set(script_id),
                 nested_endpoint_id: Set(nested),
                 command_id: Set(command_id),
+                skill_id: Set(skill_id),
             }
             .insert(conn)
             .await

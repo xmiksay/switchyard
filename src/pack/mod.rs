@@ -281,6 +281,8 @@ pub enum PackEndpointItem {
     Script(String),
     Endpoint(String),
     Command(String),
+    /// A skill (Fáze 7): offered as an MCP prompt, not a tool.
+    Skill(String),
 }
 
 /// What an alias renames: `{method: {instance, method}}`, `{script: y}` or

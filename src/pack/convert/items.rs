@@ -166,6 +166,7 @@ fn item_to_pack(i: &EndpointItem) -> PackEndpointItem {
         EndpointItem::Script(s) => PackEndpointItem::Script(s.as_str().to_owned()),
         EndpointItem::Endpoint(s) => PackEndpointItem::Endpoint(s.as_str().to_owned()),
         EndpointItem::Command(s) => PackEndpointItem::Command(s.as_str().to_owned()),
+        EndpointItem::Skill(s) => PackEndpointItem::Skill(s.as_str().to_owned()),
     }
 }
 
@@ -175,6 +176,7 @@ fn item_from_pack(i: &PackEndpointItem) -> Result<EndpointItem, ConvertError> {
         PackEndpointItem::Script(s) => EndpointItem::Script(parse_slug(s)?),
         PackEndpointItem::Endpoint(s) => EndpointItem::Endpoint(parse_slug(s)?),
         PackEndpointItem::Command(s) => EndpointItem::Command(parse_slug(s)?),
+        PackEndpointItem::Skill(s) => EndpointItem::Skill(parse_slug(s)?),
     })
 }
 

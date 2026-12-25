@@ -166,6 +166,7 @@ pub async fn agent_package<C: Conn>(
         agents: BTreeMap::from([(slug.clone(), planned)]),
         agent_plans: BTreeMap::new(),
         script_agents: BTreeMap::new(),
+        prompts: Default::default(),
     };
     plan.versions = super::draft::plan_versions(stores, &plan)
         .await

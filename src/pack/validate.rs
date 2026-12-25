@@ -217,7 +217,9 @@ pub(crate) fn definition_order(pack: &Pack) -> Result<Vec<String>, Vec<String>> 
             match item {
                 super::PackEndpointItem::Endpoint(e) => out.insert(ep(e)),
                 super::PackEndpointItem::Script(s) => out.insert(sc(s)),
-                super::PackEndpointItem::Instance(_) | super::PackEndpointItem::Command(_) => false,
+                super::PackEndpointItem::Instance(_)
+                | super::PackEndpointItem::Command(_)
+                | super::PackEndpointItem::Skill(_) => false,
             };
         }
     }

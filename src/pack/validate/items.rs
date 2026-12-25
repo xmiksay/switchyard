@@ -229,6 +229,7 @@ pub(super) fn validate_endpoint(
                 }
                 !pack.commands.contains_key(c)
             }
+            PackEndpointItem::Skill(s) => !pack.skills.contains_key(s),
         };
         if missing {
             errors.push(ValidationError::Endpoint {

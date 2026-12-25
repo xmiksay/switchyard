@@ -205,6 +205,7 @@ impl Content {
                         PackEndpointItem::Script(s) => add(ObjectKind::Script, s),
                         PackEndpointItem::Endpoint(e) => add(ObjectKind::Endpoint, e),
                         PackEndpointItem::Command(c) => add(ObjectKind::Command, c),
+                        PackEndpointItem::Skill(s) => add(ObjectKind::Skill, s),
                     }
                 }
                 for target in e.aliases.values() {

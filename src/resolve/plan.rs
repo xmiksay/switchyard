@@ -235,6 +235,9 @@ pub struct EndpointPlan {
 
     /// script slug -> the agents its `agent()` may name (I1, extended).
     pub script_agents: BTreeMap<Slug, BTreeSet<Slug>>,
+
+    /// The skills an endpoint lists (Fáze 7): its MCP `prompts`, never tools.
+    pub prompts: BTreeMap<Slug, crate::agent::SkillSpec>,
 }
 
 impl EndpointPlan {
@@ -372,6 +375,7 @@ impl EndpointPlan {
             agents: Default::default(),
             agent_plans: Default::default(),
             script_agents: Default::default(),
+            prompts: Default::default(),
         }
     }
 }

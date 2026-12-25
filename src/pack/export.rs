@@ -67,6 +67,8 @@ pub async fn export_endpoint(
                 EndpointItem::Command(c) => {
                     command_slugs.insert(c.clone());
                 }
+                // A skill travels as a draft of its own, not in an endpoint's pack (Fáze 7).
+                EndpointItem::Skill(_) => {}
                 EndpointItem::Script(s) => {
                     let tagged = stores
                         .script()

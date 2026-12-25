@@ -116,6 +116,23 @@ pub fn with_agents(
     finish(&json!({"plan": digest, "agent_plans": agents}))
 }
 
+/// A plan's digest folded with the skills it offers as prompts (unchanged without).
+pub fn with_prompts(digest: String, prompts: &BTreeMap<Slug, crate::agent::SkillSpec>) -> String {
+    if prompts.is_empty() {
+        return digest;
+    }
+    let prompts: BTreeMap<_, _> = prompts
+        .iter()
+        .map(|(s, p)| {
+            (
+                s.as_str().to_owned(),
+                serde_json::to_value(p).unwrap_or(Value::Null),
+            )
+        })
+        .collect();
+    finish(&json!({"plan": digest, "prompts": prompts}))
+}
+
 fn finish(snapshot: &Value) -> String {
     let canonical = serde_json::to_vec(snapshot)
         .expect("snapshot is built entirely from json! over already-valid model values");

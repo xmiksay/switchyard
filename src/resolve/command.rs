@@ -149,6 +149,7 @@ pub(super) async fn command_package<C: Conn>(
         agents: Default::default(),
         agent_plans: Default::default(),
         script_agents: Default::default(),
+        prompts: Default::default(),
     };
     plan.versions = super::draft::plan_versions(stores, &plan)
         .await

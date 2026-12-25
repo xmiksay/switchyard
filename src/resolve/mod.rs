@@ -15,6 +15,7 @@ pub mod command;
 mod compile;
 mod digest;
 pub mod draft;
+mod error;
 mod instance_bind;
 mod origins;
 mod package;
@@ -33,117 +34,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use serde::Serialize;
-use thiserror::Error;
-
-use crate::http::TemplateError;
 use crate::model::{EndpointItem, ScriptDef, Slug};
 use crate::store::{Conn, Stores};
 
-/// Everything that can make [`build_plan`] fail, each naming the definition responsible.
-/// `Serialize` so this can reach `GET /api/endpoints/{slug}/plan` (a later chunk) verbatim
-/// instead of a generic 500.
-#[derive(Debug, Clone, PartialEq, Error, Serialize)]
-#[serde(tag = "error", rename_all = "snake_case")]
-pub enum ResolveError {
-    #[error("endpoint {slug:?} does not exist")]
-    EndpointNotFound { slug: String },
-
-    /// Any store read failure encountered while assembling a plan. `StoreError` itself isn't
-    /// `Clone`/`Serialize` (it deliberately never carries a raw `DbErr`), so this carries its
-    /// rendered message instead — the original is already logged at `error` level by
-    /// `store::db_err` before it gets here.
-    #[error("{0}")]
-    Store(String),
-
-    #[error("api_call {api_call:?}'s path template: {source}")]
-    Template {
-        api_call: String,
-        #[source]
-        source: TemplateError,
-    },
-
-    #[error(
-        "api_call {api_call:?}: path template placeholders {placeholders:?} do not match its `location = path` params {path_params:?}"
-    )]
-    PathParamMismatch {
-        api_call: String,
-        placeholders: BTreeSet<String>,
-        path_params: BTreeSet<String>,
-    },
-
-    #[error("api_call {api_call:?} projection field {field:?}: {message}")]
-    Projection {
-        api_call: String,
-        field: String,
-        message: String,
-    },
-
-    #[error(
-        "api_call {api_call:?} on service {service:?}: origin {origin} is not in that service's allowlist"
-    )]
-    OriginNotAllowed {
-        api_call: String,
-        service: String,
-        origin: String,
-    },
-
-    #[error(
-        "instance {instance:?} is bound to {bound_origin}, not its service's origin {service_origin}"
-    )]
-    InstanceOriginMismatch {
-        instance: String,
-        bound_origin: String,
-        service_origin: String,
-    },
-
-    #[error("instance {instance:?} does not exist")]
-    InstanceNotFound { instance: String },
-
-    #[error("script {script:?} does not exist")]
-    ScriptNotFound { script: String },
-
-    #[error("instance {instance:?}: {message}")]
-    ScopeRule { instance: String, message: String },
-
-    #[error("alias {alias:?} names a target this endpoint does not expose")]
-    UnknownAliasTarget { alias: String },
-
-    #[error("tool name {name:?} is claimed by more than one selected api_call/script")]
-    DuplicateToolName { name: String },
-
-    #[error(
-        "endpoint_aliases: more than one alias names the same target ({target:?}): {aliases:?}"
-    )]
-    AmbiguousAlias {
-        target: String,
-        aliases: Vec<String>,
-    },
-
-    #[error("endpoints reference each other in a cycle: {}", path.join(" → "))]
-    EndpointCycle { path: Vec<String> },
-
-    #[error("endpoint {endpoint:?} references endpoint {nested:?}, which does not exist")]
-    NestedEndpointNotFound { endpoint: String, nested: String },
-
-    #[error("endpoint {endpoint:?}: {message}")]
-    NestedScope { endpoint: String, message: String },
-
-    #[error("command {command:?} does not exist")]
-    CommandNotFound { command: String },
-
-    #[error("command {command:?}: {message}")]
-    Command { command: String, message: String },
-    #[error("agent {agent:?} does not exist")]
-    AgentNotFound { agent: String },
-    #[error("agent {agent:?}: {message}")]
-    Agent { agent: String, message: String },
-
-    #[error(
-        "endpoint {endpoint:?} lists command {command:?}, which is a write; it needs write_ceiling write"
-    )]
-    CommandAboveCeiling { endpoint: String, command: String },
-}
+pub use error::ResolveError;
 
 /// Loads endpoint `slug`'s definitions, validates every static invariant, and returns the
 /// resulting immutable plan — or the first violation found, naming what failed.
@@ -209,6 +103,7 @@ async fn plan_def<C: Conn>(
     let mut nested: BTreeMap<Slug, Arc<EndpointPlan>> = BTreeMap::new();
     let mut exposed_nested: BTreeSet<Slug> = BTreeSet::new();
     let mut commands = BTreeMap::new();
+    let mut prompts = BTreeMap::new();
     for item in &endpoint.items {
         match item {
             EndpointItem::Instance(instance) => {
@@ -250,6 +145,18 @@ async fn plan_def<C: Conn>(
                 }
                 let planned = command::plan_command(stores, endpoint.scope, slug).await?;
                 commands.insert(slug.clone(), planned);
+            }
+            EndpointItem::Skill(slug) => {
+                let skill = stores
+                    .skill()
+                    .get(endpoint.scope, slug)
+                    .await
+                    .map_err(|e| ResolveError::Store(e.to_string()))?
+                    .ok_or_else(|| ResolveError::Agent {
+                        agent: endpoint.slug.as_str().to_owned(),
+                        message: format!("skill {:?} does not exist", slug.as_str()),
+                    })?;
+                prompts.insert(slug.clone(), skill.spec);
             }
         }
     }
@@ -314,6 +221,7 @@ async fn plan_def<C: Conn>(
         (&commands, &command_plans),
     );
     let digest = digest::with_agents(digest, &agent_plans);
+    let digest = digest::with_prompts(digest, &prompts);
 
     let mut plan = EndpointPlan {
         scope,
@@ -339,6 +247,7 @@ async fn plan_def<C: Conn>(
         agents: Default::default(),
         agent_plans,
         script_agents,
+        prompts,
     };
     plan.versions = draft::plan_versions(stores, &plan)
         .await

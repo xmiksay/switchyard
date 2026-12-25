@@ -43,7 +43,7 @@ pub async fn build_package_plan<C: Conn>(
     match item {
         EndpointItem::Script(slug) => build_script_plan(stores, scope, slug).await,
         EndpointItem::Command(slug) => super::command::command_package(stores, scope, slug).await,
-        EndpointItem::Instance(slug) | EndpointItem::Endpoint(slug) => {
+        EndpointItem::Instance(slug) | EndpointItem::Endpoint(slug) | EndpointItem::Skill(slug) => {
             Err(ResolveError::ScriptNotFound {
                 script: slug.as_str().to_owned(),
             })

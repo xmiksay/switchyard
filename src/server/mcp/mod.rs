@@ -41,6 +41,7 @@ mod control;
 mod handlers;
 mod instructions;
 mod invoke;
+mod prompts;
 mod registry;
 mod rpc;
 
@@ -161,6 +162,17 @@ async fn dispatch_method(
             Ok(plan) => JsonRpcResponse::success(req.id, initialize_result(&plan)),
             Err(resp) => resp,
         },
+        "prompts/list" | "prompts/get" => {
+            let plan = match resolve_plan(state, endpoint_slug, caller, &req.id).await {
+                Ok(plan) => plan,
+                Err(resp) => return resp,
+            };
+            if req.method == "prompts/list" {
+                prompts::list(req.id, &plan)
+            } else {
+                prompts::get(req.id, &plan, req.params)
+            }
+        }
         "tools/list" | "tools/call" => {
             // `caller` passed `server::auth::authenticate_bearer` (and the account gate) to
             // get here; whether it may call *this* endpoint — the claims, the endpoint's scope
@@ -282,7 +294,7 @@ fn initialize_result(plan: &EndpointPlan) -> Value {
     };
     json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": { "tools": {} },
+        "capabilities": { "tools": {}, "prompts": {} },
         "serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION },
         "instructions": instructions
     })

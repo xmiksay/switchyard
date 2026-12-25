@@ -90,6 +90,10 @@ impl<C: Conn> SkillStore<C> {
             .ok_or(StoreError::NotFound)?
             .0)
     }
+
+    pub(crate) async fn slug_by_id(&self, id: Uuid) -> Result<Slug, StoreError> {
+        self.rows.slug_by_id(id).await
+    }
 }
 
 #[derive(Clone)]
