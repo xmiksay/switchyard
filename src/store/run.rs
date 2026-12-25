@@ -113,7 +113,7 @@ impl RunStore {
             "UPDATE runs SET status = $2, outcome = $3, output_redacted = $4, errors = $5, \
              calls_made = $6, bytes_in = $7, pages_fetched = $8, budget_snapshot = $9, \
              timings = $10, exec = $11, finished_at = now() \
-             WHERE id = $1 AND status IN ('queued', 'running')",
+             WHERE id = $1 AND status IN ('queued', 'dispatched', 'running')",
             [
                 id.into(),
                 state_to_str(finish.status).into(),
@@ -256,7 +256,7 @@ impl RunStore {
                     // goes with its parent (`ON DELETE CASCADE`).
                     "DELETE FROM runs WHERE id IN \
                      (SELECT id FROM runs WHERE created_at < $1 \
-                      AND status NOT IN ('queued', 'running') LIMIT $2)",
+                      AND status NOT IN ('queued', 'dispatched', 'running') LIMIT $2)",
                     [cutoff.into(), (batch_size as i64).into()],
                 ))
                 .await

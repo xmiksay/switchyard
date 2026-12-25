@@ -27,6 +27,7 @@ pub(crate) mod body;
 pub mod budget;
 pub(crate) mod child;
 mod command;
+mod command_output;
 pub mod credentials;
 pub mod dispatch;
 pub mod error_object;
@@ -132,6 +133,9 @@ pub struct Executor {
     /// Where commands' processes run (Fáze 4) and the operator's ceilings over them.
     commands: Arc<dyn crate::exec::CommandExecutor>,
     command_cfg: crate::exec::CommandConfig,
+    /// Added to a command's window so a runner's slow `finish` is not cut by the watchdog (the
+    /// lease TTL, Fáze 6).
+    lease_slack: Duration,
 }
 
 impl Executor {
@@ -147,18 +151,22 @@ impl Executor {
             max_duration: DEFAULT_MAX_DURATION,
             commands: Arc::new(crate::exec::NoCommands),
             command_cfg: Default::default(),
+            lease_slack: Duration::ZERO,
         }
     }
 
-    /// The process's command backend (one per process: it owns the `SY_MAX_COMMANDS` slots) and
-    /// the `SY_COMMAND_*` ceilings. Without it a command fails to start ([`crate::exec::NoCommands`]).
+    /// The process's command backend (the server's: its runners) and the `SY_COMMAND_*`
+    /// ceilings; `lease_slack` is the runners' lease TTL. Without it a command fails to start
+    /// ([`crate::exec::NoCommands`]).
     pub fn with_commands(
         mut self,
         commands: Arc<dyn crate::exec::CommandExecutor>,
         cfg: crate::exec::CommandConfig,
+        lease_slack: Duration,
     ) -> Self {
         self.commands = commands;
         self.command_cfg = cfg;
+        self.lease_slack = lease_slack;
         self
     }
 

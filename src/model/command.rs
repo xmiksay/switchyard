@@ -1,47 +1,49 @@
-//! A command (roadmap Fáze 4): a program the server runs as a tool — an argv template without a
-//! shell, typed parameters, a static environment plus `env_from` credentials, and mandatory
-//! limits. Pure data: rendering an argv is `command::render`, running it is `exec`.
+//! A command (roadmap Fáze 4, reshaped in Fáze 6/O1): a GitLab-CI-like list of shell lines a
+//! runner executes as one `/bin/sh -e` script — typed parameters reach it only as environment
+//! variables, never as text — plus a static environment, `env_from` credentials, the runners it
+//! may run on, and mandatory limits. Pure data: rendering is `command::render`, running it is
+//! `exec` (on a runner, never on the server).
 //!
 //! **Every command is a write** (Rozhodnutí 4/O3): there is no `access` field. A run marks its
-//! first write before the process is spawned, and an endpoint with a `read` write ceiling never
-//! exposes a command.
+//! first write before the job is handed to a runner, and an endpoint with a `read` write ceiling
+//! never exposes a command.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::Scope;
 use super::param::Param;
+use super::runner::RunnerSelector;
 use super::slug::Slug;
 
 /// One command parameter: the shared [`Param`] (always `ParamLocation::Local`, never `fixed`)
-/// plus the two argv-specific rules.
+/// plus a `pattern`. Its value reaches the script as the environment variable of its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandParam {
     pub param: Param,
-    /// A value that would start an argv element with `-` is refused unless this is set — a
-    /// caller must never be able to turn an operand into an option.
-    pub allow_dash: bool,
     /// A regular expression every value (each item of a `string_array`) must match in full.
     pub pattern: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandDef {
-    /// Only the space today: a personal command needs a runner (Fáze 6). The column exists so
-    /// that phase adds no migration.
+    /// The space (versioned, approved) or one user's personal space (runs only on that user's
+    /// own runners).
     pub scope: Scope,
     pub slug: Slug,
     pub description: Option<String>,
-    /// `argv[0]` is a literal absolute path; every other element is a literal or text with
-    /// `{param}` placeholders (`command::template`).
-    pub argv: Vec<String>,
+    /// Shell lines, run in order as one `/bin/sh -e` script: variables and `cd` carry over, the
+    /// first failing line ends the job with its exit code.
+    pub script: Vec<String>,
     pub params: Vec<CommandParam>,
     /// Static environment. Not a secret: versioned and shown in every diff.
     pub env: BTreeMap<String, String>,
     /// Variable -> instance (`token` or `app` authorization) whose raw credential it receives.
     pub env_from: BTreeMap<String, Slug>,
+    /// Which runners may run it (mandatory, Rozhodnutí 6/O1).
+    pub runner: RunnerSelector,
     pub max_duration: Duration,
-    /// How long a run may wait for a free slot (`SY_MAX_COMMANDS`) before it is `expired`.
+    /// How long a run may wait for a runner before it is `expired`.
     pub queue_ttl: Duration,
     /// Per stream (stdout, stderr), after masking.
     pub max_output_bytes: u32,
@@ -63,8 +65,10 @@ pub mod limits {
     pub const MAX_QUEUE_TTL: Duration = Duration::from_secs(3_600);
     pub const MIN_OUTPUT_BYTES: u32 = 1024;
     pub const MAX_OUTPUT_BYTES: u32 = 16 * 1024 * 1024;
-    /// argv elements after every `string_array` is expanded.
-    pub const MAX_ARGV_ELEMENTS: usize = 64;
-    /// Total argv bytes after rendering.
-    pub const MAX_ARGV_BYTES: usize = 128 * 1024;
+    /// Lines of a script.
+    pub const MAX_SCRIPT_LINES: usize = 200;
+    /// Bytes of one script line.
+    pub const MAX_LINE_BYTES: usize = 4096;
+    /// Bytes of every parameter value together, as environment text.
+    pub const MAX_ARG_BYTES: usize = 128 * 1024;
 }

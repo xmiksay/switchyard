@@ -182,7 +182,9 @@ impl Subtree {
             return true;
         }
         match event {
-            RunEvent::Call { run_id, .. } => self.members.contains(run_id),
+            RunEvent::Call { run_id, .. } | RunEvent::Output { run_id, .. } => {
+                self.members.contains(run_id)
+            }
             RunEvent::Child {
                 run_id,
                 parent_run_id,

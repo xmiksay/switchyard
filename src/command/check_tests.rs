@@ -1,0 +1,105 @@
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use super::*;
+use crate::model::{
+    CommandDef, CommandParam, Param, ParamLocation, ParamType, RunnerSelector, Scope,
+};
+
+pub(crate) fn param(name: &str, ty: ParamType, required: bool) -> CommandParam {
+    CommandParam {
+        param: Param {
+            name: name.to_owned(),
+            location: ParamLocation::Local,
+            ty,
+            required,
+            default: None,
+            fixed: None,
+            enum_values: None,
+            description: None,
+            position: 0,
+        },
+        pattern: None,
+    }
+}
+
+pub(crate) fn def(script: &[&str], params: Vec<CommandParam>) -> CommandDef {
+    CommandDef {
+        scope: Scope::Space,
+        slug: "dig".parse().unwrap(),
+        description: None,
+        script: script.iter().map(|s| s.to_string()).collect(),
+        params,
+        env: Default::default(),
+        env_from: Default::default(),
+        runner: RunnerSelector {
+            labels: BTreeSet::from(["linux".to_owned()]),
+        },
+        max_duration: Duration::from_secs(10),
+        queue_ttl: Duration::from_secs(10),
+        max_output_bytes: 65536,
+    }
+}
+
+#[test]
+fn a_plain_definition_is_valid() {
+    let d = def(
+        &["dig +short \"$name\""],
+        vec![param("name", ParamType::String, true)],
+    );
+    assert_eq!(check_def(&d), Vec::<String>::new());
+}
+
+#[test]
+fn the_script_is_bounded() {
+    assert!(!check_def(&def(&[], vec![])).is_empty());
+    assert!(!check_def(&def(&["  "], vec![])).is_empty());
+    assert!(!check_def(&def(&["a\0b"], vec![])).is_empty());
+    let long = "x".repeat(4097);
+    assert!(!check_def(&def(&[&long], vec![])).is_empty());
+    let many: Vec<&str> = std::iter::repeat_n("true", 201).collect();
+    assert!(!check_def(&def(&many, vec![])).is_empty());
+}
+
+#[test]
+fn params_are_variables_no_other_variable_shadows() {
+    for bad in [
+        "1x",
+        "a-b",
+        "PATH",
+        "path",
+        "SY_RUN_ID",
+        "ld_preload",
+        "IFS",
+    ] {
+        let d = def(&["true"], vec![param(bad, ParamType::String, false)]);
+        assert!(!check_def(&d).is_empty(), "{bad}");
+    }
+    let mut d = def(&["true"], vec![param("TOKEN", ParamType::String, false)]);
+    d.env_from.insert("TOKEN".into(), "inst".parse().unwrap());
+    assert!(check_def(&d).iter().any(|e| e.contains("env or env_from")));
+    let mut d = def(&["true"], vec![param("GREETING", ParamType::String, false)]);
+    d.env.insert("GREETING".into(), "hi".into());
+    assert!(check_def(&d).iter().any(|e| e.contains("env or env_from")));
+}
+
+#[test]
+fn env_names_are_checked() {
+    for bad in ["lower", "LD_PRELOAD", "SY_X", "HOME", "A-B"] {
+        let mut d = def(&["true"], vec![]);
+        d.env.insert(bad.into(), "v".into());
+        assert!(!check_def(&d).is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn runner_labels_and_limits_are_checked() {
+    let mut d = def(&["true"], vec![]);
+    d.runner.labels.insert("Bad Label".into());
+    assert!(check_def(&d).iter().any(|e| e.starts_with("runner:")));
+    let mut d = def(&["true"], vec![]);
+    d.max_duration = Duration::ZERO;
+    d.queue_ttl = Duration::from_secs(7200);
+    d.max_output_bytes = 10;
+    assert_eq!(check_def(&d).len(), 3);
+}

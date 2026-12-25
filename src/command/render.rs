@@ -1,39 +1,36 @@
-//! Caller arguments to the exact argv (T2) — one pure function shared by the argv preview, the
-//! test run and every real run, so what a human previews is what runs.
+//! Caller arguments to what a runner executes (Rozhodnutí 6/O1) — one pure function shared by
+//! the preview, the test run and every real run, so what a human previews is what runs.
 //!
-//! A value only ever fills its own element: it is never split on whitespace and never reaches a
-//! shell. A `string_array` that is a whole element expands to one element per item. An element
-//! naming an optional param with no value (and no default) is dropped (`--limit={n}` is the
-//! shape that makes that useful). A value is refused when it holds NUL, fails its `pattern`, or —
-//! unless its param allows it — would start its element with `-`.
+//! The script is the definition's own text, never touched by an argument: every parameter's
+//! value reaches the process only as the environment variable of its name (strings verbatim,
+//! numbers and booleans as their JSON text, a `string_array` one item per line). A value is
+//! refused when it holds NUL, fails its `pattern`, or — an array item — holds a newline.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::model::{CommandDef, CommandParam, command_limits as limits};
+use crate::model::{CommandDef, command_limits as limits};
 use crate::schema::{ValidationError, bind_args, omit_null_optionals};
 
-use super::template::{Segment, parse_element};
+/// The shell every script runs in, and its flags: `-e` ends the job at the first failing line.
+pub const SHELL: [&str; 3] = ["/bin/sh", "-e", "-c"];
 
-/// Why arguments cannot become an argv. Model-visible: names the param, never echoes a value.
+/// Why arguments cannot become a job. Model-visible: names the param, never echoes a value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize)]
 #[serde(tag = "error", rename_all = "snake_case")]
 pub enum ArgError {
     #[error(transparent)]
     Args(#[from] ValidationError),
-    #[error("parameter {param:?}: a value may not start with `-`")]
-    LeadingDash { param: String },
     #[error("parameter {param:?}: the value does not match its pattern")]
     Pattern { param: String },
     #[error("parameter {param:?}: the value contains NUL")]
     Nul { param: String },
-    #[error("the rendered argv exceeds {max_elements} elements or {max_bytes} bytes")]
-    TooLarge {
-        max_elements: usize,
-        max_bytes: usize,
-    },
+    #[error("parameter {param:?}: an array item contains a newline")]
+    Newline { param: String },
+    #[error("the arguments exceed {max_bytes} bytes")]
+    TooLarge { max_bytes: usize },
     /// The definition itself is broken (cannot happen for a validated one).
     #[error("the command definition is invalid: {message}")]
     Definition { message: String },
@@ -47,115 +44,117 @@ impl ArgError {
             | ArgError::Args(ValidationError::MissingRequired { param })
             | ArgError::Args(ValidationError::WrongType { param, .. })
             | ArgError::Args(ValidationError::NotInEnum { param })
-            | ArgError::LeadingDash { param }
             | ArgError::Pattern { param }
-            | ArgError::Nul { param } => Some(param),
+            | ArgError::Nul { param }
+            | ArgError::Newline { param } => Some(param),
             _ => None,
         }
     }
 }
 
-/// Renders `def`'s argv for `args` (a JSON object).
-pub fn render(def: &CommandDef, args: &Value) -> Result<Vec<String>, ArgError> {
+/// What a run executes: the shell's argv (the script as one `-c` text) and the parameters'
+/// variables. The static `env`, `env_from` and the run's `SY_*` are added by the runtime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rendered {
+    pub argv: Vec<String>,
+    pub params_env: BTreeMap<String, String>,
+}
+
+/// Renders `def` for `args` (a JSON object).
+pub fn render(def: &CommandDef, args: &Value) -> Result<Rendered, ArgError> {
     let params = def.plain_params();
     let bound = bind_args(&params, &omit_null_optionals(&params, args))?;
-    let by_name: BTreeMap<&str, &CommandParam> = def
-        .params
-        .iter()
-        .map(|p| (p.param.name.as_str(), p))
-        .collect();
-
-    let mut argv = Vec::with_capacity(def.argv.len());
-    let Some(program) = def.argv.first() else {
-        return Err(ArgError::Definition {
-            message: "argv names no program".to_owned(),
-        });
-    };
-    argv.push(program.clone());
-    'elements: for element in def.argv.iter().skip(1) {
-        let segments =
-            parse_element(element).map_err(|message| ArgError::Definition { message })?;
-        // A whole-element string_array expands into one element per item.
-        if let [Segment::Param(name)] = segments.as_slice()
-            && let Some(Value::Array(items)) = bound.get(name)
-        {
-            let p = param(&by_name, name)?;
-            for item in items {
-                let text = scalar_text(item);
-                check_value(p, &text, true)?;
-                argv.push(text);
-            }
+    let mut env = BTreeMap::new();
+    let mut bytes = 0;
+    for p in &def.params {
+        let name = &p.param.name;
+        let Some(value) = bound.get(name) else {
             continue;
-        }
-        let mut out = String::new();
-        for seg in &segments {
-            match seg {
-                Segment::Literal(text) => out.push_str(text),
-                Segment::Param(name) => {
-                    let p = param(&by_name, name)?;
-                    let Some(value) = bound.get(name) else {
-                        continue 'elements;
-                    };
-                    let text = scalar_text(value);
-                    // Leading by what was rendered, not by position: `{a}{b}` with `a = ""` puts
-                    // `b` first.
-                    check_value(p, &text, out.is_empty())?;
-                    out.push_str(&text);
+        };
+        let pattern = match &p.pattern {
+            Some(pattern) => Some(regex::Regex::new(&format!("^(?:{pattern})$")).map_err(|e| {
+                ArgError::Definition {
+                    message: format!("param {name:?} pattern: {e}"),
                 }
+            })?),
+            None => None,
+        };
+        let check = |text: &str| -> Result<(), ArgError> {
+            if text.contains('\0') {
+                return Err(ArgError::Nul {
+                    param: name.clone(),
+                });
             }
-        }
-        argv.push(out);
+            if pattern.as_ref().is_some_and(|re| !re.is_match(text)) {
+                return Err(ArgError::Pattern {
+                    param: name.clone(),
+                });
+            }
+            Ok(())
+        };
+        let text = match value {
+            Value::Array(items) => {
+                let mut lines = Vec::with_capacity(items.len());
+                for item in items {
+                    let t = scalar_text(item);
+                    check(&t)?;
+                    if t.contains('\n') {
+                        return Err(ArgError::Newline {
+                            param: name.clone(),
+                        });
+                    }
+                    lines.push(t);
+                }
+                lines.join("\n")
+            }
+            other => {
+                let t = scalar_text(other);
+                check(&t)?;
+                t
+            }
+        };
+        bytes += name.len() + text.len() + 2;
+        env.insert(name.clone(), text);
     }
-
-    let bytes: usize = argv.iter().map(|a| a.len() + 1).sum();
-    if argv.len() > limits::MAX_ARGV_ELEMENTS || bytes > limits::MAX_ARGV_BYTES {
+    if bytes > limits::MAX_ARG_BYTES {
         return Err(ArgError::TooLarge {
-            max_elements: limits::MAX_ARGV_ELEMENTS,
-            max_bytes: limits::MAX_ARGV_BYTES,
+            max_bytes: limits::MAX_ARG_BYTES,
         });
     }
-    Ok(argv)
+    let mut argv: Vec<String> = SHELL.iter().map(|s| (*s).to_owned()).collect();
+    argv.push(shell_script(&def.script));
+    Ok(Rendered {
+        argv,
+        params_env: env,
+    })
 }
 
-fn param<'a>(
-    by_name: &BTreeMap<&str, &'a CommandParam>,
-    name: &str,
-) -> Result<&'a CommandParam, ArgError> {
-    by_name
-        .get(name)
-        .copied()
-        .ok_or_else(|| ArgError::Definition {
-            message: format!("{{{name}}} is not a param"),
-        })
+/// The script text: before each line, the line itself is printed as `$ <line>` (like a CI job
+/// log) — on stderr, so stdout stays the command's own value — quoted so the shell prints it and
+/// never evaluates it.
+pub fn shell_script(lines: &[String]) -> String {
+    let mut out = String::new();
+    for line in lines {
+        out.push_str("printf '%s\\n' ");
+        out.push_str(&single_quoted(&format!("$ {line}")));
+        out.push_str(" >&2\n");
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
-/// A bound value as argv text: strings verbatim, everything else as its JSON form (`42`, `true`).
+/// `text` as one single-quoted shell word.
+fn single_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// A bound value as text: strings verbatim, everything else as its JSON form (`42`, `true`).
 fn scalar_text(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
-}
-
-/// `leading`: the value starts its element, so a leading `-` would make it an option.
-fn check_value(p: &CommandParam, text: &str, leading: bool) -> Result<(), ArgError> {
-    let param = || p.param.name.clone();
-    if text.contains('\0') {
-        return Err(ArgError::Nul { param: param() });
-    }
-    if leading && !p.allow_dash && text.starts_with('-') {
-        return Err(ArgError::LeadingDash { param: param() });
-    }
-    if let Some(pattern) = &p.pattern {
-        let full =
-            regex::Regex::new(&format!("^(?:{pattern})$")).map_err(|e| ArgError::Definition {
-                message: format!("param {:?} pattern: {e}", p.param.name),
-            })?;
-        if !full.is_match(text) {
-            return Err(ArgError::Pattern { param: param() });
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

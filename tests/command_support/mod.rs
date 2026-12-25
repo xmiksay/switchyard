@@ -1,34 +1,35 @@
-//! A space for the Fáze 4 command tests (`tests/commands.rs`, `tests/commands_runs.rs`): the 2d
-//! world (`nested_support`) plus a space `token` authorization `tok` (credential [`TOKEN`]) and
-//! its instance `tok-inst` over `svc`, and, all approved:
+//! A space for the command tests (Fáze 4, run on runners since Fáze 6): the 2d world
+//! (`nested_support`) plus a space `token` authorization `tok` (credential [`TOKEN`]) and its
+//! instance `tok-inst` over `svc`, and, all approved, every command selecting `runner: {labels:
+//! [test]}`:
 //!
-//! - command `echo-tok` — prints `out:<$TOKEN>:<msg>` to stdout and `err:<$TOKEN>` to stderr
+//! - command `echo-tok` — prints `out:<$TOKEN>:<$msg>` to stdout and `err:<$TOKEN>` to stderr
 //!   (`msg` required, `[a-z ]+`);
 //! - command `fail` — exits 3 after printing `bad`;
 //! - command `sleepy` — `sleep 30`, `max_duration` 3 s;
 //! - endpoint `cmds` (write ceiling) listing all three;
 //! - script `uses-cmd` with `commands: [echo-tok]`, returning `command("echo-tok", #{msg})`.
 //!
-//! Commands run through this test binary's `switchyard` (the `__exec` shim) in a working
-//! directory under the target directory.
+//! The world is served on a loopback port and a real runner daemon (`runner.rs`, space runner
+//! `test-runner` with label `test`) runs the commands through the built `switchyard` (the
+//! `__exec` shim) in a working directory under the target directory.
 #![allow(dead_code)]
 
+pub mod raw;
+pub mod runner;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
-use switchyard::config::Config;
-use switchyard::exec::{CommandConfig, LocalExecutor};
 use switchyard::model::{
-    Access, CommandDef, CommandParam, EndpointItem, Param, ParamLocation, ParamType, Scope,
+    Access, CommandDef, CommandParam, EndpointItem, Param, ParamLocation, ParamType,
+    RunnerSelector, Scope,
 };
-use switchyard::server::build_router;
 
 use crate::common::versions;
 use crate::nested_support::{self, World, endpoint, slug};
@@ -49,20 +50,22 @@ pub fn param(name: &str, required: bool) -> CommandParam {
             description: None,
             position: 0,
         },
-        allow_dash: false,
         pattern: None,
     }
 }
 
-pub fn command(name: &str, argv: &[&str], params: Vec<CommandParam>) -> CommandDef {
+pub fn command(name: &str, script: &[&str], params: Vec<CommandParam>) -> CommandDef {
     CommandDef {
         scope: Scope::Space,
         slug: slug(name),
         description: None,
-        argv: argv.iter().map(|s| (*s).to_owned()).collect(),
+        script: script.iter().map(|s| (*s).to_owned()).collect(),
         params,
         env: BTreeMap::new(),
         env_from: BTreeMap::new(),
+        runner: RunnerSelector {
+            labels: BTreeSet::from(["test".to_owned()]),
+        },
         max_duration: Duration::from_secs(20),
         queue_ttl: Duration::from_secs(10),
         max_output_bytes: 4096,
@@ -75,11 +78,8 @@ pub fn echo_tok() -> CommandDef {
     let mut c = command(
         "echo-tok",
         &[
-            "/bin/sh",
-            "-c",
-            "printf 'out:%s:%s' \"$TOKEN\" \"$1\"; printf 'err:%s' \"$TOKEN\" >&2",
-            "sh",
-            "{msg}",
+            "printf 'out:%s:%s' \"$TOKEN\" \"$msg\"",
+            "printf 'err:%s' \"$TOKEN\" >&2",
         ],
         vec![msg],
     );
@@ -88,31 +88,28 @@ pub fn echo_tok() -> CommandDef {
     c
 }
 
-/// The world with commands; `max_concurrent` is `SY_MAX_COMMANDS`.
+/// The world with commands; `max_concurrent` is the runner's capacity.
 pub async fn world_with(max_concurrent: usize) -> Result<Option<World>> {
     world_env(max_concurrent, &[]).await
 }
 
 /// [`world_with`] over a config overridden by `env` (`nested_support::world`).
 pub async fn world_env(max_concurrent: usize, env: &[(&str, &str)]) -> Result<Option<World>> {
+    Ok(world_runner(Some(max_concurrent), env)
+        .await?
+        .map(|(w, _)| w))
+}
+
+/// The world served on a loopback port (returned) with — given a capacity — the space runner
+/// `test-runner` (label `test`) online for the rest of the test.
+pub async fn world_runner(
+    capacity: Option<usize>,
+    env: &[(&str, &str)],
+) -> Result<Option<(World, SocketAddr)>> {
     let Some(mut w) = nested_support::world(env).await? else {
         return Ok(None);
     };
-    let commands = CommandConfig {
-        max_concurrent,
-        workdir: PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("sy-cmd-{}", Uuid::new_v4())),
-        grace: Duration::from_millis(500),
-        shim: Some(PathBuf::from(env!("CARGO_BIN_EXE_switchyard"))),
-        ..CommandConfig::default()
-    };
-    let cfg = Config {
-        commands: commands.clone(),
-        ..(*w.state.cfg).clone()
-    };
-    w.state.cfg = Arc::new(cfg);
-    w.state.commands = Arc::new(LocalExecutor::new(commands));
-    w.router = build_router(w.state.clone());
+    let addr = runner::serve(&mut w, runner::fast()).await?;
 
     let cookie = w.admin_cookie.clone();
     let (status, body) = w
@@ -137,7 +134,7 @@ pub async fn world_env(max_concurrent: usize, env: &[(&str, &str)]) -> Result<Op
     assert!(status.is_success(), "{status} {body:?}");
     versions::approve_all(&w.stores, w.admin_id).await?;
 
-    let mut sleepy = command("sleepy", &["/bin/sleep", "30"], Vec::new());
+    let mut sleepy = command("sleepy", &["sleep 30"], Vec::new());
     sleepy.max_duration = Duration::from_secs(3);
     let mut cmds = endpoint(
         Scope::Space,
@@ -163,18 +160,20 @@ pub async fn world_env(max_concurrent: usize, env: &[(&str, &str)]) -> Result<Op
         w.admin_id,
         vec![
             versions::command(&echo_tok()),
-            versions::command(&command(
-                "fail",
-                &["/bin/sh", "-c", "echo bad; exit 3"],
-                Vec::new(),
-            )),
+            versions::command(&command("fail", &["echo bad", "exit 3"], Vec::new())),
             versions::command(&sleepy),
             versions::endpoint(&cmds),
             versions::script(&uses),
         ],
     )
     .await?;
-    Ok(Some(w))
+    if let Some(capacity) = capacity {
+        let daemon =
+            runner::runner(&w, addr, "test-runner", Scope::Space, &["test"], capacity).await?;
+        // Lives as long as the test's runtime: its stop sender is never dropped.
+        std::mem::forget(daemon);
+    }
+    Ok(Some((w, addr)))
 }
 
 pub async fn world() -> Result<Option<World>> {
@@ -201,7 +200,8 @@ pub async fn all_run_text(w: &World) -> Result<String> {
             .query_all(Statement::from_string(
                 sea_orm::DatabaseBackend::Postgres,
                 "SELECT row_to_json(r)::text AS t FROM runs r \
-             UNION ALL SELECT row_to_json(c)::text FROM run_calls c",
+             UNION ALL SELECT row_to_json(c)::text FROM run_calls c \
+             UNION ALL SELECT row_to_json(e)::text FROM run_events e",
             ))
             .await?;
     let mut out = String::new();
@@ -225,7 +225,10 @@ pub async fn wait_run(w: &World, token: &str, id: &str, within: Duration) -> Val
                 None,
             )
             .await;
-        let open = matches!(run["status"].as_str(), Some("queued" | "running"));
+        let open = matches!(
+            run["status"].as_str(),
+            Some("queued" | "dispatched" | "running")
+        );
         if !open || std::time::Instant::now() > until {
             return run;
         }

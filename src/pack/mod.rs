@@ -41,6 +41,7 @@ mod command;
 pub(crate) mod convert;
 pub mod export;
 pub mod import;
+mod import_checks;
 mod import_space;
 pub mod snapshot;
 pub mod validate;
@@ -51,7 +52,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use command::{PackCommand, PackCommandParam};
+pub use command::{PackCommand, PackCommandParam, PackRunner};
 pub use convert::ConvertError;
 pub use export::{ExportError, export_endpoint};
 pub use import::{ImportChange, ImportError, ImportReport, import};

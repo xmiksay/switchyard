@@ -52,6 +52,7 @@ codec!(RunOutcome, "runs.outcome", outcome_to_str, str_to_outcome, [
 
 codec!(RunState, "runs.status", state_to_str, str_to_state, [
     Queued => "queued",
+    Dispatched => "dispatched",
     Running => "running",
     Succeeded => "succeeded",
     Failed => "failed",
@@ -153,6 +154,7 @@ mod tests {
     fn every_state_round_trips() {
         for s in [
             RunState::Queued,
+            RunState::Dispatched,
             RunState::Running,
             RunState::Succeeded,
             RunState::Failed,

@@ -19,6 +19,7 @@
 pub mod drafts;
 mod perms;
 mod plugins;
+mod runners;
 pub mod scope_rules;
 mod triggers;
 
@@ -28,6 +29,7 @@ pub use drafts::{
 };
 pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};
+pub use runners::{can_manage_runner, can_read_runner, sees_token_prefix};
 pub use triggers::{can_manage_trigger, can_read_trigger, may_start_script};
 
 use std::collections::BTreeSet;

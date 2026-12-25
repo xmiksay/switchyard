@@ -1,6 +1,6 @@
-//! `commands` façade (roadmap Fáze 4): the row, its `command_params` and its `command_env_from`
-//! (each instance in the command's own scope). Only the space has commands today — a personal
-//! one needs a runner (Fáze 6) and is refused here as a backstop to the API's `422`.
+//! `commands` façade (roadmap Fáze 4, Fáze 6): the row, its `command_params` and its
+//! `command_env_from` (each instance in the command's own scope). A space command is versioned;
+//! a personal one (Fáze 6) is its owner's, written at once, and runs only on their runners.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::authz::scope_rules::Reference;
 use crate::entity::{command_env_from, command_params, commands};
-use crate::model::{CommandDef, CommandParam, Param, ParamLocation, Scope, Slug};
+use crate::model::{CommandDef, CommandParam, Param, ParamLocation, RunnerSelector, Scope, Slug};
 
 use super::InstanceStore;
 use super::api_call_params::{data_type_to_str, str_to_data_type};
@@ -23,9 +23,6 @@ use super::{
     json_string_map, json_to_enum_values, parse_slug, slug_taken, string_map_to_json,
     strings_to_json,
 };
-
-/// Why a personal command is refused (the API answers `422` with this code).
-pub const PERSONAL_COMMANDS_NEED_RUNNER: &str = "personal_commands_need_runner";
 
 #[derive(Clone)]
 pub struct CommandStore<C = DatabaseConnection> {
@@ -85,10 +82,23 @@ impl<C: Conn> CommandStore<C> {
     }
 
     pub async fn create(&self, command: &CommandDef) -> Result<(), StoreError> {
-        refuse_personal(command.scope)?;
-        if self.scope_of(&command.slug).await?.is_some() {
-            return Err(slug_taken("command", &command.slug));
+        if let Some(existing) = self.scope_of(&command.slug).await? {
+            if existing != command.scope {
+                return Err(slug_taken("command", &command.slug));
+            }
+            return Err(StoreError::Conflict(format!(
+                "command {:?} already exists",
+                command.slug.as_str()
+            )));
         }
+        super::pending_slug::ensure_not_pending(
+            &self.db,
+            command.scope,
+            super::pending_slug::Held::Object("command"),
+            "command",
+            &command.slug,
+        )
+        .await?;
         let id = Uuid::new_v4();
         let txn = self.db.begin().await.map_err(db_err("command::create"))?;
         to_active_model(command, id, self.w.version_id(command.scope)?)
@@ -101,7 +111,6 @@ impl<C: Conn> CommandStore<C> {
     }
 
     pub async fn update(&self, command: &CommandDef) -> Result<(), StoreError> {
-        refuse_personal(command.scope)?;
         let id = self.id_by_slug(command.scope, &command.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("command::update"))?;
         to_active_model(command, id, self.w.version_id(command.scope)?)
@@ -170,10 +179,15 @@ impl<C: Conn> CommandStore<C> {
             scope: Scope::from_owner(row.owner_id),
             slug: parse_slug(&row.slug)?,
             description: row.description,
-            argv: json_string_array(&row.argv, "commands.argv")?,
+            script: json_string_array(&row.script, "commands.script")?,
             params,
             env: json_string_map(&row.env, "commands.env")?,
             env_from,
+            runner: RunnerSelector {
+                labels: json_string_array(&row.runner_labels, "commands.runner_labels")?
+                    .into_iter()
+                    .collect(),
+            },
             max_duration: millis(row.max_duration_ms),
             queue_ttl: millis(row.queue_ttl_ms),
             max_output_bytes: row.max_output_bytes.max(0) as u32,
@@ -202,7 +216,6 @@ impl<C: Conn> CommandStore<C> {
                 enum_values: Set(enum_values_to_json(&p.param.enum_values)),
                 position: Set(position as i32),
                 description: Set(p.param.description.clone().unwrap_or_default()),
-                allow_dash: Set(p.allow_dash),
                 pattern: Set(p.pattern.clone()),
             }
             .insert(conn)
@@ -233,15 +246,6 @@ impl<C: Conn> CommandStore<C> {
     }
 }
 
-fn refuse_personal(scope: Scope) -> Result<(), StoreError> {
-    match scope {
-        Scope::Space => Ok(()),
-        Scope::User(_) => Err(StoreError::Conflict(format!(
-            "{PERSONAL_COMMANDS_NEED_RUNNER}: a personal command needs a runner (roadmap Fáze 6)"
-        ))),
-    }
-}
-
 fn millis(ms: i32) -> Duration {
     Duration::from_millis(ms.max(0) as u64)
 }
@@ -255,8 +259,9 @@ fn to_active_model(c: &CommandDef, id: Uuid, version_id: Option<Uuid>) -> comman
         owner_id: Set(c.scope.owner_id()),
         slug: Set(c.slug.as_str().to_owned()),
         description: Set(c.description.clone()),
-        argv: Set(strings_to_json(&c.argv)),
+        script: Set(strings_to_json(&c.script)),
         env: Set(string_map_to_json(&c.env)),
+        runner_labels: Set(serde_json::json!(c.runner.labels)),
         max_duration_ms: Set(ms(c.max_duration)),
         queue_ttl_ms: Set(ms(c.queue_ttl)),
         max_output_bytes: Set(c.max_output_bytes.min(i32::MAX as u32) as i32),
@@ -277,7 +282,6 @@ fn param_from_row(row: command_params::Model) -> Result<CommandParam, StoreError
             description: (!row.description.is_empty()).then_some(row.description),
             position: row.position,
         },
-        allow_dash: row.allow_dash,
         pattern: row.pattern,
     })
 }

@@ -75,6 +75,13 @@ pub fn finish(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> 
     }
 }
 
+/// Masks every secret in one piece of text (a live output line), with no cut.
+pub fn mask_text(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
+    let mut c = Captured::default();
+    c.push(text.as_bytes(), usize::MAX);
+    finish(&c, usize::MAX, secrets).text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +135,11 @@ mod tests {
         assert_eq!(out.text.len(), 64);
         assert_eq!(out.bytes, 10_000);
         assert!(out.truncated);
+    }
+
+    #[test]
+    fn a_line_is_masked_whole() {
+        assert_eq!(mask_text("tok=SECRET!", &["SECRET"]), "tok=***!");
     }
 
     #[test]

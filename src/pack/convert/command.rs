@@ -2,15 +2,15 @@
 
 use std::time::Duration;
 
-use crate::model::{CommandDef, CommandParam, Param, ParamLocation, Scope, Slug};
-use crate::pack::{PackCommand, PackCommandParam};
+use crate::model::{CommandDef, CommandParam, Param, ParamLocation, RunnerSelector, Scope, Slug};
+use crate::pack::{PackCommand, PackCommandParam, PackRunner};
 
 use super::{ConvertError, param_type_from_str, param_type_to_str, parse_slug};
 
 pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
     PackCommand {
         description: c.description.clone(),
-        argv: c.argv.clone(),
+        script: c.script.clone(),
         params: c
             .params
             .iter()
@@ -21,7 +21,6 @@ pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
                 default: p.param.default.clone(),
                 enum_values: p.param.enum_values.clone(),
                 description: p.param.description.clone(),
-                allow_dash: p.allow_dash,
                 pattern: p.pattern.clone(),
             })
             .collect(),
@@ -31,6 +30,9 @@ pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
             .iter()
             .map(|(k, v)| (k.clone(), v.as_str().to_owned()))
             .collect(),
+        runner: PackRunner {
+            labels: c.runner.labels.clone(),
+        },
         max_duration_ms: c.max_duration.as_millis() as u64,
         queue_ttl_ms: c.queue_ttl.as_millis() as u64,
         max_output_bytes: c.max_output_bytes,
@@ -59,7 +61,6 @@ pub(crate) fn command_from_pack(
                     description: p.description.clone(),
                     position: i as i32,
                 },
-                allow_dash: p.allow_dash,
                 pattern: p.pattern.clone(),
             })
         })
@@ -73,10 +74,13 @@ pub(crate) fn command_from_pack(
         scope,
         slug,
         description: c.description.clone(),
-        argv: c.argv.clone(),
+        script: c.script.clone(),
         params,
         env: c.env.clone(),
         env_from,
+        runner: RunnerSelector {
+            labels: c.runner.labels.clone(),
+        },
         max_duration: Duration::from_millis(c.max_duration_ms),
         queue_ttl: Duration::from_millis(c.queue_ttl_ms),
         max_output_bytes: c.max_output_bytes,

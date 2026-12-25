@@ -1,60 +1,105 @@
-//! `GET/POST/PUT/DELETE /api/commands[/{slug}]`, `POST /api/commands/{slug}/argv` and
-//! `POST /api/commands/{slug}/test` (roadmap Fáze 4).
+//! `GET/POST/PUT/DELETE /api/commands[/{slug}]` (roadmap Fáze 4, Fáze 6); the preview and the
+//! test run are in `commands_run.rs`.
 //!
-//! Commands live in the space only: a personal one needs a runner (Fáze 6) and is refused `422`
-//! (`personal_commands_need_runner`). Every member reads them (drafts too); `editor`/`admin`
-//! propose drafts; an approval makes one runnable. The argv preview runs nothing and is every
-//! reader's. A test run executes a real process on the server: an approved command takes
-//! `approver`/`admin`; a pending one runs only for its draft's author, and only when that author
-//! is an `approver`/`admin` (Rozhodnutí 4/O2) — an `editor` has the preview.
+//! A space command is versioned: every member reads it (drafts too), `editor`/`admin` propose
+//! drafts, an approval makes it runnable. A personal command (Fáze 6) is its owner's, written at
+//! once, and runs only on the owner's own runners. Every command names its runners
+//! (`runner: {labels}`, mandatory): the server never runs a process itself (Rozhodnutí 6/O1).
 
-use std::sync::Arc;
-
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use uuid::Uuid;
 
-use crate::authz;
-use crate::model::{EndpointItem, ObjectKind, Scope, ScopeKind};
+use crate::model::{ObjectKind, Scope};
 use crate::pack::PackCommand;
 use crate::server::state::AppState;
-use crate::store::{PERSONAL_COMMANDS_NEED_RUNNER, RunOutcome, RunState};
-use crate::versioning::content::{Content, command_to_model};
 
-use super::access::{self, Kind};
+use super::access::{self, Kind, ScopeQuery};
 use super::convert::parse_slug;
-use super::draft_run::draft_package_plan;
-use super::drafts::{self, shown_content};
 use super::dto::{CommandCreate, CommandView};
+use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/commands", get(list).post(create))
         .route("/commands/{slug}", get(get_one).put(update).delete(remove))
-        .route("/commands/{slug}/argv", post(argv))
-        .route("/commands/{slug}/test", post(test))
+        .route(
+            "/commands/{slug}/preview",
+            post(super::commands_run::preview),
+        )
+        .route("/commands/{slug}/test", post(super::commands_run::test))
 }
 
-fn personal_refused() -> ApiError {
-    ApiError::Unprocessable(vec![format!(
-        "{PERSONAL_COMMANDS_NEED_RUNNER}: commands run on the server and exist only in the \
-         space; a personal command needs a runner (roadmap Fáze 6)"
-    )])
+fn view(c: &crate::model::CommandDef) -> CommandView {
+    CommandView {
+        slug: c.slug.as_str().to_owned(),
+        scope: c.scope.into(),
+        def: crate::pack::convert::command_to_pack(c),
+    }
+}
+
+async fn personal_one(state: &AppState, scope: Scope, slug: &str) -> Result<CommandView, ApiError> {
+    let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
+    let c = state
+        .stores()
+        .command()
+        .get(scope, &parsed)
+        .await
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::NotFound(format!("command {slug:?} not found")))?;
+    Ok(view(&c))
+}
+
+/// Writes a personal command after the whole-scope pack check.
+async fn put_personal(
+    state: &AppState,
+    scope: Scope,
+    slug: &str,
+    def: PackCommand,
+    create: bool,
+) -> Result<CommandView, ApiError> {
+    let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
+    validate_change(
+        &state.stores(),
+        scope,
+        PendingChange::UpsertCommand(slug.to_owned(), def.clone()),
+    )
+    .await
+    .map_err(ApiError::Validation)?;
+    let c = crate::pack::convert::command_from_pack(scope, parsed, &def)
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let store = state.stores().command();
+    if create {
+        store.create(&c).await
+    } else {
+        store.update(&c).await
+    }
+    .map_err(ApiError::from_store)?;
+    Ok(view(&c))
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
+    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<CommandView>>, ApiError> {
-    if !authz::can_read(&caller.principal, &Scope::Space) {
-        return Ok(Json(Vec::new()));
+    let mut out = Vec::new();
+    for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+        if scope.is_space() {
+            out.extend(super::space::list_commands(&state).await?);
+        } else {
+            let all = state
+                .stores()
+                .command()
+                .list_all(scope)
+                .await
+                .map_err(ApiError::from_store)?;
+            out.extend(all.iter().map(view));
+        }
     }
-    Ok(Json(super::space::list_commands(&state).await?))
+    Ok(Json(out))
 }
 
 async fn get_one(
@@ -62,8 +107,11 @@ async fn get_one(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Json<CommandView>, ApiError> {
-    access::readable(&state, &caller, Kind::Command, &slug).await?;
-    Ok(Json(super::space::get_command(&state, &slug).await?))
+    let scope = access::readable(&state, &caller, Kind::Command, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(super::space::get_command(&state, &slug).await?));
+    }
+    Ok(Json(personal_one(&state, scope, &slug).await?))
 }
 
 async fn create(
@@ -71,11 +119,12 @@ async fn create(
     caller: Caller,
     Json(body): Json<CommandCreate>,
 ) -> Result<(StatusCode, Json<CommandView>), ApiError> {
-    if body.scope != ScopeKind::Space {
-        return Err(personal_refused());
-    }
-    access::create_scope(&caller, Kind::Command, ScopeKind::Space)?;
-    let view = super::space::put_command(&state, &caller, &body.slug, body.def, true).await?;
+    let scope = access::create_scope(&caller, Kind::Command, body.scope)?;
+    let view = if scope.is_space() {
+        super::space::put_command(&state, &caller, &body.slug, body.def, true).await?
+    } else {
+        put_personal(&state, scope, &body.slug, body.def, true).await?
+    };
     Ok((StatusCode::CREATED, Json(view)))
 }
 
@@ -85,10 +134,13 @@ async fn update(
     Path(slug): Path<String>,
     Json(body): Json<PackCommand>,
 ) -> Result<Json<CommandView>, ApiError> {
-    access::writable(&state, &caller, Kind::Command, &slug).await?;
-    Ok(Json(
-        super::space::put_command(&state, &caller, &slug, body, false).await?,
-    ))
+    let scope = access::writable(&state, &caller, Kind::Command, &slug).await?;
+    if scope.is_space() {
+        return Ok(Json(
+            super::space::put_command(&state, &caller, &slug, body, false).await?,
+        ));
+    }
+    Ok(Json(put_personal(&state, scope, &slug, body, false).await?))
 }
 
 async fn remove(
@@ -96,116 +148,23 @@ async fn remove(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    access::writable(&state, &caller, Kind::Command, &slug).await?;
-    super::space::delete(&state, &caller, ObjectKind::Command, &slug).await
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct ArgsBody {
-    /// Missing or `null`: `{}`.
-    #[serde(default)]
-    args: Option<Value>,
-}
-
-impl ArgsBody {
-    fn args(&self) -> Value {
-        match &self.args {
-            None | Some(Value::Null) => json!({}),
-            Some(v) => v.clone(),
-        }
+    let scope = access::writable(&state, &caller, Kind::Command, &slug).await?;
+    if scope.is_space() {
+        return super::space::delete(&state, &caller, ObjectKind::Command, &slug).await;
     }
-}
-
-/// The exact argv the arguments render to under the definition as shown (its draft, if any) —
-/// or why they do not. Nothing runs.
-async fn argv(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-    Json(body): Json<ArgsBody>,
-) -> Result<Json<Value>, ApiError> {
-    access::readable(&state, &caller, Kind::Command, &slug).await?;
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let o = drafts::object(&state, ObjectKind::Command, &parsed).await?;
-    let Some(Content::Command(def)) = shown_content(&o)? else {
-        return Err(ApiError::NotFound(format!("command {slug:?} not found")));
-    };
-    let def = command_to_model(&parsed, &def).map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    Ok(Json(match crate::command::render(&def, &body.args()) {
-        Ok(argv) => json!({"ok": true, "argv": argv}),
-        Err(e) => json!({"ok": false, "error": e.to_string(), "param": e.param()}),
-    }))
-}
-
-#[derive(Debug, Serialize)]
-struct CommandTestResult {
-    run_id: Uuid,
-    status: RunState,
-    outcome: Option<RunOutcome>,
-    /// `exit_code`, `signal`, `stdout`, `stderr` (masked, cut), `duration_ms`, `truncated`.
-    value: Option<Value>,
-    /// What the process did (`runs.exec`): argv, kill reason, byte counts, queue time.
-    exec: Option<Value>,
-    error: Option<String>,
-    /// The run executed the command's pending version.
-    draft: bool,
-}
-
-async fn test(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-    Json(body): Json<ArgsBody>,
-) -> Result<Json<CommandTestResult>, ApiError> {
-    access::readable(&state, &caller, Kind::Command, &slug).await?;
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let item = EndpointItem::Command(parsed.clone());
-    let draft = draft_package_plan(&state, &caller, &item).await?;
-    let is_draft = draft.is_some();
-    let plan = match draft {
-        Some(plan) => {
-            // O2: before approval only an approver/admin author runs a process.
-            if !authz::may_run_unapproved_command(&caller.principal) {
-                return Err(ApiError::Forbidden(
-                    "an unapproved command runs only for an approver or admin author; use the \
-                     argv preview"
-                        .into(),
-                ));
-            }
-            plan
-        }
-        None => {
-            if !authz::may_test_command(&caller.principal) {
-                return Err(ApiError::Forbidden(
-                    "test-running a command takes approver or admin".into(),
-                ));
-            }
-            crate::resolve::build_package_plan(&state.stores(), Scope::Space, &item)
-                .await
-                .map_err(|e| match e {
-                    crate::resolve::ResolveError::CommandNotFound { .. } => {
-                        ApiError::NotFound(format!("command {slug:?} is not approved yet"))
-                    }
-                    other => ApiError::BadRequest(other.to_string()),
-                })?
-        }
-    };
-    let result = super::test_run::run_test(
-        &state,
-        &caller,
-        Arc::new(plan),
-        parsed.as_str(),
-        body.args(),
-        None,
+    validate_change(
+        &state.stores(),
+        scope,
+        PendingChange::RemoveCommand(slug.clone()),
     )
-    .await?;
-    Ok(Json(CommandTestResult {
-        run_id: result.run_id,
-        status: result.status,
-        outcome: result.outcome,
-        value: result.value,
-        exec: result.exec,
-        error: result.error,
-        draft: is_draft,
-    }))
+    .await
+    .map_err(ApiError::Validation)?;
+    state
+        .stores()
+        .command()
+        .delete(scope, &parsed)
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(StatusCode::NO_CONTENT)
 }

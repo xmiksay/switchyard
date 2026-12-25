@@ -1,0 +1,96 @@
+//! A hand-driven protocol client (roadmap Fáze 6) for the negative cases: it speaks frames
+//! exactly as told, so a test can take a lease and stop heartbeating, send another runner's
+//! lease, or connect twice.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use futures::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+use switchyard::runner::protocol::{RunnerFrame, ServerFrame};
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+pub struct Raw {
+    ws: Ws,
+}
+
+/// The HTTP status of a refused upgrade, or `None` when it upgraded.
+pub async fn refused_status(addr: SocketAddr, token: &str) -> Option<u16> {
+    match connect_ws(addr, token).await {
+        Ok(_) => None,
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => Some(resp.status().as_u16()),
+        Err(_) => Some(0),
+    }
+}
+
+async fn connect_ws(
+    addr: SocketAddr,
+    token: &str,
+) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
+    let mut req = format!("ws://{addr}/runner/connect").into_client_request()?;
+    req.headers_mut().insert(
+        http::header::AUTHORIZATION,
+        format!("Bearer {token}").parse().expect("header value"),
+    );
+    Ok(tokio_tungstenite::connect_async(req).await?.0)
+}
+
+impl Raw {
+    /// Connects and says `hello` (protocol 1, capacity 4); returns the client and the reply.
+    pub async fn hello(
+        addr: SocketAddr,
+        token: &str,
+        protocol: u32,
+    ) -> Result<(Self, ServerFrame)> {
+        let ws = connect_ws(addr, token).await.context("connecting")?;
+        let mut raw = Raw { ws };
+        raw.send(&RunnerFrame::Hello {
+            protocol,
+            runner_version: "test".into(),
+            hostname: "raw".into(),
+            capacity: 4,
+            leases: Default::default(),
+        })
+        .await?;
+        let reply = raw.recv().await?;
+        Ok((raw, reply))
+    }
+
+    pub async fn send(&mut self, frame: &RunnerFrame) -> Result<()> {
+        self.ws
+            .send(Message::Text(serde_json::to_string(frame)?.into()))
+            .await?;
+        Ok(())
+    }
+
+    /// The next frame (5 s at most); an error when the server closed.
+    pub async fn recv(&mut self) -> Result<ServerFrame> {
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(5), self.ws.next())
+                .await
+                .context("no frame within 5 s")?;
+            match msg {
+                Some(Ok(Message::Text(t))) => return Ok(serde_json::from_str(&t)?),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                Some(Ok(other)) => bail!("closed: {other:?}"),
+                Some(Err(e)) => bail!("broken: {e}"),
+                None => bail!("closed"),
+            }
+        }
+    }
+
+    /// Frames until one matches `want` (5 s each).
+    pub async fn until(&mut self, want: impl Fn(&ServerFrame) -> bool) -> Result<ServerFrame> {
+        loop {
+            let f = self.recv().await?;
+            if want(&f) {
+                return Ok(f);
+            }
+        }
+    }
+}

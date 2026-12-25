@@ -30,10 +30,13 @@ async fn a_test_run_masks_the_credential_and_records_no_secret() -> Result<()> {
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
     assert_eq!(body["outcome"], json!("ok"));
     assert_eq!(body["value"]["stdout"], json!("out:***:hello world"));
-    assert_eq!(body["value"]["stderr"], json!("err:***"));
+    // The script's lines are echoed to stderr, like a CI log, never with a value in them.
+    let stderr = body["value"]["stderr"].as_str().unwrap_or_default();
+    assert!(stderr.ends_with("err:***"), "{stderr:?}");
+    assert!(stderr.starts_with("$ printf 'out:%s:%s'"), "{stderr:?}");
     assert_eq!(body["value"]["exit_code"], json!(0));
-    assert_eq!(body["exec"]["backend"], json!("server"));
-    assert_eq!(body["exec"]["argv"][4], json!("hello world"));
+    assert_eq!(body["exec"]["backend"], json!("runner"));
+    assert_eq!(body["exec"]["runner"]["name"], json!("test-runner"));
     assert_eq!(body["draft"], json!(false));
 
     let run_id = body["run_id"].as_str().unwrap().parse()?;
@@ -62,6 +65,7 @@ async fn arguments_are_checked_before_anything_runs() -> Result<()> {
     for (args, param) in [
         (json!({"msg": "-rf"}), "msg"),
         (json!({"msg": "UPPER"}), "msg"),
+        (json!({"msg": "a; rm"}), "msg"),
         (json!({}), "msg"),
     ] {
         let (status, body) = test_run(&w, &cookie, "echo-tok", args).await;
@@ -71,27 +75,25 @@ async fn arguments_are_checked_before_anything_runs() -> Result<()> {
         assert_eq!(body["exec"]["param"], json!(param));
         assert!(body["exec"].get("exit_code").is_none(), "nothing ran");
     }
-    // The preview says the same, and runs nothing.
+    // The preview says the same, and runs nothing: the script untouched, the value a variable,
+    // the credential masked.
     let (status, body) = w
         .json(
             Method::POST,
-            "/api/commands/echo-tok/argv",
+            "/api/commands/echo-tok/preview",
             None,
             Some(&cookie),
             Some(json!({"args": {"msg": "a b"}})),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body["argv"],
-        json!([
-            "/bin/sh",
-            "-c",
-            "printf 'out:%s:%s' \"$TOKEN\" \"$1\"; printf 'err:%s' \"$TOKEN\" >&2",
-            "sh",
-            "a b"
-        ])
-    );
+    assert_eq!(body["ok"], json!(true), "{body:?}");
+    assert_eq!(body["argv"][0], json!("/bin/sh"));
+    assert!(!body["argv"][3].as_str().unwrap_or_default().contains("a b"));
+    assert_eq!(body["env"]["msg"], json!("a b"));
+    assert_eq!(body["env"]["TOKEN"], json!("***"));
+    assert_eq!(body["env"]["GREETING"], json!("hello"));
+    assert_eq!(body["runner"]["labels"], json!(["test"]));
     w.db.teardown().await
 }
 

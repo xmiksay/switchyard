@@ -189,8 +189,9 @@ impl Executor {
                 let status = body
                     .status
                     .unwrap_or_else(|| RunState::of_outcome(body.outcome));
-                // An expired run never came to an outcome (design §4).
-                let outcome = (status != RunState::Expired).then_some(body.outcome);
+                // An expired or interrupted run never came to an outcome (design §4).
+                let reached = !matches!(status, RunState::Expired | RunState::Interrupted);
+                let outcome = reached.then_some(body.outcome);
                 let extra = body.exec.as_ref().and(body.error.as_ref()).map(|message| {
                     json!({"kind": body.exec.as_ref().and_then(|e| e.get("error_kind").cloned()), "message": message})
                 });

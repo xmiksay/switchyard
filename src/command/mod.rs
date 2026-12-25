@@ -1,14 +1,15 @@
-//! Commands (roadmap Fáze 4), the pure half: the argv template and its static checks
-//! ([`template`]), arguments to the exact argv ([`render`]), and bounded, masked output
-//! ([`output`]). Running a command is [`crate::exec`]; this module never spawns anything.
+//! Commands (roadmap Fáze 4, reshaped in Fáze 6), the pure half: the static checks
+//! ([`check`]), arguments to the shell's argv and the parameters' variables ([`render`]), and
+//! bounded, masked output ([`output`]). Running a command is [`crate::exec`] on a runner; this
+//! module never spawns anything.
 
+pub mod check;
 pub mod output;
 pub mod render;
-pub mod template;
 
+pub use check::check_def;
 pub use output::{Captured, MASK, Output};
-pub use render::{ArgError, render};
-pub use template::check_def;
+pub use render::{ArgError, Rendered, render};
 
 /// A command's input schema: its params' (`schema::input_schema`) plus each param's `pattern`,
 /// so a caller can see what will be refused.

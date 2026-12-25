@@ -58,7 +58,7 @@ const UP: &[&str] = &[
         input_redacted      jsonb       NOT NULL,
         output_redacted     jsonb       NULL,
         status              text        NOT NULL
-                                        CHECK (status IN ('queued', 'running', 'succeeded', 'failed',
+                                        CHECK (status IN ('queued', 'dispatched', 'running', 'succeeded', 'failed',
                                             'timed_out', 'cancelled', 'interrupted', 'expired')),
         outcome             text        NULL
                                         CHECK (outcome IN ('ok', 'partial', 'error', 'denied', 'budget_exceeded', 'timeout')),
@@ -81,14 +81,14 @@ const UP: &[&str] = &[
         timings             jsonb       NULL,
         created_at          timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT ck_runs_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
-        CONSTRAINT ck_runs_finished CHECK ((status IN ('queued', 'running')) = (finished_at IS NULL)),
+        CONSTRAINT ck_runs_finished CHECK ((status IN ('queued', 'dispatched', 'running')) = (finished_at IS NULL)),
         CONSTRAINT ck_runs_outcome CHECK (outcome IS NULL OR finished_at IS NOT NULL),
         CONSTRAINT ck_runs_endpoint CHECK (endpoint_slug IS NOT NULL OR target_kind = 'script')
     )",
     "CREATE INDEX ix_runs_trigger_event ON runs (trigger_event_id) WHERE trigger_event_id IS NOT NULL",
     "CREATE INDEX ix_runs_created_at ON runs (created_at)",
     "CREATE INDEX ix_runs_parent ON runs (parent_run_id)",
-    "CREATE INDEX ix_runs_active ON runs (status) WHERE status IN ('queued', 'running')",
+    "CREATE INDEX ix_runs_active ON runs (status) WHERE status IN ('queued', 'dispatched', 'running')",
     "CREATE INDEX ix_runs_owner_created_at ON runs (owner_id, created_at)",
     "CREATE INDEX ix_runs_initiator_created_at ON runs (initiator_user_id, created_at)",
     "CREATE INDEX ix_runs_endpoint_slug_created_at ON runs (endpoint_slug, created_at)",

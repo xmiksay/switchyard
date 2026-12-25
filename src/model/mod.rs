@@ -14,6 +14,7 @@ mod origin;
 mod param;
 mod plugin;
 mod projection;
+pub mod runner;
 mod scope;
 mod script;
 mod service;
@@ -38,6 +39,7 @@ pub use param::{
 };
 pub use plugin::{PluginRecord, PluginStatus};
 pub use projection::{Cardinality, Projection, ProjectionField};
+pub use runner::{Runner, RunnerSelector};
 pub use scope::{Scope, ScopeKind};
 pub use script::ScriptDef;
 pub use service::Service;

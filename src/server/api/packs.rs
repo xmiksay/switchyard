@@ -126,11 +126,6 @@ async fn import_pack(
     let author = caller.principal.user_id();
     let report = crate::pack::import(&state.stores(), &pack, query.dry_run, scope, author)
         .await
-        .map_err(|e| match e {
-            crate::pack::ImportError::PersonalCommands => {
-                ApiError::Unprocessable(vec![e.to_string()])
-            }
-            other => ApiError::BadRequest(other.to_string()),
-        })?;
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     Ok(Json(view_report(query.dry_run, &report)))
 }

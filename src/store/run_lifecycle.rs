@@ -51,7 +51,7 @@ impl RunStore {
             .execute(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "UPDATE runs SET cancel_requested_at = COALESCE(cancel_requested_at, now()) \
-                 WHERE id = $1 AND status IN ('queued', 'running')",
+                 WHERE id = $1 AND status IN ('queued', 'dispatched', 'running')",
                 [root.into()],
             ))
             .await
@@ -82,7 +82,7 @@ impl RunStore {
         }
     }
 
-    /// Running root runs the server must stop: a cancel was requested (perhaps by another
+    /// Open (queued, dispatched or running) root runs the server must stop: a cancel was requested (perhaps by another
     /// process), the initiating user was disabled (`user disable`, identity §7) or the
     /// initiating space token revoked.
     pub async fn cancel_candidates(&self) -> Result<Vec<Uuid>, StoreError> {
@@ -93,7 +93,7 @@ impl RunStore {
                 "SELECT r.id FROM runs r \
                  LEFT JOIN users u ON u.id = r.initiator_user_id \
                  LEFT JOIN service_tokens t ON t.id = r.initiator_token_id \
-                 WHERE r.status = 'running' AND r.parent_run_id IS NULL \
+                 WHERE r.status IN ('queued', 'dispatched', 'running') AND r.parent_run_id IS NULL \
                    AND (r.cancel_requested_at IS NOT NULL OR u.disabled_at IS NOT NULL \
                         OR t.revoked_at IS NOT NULL)",
             ))
@@ -107,8 +107,8 @@ impl RunStore {
             .collect()
     }
 
-    /// A queued run's process got its slot (Fáze 4): `running`, with the deadline its process now
-    /// has. A run no longer `queued` (cancelled meanwhile) is left as it is.
+    /// A queued or dispatched run's process starts (Fáze 4, Fáze 6): `running`, with the deadline
+    /// its process now has. A run no longer waiting (cancelled meanwhile) is left as it is.
     pub async fn begin_running(
         &self,
         id: Uuid,
@@ -118,7 +118,7 @@ impl RunStore {
             .execute(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "UPDATE runs SET status = 'running', deadline_at = $2 \
-                 WHERE id = $1 AND status = 'queued'",
+                 WHERE id = $1 AND status IN ('queued', 'dispatched')",
                 [id.into(), deadline_at.into()],
             ))
             .await
@@ -126,15 +126,16 @@ impl RunStore {
         Ok(())
     }
 
-    /// At server start nothing is running any more: every run left `queued`/`running` by the
-    /// previous process ends `interrupted` (one replica, roadmap §1).
+    /// At server start nothing is running any more: every run left open by the previous process
+    /// ends `interrupted` (one replica, roadmap §1) — a runner's too (Rozhodnutí 6/O2): its lease
+    /// is unknown to the new process, so the runner is told to `cancel` it.
     pub async fn interrupt_running(&self) -> Result<u64, StoreError> {
         let res = self
             .db
             .execute(Statement::from_string(
                 DatabaseBackend::Postgres,
                 "UPDATE runs SET status = 'interrupted', finished_at = now() \
-                 WHERE status IN ('queued', 'running')",
+                 WHERE status IN ('queued', 'dispatched', 'running')",
             ))
             .await
             .map_err(db_err("run::interrupt_running"))?;
@@ -151,7 +152,7 @@ impl RunStore {
                    SELECT id FROM runs WHERE parent_run_id = $1 \
                    UNION ALL SELECT r.id FROM runs r JOIN down ON r.parent_run_id = down.id) \
                  UPDATE runs SET status = $2, finished_at = now() \
-                 WHERE id IN (SELECT id FROM down) AND status IN ('queued', 'running')",
+                 WHERE id IN (SELECT id FROM down) AND status IN ('queued', 'dispatched', 'running')",
                 [id.into(), state_to_str(status).into()],
             ))
             .await

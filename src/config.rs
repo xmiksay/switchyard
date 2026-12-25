@@ -86,8 +86,11 @@ pub struct Config {
     /// `SY_FEDERATED_TOKEN_FILE` (default `AZURE_FEDERATED_TOKEN_FILE`): the projected workload
     /// identity token a `federated` external app authenticates with.
     pub federated_token_file: Option<std::path::PathBuf>,
-    /// `SY_MAX_COMMANDS` and `SY_COMMAND_*` (roadmap Fáze 4).
+    /// `SY_COMMAND_MAX_DURATION` / `SY_COMMAND_MAX_OUTPUT_BYTES`: the ceilings over every
+    /// command (Fáze 4); the rest of `CommandConfig` is the runner daemon's.
     pub commands: crate::exec::CommandConfig,
+    /// `SY_PERSONAL_RUNNERS` and `SY_RUNNER_*` (Fáze 6).
+    pub runners: crate::runner::RunnerConfig,
 }
 
 impl Config {
@@ -151,6 +154,7 @@ impl Config {
                 .or_else(|| get("AZURE_FEDERATED_TOKEN_FILE"))
                 .map(std::path::PathBuf::from),
             commands: crate::exec::CommandConfig::from_lookup(&get)?,
+            runners: crate::runner::RunnerConfig::from_lookup(&get)?,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -193,6 +197,7 @@ impl Config {
             keyring: Keyring::for_tests(),
             federated_token_file: None,
             commands: Default::default(),
+            runners: Default::default(),
         }
     }
 
@@ -215,8 +220,8 @@ impl Config {
             run_max_duration_s = self.run_max_duration.as_secs(),
             api_max_wait_s = self.api_max_wait.as_secs(),
             allow_loopback_upstream = self.allow_loopback_upstream,
-            max_commands = self.commands.max_concurrent,
-            command_workdir = %self.commands.workdir.display(),
+            personal_runners = self.runners.personal,
+            runner_lease_ttl_s = self.runners.lease_ttl.as_secs(),
             "configuration"
         );
         if self.allow_loopback_upstream {

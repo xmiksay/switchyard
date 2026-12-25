@@ -1,5 +1,5 @@
-//! `commands` — a program the server runs as a tool (roadmap Fáze 4). `argv` is a JSON array
-//! of strings (the template), `env` a JSON object of static variables.
+//! `commands` — shell lines a runner runs as a tool (roadmap Fáze 4, Fáze 6). `script` is a JSON
+//! array of lines, `env` a JSON object of static variables, `runner_labels` the runner selector.
 
 use sea_orm::entity::prelude::*;
 
@@ -8,15 +8,16 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    /// `space` | `user` — see `model::Scope` (only `space` is written today).
+    /// `space` | `user` — see `model::Scope`.
     pub scope_kind: String,
     pub owner_id: Option<Uuid>,
     pub slug: String,
     /// The approved version this space row was materialized from.
     pub version_id: Option<Uuid>,
     pub description: Option<String>,
-    pub argv: Json,
+    pub script: Json,
     pub env: Json,
+    pub runner_labels: Json,
     pub max_duration_ms: i32,
     pub queue_ttl_ms: i32,
     pub max_output_bytes: i32,

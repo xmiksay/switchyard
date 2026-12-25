@@ -28,7 +28,7 @@
 use crate::model::Scope;
 
 use crate::pack::snapshot::{build_full_pack, strip_broken};
-use crate::pack::{Pack, PackApiCall, PackEndpoint, PackScript, PackService};
+use crate::pack::{Pack, PackApiCall, PackCommand, PackEndpoint, PackScript, PackService};
 use crate::store::Stores;
 
 /// One pending create/update/delete, expressed as the edit it makes to a full-database [`Pack`]
@@ -43,6 +43,8 @@ pub enum PendingChange {
     RemoveScript(String),
     UpsertEndpoint(String, PackEndpoint),
     RemoveEndpoint(String),
+    UpsertCommand(String, PackCommand),
+    RemoveCommand(String),
 }
 
 /// Applies `change` to `pack` in place, then recomputes `pack.tags` from the (possibly just
@@ -74,6 +76,12 @@ fn apply_change(pack: &mut Pack, change: PendingChange) {
         }
         PendingChange::RemoveEndpoint(slug) => {
             pack.endpoints.remove(&slug);
+        }
+        PendingChange::UpsertCommand(slug, c) => {
+            pack.commands.insert(slug, c);
+        }
+        PendingChange::RemoveCommand(slug) => {
+            pack.commands.remove(&slug);
         }
     }
     crate::pack::snapshot::recompute_tags(pack);

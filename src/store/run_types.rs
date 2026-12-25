@@ -62,6 +62,8 @@ pub enum RunOutcome {
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
     Queued,
+    /// A runner holds its lease; the process is not running yet (Fáze 6).
+    Dispatched,
     Running,
     Succeeded,
     Failed,
@@ -73,7 +75,10 @@ pub enum RunState {
 
 impl RunState {
     pub fn is_terminal(self) -> bool {
-        !matches!(self, RunState::Queued | RunState::Running)
+        !matches!(
+            self,
+            RunState::Queued | RunState::Dispatched | RunState::Running
+        )
     }
 
     /// The terminal state a finished run's outcome maps to.

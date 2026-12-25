@@ -42,6 +42,7 @@ pub mod oauth_consents;
 pub mod oauth_tokens;
 pub mod plugins;
 pub mod run_calls;
+pub mod runners;
 pub mod runs;
 pub mod schedule_firings;
 pub mod schedules;

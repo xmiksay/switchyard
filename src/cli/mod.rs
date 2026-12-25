@@ -12,6 +12,7 @@ pub mod call;
 pub mod migrate;
 pub mod pack;
 pub mod plugin;
+pub mod runner;
 pub mod script;
 pub mod secrets;
 pub mod serve;
@@ -80,6 +81,11 @@ pub enum Command {
     Plugin {
         #[command(subcommand)]
         action: PluginAction,
+    },
+    /// Manage runners (Fáze 6): register, list, revoke.
+    Runner {
+        #[command(subcommand)]
+        action: runner::RunnerAction,
     },
     /// Manage service tokens.
     Token {
@@ -264,6 +270,7 @@ pub async fn run(cli: Cli) -> Result<()> {
             user,
         } => pack::import(&path, dry_run, user.as_deref()).await,
         Command::Plugin { action } => plugin::run(action).await,
+        Command::Runner { action } => runner::run(action).await,
         Command::Token { action } => token::run(action).await,
         Command::User { action } => user::run(action).await,
         Command::Secrets { action } => secrets::run(action).await,

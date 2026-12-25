@@ -1,7 +1,8 @@
-//! Commands over packs and nesting (Fáze 4): a space import proposes a pack's commands with the
-//! endpoints listing them, a personal import of a pack with commands is refused
-//! `personal_commands_need_runner`, and a command behind a nested endpoint keeps its own window
-//! rather than the parent's `SY_RUN_MAX_DURATION`. Skipped without `TEST_DATABASE_URL`.
+//! Commands over packs and nesting (Fáze 4, Fáze 6): a space import proposes a pack's commands
+//! with the endpoints listing them, a personal import brings personal commands that run on the
+//! owner's own runner, a pack command without a runner is refused, and a command behind a nested
+//! endpoint keeps its own window rather than the parent's `SY_RUN_MAX_DURATION`. Skipped without
+//! `TEST_DATABASE_URL`.
 
 mod command_support;
 mod common;
@@ -32,7 +33,7 @@ async fn a_space_import_proposes_the_packs_commands() -> Result<()> {
         pack.commands
     );
     let mut hi = pack.commands.get("fail").context("fail exported")?.clone();
-    hi.argv = vec!["/bin/sh".into(), "-c".into(), "echo hi".into()];
+    hi.script = vec!["echo hi".into()];
     pack.commands.insert("hi".into(), hi);
     pack.endpoints
         .get_mut("cmds")
@@ -69,26 +70,57 @@ async fn a_space_import_proposes_the_packs_commands() -> Result<()> {
     w.db.teardown().await
 }
 
+const PERSONAL_PACK: &str = r#"
+version: 2
+commands:
+  mine:
+    script: ["echo \"mine:$who\""]
+    params: [{name: who, type: string, required: true, pattern: "[a-z]+"}]
+    runner: {labels: [laptop]}
+    max_duration_ms: 5000
+    queue_ttl_ms: 5000
+endpoints:
+  my-cmds: {write_ceiling: write, items: [{command: mine}]}
+"#;
+
 #[tokio::test]
-async fn a_personal_import_of_a_pack_with_commands_is_refused() -> Result<()> {
-    let Some(w) = world().await? else {
+async fn a_personal_import_brings_commands_that_run_on_the_owners_runner() -> Result<()> {
+    let Some((w, addr)) = command_support::world_runner(None, &[]).await? else {
         return Ok(());
     };
-    let pack = pack::export_endpoint(&w.stores, Scope::Space, &slug("cmds")).await?;
+    let (user, cookie) = w.cookie(&["member"]).await?;
     let (status, body) = w
         .json(
             Method::POST,
-            "/api/packs/import",
+            "/api/packs/import?scope=personal",
             None,
-            Some(&w.admin_cookie),
-            Some(serde_json::to_value(&pack)?),
+            Some(&cookie),
+            Some(serde_json::to_value(serde_norway::from_str::<pack::Pack>(
+                PERSONAL_PACK,
+            )?)?),
         )
         .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
-    assert!(
-        body.to_string().contains("personal_commands_need_runner"),
-        "{body:?}"
-    );
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let mine = w
+        .stores
+        .command()
+        .get(Scope::User(user), &slug("mine"))
+        .await?
+        .context("imported")?;
+    assert_eq!(mine.runner.labels.len(), 1);
+
+    let _laptop =
+        command_support::runner::runner(&w, addr, "laptop", Scope::User(user), &["laptop"], 1)
+            .await?;
+    let (status, body) = test_run(&w, &cookie, "mine", json!({"who": "me"})).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert_eq!(body["value"]["stdout"], json!("mine:me\n"));
+    assert_eq!(body["exec"]["runner"]["name"], json!("laptop"));
+
+    // Without a runner selector a pack command is refused.
+    let bad = PERSONAL_PACK.replace("    runner: {labels: [laptop]}\n", "");
+    assert!(serde_norway::from_str::<pack::Pack>(&bad).is_err());
     w.db.teardown().await
 }
 
@@ -98,11 +130,7 @@ async fn a_nested_command_keeps_its_own_window() -> Result<()> {
         return Ok(());
     };
     // Outlives SY_RUN_MAX_DURATION, well within its own max_duration.
-    let nap = command(
-        "nap",
-        &["/bin/sh", "-c", "sleep 2; echo rested"],
-        Vec::new(),
-    );
+    let nap = command("nap", &["sleep 2", "echo rested"], Vec::new());
     let mut long = endpoint(
         Scope::Space,
         "long",

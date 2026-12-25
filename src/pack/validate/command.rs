@@ -65,7 +65,8 @@ instances:
             r#"
 commands:
   dig:
-    argv: ["/usr/bin/dig", "+short", "{name}"]
+    script: ["dig +short \"$name\""]
+    runner: {labels: [linux]}
     params: [{name: name, type: string, required: true, pattern: "[a-z.]+"}]
     env_from: {TOKEN: svc-inst}
     max_duration_ms: 5000
@@ -88,7 +89,9 @@ scripts:
             r#"
 commands:
   bad:
-    argv: ["dig", "{nope}"]
+    script: []
+    runner: {labels: ["Bad"]}
+    params: [{name: PATH, type: string}]
     env_from: {LD_PRELOAD: ghost}
     max_duration_ms: 10
     queue_ttl_ms: 5000
@@ -106,8 +109,9 @@ scripts:
         let all = errors.join("\n");
         for needle in [
             "commands.bad: env_from names instance \"ghost\"",
-            "absolute path",
-            "{nope}",
+            "at least one line",
+            "runner: label",
+            "param \"PATH\" is a reserved",
             "LD_*",
             "max_duration",
             "endpoints.ro: command \"bad\" is a write",
@@ -119,7 +123,13 @@ scripts:
 
     #[test]
     fn unknown_command_fields_in_a_param_are_refused() {
-        let yaml = r#"{argv: ["/bin/true"], params: [{name: x, type: string, sneaky: 1}], max_duration_ms: 1000, queue_ttl_ms: 1000}"#;
+        let yaml = r#"{script: ["true"], runner: {labels: []}, params: [{name: x, type: string, sneaky: 1}], max_duration_ms: 1000, queue_ttl_ms: 1000}"#;
+        assert!(serde_norway::from_str::<crate::pack::PackCommand>(yaml).is_err());
+    }
+
+    #[test]
+    fn a_command_without_a_runner_is_refused() {
+        let yaml = r#"{script: ["true"], max_duration_ms: 1000, queue_ttl_ms: 1000}"#;
         assert!(serde_norway::from_str::<crate::pack::PackCommand>(yaml).is_err());
     }
 }

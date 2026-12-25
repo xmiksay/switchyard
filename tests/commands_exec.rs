@@ -1,7 +1,8 @@
 //! The local command executor (roadmap Fáze 4) against real processes — no database. What the
 //! phase's "Hotovo" asks for: a timeout or a cancel kills the whole process group, output is
 //! bounded and masked (not even a prefix of a secret at the cut), the environment is empty but
-//! for the base and the job's own, and `SY_MAX_COMMANDS` queues, then expires.
+//! for the base and the job's own, and the capacity (`SY_RUNNER_CAPACITY`) queues, then expires.
+//! Since Fáze 6 this executor is the runner daemon's.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -12,8 +13,9 @@ use std::time::{Duration, Instant};
 use nix::fcntl::{FcntlArg, FdFlag};
 use switchyard::command::output;
 use switchyard::exec::{
-    CommandConfig, CommandExecutor, CommandJob, ExecOutcome, Finished, LocalExecutor,
+    CommandConfig, CommandExecutor, CommandJob, ExecOutcome, Finished, LocalExecutor, Placement,
 };
+use switchyard::model::Scope;
 use switchyard::secret::Secret;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -42,7 +44,13 @@ fn job(script: &str) -> CommandJob {
         max_duration: Duration::from_secs(10),
         queue_ttl: Duration::from_secs(10),
         max_output_bytes: 64 * 1024,
-        mask: Vec::new(),
+        mask: Default::default(),
+        command: "test".into(),
+        placement: Placement {
+            scope: Scope::Space,
+            labels: Default::default(),
+        },
+        lines: None,
     }
 }
 
@@ -192,7 +200,7 @@ async fn a_secret_is_masked_even_across_the_cut() {
         ));
         j.max_output_bytes = 1024;
         j.env.insert("TOKEN".into(), Secret::for_tests(secret));
-        j.mask = vec![Secret::for_tests(secret)];
+        j.mask = ["TOKEN".to_owned()].into();
         let f = finished(&exec, j).await;
         let out = output::finish(&f.stdout, 1024, &[secret]);
         let err = output::finish(&f.stderr, 1024, &[secret]);

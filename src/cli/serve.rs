@@ -2,8 +2,9 @@
 //! the background retention sweep (`server::retention`), the runs supervisor
 //! (`server::runs_supervisor`: leftover runs `interrupted`, cancels swept) and the trigger loops
 //! (`server::triggers`: deliveries and firings recovered, the hook dispatcher, the scheduler),
-//! binds, and serves until ctrl-c. Before anything runs it turns the process non-dumpable and
-//! clears the commands' working directories (Fáze 4); on shutdown it kills every live command.
+//! binds, and serves until ctrl-c. It runs no process itself: commands go to runners
+//! (`/runner/connect`, Rozhodnutí 6/O1); a restart interrupts their runs (O2), and on shutdown
+//! every runner is told to cancel its leases. It still turns itself non-dumpable.
 //!
 //! Refuses to start with no login at all: OIDC (`SY_OIDC_*`, production) or the dev/test
 //! password form (`SY_PASSWORD_LOGIN=true`).
@@ -21,9 +22,9 @@ use crate::server::{AppState, build_router, retention, runs_supervisor, triggers
 
 pub async fn run() -> Result<()> {
     let cfg = Config::from_env()?;
-    // T6 (roadmap Fáze 4): a command runs as this server's uid; non-dumpable, the server's
-    // `/proc/<pid>/{environ,mem}` (SY_SECRET_KEYS, DATABASE_URL) is root's and no process of the
-    // same uid can ptrace it. Not inherited across a command's execve.
+    // Defence in depth (Fáze 4/T6, kept with runners): non-dumpable, the server's
+    // `/proc/<pid>/{environ,mem}` (SY_SECRET_KEYS, DATABASE_URL) is root's and no other process
+    // of the same uid can ptrace it.
     #[cfg(target_os = "linux")]
     nix::sys::prctl::set_dumpable(false).context("making the server non-dumpable")?;
     cfg.log_summary();
@@ -52,16 +53,14 @@ pub async fn run() -> Result<()> {
     let retention_task = retention::spawn(conn.clone(), cfg.clone());
     let runs = crate::store::RunStore::new(conn);
     runs_supervisor::interrupt_leftovers(&runs).await;
-    // Whatever a previous process left of its commands' working directories goes now.
-    crate::exec::LocalExecutor::new(cfg.commands.clone())
-        .clean_workdir()
-        .with_context(|| format!("cleaning {}", cfg.commands.workdir.display()))?;
     triggers::recover(&state.stores()).await;
-    let supervisor_task = runs_supervisor::spawn(runs, state.runs.clone());
+    drop(runs);
+    let supervisor_task = runs_supervisor::spawn(state.clone());
     let dispatcher_task = triggers::dispatcher::spawn(state.clone());
     let scheduler_task = triggers::scheduler::spawn(state.clone());
 
     let commands = state.commands.clone();
+    let hub = state.hub.clone();
     let router = build_router(state);
     let listener = TcpListener::bind(cfg.bind_addr())
         .await
@@ -84,7 +83,11 @@ pub async fn run() -> Result<()> {
     );
 
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // While the runners' sessions still run: every lease is cancelled (O2).
+            hub.cancel_all();
+        })
         .await
         .context("serving")?;
 
@@ -94,7 +97,7 @@ pub async fn run() -> Result<()> {
     supervisor_task.abort();
     dispatcher_task.abort();
     scheduler_task.abort();
-    // No command outlives the server.
+    // Every runner is told to cancel what it runs for this server (O2).
     commands.shutdown().await;
 
     Ok(())

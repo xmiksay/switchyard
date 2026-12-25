@@ -1,13 +1,12 @@
 //! m0007 — commands (roadmap Fáze 4): a program the server runs as a tool.
 //!
-//! **`commands`** holds the approved definition (live tables hold only approved space state):
-//! the argv template (`jsonb` array of strings, `argv[0]` a literal absolute path), the static
-//! `env` (not a secret — versioned and shown in every diff) and the mandatory limits. Only the
-//! space has commands today (a personal one needs a runner, Fáze 6); the scope columns exist so
-//! that phase adds no migration. There is no `access` column: every command is a write
-//! (Rozhodnutí 4/O3).
+//! **`commands`** holds the approved space definition (live tables hold only approved space
+//! state) or a personal one: the `script` (a `jsonb` array of shell lines, Fáze 6/O1), the static
+//! `env` (not a secret — versioned and shown in every diff), the mandatory `runner_labels`
+//! selector (Fáze 6: a command runs only on a runner) and the mandatory limits. There is no
+//! `access` column: every command is a write (Rozhodnutí 4/O3).
 //!
-//! **`command_params`** are its typed inputs, with `allow_dash` and `pattern`;
+//! **`command_params`** are its typed inputs (environment variables of the script) with a `pattern`;
 //! **`command_env_from`** maps a variable to the instance whose raw credential it receives
 //! (`RESTRICT`: an instance a command uses cannot be deleted); **`script_commands`** is a
 //! script's `command()` manifest. An endpoint lists a command as an item (`endpoint_items.kind =
@@ -35,8 +34,9 @@ const UP: &[&str] = &[
         slug             text        NOT NULL,
         version_id       uuid        NULL REFERENCES versions(id) ON DELETE RESTRICT,
         description      text        NULL,
-        argv             jsonb       NOT NULL,
+        script           jsonb       NOT NULL,
         env              jsonb       NOT NULL DEFAULT '{}',
+        runner_labels    jsonb       NOT NULL,
         max_duration_ms  integer     NOT NULL CHECK (max_duration_ms BETWEEN 1000 AND 86400000),
         queue_ttl_ms     integer     NOT NULL CHECK (queue_ttl_ms BETWEEN 1000 AND 3600000),
         max_output_bytes integer     NOT NULL DEFAULT 65536
@@ -46,7 +46,9 @@ const UP: &[&str] = &[
         updated_at       timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT ck_commands_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
         CONSTRAINT ck_commands_version CHECK ((scope_kind = 'user') = (version_id IS NULL)),
-        CONSTRAINT ck_commands_argv CHECK (jsonb_typeof(argv) = 'array' AND jsonb_array_length(argv) >= 1)
+        CONSTRAINT ck_commands_script CHECK (jsonb_typeof(script) = 'array'
+            AND jsonb_array_length(script) BETWEEN 1 AND 200),
+        CONSTRAINT ck_commands_runner CHECK (jsonb_typeof(runner_labels) = 'array')
     )",
     "CREATE UNIQUE INDEX ux_commands_slug ON commands (slug)",
     "CREATE TABLE command_params (
@@ -60,7 +62,6 @@ const UP: &[&str] = &[
         enum_values   jsonb   NULL,
         position      integer NOT NULL,
         description   text    NOT NULL DEFAULT '',
-        allow_dash    boolean NOT NULL DEFAULT false,
         pattern       text    NULL,
         CONSTRAINT ux_command_params_name UNIQUE (command_id, name)
     )",

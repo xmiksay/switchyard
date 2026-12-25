@@ -22,9 +22,6 @@ pub struct PackCommandParam {
     pub enum_values: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// A value may start its argv element with `-`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub allow_dash: bool,
     /// Every value must match this regular expression in full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
@@ -36,8 +33,8 @@ pub struct PackCommandParam {
 pub struct PackCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// `argv[0]` a literal absolute path, then literals and `{param}` templates.
-    pub argv: Vec<String>,
+    /// Shell lines run as one `/bin/sh -e` script; params arrive as environment variables.
+    pub script: Vec<String>,
     #[serde(default)]
     pub params: Vec<PackCommandParam>,
     /// Static environment — not a secret, it travels in the pack and every diff.
@@ -46,6 +43,8 @@ pub struct PackCommand {
     /// Variable -> instance slug (a `token` or `app` authorization) whose credential it gets.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env_from: BTreeMap<String, String>,
+    /// Which runners may run it (mandatory, Rozhodnutí 6/O1).
+    pub runner: PackRunner,
     /// Mandatory (Rozhodnutí 4/O4).
     pub max_duration_ms: u64,
     pub queue_ttl_ms: u64,
@@ -53,19 +52,13 @@ pub struct PackCommand {
     pub max_output_bytes: u32,
 }
 
-/// The pack carries a command or names one (an endpoint item, an alias, a script manifest).
-pub(super) fn uses_commands(pack: &super::Pack) -> bool {
-    use super::{PackAliasTarget, PackEndpointItem};
-    !pack.commands.is_empty()
-        || pack.scripts.values().any(|s| !s.commands.is_empty())
-        || pack.endpoints.values().any(|e| {
-            e.items
-                .iter()
-                .any(|i| matches!(i, PackEndpointItem::Command(_)))
-                || e.aliases
-                    .values()
-                    .any(|a| matches!(a, PackAliasTarget::Command(_)))
-        })
+/// A command's runner selector: every label must be on the runner (none: any runner of the
+/// command's scope).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackRunner {
+    #[serde(default)]
+    pub labels: std::collections::BTreeSet<String>,
 }
 
 fn default_max_output_bytes() -> u32 {

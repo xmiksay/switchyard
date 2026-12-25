@@ -81,6 +81,7 @@ pub mod pack;
 pub mod plugin;
 pub mod project;
 pub mod resolve;
+pub mod runner;
 pub mod runtime;
 pub mod schema;
 pub mod script;

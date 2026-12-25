@@ -55,6 +55,7 @@ pub fn build_router(state: AppState) -> Router {
             "/hooks/{slug}",
             axum::routing::post(super::triggers::intake::intake),
         )
+        .route("/runner/connect", get(super::runners::connect))
         .nest("/api", api::router())
         .merge(oauth::router())
         .route("/static/{*path}", get(embed::static_handler))
@@ -89,7 +90,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 async fn request_timeout(req: Request, next: Next) -> Response {
     // A run's event stream lives as long as the run (its own watchdog bounds it).
     let path = req.uri().path();
-    if path.starts_with("/api/v1/runs/") && path.ends_with("/events") {
+    // A runner's WebSocket lives as long as the runner (Fáze 6).
+    if (path.starts_with("/api/v1/runs/") && path.ends_with("/events")) || path == "/runner/connect"
+    {
         return next.run(req).await;
     }
     match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {

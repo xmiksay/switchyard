@@ -242,7 +242,7 @@ async fn running<C: ConnectionTrait>(db: &C, schedule_id: Uuid) -> Result<bool, 
             DatabaseBackend::Postgres,
             "SELECT EXISTS (SELECT 1 FROM schedule_firings f JOIN runs r ON r.id = f.run_id \
              WHERE f.schedule_id = $1 AND f.status IN ('started', 'manual') \
-             AND r.status IN ('queued', 'running')) AS busy",
+             AND r.status IN ('queued', 'dispatched', 'running')) AS busy",
             [schedule_id.into()],
         ))
         .await

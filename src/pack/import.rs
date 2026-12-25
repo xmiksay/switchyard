@@ -44,10 +44,11 @@
 use uuid::Uuid;
 
 use crate::model::{Instance, Origin, Scope};
-use crate::store::{PERSONAL_COMMANDS_NEED_RUNNER, StoreError, Stores, slug_taken};
+use crate::store::{StoreError, Stores};
 
 use super::Pack;
 use super::convert;
+use super::import_checks::{ensure_bindings_kept, ensure_slugs_free};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
@@ -55,9 +56,6 @@ pub enum ImportError {
     Convert(#[from] super::ConvertError),
     #[error("{0}")]
     Store(String),
-    /// Commands run on the server and exist only in the space (Rozhodnutí 4), in packs too.
-    #[error("{PERSONAL_COMMANDS_NEED_RUNNER}: a personal command needs a runner (roadmap Fáze 6)")]
-    PersonalCommands,
 }
 
 impl From<StoreError> for ImportError {
@@ -119,9 +117,6 @@ pub async fn import(
     scope: Scope,
     author: Option<Uuid>,
 ) -> Result<ImportReport, ImportError> {
-    if !scope.is_space() && super::command::uses_commands(pack) {
-        return Err(ImportError::PersonalCommands);
-    }
     ensure_slugs_free(stores, pack, scope).await?;
     if scope.is_space() {
         return super::import_space::import_space(stores, pack, dry_run, author).await;
@@ -189,6 +184,25 @@ pub async fn import(
             }
         }
         report.instances.push((slug_str.clone(), change));
+    }
+
+    // Personal commands (Fáze 6) before the scripts and endpoints that name them.
+    for (slug_str, command) in &pack.commands {
+        let slug = convert::parse_slug(slug_str)?;
+        let model = convert::command_from_pack(scope, slug.clone(), command)?;
+        let existing = stores.command().get(scope, &slug).await?;
+        let change = match &existing {
+            None => ImportChange::Created,
+            Some(row) if row == &model => ImportChange::Unchanged,
+            Some(_) => ImportChange::Updated,
+        };
+        if !dry_run {
+            match existing {
+                None => stores.command().create(&model).await?,
+                Some(_) => stores.command().update(&model).await?,
+            }
+        }
+        report.commands.push((slug_str.clone(), change));
     }
 
     // Scripts and endpoints in dependency order: an endpoint after what it nests and lists, a
@@ -271,7 +285,7 @@ async fn import_endpoint(
 
 /// The instance a pack entry describes, its origin defaulting to its service's (the pack's
 /// version of the service when the pack carries it, else the one already in `scope`).
-async fn instance_model(
+pub(super) async fn instance_model(
     stores: &Stores,
     pack: &Pack,
     scope: Scope,
@@ -302,90 +316,6 @@ async fn instance_model(
         instance,
         &default_origin,
     )?)
-}
-
-/// I5: the instance↔origin binding of an instance with an authorization is a human's decision,
-/// so a pack may neither move such an instance to another service or origin nor change the origin
-/// of a service one is bound over (in any scope — a space service backs personal instances too).
-/// Checked up front, so a dry run reports the same refusal.
-async fn ensure_bindings_kept(
-    stores: &Stores,
-    pack: &Pack,
-    scope: Scope,
-) -> Result<(), ImportError> {
-    for (slug_str, instance) in &pack.instances {
-        let slug = convert::parse_slug(slug_str)?;
-        let Some(row) = stores.instance().get(scope, &slug).await? else {
-            continue;
-        };
-        if row.authorization.is_none() {
-            continue;
-        }
-        let model = instance_model(stores, pack, scope, slug_str, instance).await?;
-        if model.service_slug != row.service_slug || model.bound_origin != row.bound_origin {
-            return Err(ImportError::Store(format!(
-                "instance {slug_str:?} has an authorization bound to {}; a pack cannot change \
-                 its service or origin — unbind it first",
-                row.bound_origin
-            )));
-        }
-    }
-    for (slug_str, svc) in &pack.services {
-        let slug = convert::parse_slug(slug_str)?;
-        let Some(row) = stores.service().get_by_slug(scope, &slug).await? else {
-            continue;
-        };
-        let new_origin = convert::parse_url(&svc.base_url)
-            .ok()
-            .and_then(|u| Origin::of(&u).ok());
-        if new_origin == Origin::of(&row.base_url).ok() {
-            continue;
-        }
-        if stores.instance().authorized_over_service(&slug).await? > 0 {
-            return Err(ImportError::Store(format!(
-                "service {slug_str:?}: an instance with an authorization is bound to its origin; \
-                 a pack cannot change that origin — unbind it first"
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Refuses the import when any pack slug already lives in a scope other than `scope` — the
-/// same `slug_taken` conflict `*Store::create` would raise midway through a real import.
-async fn ensure_slugs_free(stores: &Stores, pack: &Pack, scope: Scope) -> Result<(), ImportError> {
-    let elsewhere = |held: Option<Scope>| held.is_some_and(|h| h != scope);
-    for slug_str in pack.services.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.service().scope_of(&slug).await?) {
-            return Err(slug_taken("service", &slug).into());
-        }
-    }
-    for slug_str in pack.api_calls.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.api_call().scope_of(&slug).await?) {
-            return Err(slug_taken("api_call", &slug).into());
-        }
-    }
-    for slug_str in pack.instances.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.instance().scope_of(&slug).await?) {
-            return Err(slug_taken("instance", &slug).into());
-        }
-    }
-    for slug_str in pack.scripts.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.script().scope_of(&slug).await?) {
-            return Err(slug_taken("script", &slug).into());
-        }
-    }
-    for slug_str in pack.endpoints.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.endpoint().scope_of(&slug).await?) {
-            return Err(slug_taken("endpoint", &slug).into());
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

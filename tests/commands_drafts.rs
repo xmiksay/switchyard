@@ -1,5 +1,5 @@
-//! Commands and approval (roadmap Fáze 4, Rozhodnutí 4): only the space has commands, a draft is
-//! never run in production, an unapproved command is test-run only by its approver/admin author
+//! Commands and approval (roadmap Fáze 4, Rozhodnutí 4 and 6): a personal command is its owner's
+//! alone, a draft is never run in production, an unapproved command is test-run only by its approver/admin author
 //! (O2), a read endpoint never lists one (O3), `env_from` names only application instances, a
 //! change of such an instance cascades up to the command and everything above it, and a script
 //! reaches only the commands of its manifest. Skipped without `TEST_DATABASE_URL`.
@@ -21,18 +21,19 @@ use command_support::{test_run, world};
 fn draft_body(slug: &str) -> Value {
     json!({
         "slug": slug, "scope": "space",
-        "argv": ["/bin/echo", "{word}"],
+        "script": ["echo \"$word\""],
+        "runner": {"labels": ["test"]},
         "params": [{"name": "word", "type": "string", "required": true}],
         "max_duration_ms": 5000, "queue_ttl_ms": 5000
     })
 }
 
 #[tokio::test]
-async fn a_personal_command_is_refused() -> Result<()> {
+async fn a_personal_command_is_its_owners_alone() -> Result<()> {
     let Some(w) = world().await? else {
         return Ok(());
     };
-    let (_, cookie) = w.cookie(&["member", "editor"]).await?;
+    let (_, cookie) = w.cookie(&["member"]).await?;
     let mut body = draft_body("mine");
     body["scope"] = json!("personal");
     let (status, body) = w
@@ -44,8 +45,27 @@ async fn a_personal_command_is_refused() -> Result<()> {
             Some(body),
         )
         .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
-    assert!(body.to_string().contains("personal_commands_need_runner"));
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    assert!(body["pending"].is_null(), "personal: no draft {body:?}");
+    let (_, other) = w.cookie(&["member"]).await?;
+    let (status, _) = w
+        .json(Method::GET, "/api/commands/mine", None, Some(&other), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Without a runner selector there is no command at all.
+    let mut body = draft_body("no-runner");
+    body["scope"] = json!("personal");
+    body.as_object_mut().map(|o| o.remove("runner"));
+    let (status, _) = w
+        .json(
+            Method::POST,
+            "/api/commands",
+            None,
+            Some(&cookie),
+            Some(body),
+        )
+        .await;
+    assert!(status.is_client_error(), "{status}");
     w.db.teardown().await
 }
 
@@ -73,14 +93,15 @@ async fn an_editor_previews_but_never_runs_an_unapproved_command() -> Result<()>
     let (status, preview) = w
         .json(
             Method::POST,
-            "/api/commands/echo-draft/argv",
+            "/api/commands/echo-draft/preview",
             None,
             Some(&editor),
             Some(json!({"args": {"word": "hi"}})),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(preview["argv"], json!(["/bin/echo", "hi"]));
+    assert_eq!(preview["script"], json!(["echo \"$word\""]));
+    assert_eq!(preview["env"]["word"], json!("hi"));
 
     let (status, _) = test_run(&w, &editor, "echo-draft", json!({"word": "hi"})).await;
     assert_eq!(
@@ -119,6 +140,8 @@ async fn an_approver_author_test_runs_their_draft() -> Result<()> {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["draft"], json!(true));
     assert_eq!(body["value"]["stdout"], json!("draft\n"));
+    // O6: an approver's draft runs on a space runner.
+    assert_eq!(body["exec"]["runner"]["name"], json!("test-runner"));
     w.db.teardown().await
 }
 

@@ -86,6 +86,7 @@ pub(crate) async fn script_command(
     let mut error = json!({
         "kind": match result.status {
             RunState::Expired => "expired",
+            RunState::Interrupted => "interrupted",
             RunState::Cancelled => "cancelled",
             RunState::TimedOut if !ran => "timeout",
             _ => kind.as_str(),

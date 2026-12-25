@@ -38,9 +38,11 @@ mod plugin;
 mod refs;
 mod run;
 mod run_codec;
+mod run_lease;
 mod run_lifecycle;
 mod run_rows;
 mod run_types;
+mod runner;
 mod schedule;
 mod script;
 mod script_commands;
@@ -62,7 +64,7 @@ mod version;
 
 pub use api_call::{ApiCallStore, TaggedApiCall};
 pub use authorization::{AuthorizationStore, StoredAuthorization};
-pub use command::{CommandStore, PERSONAL_COMMANDS_NEED_RUNNER};
+pub use command::CommandStore;
 pub(crate) use conn::Writes;
 pub use conn::{Conn, TxConn};
 pub use delivery::{DeliveryRecord, DeliveryStatus, DeliveryStore, NewDelivery};
@@ -84,6 +86,7 @@ pub use run::{
     RunFinish, RunOutcome, RunState, RunStore, RunSummary, RunTargetKind, RunVisibility,
 };
 pub use run_codec::{channel_to_str, outcome_to_str, state_to_str};
+pub use runner::{RUNNER_TOKEN_PREFIX, ResolvedRunner, RunnerStore};
 pub use schedule::{ScheduleStore, ScheduleWrite};
 pub use script::{ScriptStore, TaggedScript};
 pub use sealed::{RotateReport, SEALED_COLUMNS, SealedColumn, SealedStore};

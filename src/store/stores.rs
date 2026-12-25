@@ -66,6 +66,10 @@ impl Stores {
         UserStore::new(self.db.clone())
     }
 
+    pub fn runner(&self) -> super::RunnerStore {
+        super::RunnerStore::new(self.db.clone())
+    }
+
     pub fn service_token(&self) -> ServiceTokenStore {
         ServiceTokenStore::new(self.db.clone())
     }

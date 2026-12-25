@@ -1,5 +1,4 @@
-//! `command_params` — a command's typed inputs: the `script_params` shape plus `allow_dash` and
-//! `pattern`.
+//! `command_params` — a command's typed inputs: the `script_params` shape plus `pattern`.
 
 use sea_orm::entity::prelude::*;
 
@@ -19,7 +18,6 @@ pub struct Model {
     pub enum_values: Option<Json>,
     pub position: i32,
     pub description: String,
-    pub allow_dash: bool,
     pub pattern: Option<String>,
 }
 

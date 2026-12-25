@@ -25,6 +25,7 @@ pub(crate) mod api_calls;
 pub(crate) mod authorizations;
 mod changes;
 mod commands;
+mod commands_run;
 pub(crate) mod convert;
 pub(crate) mod convert_items;
 mod draft_command;
@@ -34,6 +35,8 @@ pub(crate) mod dto;
 pub(crate) mod endpoints;
 pub(crate) mod external_apps;
 mod grants;
+mod runners;
+mod runs_output;
 
 mod health;
 mod hook_deliveries;
@@ -77,6 +80,8 @@ pub fn router() -> Router<AppState> {
         .merge(api_calls::router())
         .merge(scripts::router())
         .merge(commands::router())
+        .merge(runners::router())
+        .merge(runs_output::router())
         .merge(endpoints::router())
         .merge(tags::router())
         .merge(runs::router())

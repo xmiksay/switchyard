@@ -37,6 +37,13 @@ pub enum RunEvent {
     },
     /// A child run started (a nested tool, an `endpoint()` call).
     Child { run_id: Uuid, parent_run_id: Uuid },
+    /// One line of a command's live output, masked (Fáze 6; also in `run_events`).
+    Output {
+        run_id: Uuid,
+        seq: u32,
+        stream: crate::exec::Stream,
+        line: String,
+    },
     /// The root run ended.
     Done {
         run_id: Uuid,
@@ -70,6 +77,7 @@ impl RunEvent {
         match self {
             RunEvent::Call { .. } => "call",
             RunEvent::Child { .. } => "child",
+            RunEvent::Output { .. } => "output",
             RunEvent::Done { .. } => "done",
         }
     }

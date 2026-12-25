@@ -1,6 +1,7 @@
-//! [`LocalExecutor`]: commands as processes of this server (roadmap Fáze 4, T3).
+//! [`LocalExecutor`]: commands as processes of this host — the runner daemon's backend since
+//! Fáze 6 (the server runs no process any more, Rozhodnutí 6/O1).
 //!
-//! - **Queue:** a FIFO semaphore of `SY_MAX_COMMANDS` slots; a job waits at most its
+//! - **Queue:** a FIFO semaphore of `max_concurrent` slots (the runner's capacity); a job waits at most its
 //!   `queue_ttl`, then it is `Expired` without spawning anything.
 //! - **Process:** this binary's `__exec` shim (limits, `no_new_privs`, `execve` by absolute path),
 //!   in a process group of its own, stdin `/dev/null`, an environment cleared down to `PATH`,
@@ -10,7 +11,8 @@
 //!   run's watchdog) does the same from [`Group`]'s `Drop`. A process that leaves the group with
 //!   its own `setsid` escapes this — full isolation is the Kubernetes Job backend's (Fáze 9).
 //! - **Output:** two readers keep the first `job.keep_bytes()` of each stream and drain the rest,
-//!   so a chatty process never blocks on a full pipe.
+//!   so a chatty process never blocks on a full pipe; with `job.lines` they also hand every line
+//!   on as it comes (`exec::reader`, live output, Fáze 6).
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::DirBuilderExt;
@@ -22,11 +24,9 @@ use std::time::{Duration, Instant};
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use tokio::io::AsyncReadExt;
 use tokio::sync::{Semaphore, oneshot};
 
-use crate::command::Captured;
-
+use super::reader::reader;
 use super::shim::Limits;
 use super::{CommandConfig, CommandExecutor, CommandJob, ExecOutcome, Finished};
 
@@ -132,8 +132,15 @@ impl LocalExecutor {
         // From here on, however this future ends, the group is killed and the directory removed.
         let group = Group::new(pid as i32, dir, Arc::clone(&self.live), self.cfg.grace);
         let keep = job.keep_bytes();
-        let stdout = reader(child.stdout.take(), keep);
-        let stderr = reader(child.stderr.take(), keep);
+        let tap = |stream| {
+            job.lines.clone().map(|tx| super::reader::Tap {
+                tx,
+                stream,
+                budget: job.max_output_bytes,
+            })
+        };
+        let stdout = reader(child.stdout.take(), keep, tap(super::Stream::Stdout));
+        let stderr = reader(child.stderr.take(), keep, tap(super::Stream::Stderr));
 
         let (status, timed_out) = tokio::select! {
             status = child.wait() => (status, false),
@@ -165,6 +172,7 @@ impl LocalExecutor {
                 stderr,
                 duration,
                 queued,
+                runner: None,
             }),
             Err(e) => ExecOutcome::SpawnFailed(format!("waiting for the process: {e}")),
         }
@@ -280,45 +288,5 @@ impl Drop for Group {
             }
             let _ = std::fs::remove_dir_all(&dir);
         });
-    }
-}
-
-/// One stream being read into a bounded buffer.
-struct Reader {
-    buf: Arc<Mutex<Captured>>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-fn reader<R>(stream: Option<R>, keep: usize) -> Reader
-where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
-{
-    let buf = Arc::new(Mutex::new(Captured::default()));
-    let sink = Arc::clone(&buf);
-    let task = tokio::spawn(async move {
-        let Some(mut stream) = stream else { return };
-        let mut chunk = vec![0u8; 16 * 1024];
-        loop {
-            match stream.read(&mut chunk).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if let Ok(mut b) = sink.lock() {
-                        b.push(&chunk[..n], keep);
-                    }
-                }
-            }
-        }
-    });
-    Reader { buf, task }
-}
-
-impl Reader {
-    /// What was read by EOF, or by `wait` if the stream stays open.
-    async fn collect(self, wait: Duration) -> Captured {
-        let Reader { buf, mut task } = self;
-        if tokio::time::timeout(wait, &mut task).await.is_err() {
-            task.abort();
-        }
-        buf.lock().map(|b| b.clone()).unwrap_or_default()
     }
 }

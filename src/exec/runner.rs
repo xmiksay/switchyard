@@ -1,0 +1,189 @@
+//! [`RunnerExecutor`]: a command's job handed to a runner daemon over its lease (roadmap Fáze 6,
+//! T4/T5) — the server's only backend since Rozhodnutí 6/O1.
+//!
+//! 1. A personal job while personal runners are off fails `runners_disabled` at once.
+//! 2. The job waits in the hub's FIFO queue for an eligible runner with a free slot, at most its
+//!    `queue_ttl` (then `Expired`; there is no fallback to the server).
+//! 3. The run goes `queued → dispatched` on the lease (`RunStore::lease`), the `lease` frame is
+//!    sent — the only frame a credential travels in (I4).
+//! 4. `started` → `running` (the caller's `started`), `event` → live output, `finish` → the
+//!    result, a lost lease → `Interrupted`.
+//! 5. Dropping the future (Stop, the watchdog, a parent) sends `cancel` and frees the slot
+//!    ([`LeaseGuard`]); a late frame for the lease is then `unknown_lease`.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tokio::sync::oneshot;
+
+use crate::command::Captured;
+use crate::runner::Hub;
+use crate::runner::hub::LeaseMsg;
+use crate::runner::protocol::{JobResult, ServerFrame, StreamResult};
+use crate::store::RunStore;
+
+use super::{CommandExecutor, CommandJob, ExecOutcome, Finished, OutputLine};
+
+pub struct RunnerExecutor {
+    hub: Arc<Hub>,
+    runs: RunStore,
+    lease_ttl: Duration,
+    personal: bool,
+}
+
+impl RunnerExecutor {
+    pub fn new(hub: Arc<Hub>, runs: RunStore, cfg: &crate::runner::RunnerConfig) -> Self {
+        Self {
+            hub,
+            runs,
+            lease_ttl: cfg.lease_ttl,
+            personal: cfg.personal,
+        }
+    }
+}
+
+/// Takes the job out of the queue if it is still waiting when this goes.
+struct QueueGuard<'a>(&'a Hub, u64);
+
+impl Drop for QueueGuard<'_> {
+    fn drop(&mut self) {
+        self.0.dequeue(self.1);
+    }
+}
+
+/// Frees the lease when the job's future goes; unless it finished, its runner gets `cancel`.
+struct LeaseGuard<'a> {
+    hub: &'a Hub,
+    lease: uuid::Uuid,
+    done: bool,
+}
+
+impl Drop for LeaseGuard<'_> {
+    fn drop(&mut self) {
+        self.hub.release(self.lease, !self.done);
+    }
+}
+
+fn captured(s: StreamResult) -> Captured {
+    Captured {
+        kept: s.text.into_bytes(),
+        total: s.bytes,
+    }
+}
+
+#[async_trait::async_trait]
+impl CommandExecutor for RunnerExecutor {
+    async fn execute(&self, job: CommandJob, started: oneshot::Sender<()>) -> ExecOutcome {
+        if !self.personal && !job.placement.scope.is_space() {
+            return ExecOutcome::SpawnFailed(
+                "runners_disabled: personal runners are turned off (SY_PERSONAL_RUNNERS)".into(),
+            );
+        }
+        let waiting = Instant::now();
+        let (wid, rx) = self.hub.enqueue(job.placement.clone());
+        let queue = QueueGuard(&self.hub, wid);
+        let mut assigned = match tokio::time::timeout(job.queue_ttl, rx).await {
+            Err(_) => return ExecOutcome::Expired,
+            Ok(Err(_)) => return ExecOutcome::SpawnFailed("the runner hub closed".into()),
+            Ok(Ok(a)) => a,
+        };
+        drop(queue);
+        let queued = waiting.elapsed();
+        let runner = assigned.runner.clone();
+        let mut guard = LeaseGuard {
+            hub: &self.hub,
+            lease: runner.lease,
+            done: false,
+        };
+        let expires = chrono::Utc::now()
+            + chrono::Duration::from_std(self.lease_ttl)
+                .unwrap_or_else(|_| chrono::Duration::zero());
+        match self
+            .runs
+            .lease(job.run_id, runner.id, runner.lease, expires)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return ExecOutcome::SpawnFailed(
+                    "the run is no longer waiting for a runner".into(),
+                );
+            }
+            Err(e) => return ExecOutcome::SpawnFailed(format!("recording the lease: {e}")),
+        }
+        let frame = ServerFrame::Lease {
+            lease: runner.lease,
+            run_id: job.run_id,
+            command: job.command.clone(),
+            argv: job.argv.clone(),
+            env: job
+                .env
+                .iter()
+                .map(|(k, v)| (k.clone(), v.expose_for_process().to_owned()))
+                .collect(),
+            mask: job.mask.clone(),
+            max_duration_ms: job.max_duration.as_millis() as u64,
+            max_output_bytes: job.max_output_bytes as u64,
+        };
+        if !self.hub.send(runner.id, frame) {
+            return ExecOutcome::Interrupted {
+                kind: "runner_lost",
+                runner: Some(runner),
+            };
+        }
+        let mut started = Some(started);
+        while let Some(msg) = assigned.msgs.recv().await {
+            match msg {
+                LeaseMsg::Started => {
+                    if let Some(tx) = started.take() {
+                        let _ = tx.send(());
+                    }
+                }
+                LeaseMsg::Event { stream, line } => {
+                    if let Some(lines) = &job.lines {
+                        let _ = lines.try_send(OutputLine { stream, line });
+                    }
+                }
+                LeaseMsg::Finish(result) => {
+                    guard.done = true;
+                    return match result {
+                        JobResult::SpawnFailed { message } => ExecOutcome::SpawnFailed(message),
+                        JobResult::Exited {
+                            exit_code,
+                            signal,
+                            timed_out,
+                            duration_ms,
+                            queued_ms,
+                            stdout,
+                            stderr,
+                        } => ExecOutcome::Finished(Finished {
+                            exit_code,
+                            signal,
+                            timed_out,
+                            stdout: captured(stdout),
+                            stderr: captured(stderr),
+                            duration: Duration::from_millis(duration_ms),
+                            queued: queued + Duration::from_millis(queued_ms),
+                            runner: Some(runner),
+                        }),
+                    };
+                }
+                LeaseMsg::Lost(kind) => {
+                    guard.done = true;
+                    return ExecOutcome::Interrupted {
+                        kind,
+                        runner: Some(runner),
+                    };
+                }
+            }
+        }
+        ExecOutcome::Interrupted {
+            kind: "runner_lost",
+            runner: Some(runner),
+        }
+    }
+
+    async fn shutdown(&self) {
+        self.hub.cancel_all();
+    }
+}

@@ -1,13 +1,14 @@
-//! A command's run (roadmap Fáze 4): the argv rendered from the arguments, the `env_from`
-//! credentials loaded, the first write marked (every command is a write, Rozhodnutí 4/O3 — a hook
-//! delivery is never retried past it), the job handed to the process's backend
-//! ([`crate::exec::CommandExecutor`]), `queued → running` recorded when it gets a slot, and what
-//! the process did recorded in `runs.exec` — its output masked against every credential it was
-//! given and cut to `max_output_bytes` (`command::output`), whatever the backend already did.
+//! A command's run (roadmap Fáze 4, Fáze 6): the arguments rendered to the parameters'
+//! variables (`command::render`), the `env_from` credentials loaded, the first write marked
+//! (every command is a write, Rozhodnutí 4/O3 — a hook delivery is never retried past it), the job
+//! handed to the backend ([`crate::exec::CommandExecutor`]: a runner), `running` recorded when
+//! its process starts, live output stored as it comes (`command_output`), and what the process
+//! did recorded in `runs.exec` — its output masked against every credential it was given and cut
+//! to `max_output_bytes` (`command::output`), whatever the runner already did.
 //!
 //! A finished process is a finished run whatever its exit code: `ok` for 0, `error` otherwise
-//! (its output still the value), `timeout` past `max_duration`. A job that never got a slot is
-//! `expired` with no outcome.
+//! (its output still the value), `timeout` past `max_duration`. A job no runner took within its
+//! `queue_ttl` is `expired`, one whose runner went away `interrupted`, both with no outcome.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::command::output;
-use crate::exec::{CommandJob, ExecOutcome};
+use crate::exec::{CommandJob, ExecOutcome, Placement};
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::draft::DraftCommand;
@@ -37,11 +38,16 @@ impl Executor {
         def.max_duration.min(self.command_cfg.max_duration)
     }
 
-    /// How long a command run may live: its queue, its process, the kill's grace (T4).
+    /// How long a command run may live: its queue, its process, the kill's grace, the lease's
+    /// TTL (T4, Fáze 6).
     pub(super) fn command_window(&self, plan: &EndpointPlan, slug: &Slug) -> Duration {
         match plan.commands.get(slug) {
             Some(c) => {
-                c.def.queue_ttl + self.command_max_duration(&c.def) + self.command_cfg.grace + SLACK
+                c.def.queue_ttl
+                    + self.command_max_duration(&c.def)
+                    + self.command_cfg.grace
+                    + self.lease_slack
+                    + SLACK
             }
             None => self.max_duration,
         }
@@ -83,8 +89,8 @@ impl Executor {
         if let Some((kind, message)) = draft_refusal(plan, slug) {
             return refused(kind, RunOutcome::Denied, &message);
         }
-        let argv = match crate::command::render(&command.def, &spec.args) {
-            Ok(argv) => argv,
+        let rendered = match crate::command::render(&command.def, &spec.args) {
+            Ok(r) => r,
             Err(e) => {
                 let mut body = refused("invalid_args", RunOutcome::Error, &e.to_string());
                 if let (Some(exec), Some(param)) = (body.exec.as_mut(), e.param()) {
@@ -97,8 +103,17 @@ impl Executor {
             .def
             .env
             .iter()
+            .chain(rendered.params_env.iter())
             .map(|(k, v)| (k.clone(), Secret::from_raw(v.clone())))
             .collect();
+        env.insert(
+            "SY_RUN_ID".into(),
+            Secret::from_raw(link.run_id.to_string()),
+        );
+        env.insert(
+            "SY_COMMAND".into(),
+            Secret::from_raw(command.def.slug.as_str().to_owned()),
+        );
         let mut mask = Vec::new();
         for (var, instance) in &command.env_from {
             match credentials.raw_for(instance).await {
@@ -122,15 +137,33 @@ impl Executor {
             .min(remaining.saturating_sub(self.command_cfg.grace));
         let max_output =
             (command.def.max_output_bytes as usize).min(self.command_cfg.max_output_bytes);
+        let (lines_tx, lines_rx) = tokio::sync::mpsc::channel(1024);
         let job = CommandJob {
             run_id: link.run_id,
-            argv: argv.clone(),
+            command: command.def.slug.as_str().to_owned(),
+            argv: rendered.argv,
             env,
             max_duration,
             queue_ttl: command.def.queue_ttl,
             max_output_bytes: max_output,
-            mask: mask.clone(),
+            mask: command.env_from.keys().cloned().collect(),
+            placement: Placement {
+                scope: command.def.scope,
+                labels: command.def.runner.labels.clone(),
+            },
+            lines: Some(lines_tx),
         };
+        let secrets: Vec<Vec<u8>> = mask
+            .iter()
+            .map(|s| s.expose_for_process().as_bytes().to_vec())
+            .collect();
+        let live = super::command_output::consume(
+            lines_rx,
+            link.run_id,
+            self.stores.run(),
+            link.events.clone(),
+            secrets.clone(),
+        );
         let (tx, rx) = oneshot::channel();
         let runs = self.stores.run();
         let grace = self.command_cfg.grace;
@@ -144,8 +177,8 @@ impl Executor {
                 }
             }
         };
-        let (outcome, ()) = tokio::join!(self.commands.execute(job, tx), running);
-        finished(outcome, &argv, &mask, max_output)
+        let (outcome, (), ()) = tokio::join!(self.commands.execute(job, tx), running, live);
+        finished(outcome, &secrets, max_output)
     }
 }
 
@@ -154,49 +187,59 @@ fn refused(kind: &str, outcome: RunOutcome, message: &str) -> Body {
     Body {
         outcome,
         error: Some(message.to_owned()),
-        exec: Some(json!({"backend": "server", "error_kind": kind})),
+        exec: Some(json!({"backend": "runner", "error_kind": kind})),
         ..Body::default()
     }
 }
 
 /// What a backend reported, as the run records it.
-fn finished(outcome: ExecOutcome, argv: &[String], mask: &[Secret], max: usize) -> Body {
-    let secrets: Vec<&[u8]> = mask
-        .iter()
-        .map(|s| s.expose_for_process().as_bytes())
-        .collect();
-    // Defence in depth: the argv never holds a credential, but a caller's value could.
-    let shown_argv: Vec<String> = argv
-        .iter()
-        .map(|a| {
-            let mut c = crate::command::Captured::default();
-            c.push(a.as_bytes(), usize::MAX);
-            output::finish(&c, usize::MAX, &secrets).text
-        })
-        .collect();
-    let mut exec = json!({"backend": "server", "argv": shown_argv});
+fn finished(outcome: ExecOutcome, secrets: &[Vec<u8>], max: usize) -> Body {
+    let mut exec = json!({"backend": "runner"});
     let f = match outcome {
         ExecOutcome::Expired => {
             exec["error_kind"] = json!("expired");
             return Body {
                 status: Some(RunState::Expired),
-                error: Some("expired: no free slot within the command's queue_ttl".to_owned()),
+                error: Some("expired: no runner took it within the command's queue_ttl".to_owned()),
                 exec: Some(exec),
                 ..Body::default()
             };
         }
         ExecOutcome::SpawnFailed(message) => {
-            exec["error_kind"] = json!("spawn_failed");
+            let kind = if message.starts_with("runners_disabled") {
+                "runners_disabled"
+            } else {
+                "spawn_failed"
+            };
+            exec["error_kind"] = json!(kind);
+            let message = output::mask_text(&message, secrets);
             return Body {
                 error: Some(format!("spawn_failed: {message}")),
                 exec: Some(exec),
                 ..Body::default()
             };
         }
+        ExecOutcome::Interrupted { kind, runner } => {
+            exec["error_kind"] = json!(kind);
+            if let Some(r) = runner {
+                exec["runner"] = json!({"id": r.id, "name": r.name});
+                exec["lease_id"] = json!(r.lease);
+            }
+            return Body {
+                status: Some(RunState::Interrupted),
+                error: Some(format!("interrupted: {kind}: the runner went away mid-run")),
+                exec: Some(exec),
+                ..Body::default()
+            };
+        }
         ExecOutcome::Finished(f) => f,
     };
-    let stdout = output::finish(&f.stdout, max, &secrets);
-    let stderr = output::finish(&f.stderr, max, &secrets);
+    if let Some(r) = &f.runner {
+        exec["runner"] = json!({"id": r.id, "name": r.name});
+        exec["lease_id"] = json!(r.lease);
+    }
+    let stdout = output::finish(&f.stdout, max, secrets);
+    let stderr = output::finish(&f.stderr, max, secrets);
     let (outcome, error, kind) = if f.timed_out {
         (
             RunOutcome::Timeout,

@@ -44,7 +44,7 @@ struct RunsQuery {
 pub(crate) fn parse_status(s: &str) -> Result<RunState, ApiError> {
     crate::store::RunState::parse(s).ok_or_else(|| {
         ApiError::BadRequest(format!(
-            "status {s:?}: expected one of queued|running|succeeded|failed|timed_out|cancelled|\
+            "status {s:?}: expected one of queued|dispatched|running|succeeded|failed|timed_out|cancelled|\
              interrupted|expired"
         ))
     })

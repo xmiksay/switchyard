@@ -50,8 +50,10 @@ pub struct AppState {
     pub runs: Arc<RunRegistry>,
     /// Wakes the hook dispatcher and the scheduler (Fáze 3).
     pub triggers: Arc<super::triggers::TriggerSignals>,
-    /// Where commands' processes run (Fáze 4): one per process, it owns the `SY_MAX_COMMANDS`
-    /// slots and every live process group.
+    /// The runners connected to this server and the jobs waiting for them (Fáze 6).
+    pub hub: Arc<crate::runner::Hub>,
+    /// Where commands' processes run: a runner (Fáze 6, `exec::RunnerExecutor`); the server
+    /// spawns no process itself (Rozhodnutí 6/O1).
     pub commands: Arc<dyn crate::exec::CommandExecutor>,
 }
 
@@ -68,8 +70,13 @@ impl AppState {
             .build()
             .unwrap_or_default();
         let tokens = Arc::new(TokenCache::new());
+        let hub = Arc::new(crate::runner::Hub::default());
         let commands: Arc<dyn crate::exec::CommandExecutor> =
-            Arc::new(crate::exec::LocalExecutor::new(cfg.commands.clone()));
+            Arc::new(crate::exec::RunnerExecutor::new(
+                Arc::clone(&hub),
+                crate::store::RunStore::new(db.clone()),
+                &cfg.runners,
+            ));
         let login = cfg.oidc.as_ref().map(|o| LoginApp {
             issuer: o.issuer.clone(),
             client_id: o.client_id.clone(),
@@ -121,6 +128,7 @@ impl AppState {
             idp_tokens,
             runs: Arc::new(RunRegistry::new()),
             triggers: Arc::default(),
+            hub,
             commands,
         })
     }
@@ -132,7 +140,11 @@ impl AppState {
                 .with_state_limits(self.cfg.state)
                 .with_minter(self.minter.clone())
                 .with_max_duration(self.cfg.run_max_duration)
-                .with_commands(self.commands.clone(), self.cfg.commands.clone()),
+                .with_commands(
+                    self.commands.clone(),
+                    self.cfg.commands.clone(),
+                    self.cfg.runners.lease_ttl,
+                ),
         )
     }
 

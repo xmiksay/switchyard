@@ -1,0 +1,107 @@
+use super::*;
+
+fn info(name: &str, labels: &[&str], capacity: usize) -> ConnInfo {
+    ConnInfo {
+        name: name.to_owned(),
+        scope: Scope::Space,
+        labels: labels.iter().map(|s| (*s).to_owned()).collect(),
+        capacity,
+    }
+}
+
+fn job(labels: &[&str]) -> Placement {
+    Placement {
+        scope: Scope::Space,
+        labels: labels.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn jobs_wait_fifo_and_a_released_slot_takes_the_next() {
+    let hub = Hub::default();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (_, mut first) = hub.enqueue(job(&["a"]));
+    let (_, mut second) = hub.enqueue(job(&["a"]));
+    let runner = Uuid::new_v4();
+    hub.connect(runner, info("r", &["a"], 1), tx).unwrap();
+    let assigned = first.try_recv().expect("the oldest job is assigned");
+    assert_eq!(assigned.runner.id, runner);
+    assert!(second.try_recv().is_err(), "capacity 1");
+    hub.release(assigned.runner.lease, false);
+    assert!(second.try_recv().is_ok());
+}
+
+#[test]
+fn the_least_busy_eligible_runner_wins_and_labels_filter() {
+    let hub = Hub::default();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    hub.connect(a, info("a", &["x"], 2), tx.clone()).unwrap();
+    hub.connect(b, info("b", &["x", "y"], 2), tx.clone())
+        .unwrap();
+    let (_, mut r1) = hub.enqueue(job(&["x"]));
+    let (_, mut r2) = hub.enqueue(job(&["x"]));
+    let (_, mut r3) = hub.enqueue(job(&["y"]));
+    assert_eq!(r1.try_recv().unwrap().runner.id, a, "tie broken by name");
+    assert_eq!(r2.try_recv().unwrap().runner.id, b, "least busy");
+    assert_eq!(r3.try_recv().unwrap().runner.id, b, "only b has y");
+    let (_, mut r4) = hub.enqueue(job(&["z"]));
+    assert!(r4.try_recv().is_err());
+    assert!(
+        hub.connect(a, info("a", &[], 1), tx).is_none(),
+        "already connected"
+    );
+}
+
+#[test]
+fn a_lease_is_the_runners_not_the_connections() {
+    let hub = Hub::default();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let conn = hub.connect(a, info("a", &[], 1), tx.clone()).unwrap();
+    hub.connect(b, info("b", &["other"], 1), tx.clone())
+        .unwrap();
+    let (_, mut rx) = hub.enqueue(job(&[]));
+    let mut assigned = rx.try_recv().unwrap();
+    let lease = assigned.runner.lease;
+    assert_eq!(assigned.runner.id, a);
+    assert_eq!(
+        hub.route(b, lease, LeaseMsg::Started),
+        Route::Unknown { foreign: true }
+    );
+    hub.disconnect(a, conn);
+    hub.connect(a, info("a", &[], 1), tx).unwrap();
+    assert_eq!(hub.route(a, lease, LeaseMsg::Started), Route::Delivered);
+    assert!(matches!(assigned.msgs.try_recv(), Ok(LeaseMsg::Started)));
+    let (held, unknown) = hub.held(a, &BTreeSet::from([lease, Uuid::new_v4()]));
+    assert_eq!((held.len(), unknown.len()), (1, 1));
+    hub.lost(lease, "runner_lost");
+    assert!(matches!(
+        assigned.msgs.try_recv(),
+        Ok(LeaseMsg::Lost("runner_lost"))
+    ));
+    assert_eq!(
+        hub.route(a, lease, LeaseMsg::Started),
+        Route::Unknown { foreign: false }
+    );
+}
+
+#[test]
+fn kicking_a_runner_loses_its_leases_and_closes_it() {
+    let hub = Hub::default();
+    let (tx, mut conn_rx) = mpsc::unbounded_channel();
+    let a = Uuid::new_v4();
+    hub.connect(a, info("a", &[], 2), tx).unwrap();
+    let (_, mut rx) = hub.enqueue(job(&[]));
+    let mut assigned = rx.try_recv().unwrap();
+    assert_eq!(hub.kick(a, ErrorCode::Revoked, "runner_revoked").len(), 1);
+    assert!(matches!(
+        assigned.msgs.try_recv(),
+        Ok(LeaseMsg::Lost("runner_revoked"))
+    ));
+    assert!(matches!(
+        conn_rx.try_recv(),
+        Ok(ConnMsg::Close(ErrorCode::Revoked, _))
+    ));
+    assert_eq!(hub.status(a), (false, 0));
+}

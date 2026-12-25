@@ -12,6 +12,8 @@ use tokio::task::JoinHandle;
 use crate::runtime::RunRegistry;
 use crate::store::RunStore;
 
+use super::state::AppState;
+
 /// How often the database is asked which runs to stop. Enough for a security cancel; cheap.
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -38,13 +40,17 @@ pub async fn sweep_once(runs: &RunStore, registry: &RunRegistry) -> usize {
     }
 }
 
-/// Spawns the sweep loop; the caller aborts it at shutdown.
-pub fn spawn(runs: RunStore, registry: Arc<RunRegistry>) -> JoinHandle<()> {
+/// Spawns the sweep loop — runs, then runners' leases and trust (Fáze 6); the caller aborts it
+/// at shutdown.
+pub fn spawn(state: AppState) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SWEEP_INTERVAL);
+        let runs = state.stores().run();
+        let registry: Arc<RunRegistry> = state.runs.clone();
         loop {
             interval.tick().await;
             sweep_once(&runs, &registry).await;
+            super::runners::supervisor::sweep(&state, chrono::Utc::now()).await;
         }
     })
 }
