@@ -8,6 +8,7 @@ mod trigger_support;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use switchyard::server::triggers::{self, dispatcher::drain};
@@ -94,6 +95,38 @@ async fn a_write_ends_the_retries_even_in_a_child_run() -> Result<()> {
         let run = w.run(d.run_id.expect("a run")).await;
         assert!(run.first_write_at.is_some(), "{hook}");
     }
+    Ok(())
+}
+
+/// T7 fails closed: when the first-write mark cannot be stored, the write is not sent — a retry
+/// could otherwise repeat it, since the dispatcher would see no `first_write_at`.
+#[tokio::test]
+async fn a_write_whose_mark_fails_is_not_sent() -> Result<()> {
+    let Some(w) = world().await? else {
+        return Ok(());
+    };
+    w.db.conn
+        .execute_unprepared(
+            "CREATE FUNCTION refuse_mark() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'injected'; END $$; \
+             CREATE TRIGGER refuse_mark BEFORE UPDATE OF first_write_at ON runs \
+             FOR EACH ROW EXECUTE FUNCTION refuse_mark();",
+        )
+        .await?;
+    for (hook, script) in [("wf", "write-fail"), ("cwf", "child-write-fail")] {
+        w.space_hook(hook, script, json!({})).await;
+        w.deliver_signed(hook, "d-1", json!({})).await;
+        drain(&w.state).await;
+        let d = &w.deliveries(hook).await[0];
+        // Nothing was written, so the delivery may still be retried.
+        assert_eq!((d.status.as_str(), d.attempts), ("pending", 1), "{hook}");
+        let run = w.run(d.run_id.expect("a run")).await;
+        assert!(run.first_write_at.is_none(), "{hook}");
+    }
+    assert!(
+        !w.fixture.seen().iter().any(|r| r.method == "POST"),
+        "a write reached the upstream"
+    );
     Ok(())
 }
 

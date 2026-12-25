@@ -318,8 +318,9 @@ impl Executor {
                 let resolved = super::dispatch::resolve(plan, None, &name);
                 if let Ok((_, m)) = &resolved
                     && m.api_call.access == crate::model::Access::Write
+                    && link.mark_write().await.is_err()
                 {
-                    link.mark_write().await;
+                    return Body::error(RunOutcome::Error, WRITE_NOT_MARKED.to_owned());
                 }
                 let marked =
                     resolved.map(|(i, m)| link.in_flight.begin(vec![InFlightCall::of(i, m)]));
@@ -362,6 +363,10 @@ impl Executor {
         }
     }
 }
+
+/// Why a `write` was not sent: its first-write mark could not be stored (T7 fails closed).
+pub(crate) const WRITE_NOT_MARKED: &str =
+    "the write was not sent: recording the run's first write failed";
 
 impl Body {
     pub(super) fn error(outcome: RunOutcome, message: String) -> Self {

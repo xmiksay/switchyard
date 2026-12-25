@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use uuid::Uuid;
 
+use crate::store::StoreError;
+
 use super::Executor;
 use super::inflight::InFlight;
 use super::partial::BatchEntry;
@@ -33,12 +35,15 @@ impl RunLink<'_> {
     /// stamps `first_write_at` on this run and every ancestor, and waits for it, so the mark
     /// survives a crash right after the send. A hook delivery is never retried past it (T7).
     /// `state_*` writes do not count (Rozhodnutí 3/O4).
-    pub async fn mark_write(&self) {
+    ///
+    /// Fails closed: an error means the mark is not stored, and the caller must not dispatch the
+    /// write — the dispatcher would otherwise see no `first_write_at` and repeat the side effect.
+    pub async fn mark_write(&self) -> Result<(), StoreError> {
         if self.wrote.swap(true, Ordering::SeqCst) {
-            return;
+            return Ok(());
         }
         let Some((exec, spec, started)) = self.run else {
-            return;
+            return Ok(());
         };
         let mut ids = spec
             .parent
@@ -46,9 +51,11 @@ impl RunLink<'_> {
             .map(|p| p.ancestors.clone())
             .unwrap_or_default();
         ids.push(started.id);
-        if let Err(e) = exec.stores.run().mark_write(&ids).await {
+        exec.stores.run().mark_write(&ids).await.inspect_err(|e| {
+            // Not marked: the next write tries again rather than riding on this failure.
+            self.wrote.store(false, Ordering::SeqCst);
             tracing::error!(error = %e, run_id = %started.id, "marking the first write failed");
-        }
+        })
     }
 
     /// Publishes `entries` (already re-indexed onto the run's `seq`) as `call` events.

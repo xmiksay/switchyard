@@ -152,8 +152,15 @@ async fn service_one(
         ),
         Err(err) => return BridgeReply::Refused(error_object::of_dispatch_error(&err)),
     };
-    if writes && let Some(link) = host.link {
-        link.mark_write().await;
+    if writes
+        && let Some(link) = host.link
+        && link.mark_write().await.is_err()
+    {
+        // Fail closed (T7): an unmarked write could be repeated by a delivery retry.
+        return BridgeReply::Refused(error_object::refusal(
+            "write_not_recorded",
+            crate::runtime::run::WRITE_NOT_MARKED,
+        ));
     }
     let marked = host
         .link
