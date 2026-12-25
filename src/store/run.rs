@@ -94,17 +94,22 @@ impl RunStore {
         .insert(&self.db)
         .await
         .map_err(db_err("run::start"))?;
-        // `agent.<slug>.read` reads an agent run and everything under it (Fáze 7).
+        // `agent.<slug>.read` reads an agent run and everything under it (Fáze 7); a personal
+        // agent's owner too, even a child run in the space (a space endpoint it called).
         if run.agent_slug.is_some() || run.parent_run_id.is_some() {
             self.db
                 .execute(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
-                    "UPDATE runs SET agent_slug = COALESCE($2, \
-                        (SELECT p.agent_slug FROM runs p WHERE p.id = $3)) WHERE id = $1",
+                    "UPDATE runs SET \
+                        agent_slug = COALESCE($2, (SELECT p.agent_slug FROM runs p WHERE p.id = $3)), \
+                        agent_owner_id = CASE WHEN $2::text IS NOT NULL THEN $4::uuid \
+                            ELSE (SELECT p.agent_owner_id FROM runs p WHERE p.id = $3) END \
+                     WHERE id = $1",
                     [
                         id.into(),
                         run.agent_slug.clone().into(),
                         run.parent_run_id.into(),
+                        run.scope.owner_id().into(),
                     ],
                 ))
                 .await
@@ -312,9 +317,14 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
                         .add(runs::Column::InitiatorUserId.eq(*user_id))
                         .add(not_agent),
                 );
+            // A personal agent's tree is its owner's; a claim never reaches a personal agent.
+            any = any.add(Expr::cust_with_values(
+                "runs.agent_owner_id = $1",
+                [*user_id],
+            ));
             if !agent_reads.is_empty() {
                 any = any.add(Expr::cust_with_values(
-                    "runs.agent_slug = ANY($1)",
+                    "(runs.agent_slug = ANY($1) AND runs.agent_owner_id IS NULL)",
                     [agent_reads.clone()],
                 ));
             }

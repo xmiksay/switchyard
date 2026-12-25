@@ -11,7 +11,9 @@
 //! whole definition in `spec`, Rozhodnutí 7) with their references kept for `RESTRICT` only:
 //! `agent_skills`, `agent_endpoints`, `agent_setup_instances`; **`script_agents`** is a script's
 //! `agent()` manifest. **`runs`** gain `cost_usd` (the CLI's `total_cost_usd`), `agent_slug` (an
-//! agent run and every run under it, for `agent.<slug>.read`) and `run_token_hash` (sha256 of the
+//! agent run and every run under it, for `agent.<slug>.read`), `agent_owner_id` (a personal agent's
+//! owner, carried down its run tree the same way, so its owner reads a space child run and a claim
+//! never reaches a personal agent) and `run_token_hash` (sha256 of the
 //! agent's `sy_run_…` token, cleared when the run ends); `target_kind` `agent`, `caller_kind`
 //! `run_token`.
 
@@ -113,6 +115,7 @@ const UP: &[&str] = &[
     "ALTER TABLE runs
         ADD COLUMN cost_usd numeric(12, 6) NULL,
         ADD COLUMN agent_slug text NULL,
+        ADD COLUMN agent_owner_id uuid NULL,
         ADD COLUMN run_token_hash text NULL,
         DROP CONSTRAINT runs_target_kind_check,
         ADD CONSTRAINT runs_target_kind_check
@@ -139,7 +142,8 @@ const DOWN: &[&str] = &[
             'service', 'instance', 'command', 'script', 'endpoint'))",
     "DROP INDEX ix_runs_agent_cost",
     "DROP INDEX ux_runs_run_token",
-    "ALTER TABLE runs DROP COLUMN cost_usd, DROP COLUMN agent_slug, DROP COLUMN run_token_hash",
+    "ALTER TABLE runs DROP COLUMN cost_usd, DROP COLUMN agent_slug, DROP COLUMN agent_owner_id, \
+        DROP COLUMN run_token_hash",
     "DROP INDEX ux_endpoint_items_skill",
     "ALTER TABLE endpoint_items DROP COLUMN skill_id",
     "DROP TABLE script_agents",

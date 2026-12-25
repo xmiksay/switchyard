@@ -2,13 +2,13 @@
 
 use crate::authz::EndpointGrants;
 use crate::server::auth::{BearerChallenge, ResolvedCredential};
-use crate::server::identity::{Caller, CallerKind};
+use crate::server::identity::{AgentRun, Caller, CallerKind};
 use crate::server::state::AppState;
 use crate::store::Stores;
 
 /// A run token: valid only while its agent run is `dispatched`/`running`. A space agent's is
-/// exactly its endpoints (definer rights of the approved agent); a personal agent's is its owner
-/// — the account gate on every request — narrowed to the agent's endpoints.
+/// exactly the endpoints its run was planned with (definer rights); a personal agent's is its
+/// owner — the account gate on every request — narrowed to those endpoints.
 pub(super) async fn resolve(
     state: &AppState,
     stores: &Stores,
@@ -23,19 +23,13 @@ pub(super) async fn resolve(
             return Err(super::auth::challenge(&state.cfg));
         }
     };
-    let scope = crate::model::Scope::from_owner(run.owner_id);
-    let endpoints = match run.agent_slug.parse::<crate::model::Slug>() {
-        Ok(slug) => match stores.agent().get(scope, &slug).await {
-            Ok(Some(agent)) => agent
-                .spec
-                .endpoints
-                .iter()
-                .filter_map(|e| e.parse().ok())
-                .collect(),
-            _ => return Err(super::auth::challenge(&state.cfg)),
-        },
-        Err(_) => return Err(super::auth::challenge(&state.cfg)),
-    };
+    // The run's own reach, as planned — never the live agent's (a draft has none; an edit
+    // mid-run must not widen or narrow a token already handed out).
+    let endpoints = run
+        .endpoints
+        .iter()
+        .filter_map(|e| e.parse().ok())
+        .collect();
     let principal = match run.owner_id {
         None => crate::authz::Principal::run_token(run.run_id, endpoints),
         Some(owner) => {
@@ -48,7 +42,10 @@ pub(super) async fn resolve(
         }
     };
     let mut caller = Caller::new(CallerKind::RunToken, principal);
-    caller.agent_run = Some(run.run_id);
+    caller.agent_run = Some(AgentRun {
+        id: run.run_id,
+        deadline_at: run.deadline_at,
+    });
     Ok(ResolvedCredential {
         caller,
         control_plane: false,

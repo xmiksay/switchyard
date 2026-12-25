@@ -83,3 +83,83 @@ fn a_trigger_review_reaches_only_runs_no_person_started() {
         "{sql}"
     );
 }
+
+fn for_user(user_id: uuid::Uuid, agent_reads: &[&str]) -> RunVisibility {
+    RunVisibility::For {
+        user_id,
+        review_slugs: Vec::new(),
+        endpoints: None,
+        trigger_reviews: Vec::new(),
+        agent_reads: agent_reads.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn an_agent_read_claim_never_reaches_a_personal_agent() {
+    use sea_orm::QueryTrait;
+    let sql = runs::Entity::find()
+        .filter(visibility_cond(&for_user(uuid::Uuid::nil(), &["rev"])))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(
+        sql.contains("(runs.agent_slug = ANY(ARRAY ['rev']) AND runs.agent_owner_id IS NULL)"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("(runs.agent_owner_id = '00000000-0000-0000-0000-000000000000')"),
+        "{sql}"
+    );
+}
+
+/// An agent run and one child run under it, in `child_scope`.
+async fn agent_tree(
+    store: &RunStore,
+    agent_scope: crate::model::Scope,
+    initiator: uuid::Uuid,
+    child_scope: crate::model::Scope,
+) -> anyhow::Result<(uuid::Uuid, uuid::Uuid)> {
+    let mut agent = NewRun::for_tests(agent_scope, Some(initiator), "cmds");
+    agent.endpoint_slug = None;
+    agent.target_kind = RunTargetKind::Agent;
+    agent.agent_slug = Some("rev".to_owned());
+    let agent_id = store.start(&agent).await?;
+    let mut child = NewRun::for_tests(child_scope, Some(initiator), "cmds");
+    child.parent_run_id = Some(agent_id);
+    Ok((agent_id, store.start(&child).await?))
+}
+
+#[tokio::test]
+async fn a_personal_agents_tree_is_its_owners_and_a_space_agents_its_readers() -> anyhow::Result<()>
+{
+    use crate::model::Scope;
+    let Some(db) = crate::store::test_support::ScratchDb::create().await? else {
+        return Ok(());
+    };
+    let (owner, reader) = (db.create_user().await?, db.create_user().await?);
+    let store = RunStore::new(db.db.clone());
+    let visible = |vis: RunVisibility, id: uuid::Uuid| {
+        let store = store.clone();
+        async move { store.get(&vis, id).await.map(|r| r.is_some()) }
+    };
+
+    // A personal agent calling a space endpoint: the child run is in the space.
+    let (agent, child) = agent_tree(&store, Scope::User(owner), owner, Scope::Space).await?;
+    for id in [agent, child] {
+        assert!(
+            visible(for_user(owner, &[]), id).await?,
+            "the owner reads it"
+        );
+        assert!(
+            !visible(for_user(reader, &["rev"]), id).await?,
+            "a claim never reaches a personal agent"
+        );
+    }
+
+    // A space agent: its readers read the tree; its initiator alone does not.
+    let (agent, child) = agent_tree(&store, Scope::Space, owner, Scope::Space).await?;
+    for id in [agent, child] {
+        assert!(visible(for_user(reader, &["rev"]), id).await?);
+        assert!(!visible(for_user(owner, &[]), id).await?);
+    }
+    db.teardown().await
+}

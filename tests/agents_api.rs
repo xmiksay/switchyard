@@ -61,6 +61,15 @@ async fn call_and_read_are_separate_claims() -> Result<()> {
         (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
     );
     assert_eq!(a, b, "a refusal looks exactly like a missing agent");
+    for claims in [&["member", "admin"][..], &["member", "agent.reviewer.call"]] {
+        let (_, restricted) = w.restricted_token(claims, &["cmds"]).await?;
+        let (status, body) = start(&w, &restricted, "reviewer", "success", 1).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::NOT_FOUND, a.clone()),
+            "a token restricted to endpoints starts no agent: {claims:?}"
+        );
+    }
 
     let (status, headers, response) = w
         .request(

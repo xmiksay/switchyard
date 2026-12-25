@@ -4,6 +4,7 @@
 //! concurrent runs of an agent and the spend since midnight UTC (finished runs' `cost_usd`; the
 //! caller reserves `max_budget_usd` for each one still going).
 
+use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 use uuid::Uuid;
 
@@ -22,6 +23,10 @@ pub struct RunTokenRun {
     pub owner_id: Option<Uuid>,
     pub agent_slug: String,
     pub initiator_user_id: Option<Uuid>,
+    /// The endpoints the run was planned with (`definition_snapshot.endpoints`) — not the live
+    /// agent's: a draft run has no live row, and an edit mid-run must not change its reach.
+    pub endpoints: Vec<String>,
+    pub deadline_at: DateTime<Utc>,
 }
 
 /// What the limits count for one agent (or one initiator): runs still going and the cost of
@@ -49,7 +54,8 @@ impl RunStore {
         let row = self
             .db
             .query_one(stmt(
-                "SELECT id, owner_id, target_slug, initiator_user_id FROM runs \
+                "SELECT id, owner_id, target_slug, initiator_user_id, deadline_at, \
+                        definition_snapshot->'endpoints' AS endpoints FROM runs \
                  WHERE run_token_hash = $1 AND target_kind = 'agent' \
                    AND status IN ('dispatched', 'running')",
                 vec![hash.into()],
@@ -62,6 +68,15 @@ impl RunStore {
                 owner_id: r.try_get("", "owner_id").map_err(db_err(ctx))?,
                 agent_slug: r.try_get("", "target_slug").map_err(db_err(ctx))?,
                 initiator_user_id: r.try_get("", "initiator_user_id").map_err(db_err(ctx))?,
+                endpoints: r
+                    .try_get::<Option<serde_json::Value>>("", "endpoints")
+                    .map_err(db_err(ctx))?
+                    .and_then(|v| v.as_object().map(|o| o.keys().cloned().collect()))
+                    .unwrap_or_default(),
+                deadline_at: r
+                    .try_get::<DateTime<chrono::FixedOffset>>("", "deadline_at")
+                    .map_err(db_err(ctx))?
+                    .with_timezone(&Utc),
             })
         })
         .transpose()

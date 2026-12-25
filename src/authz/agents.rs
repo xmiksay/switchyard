@@ -4,13 +4,16 @@
 //! else for having started it. A personal agent is its owner's. Tokens and triggers without a
 //! person hold no claim: never.
 
-use super::{Principal, Role, Subject};
+use super::{EndpointGrants, Principal, Role, Subject};
 use crate::model::{Scope, Slug};
 
 pub fn can_start_agent(caller: &Principal, scope: &Scope, slug: &Slug) -> bool {
     match caller.subject {
         Subject::Cli => true,
         Subject::SpaceToken(_) | Subject::SpaceTrigger(_) | Subject::RunToken(_) => false,
+        // A token restricted to some endpoints is its owner's rights ∩ those endpoints: an agent
+        // is none of them, so it starts nothing.
+        Subject::User(_) if !matches!(caller.endpoint_grants, EndpointGrants::All) => false,
         Subject::User(me) => match scope {
             Scope::Space => {
                 let p = &caller.perms;
@@ -21,6 +24,8 @@ pub fn can_start_agent(caller: &Principal, scope: &Scope, slug: &Slug) -> bool {
     }
 }
 
+/// `scope` is the agent's (`runs.agent_owner_id`), not the run's: a personal agent's child run on
+/// a space endpoint is still its owner's, and never a claim holder's.
 pub fn can_read_agent_run(caller: &Principal, scope: &Scope, slug: &Slug) -> bool {
     match caller.subject {
         Subject::Cli => true,
@@ -40,7 +45,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::authz::{EndpointGrants, Perms};
+    use crate::authz::Perms;
 
     fn user(id: Uuid, claims: &[&str]) -> Principal {
         Principal {
@@ -79,5 +84,25 @@ mod tests {
         ));
         let token = Principal::space_token(Uuid::new_v4(), Default::default());
         assert!(!can_start_agent(&token, &Scope::Space, &slug));
+        for claims in [&["member", "admin"][..], &["member", "agent.rev.call"]] {
+            let mut restricted = user(me, claims);
+            restricted.endpoint_grants =
+                EndpointGrants::Only(std::iter::once("x".parse().unwrap()).collect());
+            assert!(
+                !can_start_agent(&restricted, &Scope::Space, &slug),
+                "a restricted token starts no agent: {claims:?}"
+            );
+            assert!(!can_start_agent(&restricted, &Scope::User(me), &slug));
+        }
+        let reader = user(me, &["member", "agent.rev.read"]);
+        assert!(
+            !can_read_agent_run(&reader, &Scope::User(other), &slug),
+            "a claim never reaches a personal agent"
+        );
+        assert!(can_read_agent_run(
+            &user(me, &["member"]),
+            &Scope::User(me),
+            &slug
+        ));
     }
 }

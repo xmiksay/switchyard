@@ -83,7 +83,15 @@ pub struct Caller {
     pub principal: Principal,
     pub delegation: Delegation,
     /// The agent run whose run token this is (Fáze 7): a tool call is a child of that run.
-    pub agent_run: Option<Uuid>,
+    pub agent_run: Option<AgentRun>,
+}
+
+/// The agent run behind a run token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRun {
+    pub id: Uuid,
+    /// The agent run's own deadline: a tool call it makes never outlives it.
+    pub deadline_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl Caller {
@@ -128,7 +136,7 @@ impl Caller {
         RunCaller {
             kind: RunCallerKind::from(self.kind),
             id: match (self.agent_run, self.principal.space_token_id()) {
-                (Some(run), _) => run.to_string(),
+                (Some(run), _) => run.id.to_string(),
                 (None, Some(token)) => format!("space-token:{token}"),
                 (None, None) => self.id().to_string(),
             },

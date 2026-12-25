@@ -97,7 +97,7 @@ async fn a_draft_agent_runs_only_for_an_approver_author() -> Result<()> {
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created:?}");
-    let args = json!({"vars": {"scenario": "success"}});
+    let args = json!({"vars": {"scenario": "success", "extra": "mcp:cmds/echo-tok"}});
     let (status, _) = w
         .json(
             Method::POST,
@@ -130,6 +130,7 @@ async fn a_draft_agent_runs_only_for_an_approver_author() -> Result<()> {
     );
     assert_eq!(preview["env"]["SY_RUN_TOKEN"], json!("***"));
 
+    // Never approved: the run token's reach comes from the run, not a live agent row.
     let (_, approver) = w.cookie(&["member", "editor", "approver"]).await?;
     body["slug"] = json!("drafty2");
     let (status, _) = w
@@ -154,5 +155,10 @@ async fn a_draft_agent_runs_only_for_an_approver_author() -> Result<()> {
     assert_eq!(status, StatusCode::OK, "{ran:?}");
     assert_eq!(ran["draft"], json!(true));
     assert_eq!(ran["status"], json!("succeeded"), "{ran:?}");
+    let stderr = ran["exec"]["stderr"].as_str().unwrap_or_default();
+    assert!(
+        stderr.contains("from agent"),
+        "the draft's MCP call failed: {stderr}"
+    );
     w.db.teardown().await
 }

@@ -149,8 +149,9 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
 - **Skill (Q3):** samostatný verzovaný objekt; agent ho má v `.claude/skills`, endpoint ho
   nabízí jako MCP prompt (položka `skill`).
 - **Run token:** `sy_run_…`, sha256 v `runs.run_token_hash`, platí jen `dispatched|running`,
-  jen `/mcp/{endpoint z agenta}`; volání toolů jsou podřízené runy agenta (`caller_kind
-  run_token`).
+  jen `/mcp/{endpoint z agenta}` — endpointy z definice, se kterou run běží
+  (`definition_snapshot`), ne z živého agenta; volání toolů jsou podřízené runy agenta (`caller_kind
+  run_token`) a nepřežijí jeho `deadline_at`. Token omezený na endpointy agenta nespustí.
 - **Práva:** start space agenta = `admin`, `approver`, `agent.<slug>.call` (nebo skript s
   manifestem `agents`); čtení runu a stromu pod ním = `admin`, `agent.<slug>.read`, vlastník
   osobního — iniciátor sám ne. Draft na space runneru jen autor approver/admin (O6).

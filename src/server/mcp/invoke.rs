@@ -113,11 +113,16 @@ async fn run_named_tool(
         // An agent's tool call (its run token, Fáze 7) is a child of the agent's run: in its tree,
         // stopped with it, read with it.
         parent: caller.agent_run.map(|run| crate::runtime::run::ParentRun {
-            id: run,
-            deadline: std::time::Instant::now() + state.cfg.agents.max_duration,
+            id: run.id,
+            deadline: std::time::Instant::now()
+                + child_window(
+                    run.deadline_at,
+                    chrono::Utc::now(),
+                    state.cfg.agents.max_duration,
+                ),
             lineage: Vec::new(),
             budgets: Default::default(),
-            ancestors: vec![run],
+            ancestors: vec![run.id],
         }),
         trigger: None,
     };
@@ -146,6 +151,18 @@ async fn run_named_tool(
     }
 }
 
+/// What is left of the agent run's window at `now`, never more than `ceiling`.
+fn child_window(
+    deadline_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+    ceiling: std::time::Duration,
+) -> std::time::Duration {
+    (deadline_at - now)
+        .to_std()
+        .unwrap_or(std::time::Duration::ZERO)
+        .min(ceiling)
+}
+
 /// [`RunResult::error`] is present iff the run did not reach [`crate::store::RunOutcome::Ok`].
 fn run_result_outcome(result: RunResult) -> ToolCallOutcome {
     let text = match &result.value {
@@ -166,6 +183,22 @@ fn list_tools_text(plan: &EndpointPlan, caller: &Caller) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_call_never_outlives_its_agent_run() {
+        let now = chrono::Utc::now();
+        let ceiling = std::time::Duration::from_secs(600);
+        let secs = |s| chrono::Duration::seconds(s);
+        assert_eq!(
+            child_window(now + secs(30), now, ceiling),
+            std::time::Duration::from_secs(30)
+        );
+        assert_eq!(child_window(now + secs(3600), now, ceiling), ceiling);
+        assert_eq!(
+            child_window(now - secs(1), now, ceiling),
+            std::time::Duration::ZERO
+        );
+    }
 
     #[test]
     fn ok_outcome_is_not_an_error() {
