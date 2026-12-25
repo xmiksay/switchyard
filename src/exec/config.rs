@@ -11,7 +11,7 @@ pub struct CommandConfig {
     /// `SY_MAX_COMMANDS` (default 4): processes at once; more wait up to their `queue_ttl`.
     pub max_concurrent: usize,
     /// `SY_COMMAND_WORKDIR` (default `/tmp/sy`): each run's working directory is
-    /// `{workdir}/{run_id}`, removed after the run and wholesale at startup.
+    /// `{workdir}/{run_id}`, removed after the run; at startup every run-id-named entry goes.
     pub workdir: PathBuf,
     /// `SY_COMMAND_MAX_DURATION` (seconds, default 3600): no command runs longer, whatever its
     /// own `max_duration`.

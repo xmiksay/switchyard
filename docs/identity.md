@@ -253,15 +253,6 @@ Instance API/MCP/repozitáře určuje autorizaci a scope, takže se nic nevybír
 Mezi delegovanou a aplikační instancí se **nikdy nepadá automaticky**. Chybějící uživatel je chyba, ne přepnutí
 na širší identitu aplikace.
 
-**`env_from` commandu (F4)** dostane **raw credential** instance, ne hlavičku: hodnotu space
-`token` autorizace, nebo access token `app` autorizace mintovaný přes `client_credentials`
-(cache jako u volání). Smí jen instance s autorizací `token` nebo `app`: `delegated` ne (token
-volajícího do procesu na serveru nepatří, hook by ho ani neměl) a `none` ne (není co předat);
-plán to odmítne při uložení draftu i schválení. Je to vědomá výjimka z I4 (design §12): hodnota
-odejde do env procesu commandu. Výstup procesu se proti ní maskuje (`***`, i přes hranici
-ořezu), do `runs.*`, logu ani `runs.exec` se nedostane. Jen schválené space commandy a space
-instance — osobní commandy přijdou s runnerem (F6).
-
 ---
 
 ## 4. Delegace
@@ -384,10 +375,8 @@ Schvalování (definer rights, balíčky, hash) a verze space věcí (piny, sady
   nejde přesunout do jiného řádku. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
 - **Žádný credential z env (2b, O3).** `SY_CRED_*` je pryč: každý secret je zapečetěný v DB.
   Jedinou výjimkou je client secret login IdP (`SY_OIDC_CLIENT_SECRET`), konfigurace provozovatele.
-- **Command nevidí env serveru (F4).** Proces commandu začíná s prázdným env (jen `PATH`,
-  `HOME`, `TMPDIR`, `LANG`, statické `env` a `env_from`), a server se při startu přepne na
-  `PR_SET_DUMPABLE=0`, takže `/proc/<pid serveru>/environ` (`SY_SECRET_KEYS`, `DATABASE_URL`)
-  proces se stejným uid nepřečte ani se k serveru nepřipojí `ptrace`.
+- **Command nevidí env serveru (F4)**: prázdné env procesu, `PR_SET_DUMPABLE=0` (design §7). Jen
+  `env_from` předá raw credential `token`/`app` instance — výjimka z I4 ([Rozhodnutí 4](approvals.md#rozhodnutí-4)).
 - **Šev `SecretBackend` (2b).** Pečetění a otevírání jde přes trait `secret::SecretBackend`;
   dnes jediná implementace je lokální keyring. Vault/OpenBao Transit je **volitelná budoucí**
   komponenta (encrypt/decrypt/rewrap a rotace klíče v Transitu, šifrované hodnoty dál v

@@ -19,10 +19,11 @@ secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secre
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
 (hooks, schedules, `event()`, the trigger grant) and Fáze 4 (commands on the server) have landed.
-Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md)
+Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); phases and
-decisions: [`../docs/roadmap.md`](../docs/roadmap.md). The layers and contracts that must stay
+decisions: [`../docs/roadmap.md`](../docs/roadmap.md) (finished phases:
+[`../docs/roadmap_done.md`](../docs/roadmap_done.md)). The layers and contracts that must stay
 replaceable are in [`architecture.md`](../docs/architecture.md#replaceable-layers-and-contracts).
 Until a phase lands, this brief and `architecture.md` describe the current code, not the target.
 
@@ -198,7 +199,9 @@ TERM → grace → KILL at `max_duration` / on a drop / on shutdown, `SY_MAX_COM
 call `command(slug, args)` through their `commands` manifest (a child run on the command's package
 plan, `PlanKind::Command`). Drafts (O2): an unapproved command runs only for an approver/admin
 author; an editor has `POST /api/commands/{slug}/argv`. `serve` turns itself non-dumpable
-(`PR_SET_DUMPABLE=0`) and cleans the workdir at start.
+(`PR_SET_DUMPABLE=0`) and at start removes the workdir's run-id-named entries (nothing else; `/`
+is refused). An `Executor` without `with_commands` — the CLI — refuses every command
+(`exec::NoCommands`): only `serve` runs processes.
 
 **The space changes only by approval** (roadmap 2c, `versioning`, [`approvals.md`](../docs/approvals.md)).
 Live tables hold the approved state; a space write (admin API, MCP control plane, `import --space`,

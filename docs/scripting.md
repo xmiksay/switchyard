@@ -6,9 +6,8 @@ reference for writing one: every script-callable function, grouped by purpose, w
 and an example. It is written from `src/script/**`; if the two ever disagree, the code wins.
 
 The function list is pinned by `src/script/engine_probe.golden`, which
-`engine::tests::registered_functions_match_the_committed_golden_file` compares against — that test
-is what tells you if this page and the engine drift apart. Rune is pinned to an exact version
-(`rune = "=0.14.2"` in `Cargo.toml`).
+`engine::tests::registered_functions_match_the_committed_golden_file` compares against — the test
+that tells you if this page and the engine drift apart. Rune is pinned (`rune = "=0.14.2"`).
 
 ## What a script is, mechanically
 
@@ -44,13 +43,10 @@ declares:
   exposes it — a method above that endpoint's write ceiling is not reachable either
   (`EndpointPlan::script_instances`, `PlannedInstance::methods`). Manifest instances need not be
   tools of the endpoint (definer rights), but they are in the script's own scope.
-- **`endpoints`** — the second manifest (roadmap 2d): the endpoints `endpoint(name, tool, ...)`
-  may name (`EndpointPlan::script_endpoints`). A space script names space endpoints; a personal
-  one also its owner's, or space ones (checked on the owner's `call` each time). See
-  [`scripting_endpoint.md`](scripting_endpoint.md).
-- **`commands`** — the third manifest (Fáze 4): the commands `command(slug, args)` may run
-  (`EndpointPlan::script_commands`). Commands are space objects, so only a space script names
-  any. See [`scripting_commands.md`](scripting_commands.md).
+- **`endpoints`** / **`commands`** — the second and third manifests (2d, Fáze 4): what
+  `endpoint(name, tool, ...)` and `command(slug, args)` may name (`EndpointPlan::script_endpoints`,
+  `script_commands`). A space script names space endpoints; a personal one also its owner's, or
+  space ones (checked on the owner's `call` each time). Commands exist in the space only.
 - **`budgets`** — a script's own `max_calls`/`max_bytes`/`wall_clock`/`max_pages`/
   `max_concurrency`, folded with its endpoint's via `Budgets::fold` (element-wise `min`), so a
   script can only *narrow* what its endpoint allows (I6).
@@ -174,17 +170,12 @@ Every element `api_many` returns, and everything `api_try` returns:
   | `projection` | The declared projection failed against the actual response. |
   | `budget_exceeded` | Never attempted (the batch's call reservation was refused) or excluded by the post-hoc bytes/pages commit. Carries `axis` (`calls`, `bytes`, `wall_clock`, `pages`). |
 
-## Calling endpoints: `endpoint(name, tool, args)`
+## Calling endpoints and commands
 
-`endpoint("crm", "fetch-item", #{ id: id }).await?` calls one tool of a whole endpoint from the
-script's `endpoints` manifest, as a child run under that endpoint's ceiling, aliases and limits —
-see [`scripting_endpoint.md`](scripting_endpoint.md) for the rules and its error kinds.
-
-## Running commands: `command(slug, args)`
-
-`command("dig", #{ name: host }).await?` runs a command of the script's `commands` manifest — a
-process on the server — as a child run; `Ok` carries its exit code and (masked, cut) output for
-every process that ran to its end — see [`scripting_commands.md`](scripting_commands.md).
+`endpoint("crm", "fetch-item", #{ id: id }).await?` calls a tool of an endpoint in the script's
+`endpoints` manifest (under its ceiling, aliases and limits); `command("dig", #{ name: h })`
+runs a server process of its `commands` manifest. Each is a child run; see
+[`scripting_endpoint.md`](scripting_endpoint.md) and [`scripting_commands.md`](scripting_commands.md).
 
 ## Triggers: `event()`
 
