@@ -52,6 +52,9 @@ pub enum CallerKind {
     /// The trusted local operator running the `switchyard` binary directly. Never reachable
     /// from a network request — there is no transport that produces this variant.
     Cli,
+    /// An agent's run token (`sy_run_…`, Fáze 7): only `/mcp/{endpoint}` of the agent's
+    /// endpoints, only while its run is `dispatched`/`running`.
+    RunToken,
 }
 
 /// How a run's `caller_kind` column should read for a given [`CallerKind`] — the one place this
@@ -65,6 +68,7 @@ impl From<CallerKind> for RunCallerKind {
             CallerKind::Oauth => RunCallerKind::Oauth,
             CallerKind::IdpToken => RunCallerKind::IdpToken,
             CallerKind::Cli => RunCallerKind::Cli,
+            CallerKind::RunToken => RunCallerKind::RunToken,
         }
     }
 }
@@ -78,6 +82,8 @@ pub struct Caller {
     pub kind: CallerKind,
     pub principal: Principal,
     pub delegation: Delegation,
+    /// The agent run whose run token this is (Fáze 7): a tool call is a child of that run.
+    pub agent_run: Option<Uuid>,
 }
 
 impl Caller {
@@ -87,6 +93,7 @@ impl Caller {
             kind,
             principal,
             delegation: Delegation::None,
+            agent_run: None,
         }
     }
 
@@ -102,6 +109,7 @@ impl Caller {
             kind: CallerKind::Cli,
             principal: Principal::cli(),
             delegation: Delegation::None,
+            agent_run: None,
         }
     }
 
@@ -119,9 +127,10 @@ impl Caller {
     pub fn run_caller(&self) -> RunCaller {
         RunCaller {
             kind: RunCallerKind::from(self.kind),
-            id: match self.principal.space_token_id() {
-                Some(token) => format!("space-token:{token}"),
-                None => self.id().to_string(),
+            id: match (self.agent_run, self.principal.space_token_id()) {
+                (Some(run), _) => run.to_string(),
+                (None, Some(token)) => format!("space-token:{token}"),
+                (None, None) => self.id().to_string(),
             },
             user_id: self.principal.user_id(),
             token_id: self.principal.space_token_id(),

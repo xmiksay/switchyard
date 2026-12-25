@@ -35,6 +35,7 @@ fn kind_str(kind: CallerKind) -> &'static str {
         CallerKind::IdpToken => "idp_token",
         CallerKind::ServiceToken => "service_token",
         CallerKind::Cli => "cli",
+        CallerKind::RunToken => "run_token",
     }
 }
 

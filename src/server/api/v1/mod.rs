@@ -91,10 +91,15 @@ impl IntoResponse for Refusal {
 
 /// The bearer's caller, or the `401` to answer with.
 async fn bearer(state: &AppState, headers: &HeaderMap) -> Result<Caller, Refusal> {
-    authenticate_bearer(state, headers)
+    let caller = authenticate_bearer(state, headers)
         .await
         .map(|c| c.caller)
-        .map_err(Refusal::Unauthorized)
+        .map_err(Refusal::Unauthorized)?;
+    // A run token reaches only `/mcp/{endpoint}` (Fáze 7): here it is as unknown as anything.
+    if caller.kind == crate::server::identity::CallerKind::RunToken {
+        return Err(Refusal::NotFound);
+    }
+    Ok(caller)
 }
 
 fn unauthorized(challenge: BearerChallenge) -> Response {

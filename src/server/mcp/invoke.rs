@@ -110,7 +110,15 @@ async fn run_named_tool(
         caller: caller.run_caller(),
         delegation: caller.delegation.clone(),
         channel: RunChannel::Mcp,
-        parent: None,
+        // An agent's tool call (its run token, Fáze 7) is a child of the agent's run: in its tree,
+        // stopped with it, read with it.
+        parent: caller.agent_run.map(|run| crate::runtime::run::ParentRun {
+            id: run,
+            deadline: std::time::Instant::now() + state.cfg.agents.max_duration,
+            lineage: Vec::new(),
+            budgets: Default::default(),
+            ancestors: vec![run],
+        }),
         trigger: None,
     };
     let mut handle = match state.runs.launch(state.executor(), spec).await {

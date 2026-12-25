@@ -250,6 +250,8 @@ pub fn run_visibility(caller: &Caller) -> RunVisibility {
         (authz::Subject::SpaceToken(token_id), _) => RunVisibility::Token(token_id),
         // Never an API caller; no token holds its id, so it reads nothing.
         (authz::Subject::SpaceTrigger(id), _) => RunVisibility::Token(id),
+        // A run token never reaches the API.
+        (authz::Subject::RunToken(id), _) => RunVisibility::Token(id),
         (authz::Subject::Cli, _) => RunVisibility::All,
         (authz::Subject::User(_), EndpointGrants::All) if p.perms.has(Role::Admin) => {
             RunVisibility::All

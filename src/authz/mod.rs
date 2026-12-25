@@ -72,6 +72,10 @@ pub enum Subject {
     /// A space hook or schedule firing (Fáze 3): no person, no rights of its own — it starts
     /// only its approved script, which runs on its approval (definer rights).
     SpaceTrigger(Uuid),
+    /// A space agent's run token (Fáze 7; the id is the agent run's): no person — exactly the
+    /// space endpoints of the approved agent, called (definer rights). A personal agent's token
+    /// is its owner (`User`) narrowed to the agent's endpoints.
+    RunToken(Uuid),
 }
 
 /// An authenticated caller as authorization sees it.
@@ -109,6 +113,15 @@ impl Principal {
         }
     }
 
+    /// A space agent's run token: its endpoints, called, nothing else.
+    pub fn run_token(run: Uuid, endpoints: BTreeSet<Slug>) -> Self {
+        Self {
+            subject: Subject::RunToken(run),
+            perms: Arc::new(Perms::default()),
+            endpoint_grants: EndpointGrants::Only(endpoints),
+        }
+    }
+
     /// A space trigger's run identity: no rights, no endpoint, no delegation.
     pub fn space_trigger(trigger_id: Uuid) -> Self {
         Self {
@@ -122,7 +135,10 @@ impl Principal {
     pub fn user_id(&self) -> Option<Uuid> {
         match self.subject {
             Subject::User(id) => Some(id),
-            Subject::Cli | Subject::SpaceToken(_) | Subject::SpaceTrigger(_) => None,
+            Subject::Cli
+            | Subject::SpaceToken(_)
+            | Subject::SpaceTrigger(_)
+            | Subject::RunToken(_) => None,
         }
     }
 
@@ -130,7 +146,9 @@ impl Principal {
     pub fn space_token_id(&self) -> Option<Uuid> {
         match self.subject {
             Subject::SpaceToken(id) => Some(id),
-            Subject::Cli | Subject::User(_) | Subject::SpaceTrigger(_) => None,
+            Subject::Cli | Subject::User(_) | Subject::SpaceTrigger(_) | Subject::RunToken(_) => {
+                None
+            }
         }
     }
 
@@ -193,7 +211,7 @@ pub fn check(
         // Starts its script and nothing else; that script's manifest is definer rights.
         return Err(Denied::NotFound);
     }
-    if let Subject::SpaceToken(_) = caller.subject {
+    if let Subject::SpaceToken(_) | Subject::RunToken(_) = caller.subject {
         // Its grant list is its whole authority: a space endpoint it names, called — never
         // reviewed, never anything personal.
         return match (endpoint.scope, verb) {
@@ -224,7 +242,7 @@ pub fn check(
 pub fn owner_may_call(who: &Principal, slug: &Slug) -> bool {
     match who.subject {
         Subject::Cli => true,
-        Subject::SpaceToken(_) | Subject::SpaceTrigger(_) => false,
+        Subject::SpaceToken(_) | Subject::SpaceTrigger(_) | Subject::RunToken(_) => false,
         Subject::User(_) => {
             let p = &who.perms;
             p.has(Role::Admin) || p.has(Role::Approver) || p.endpoint_call(slug)
