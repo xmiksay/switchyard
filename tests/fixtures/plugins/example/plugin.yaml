@@ -51,10 +51,11 @@ pack:
   scripts:
     example-normalize:
       source: |
-        let b = event["body"];
-        #{ "type": event["type"], "id": b["id"] }
+        let e = json_parse(event)?;
+        let b = e["body"];
+        #{ "type": e["type"], "id": b["id"] }
       params:
-        - {name: event, location: local, type: object, required: true, position: 0}
+        - {name: event, location: local, type: string, required: true, position: 0}
     example-old:
       source: "1"
   endpoints:

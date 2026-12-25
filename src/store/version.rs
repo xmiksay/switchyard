@@ -326,12 +326,18 @@ impl<C: Conn> VersionStore<C> {
         Ok(())
     }
 
-    async fn replace_pins(&self, rec: &VersionRecord) -> Result<(), StoreError> {
+    /// Drops the pins a pending version holds (before it is withdrawn with its dependencies).
+    pub(crate) async fn clear_pins(&self, id: Uuid) -> Result<(), StoreError> {
         version_pins::Entity::delete_many()
-            .filter(version_pins::Column::VersionId.eq(rec.id))
+            .filter(version_pins::Column::VersionId.eq(id))
             .exec(&self.db)
             .await
-            .map_err(db_err("version::replace_pins"))?;
+            .map_err(db_err("version::clear_pins"))?;
+        Ok(())
+    }
+
+    async fn replace_pins(&self, rec: &VersionRecord) -> Result<(), StoreError> {
+        self.clear_pins(rec.id).await?;
         for (dep_object, dep_version) in &rec.pins {
             version_pins::ActiveModel {
                 version_id: Set(rec.id),

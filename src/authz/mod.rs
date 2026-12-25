@@ -18,6 +18,7 @@
 
 pub mod drafts;
 mod perms;
+mod plugins;
 pub mod scope_rules;
 mod triggers;
 
@@ -26,6 +27,7 @@ pub use drafts::{
     may_run_unapproved_application, may_run_unapproved_command, may_test_command,
 };
 pub use perms::{Perms, Role};
+pub use plugins::{can_manage_plugins, can_read_plugins};
 pub use triggers::{can_manage_trigger, can_read_trigger, may_start_script};
 
 use std::collections::BTreeSet;

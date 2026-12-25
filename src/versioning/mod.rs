@@ -27,7 +27,7 @@ pub use approve::{
     ChangeEntry, ChangeKind, ChangeSet, DecideError, approve, change_sets, discard, load_set,
     reject,
 };
-pub use draft::{DraftChange, DraftError, propose};
+pub use draft::{DraftChange, DraftError, propose, propose_in};
 pub use materialize::{MaterializeError, materialize};
 pub use preview::{draft_package, draft_plans};
 pub use read::{ObjectVersions, object, objects};

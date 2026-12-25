@@ -138,3 +138,17 @@ fn the_hook_verify_merges_the_extra_headers() {
         0
     );
 }
+
+#[test]
+fn every_param_must_convert() {
+    let yaml = EXAMPLE.replace(
+        "{name: event, location: local, type: string,",
+        "{name: event, location: local, type: object,",
+    );
+    let m = Manifest::parse(&yaml).expect("parses");
+    assert!(
+        problems(&m).iter().any(|e| e.contains("param type")),
+        "{:?}",
+        problems(&m)
+    );
+}

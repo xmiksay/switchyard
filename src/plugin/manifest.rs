@@ -179,6 +179,24 @@ impl Manifest {
         if let Err(problems) = crate::pack::validate(&self.pack) {
             errors.extend(problems.iter().map(|p| format!("pack: {p}")));
         }
+        // What `pack::validate` leaves to the import: every param must convert (a script param
+        // is never an `object`, so a normalizer takes its event as JSON text).
+        let params = self
+            .pack
+            .api_calls
+            .iter()
+            .flat_map(|(k, c)| c.params.iter().map(move |p| (k, p)))
+            .chain(
+                self.pack
+                    .scripts
+                    .iter()
+                    .flat_map(|(k, s)| s.params.iter().map(move |p| (k, p))),
+            );
+        for (owner, param) in params {
+            if let Err(e) = crate::pack::convert::param_from_pack(param) {
+                errors.push(format!("pack: {owner:?}: {e}"));
+            }
+        }
         if !self.pack.commands.is_empty() {
             errors.push("pack: a plugin carries no commands".to_owned());
         }

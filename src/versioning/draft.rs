@@ -368,11 +368,14 @@ async fn persist<C: Conn>(tx: &Stores<C>, heads: &Heads) -> Result<(), DraftErro
             _ => {}
         }
     }
-    // Withdrawals last: the pins naming them were just recomputed away.
-    for head in heads.0.values() {
-        if let Some(id) = head.withdrawn {
-            versions.delete_pending(id).await?;
-        }
+    // Withdrawals last: the pins naming them were just recomputed away — except the pins of
+    // other withdrawn drafts (a plugin's whole install withdrawn at once), so drop those first.
+    let withdrawn: Vec<Uuid> = heads.0.values().filter_map(|h| h.withdrawn).collect();
+    for id in &withdrawn {
+        versions.clear_pins(*id).await?;
+    }
+    for id in withdrawn {
+        versions.delete_pending(id).await?;
     }
     Ok(())
 }
