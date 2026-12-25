@@ -73,8 +73,9 @@ Běh                                volání s krátkodobým tokenem
 - **Delegovaná instance (OBO / token exchange) jede vždy na tokenu toho, kdo běh spustil.** Platí pro přímé volání
   toolu z UI nebo MCP, pro space balíček zavolaný uživatelem i pro osobní rutinu. Za jiného
   uživatele nevolá nikdo, ani `admin`.
-- **Space hook a cron delegaci nemají**, takže delegované instance v nich skončí
-  `no_user_assertion`. Statická kontrola to ohlásí už při uložení.
+- **Space hook a cron delegaci nemají** (`Subject::SpaceTrigger`). Statická kontrola odmítne
+  zapnout trigger, jehož skript na delegovanou instanci dosáhne (F3), a spuštění rozbitého
+  triggeru skončí `refused` dřív, než by se cokoli mintovalo.
 - **Osobní hook a cron** mají dvě cesty, jak dosáhnout na API jako uživatel (sekce 4):
   - **uložený grant:** delegace z refresh tokenu login IdP, který si uživatel výslovně
     povolil pro své triggery,
@@ -270,7 +271,11 @@ na širší identitu aplikace.
   - Platí, dokud grant žije v IdP (u Entra klouzavě, omezuje Conditional Access a sign-in
     frequency). Vypršení → `delegation_expired` a výzva k novému povolení.
   - Odvolání: vypnutí v UI, `user disable`, zrušení v IdP. Vše smaže grant i jeho cache.
-  - Run zaznamená, že jel na trigger grantu, ne na interaktivní delegaci.
+  - Run zaznamená, že jel na trigger grantu (`runs.delegation = trigger`), ne na interaktivní
+    delegaci.
+  - **Implementace (F3):** vlastní OIDC kolo jako MCP grant (`GET /api/grants/trigger/start`,
+    `prompt=none`, pak interaktivně), nejvýš jeden na uživatele (nové kolo starý nahradí),
+    `GET /api/grants?kind=trigger`, odvolání `DELETE /api/grants/{id}` (UI „Delegace“).
 - Druhá cesta pro dlouhé a neinteraktivní běhy jsou **nedelegované autorizace** (`oauth`,
   `token`, `app`) a systémové tokeny.
 - Instance drží odkaz na grant, nikdy token. Run zaznamená použitý tok, app a subjekt
@@ -288,15 +293,17 @@ Používají je jen agenti, popis je v [`agents.md`](agents.md#repozitáře).
 
 ### Práva
 
-Jednotkou přístupu je **endpoint** (design §9). Per-slug práva jsou jen dvě a obě na
-endpointu: **volat** jeho tools a **číst** jejich runy. Všechno ostatní pokrývají obecné
-role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic neschvaluje.
+Jednotkou přístupu je **endpoint** (design §9): per-slug práva **volat** jeho tools a **číst**
+jejich runy. Fáze 3 přidala tři exact-match práva k triggerům (níže). Všechno ostatní pokrývají
+obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a nic neschvaluje.
 
 | Claim | Smí |
 |---|---|
 | `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
 | `endpoint.<slug>.call` | volat všechny tools endpointu (přes MCP, HTTP API i z osobních skriptů a rutin) |
 | `endpoint.<slug>.review` | číst všechny runy tools endpointu (vstupy, výstupy, chyby), i cizí, kvůli ladění |
+| `hook.<slug>.review`, `schedule.<slug>.review` | číst runy space hooku / cronu a jeho doručení / spuštění (a přehrát uložené doručení); `approver` bez něj ne (F3) |
+| `script.<slug>.call` | osobní hook nebo cron smí spouštět schválený space skript (kontrola při uložení i při každém spuštění, F3) |
 | `agent.<slug>.call` | spustit agenta |
 | `agent.<slug>.read` | číst instance a runy agenta (vždy, i iniciátor) |
 | `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |

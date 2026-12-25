@@ -23,8 +23,8 @@ fází.
 | `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
 | `endpoint` | Explicitní seznam (celé instance API, skripty, commandy, vnořené endpointy), aliasy, rozpočty, strop read/write, který omezuje i api_calls celých instancí; zveřejní se přes MCP i HTTP API (sekce 9). |
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
-| `hook` | URL, preset ověření a secret (write-only), cílový skript, retry policy, limit payloadu. Žádný filtr ani vlastní logika. |
-| `schedule` | Plánovaná úloha (cron): výraz, časová zóna, cílový balíček, argumenty, overlap policy. Sekce 6. |
+| `hook` | URL, `verify` (preset ověření) a secret (write-only), cílový schválený skript, `max_attempts`, limity payloadu a fronty. Žádný filtr ani vlastní logika. Není verzovaný. |
+| `schedule` | Plánovaná úloha (cron): výraz, časová zóna, cílový schválený skript, argumenty. Overlap = skip. Není verzovaný. Sekce 6. |
 | `runner` | Registrovaný runner: `kind` (`daemon` / `k8s`), labely, scope (space / osobní), token (sha256), poslední heartbeat. |
 
 ---
@@ -99,8 +99,8 @@ fází.
 | `Oauth` (MCP klient) | snapshot vlastníka tokenu |
 | `IdpToken` (access token login IdP přímo) | claim tokenu; jen klienti z `SY_OIDC_ALLOWED_CLIENTS` |
 | `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam endpointů |
-| `Hook(space)`, `Schedule(space)` | žádná vlastní práva: spustí jen schválený cílový balíček, který běží na svém schválení |
-| `Hook(user U)`, `Schedule(user U)` | jako U (co smí U volat ze space, smí i jeho triggery); delegace jen z trigger grantu U |
+| `Hook(space)`, `Schedule(space)` | `SpaceTrigger`: žádná vlastní práva, spustí jen schválený cílový skript, který běží na svém schválení; runy čte `admin` a `hook|schedule.<slug>.review` |
+| `Hook(user U)`, `Schedule(user U)` | jako U přes bránu při každém spuštění (space skript jen s `script.<slug>.call`); delegace jen z trigger grantu U |
 | `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; jen systémové (aplikační) instance, žádná práva uživatele |
 | `Cli` | vše kromě schvalování |
 
@@ -154,7 +154,7 @@ navíc nepřežije deadline rodiče. Povinné `max_duration` v definici přijde 
 | `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.read` |
 | `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
 | `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas` | stavová DB (sekce 5, Stav) |
-| `event()` | doručení webhooku: `#{type, delivery_id, received_at, headers, body}`; `headers` jen allowlist presetu (nikdy secret), `body` zparsovaný JSON nebo text |
+| `event()` | doručení webhooku: `#{type, delivery_id, received_at, headers, body}`; `headers` jen allowlist presetu (nikdy secret), `body` zparsovaný JSON nebo text. U cronu `#{type: "schedule", delivery_id, received_at, scheduled_for, headers: #{}, body: ()}`, mimo trigger `()`; vnořený tool ho dědí, `endpoint()` ne |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |
 
 - I7 se ruší, zůstává jen pořadí výsledků fan-outu (`run_calls.seq`).
@@ -219,29 +219,31 @@ uložení → **202** → asynchronní skript. Jádro má jen dva obecné preset
 algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
 Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) budou dodávat pluginy
 ([`plugins.md`](plugins.md)), zatím se nastavují ručně nad `hmac` a `token`.
-Hook bez secretu nejde uložit. **Přehrát doručení:** uložené doručení (nebo vložený
-payload) jde spustit proti draftu cílového balíčku, jen autorem draftu a s jeho právy.
-Tak se hook otestuje end-to-end před schválením. Secret je write-only (UI ani API ho nevrátí). Retry jen při
-selhání před prvním krokem se zápisem (api_call `write`, command, agent). Jinak `failed` a
-ruční spuštění.
+Zapnutý hook bez secretu nejde uložit. **Přehrát doručení:** uložené doručení (jen jeho
+čtenář) nebo vložený payload jde spustit proti draftu cílového skriptu, jen autorem draftu
+([`approvals.md`](approvals.md#rozhodnutí-3), O3). Secret je write-only. Retry jen při selhání
+před prvním zápisem (api_call `write`, později command, agent; `state_*` ne) kdekoli ve stromu
+runu, `max_attempts`, backoff 30 s → 30 min; jinak `failed` a ruční redelivery. Limity:
+`max_payload_bytes` (`413`), `max_pending` (`503` + `Retry-After`), `max_concurrent`. Fronta
+doručení je v Postgresu, restart nic neztratí.
 
 ### Plánované úlohy (cron)
 
-`schedule` spouští balíček podle cron výrazu (`0 7 * * 1-5`, časová zóna v definici).
-Space schedule zakládá a mění `admin` a cílem je jen schválený space balíček. Osobní schedule
-má každý `member` nad svými balíčky.
+`schedule` spouští skript podle cron výrazu (5 polí, `0 7 * * 1-5`, IANA časová zóna v
+definici). Space schedule zakládá a mění `admin` a cílem je jen schválený space skript. Osobní
+schedule má každý `member` nad svými skripty (space skript s `script.<slug>.call`).
 
 - Space cron nemá delegaci, cíl s delegovanou instancí (i tranzitivně) ohlásí statická
   kontrola při uložení.
   Osobní cron jede na trigger grantu vlastníka, pokud ho povolil ([`identity.md`](identity.md)
   §4), jinak platí stejná kontrola.
-- **Overlap:** pokud předchozí run ještě běží, nový se přeskočí (`skipped`, viditelné v
-  historii). Volitelně `overlap: queue`.
-- **Výpadek:** zmeškané běhy se nedohánějí. Po startu se naplánuje jen nejbližší další.
-  Volitelně `catch_up: last` spustí jeden zmeškaný.
-- Scheduler běží v serveru (1 replika). Termíny drží v Postgresu (`next_run_at`), takže
-  restart nic neztratí ani nezdvojí.
-- Argumenty jsou statické v definici, šablona může použít jen `{schedule.fired_at}`.
+- **Overlap:** běží-li předchozí run, nový se přeskočí (`skipped`), i u „spustit teď“.
+- **Výpadek:** nedohání se; termín starší než 60 s je jednou `missed`, další až v budoucnu.
+  (`overlap: queue` a `catch_up: last` jsou odložené.)
+- Scheduler v serveru (1 replika), termíny v Postgresu (`next_run_at`); spuštění se zapíše
+  jednou (`UNIQUE (schedule_id, scheduled_for)`) v transakci, která termín posune. Pád před
+  startem runu označí spuštění `refused` (nejvýš jednou, vědomě).
+- Argumenty jsou statické v definici a projdou schématem skriptu; čas spuštění je v `event()`.
 
 ---
 

@@ -20,6 +20,9 @@ Three levels of use:
    credentials), or with a stored token.
 4. **Portable** — definitions export as a credential-free YAML pack; the recipient wires up their
    own authorization.
+5. **Triggered** — a **hook** (`POST /hooks/{slug}`, verified by an `hmac` signature or a
+   `token`) or a **schedule** (cron in a time zone) starts an approved script on its own; the
+   script reads what started it with `event()`.
 
 It is explicitly **not** an aggregator of existing MCP servers, not a generic OpenAPI→MCP
 generator, and not a host for anyone else's credentials.
@@ -90,6 +93,17 @@ returns `{"id":"3","title":"Item 3"}`. That difference is the product. Ask for i
 get `isError: true` carrying the upstream's own 404 message rather than its error body dressed up
 as data.
 
+A hook (Hooks screen, or `POST /api/hooks`) gives a sender a URL. A GitHub-style `hmac` hook
+over the script `echo` with the secret `s3cret` takes a delivery like this — `202` and the script
+runs asynchronously; the same `X-GitHub-Delivery` again is a `200 duplicate`:
+
+```bash
+BODY='{"ref":"main"}'
+SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac s3cret -hex | sed 's/^.* //')"
+curl -s -X POST http://127.0.0.1:8080/hooks/gh -H 'Content-Type: application/json' \
+  -H "X-Hub-Signature-256: $SIG" -H 'X-GitHub-Delivery: d-1' -H 'X-GitHub-Event: push' -d "$BODY"
+```
+
 Then point a client at it:
 
 ```bash
@@ -150,6 +164,7 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_PASSWORD_LOGIN` | dev/test only: the local password form, off by default |
 | `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per scope / 10 compares per run) |
 | `SY_RUN_MAX_DURATION` / `SY_API_MAX_WAIT` | the run watchdog in seconds (300) / the cap of `?wait=` on `/api/v1` in seconds (120) |
+| `SY_TRIGGER_RETENTION_DAYS` | finished hook deliveries (and their dedupe) and schedule firings are kept this many days (7; `0` keeps) |
 | `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
 
 **Releasing:** bump `version` in `Cargo.toml`, merge, then push a tag `vX.Y.Z` matching it.

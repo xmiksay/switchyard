@@ -177,6 +177,12 @@ Every element `api_many` returns, and everything `api_try` returns:
 script's `endpoints` manifest, as a child run under that endpoint's ceiling, aliases and limits —
 see [`scripting_endpoint.md`](scripting_endpoint.md) for the rules and its error kinds.
 
+## Triggers: `event()`
+
+`event()` returns the hook delivery or schedule firing that started the run (`()` otherwise); a
+hook delivery is retried only before the run's first `write` — `state_*` does not count. See
+[`scripting_triggers.md`](scripting_triggers.md) for its shape and idempotence.
+
 ## State: `state_get`, `state_set`, `state_delete`, `state_compare`, `state_cas`
 
 A key-value store that keeps values between runs — processed ids, an agent instance id to poll

@@ -38,6 +38,11 @@ packages:
   nepochází z téhož pluginu, je chyba. Hook a cron z packu založí jen `admin`.
 - **Konfigurace:** instalující vyplní autorizace a secret hooku. Secrets nikdy nejsou
   součástí packu.
+- **Preset hooku (od F3):** preset pluginu je jen pojmenovaná šablona dokumentu `hooks.verify`
+  (`{preset: hmac|token, header, algorithm, encoding, prefix, timestamp?, delivery_header,
+  type_header | type_pointer, headers}`), kterou instalace zkopíruje do hooku a nastaví
+  `source_plugin_id`. Hook z pluginu vzniká **vypnutý a bez secretu**; zapne ho `admin` po
+  vyplnění secretu a schválení cílového skriptu. Schéma ani intake se kvůli pluginům nemění.
 - **Aktualizace** na novou verzi mění hashe, takže dotčené věci jdou znovu do draftu.
 - První pluginy: GitHub, GitLab (místo dřívějších vestavěných presetů), Slack, Telegram.
 - **Zdroj:** pluginy žijí v tomto repozitáři jako YAML ve složce `plugins/<name>/plugin.yaml`

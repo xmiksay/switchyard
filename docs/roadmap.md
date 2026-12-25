@@ -8,8 +8,9 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 ## Stav
 
-Fáze 0, Fáze 1 (Rune a stav) a celá **Fáze 2** (2a identita a práva, 2b autorizace a instance,
-2c schvalování a verze, 2d endpointy, HTTP API a runy) jsou hotové. Další krok je **Fáze 3**.
+Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b autorizace a instance,
+2c schvalování a verze, 2d endpointy, HTTP API a runy) a **Fáze 3** (hooky a cron) jsou hotové.
+Další krok je **Fáze 4**.
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
 pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
@@ -193,10 +194,13 @@ s 2c): dokud nebylo schvalování, zapisoval do space jen `admin`. Podfáze se n
 Entita `hook` (presety `hmac` s timestampem a `token`, dedupe, 202 + asynchronní balíček,
 retry jen před prvním zápisem, `event()`), entita `schedule` (cron, overlap, bez dohánění),
 trigger grant pro osobní triggery, registrace a správa v UI, přehrání doručení proti draftu.
-Před začátkem cílený návrh (sekce *Otevřené otázky*).
 **Hotovo:** platný i neplatný podpis pro každý preset, replay a duplicitní doručení, limit
 payloadu, cron přes restart (nic se neztratí ani nezdvojí), overlap a statická kontrola, že
 trigger nevede k delegované instanci.
+**Rozhodnutí 3:** [`approvals.md`](approvals.md#rozhodnutí-3) (O1 cíl = schválený skript bez
+stropu, runy čte `admin` a `hook|schedule.<slug>.review`, osobní trigger smí space skript s
+`script.<slug>.call`; O2 rozbitý trigger dostane `problems`, schválení projde; O3 uložené
+doručení přehraje jen jeho čtenář; O4 `state_*` není zápis pro retry).
 
 ### Fáze 4 — Příkazy na serveru
 Entita `command`, backend `server` za traitem `Executor` (později přibude `runner`): argv bez
@@ -342,7 +346,8 @@ Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
 
 - **S6:** `agent.<slug>.call|write` agenta s Bashem na sdíleném space runneru je fakticky
   role na úrovni approvera.
-- **S7:** přehrání uloženého doručení dává autorovi draftu cizí payloady.
+- **S7:** přehrání uloženého doručení dává autorovi draftu cizí payloady. *Vyřešeno (F3, O3):*
+  uložené doručení přehraje jen ten, kdo ho smí číst; ostatní jen vložený payload.
 - **S8:** globálně unikátní slug prozradí existenci cizích osobních objektů a dovolí squatting.
 
 - **Webhooky:** dedupe klíč = `delivery_id` z hlavičky presetu, jinak sha256 těla, `hmac` s podepsaným timestampem a oknem,
@@ -390,14 +395,8 @@ Otevřená a přijatá rizika:
 
 ---
 
----
-
 ## Otevřené otázky
 
-K Fázi 3 (rozhodne se v cíleném návrhu před fází):
-1. Přehrání uloženého doručení: kdo smí (S7).
-2. Retence dedupe záznamů a uložených payloadů, rate limit a `max_concurrent` hooku.
-3. Statická kontrola delegace u triggeru: odmítnout, nebo varovat; co při schválení verze,
-   která delegovanou instanci do stromu přidá.
-4. Počítá se `state_set` / `state_cas` jako „zápis“ pro pravidlo retry?
-5. `event().type` u obecného presetu.
+Otázky k Fázi 3 jsou uzavřené ([`approvals.md`](approvals.md#rozhodnutí-3)): 1 → O3, 2 →
+retence `SY_TRIGGER_RETENTION_DAYS` + `max_pending` / `max_concurrent` per hook, 3 → O2,
+4 → O4, 5 → `type_header`, jinak `type_pointer`.

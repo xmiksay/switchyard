@@ -26,7 +26,7 @@
 //! | I3 | A param value is always a leaf: it can never alter the request's origin, path structure (nor leave the service's `base_url` path prefix), method, or any header outside the parameterisable-header allowlist. | [`http::url_template`], [`http::bind`] |
 //! | I4 | A credential has no path to a `String` that reaches a model-visible surface. | [`secret::Secret`] (no `Display`/`Serialize`), [`http::redact`] |
 //! | I5 | The instance ↔ origin binding (which credential goes where) is set by a human. An agent can neither propose nor change it. | `resolve::instance_bind`, `pub(crate)` writes in [`store`] |
-//! | I6 | Budgets (calls, bytes, wall clock, pages) are enforced by the runtime, never by the script; no run outlives `SY_RUN_MAX_DURATION`, nor a child run its parent (2d). | [`runtime::budget`], [`runtime::run`] |
+//! | I6 | Budgets (calls, bytes, wall clock, pages) are enforced by the runtime, never by the script; no run outlives `SY_RUN_MAX_DURATION`, nor a child run its parent (2d); a hook bounds its body, its queue and its runs at once (`max_payload_bytes`, `max_pending`, `max_concurrent`, Fáze 3). | [`runtime::budget`], [`runtime::run`], [`server::triggers`] |
 //!
 //! I7 (deterministic execution) is **retired** (roadmap Fáze 1): Rune objects have no stable
 //! iteration order, and a script may read the clock (`now()`) and the state store. What survives
@@ -35,10 +35,12 @@
 //! crate-wide `BTreeMap`/`BTreeSet` convention, so generated schemas, packs and digests stay
 //! byte-stable. Older comments that cite "I7" for an ordering property mean exactly this.
 //!
-//! I4 is about *leaking*, not about *persistence*. Three columns hold a usable secret, all sealed
+//! I4 is about *leaking*, not about *persistence*. Four columns hold a usable secret, all sealed
 //! through the [`secret::SecretBackend`] (AES-256-GCM `secret::Keyring`, `SY_SECRET_KEYS`):
-//! `authorizations.credential` (a `token` authorization's value), `external_apps.client_secret`
-//! and `grants.refresh_token` (the login IdP's refresh token of a session or MCP grant). The
+//! `authorizations.credential` (a `token` authorization's value), `external_apps.client_secret`,
+//! `grants.refresh_token` (the login IdP's refresh token of a session, MCP or trigger grant) and
+//! `hooks.secret` (Fáze 3: only the intake opens it, to verify a delivery; views report
+//! `has_secret`, and neither the signature nor the token header is ever stored). The
 //! server's own tokens, sessions and passwords are stored only as hashes, and the login IdP's
 //! client secret is environment-only. A stored value is write-only from every surface: [`store`]
 //! hands it back only as a [`secret::Secret`] (no `Display`, `Serialize` or `Deref`; it leaves only

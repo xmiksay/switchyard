@@ -29,7 +29,9 @@ věci a jak se verzují. Odkaz „identity §7, Verze“ míří sem.
 - Space hook a cron spravuje `admin` (nemají vlastní hash, admin je důvěryhodný) a smí
   spouštět **jen schválené** balíčky bez delegovaných instancí. Kontrola je **tranzitivní**
   přes celý strom manifestů (balíček → vnořený balíček → agent). Probíhá při uložení
-  triggeru i při schválení každé nové verze balíčku ve stromu. Nemají vlastní práva.
+  triggeru (`422`), při schválení každé nové verze balíčku ve stromu (schválení projde,
+  trigger dostane `problems`, [Rozhodnutí 3](#rozhodnutí-3)) a při každém spuštění. Nemají
+  vlastní práva.
 - **Surové credentialy** (`env_from`, token externího MCP, git token) dostane jen schválený
   space balíček na serveru nebo space runneru. Osobní kontext používá space instance jen
   voláním přes server (api_call nebo schválený space balíček). `env_from` míří na instanci
@@ -158,3 +160,47 @@ Endpointy, HTTP API a runy (roadmap Fáze 2d, cílený návrh nad kódem); **O1�
   `{base}/mcp` na všechny, které smí uživatel volat — stejné granty jako na MCP, žádná zvláštní
   audience pro HTTP API.
 - **Systémové tokeny nejsou definice:** space token vydává a odvolává `admin` hned, neverzuje se.
+
+## Rozhodnutí 3
+
+Cílený návrh Fáze 3 (hooky a cron) nad kódem 2d; rozhodnutí uživatele mají přednost.
+
+- **Triggery nejsou verzované (T8).** `hook` a `schedule` mění `admin` (space) nebo vlastník
+  (osobní) hned, jako space token. Schvaluje se jen to, co spouští: živé tabulky drží jen
+  schválený stav, takže neschválený skript produkce nikdy nespustí.
+- **O1 — cíl je přímo schválený skript** (hook i cron), ne endpoint + tool. Run jede nad
+  syntetickým *plánem balíčku* (`resolve::build_script_plan`, `PlanKind::Script`): skript jako
+  jediný tool, jeho manifest (`script_instances`, `script_endpoints`), jeho rozpočty a
+  `wall_clock`, **bez stropu** (manifest schváleného skriptu = definer rights).
+  `runs.target_kind = script`, `runs.endpoint_slug` NULL, `caller_kind = hook | schedule`,
+  `caller_id` = slug triggeru (i u podřízených runů). Space trigger smí jen space skript,
+  osobní svůj osobní skript **nebo** schválený space skript, má-li vlastník `script.<slug>.call`
+  (nebo `admin`) — kontroluje se při uložení/zapnutí (`422`) a při **každém** spuštění
+  (`load_principal`, jinak `refused`).
+- **Kdo čte runy, doručení a spuštění:** `admin` a nová exact-match práva z IdP
+  `hook.<slug>.review` / `schedule.<slug>.review` (space trigger, run bez iniciátora); osobní
+  trigger vlastník. `approver` bez review nečte. Podřízené runy (`endpoint()`) se řídí pravidlem
+  2d: log teče nahoru ke čtenáři kořene.
+- **Statická kontrola (T9):** skript existuje a jde naplánovat, hook přijme `{}` (doručení je
+  `event()`), cron jeho `args`, a nic, kam skript dosáhne (manifest, tranzitivně každý endpoint z
+  `endpoints` manifestu celý), nepoužívá `delegated` autorizaci — ledaže jde o osobní trigger
+  s trigger grantem vlastníka. Uložení nebo zapnutí, které neprojde, je `422` se všemi
+  problémy; vypnutý trigger se uloží s nimi.
+- **O2 — schválení, které trigger rozbije, projde.** `versioning::approve` po materializaci
+  v téže transakci přepočítá všechny triggery (`trigger::recheck_all`) a uloží jejich
+  `problems` (UI „broken“). Trigger se tiše nevypíná: každé spuštění s problémem skončí
+  `refused` s důvodem, run nevznikne a delegovaná instance se nikdy nepoužije. Problém zmizí
+  při další kontrole (uložení triggeru nebo další schválení), pokud už neplatí. Smazání
+  cílového skriptu trigger odpojí (`script_id` NULL), je pak broken.
+- **O3 — přehrání (S7):** uložené doručení přehraje jen ten, kdo ho smí číst (`admin`,
+  `hook.<slug>.review`, vlastník osobního hooku), a navíc platí pravidla draft běhu (draft
+  spouští jen autor jeho čekající verze). Ostatní smí jen vložený payload. Přehrání je
+  testovací run (`channel = test`) nad draftem skriptu, je-li čekající, jinak nad schváleným
+  skriptem s test-run právy přehrávajícího; ověření se přeskočí, `delivery_id` má prefix
+  `replay:` a doručení se nemění.
+- **O4 — `state_*` se jako zápis pro retry nepočítá.** Retry hooku jen před prvním dispatchem
+  api_callu s `access = write` kdekoli ve stromu runu (`runs.first_write_at`); idempotenci
+  stavu řeší skript (`scripting.md`).
+- **Odloženo:** `overlap: queue`, `catch_up: last`, sekundové pole cronu, hooky a crony v
+  packu / pluginu (F5, sloupec `source_plugin_id` existuje), hooky v MCP control plane a CLI
+  (nesou secret, I4), globální rate limit, víc replik.
