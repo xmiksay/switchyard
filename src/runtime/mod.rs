@@ -43,6 +43,7 @@ pub mod partial;
 pub mod recorder;
 pub mod registry;
 pub mod run;
+pub(crate) mod script_agent;
 pub(crate) mod script_command;
 mod setup;
 pub mod snapshot;
@@ -125,7 +126,9 @@ pub const DEFAULT_MAX_DURATION: Duration = Duration::from_secs(300);
 
 /// The single entry point shared by the MCP data plane, the HTTP API, test runs and the CLI.
 /// [`run`] holds the run itself (start, body, finish); [`registry`] the in-process task that
-/// owns one and outlives the request that started it.
+/// owns one and outlives the request that started it. Cheap to clone (handles and settings): a
+/// detached run (a script's `agent()`) gets its own.
+#[derive(Clone)]
 pub struct Executor {
     stores: Stores,
     pool: Arc<UpstreamPool>,

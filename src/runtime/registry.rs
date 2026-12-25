@@ -163,6 +163,16 @@ impl RunRegistry {
     }
 
     /// Starts `spec` (its row is written before this returns) and runs it in its own task.
+    /// [`Self::launch`] from a task of its own — for a run started inside another run's body.
+    pub fn launch_detached(
+        self: &Arc<Self>,
+        exec: Arc<Executor>,
+        spec: RunSpec,
+    ) -> tokio::task::JoinHandle<Result<RunHandle, ExecutorError>> {
+        let registry = Arc::clone(self);
+        tokio::spawn(async move { registry.launch(exec, spec).await })
+    }
+
     pub async fn launch(
         self: &Arc<Self>,
         exec: Arc<Executor>,

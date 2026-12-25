@@ -9,6 +9,8 @@ use tokio::sync::mpsc;
 /// by probe text so the golden file diffs stably.
 const PROBES: &[&str] = &[
     // host API (bindings::BINDING_NAMES)
+    "agent(\"a\", #{})",
+    "agent_status(\"id\")",
     "api(\"a\", #{})",
     "api_many(\"a\", [])",
     "api_try(\"a\", #{})",

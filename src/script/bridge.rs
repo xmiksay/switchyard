@@ -35,6 +35,18 @@ pub enum HostCall {
     State(StateCall),
     Endpoint(EndpointCall),
     Command(CommandCall),
+    Agent(AgentCall),
+}
+
+/// One `agent(name, #{prompt?, skill?, vars?})` or `agent_status(id)` crossing the bridge (Fáze 7).
+pub struct AgentCall {
+    pub op: AgentOp,
+    pub reply: oneshot::Sender<BridgeReply>,
+}
+
+pub enum AgentOp {
+    Start { agent: String, args: Value },
+    Status { run_id: String },
 }
 
 /// One `command(slug, args)` crossing the bridge (Fáze 4).
@@ -123,6 +135,27 @@ pub async fn service(
                     None => BridgeReply::Refused(error_object::refusal(
                         "unsupported",
                         "endpoint() is only available inside a run",
+                    )),
+                };
+                let _ = call.reply.send(reply);
+            }
+            HostCall::Agent(call) => {
+                let reply = match host.link {
+                    Some(link) => match crate::runtime::script_agent::serve(
+                        link,
+                        host.plan,
+                        host.meter,
+                        caller_script,
+                        call.op,
+                    )
+                    .await
+                    {
+                        Ok(value) => BridgeReply::Value(value),
+                        Err(error) => BridgeReply::Refused(error),
+                    },
+                    None => BridgeReply::Refused(error_object::refusal(
+                        "unsupported",
+                        "agent() is only available inside a run",
                     )),
                 };
                 let _ = call.reply.send(reply);

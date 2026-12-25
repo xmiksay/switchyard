@@ -1,12 +1,13 @@
-//! The two bindings that start a child run — `endpoint(name, tool, args)` (roadmap 2d) and
-//! `command(slug, args)` (Fáze 4) — split from `bindings.rs` to keep it under the line cap. Both
-//! marshal their arguments, cross the bridge and hand back `Ok(value)` or `Err(error object)`.
+//! The bindings that start another run — `endpoint(name, tool, args)` (roadmap 2d),
+//! `command(slug, args)` (Fáze 4), `agent(name, args)` and `agent_status(id)` (Fáze 7) — split
+//! from `bindings.rs` to keep it under the line cap. Each marshals its arguments, crosses the
+//! bridge and hands back `Ok(value)` or `Err(error object)`.
 
 use rune::{ContextError, Module, Value};
 use serde_json::Value as Json;
 
 use super::bindings::{Host, Reply, err, ok, to_json};
-use super::bridge::{BridgeReply, CommandCall, EndpointCall, HostCall};
+use super::bridge::{AgentCall, AgentOp, BridgeReply, CommandCall, EndpointCall, HostCall};
 
 /// `()` for the arguments means none.
 fn args_of(what: &str, args: &Value) -> Result<Json, Json> {
@@ -68,6 +69,43 @@ pub(super) fn register(module: &mut Module, host: &Host) -> Result<(), ContextEr
                     HostCall::Command(CommandCall {
                         command,
                         args,
+                        reply,
+                    })
+                })
+                .await
+            }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function("agent", move |agent: String, args: Value| {
+            let h = h.clone();
+            let args = args_of("agent", &args);
+            async move {
+                let args = match args {
+                    Ok(a) => a,
+                    Err(e) => return err(&e),
+                };
+                reply_of(h, |reply| {
+                    HostCall::Agent(AgentCall {
+                        op: AgentOp::Start { agent, args },
+                        reply,
+                    })
+                })
+                .await
+            }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
+        .function("agent_status", move |run_id: String| {
+            let h = h.clone();
+            async move {
+                reply_of(h, |reply| {
+                    HostCall::Agent(AgentCall {
+                        op: AgentOp::Status { run_id },
                         reply,
                     })
                 })
