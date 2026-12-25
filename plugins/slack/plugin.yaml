@@ -1,0 +1,127 @@
+# Slack (docs/plugins.md): post messages and read a channel over a bot token, receive Events API
+# deliveries (signed with a timestamp; the URL handshake is answered after verification,
+# Rozhodnutí 5/O2) and normalize them.
+plugin: slack
+version: 1.0.0
+description: Slack Web API (post a message, read a channel's history), Events API webhooks and event normalization.
+setup: |
+  1. Create a Slack app with the bot scopes chat:write and channels:history, install it into
+     the workspace and enter its Bot User OAuth Token as "token"; approve the drafts in Changes.
+  2. Set the secret of hook slack-events to the app's Signing Secret (Basic Information).
+  3. Write a space script that handles the events, approve it, pick it as the hook's target
+     and enable the hook. The handler normalizes a delivery with
+       let e = endpoint("slack", "slack-normalize", #{ "event": json_stringify(event())? }).await?;
+     and gets #{type, user, channel, text, thread, ts}; it answers with
+       endpoint("slack", "slack-notify", #{ "channel": e["channel"], "text": "…", "thread": e["ts"] }).await?;
+  4. Event Subscriptions → Request URL = the URL of hook slack-events. Slack's URL check is
+     answered once the hook is enabled; then subscribe to the bot events you want.
+config:
+  token:
+    kind: token
+    header_name: Authorization
+    value_template: "Bearer {token}"
+    instances: [slack]
+    description: The app's Bot User OAuth Token
+hook_presets:
+  slack:
+    preset: hmac
+    header: x-slack-signature
+    algorithm: sha256
+    encoding: hex
+    prefix: "v0="
+    timestamp:
+      header: x-slack-request-timestamp
+      window_secs: 300
+      signed: "v0:{timestamp}:{body}"
+    type_pointer: /event/type
+    challenge:
+      type: url_verification
+      type_pointer: /type
+      pointer: /challenge
+hooks:
+  slack-events:
+    preset: slack
+    description: Events API deliveries (X-Slack-Signature), handled by a script the admin picks
+pack:
+  version: 2
+  services:
+    slack:
+      base_url: https://slack.com/api
+      origin_allowlist: [https://slack.com]
+      timeout_ms: 10000
+      max_concurrency: 4
+      max_response_bytes: 2097152
+  instances:
+    slack:
+      service: slack
+  api_calls:
+    slack-post-message:
+      service: slack
+      method: POST
+      path_template: /chat.postMessage
+      access: write
+      description: >-
+        Post a message to a channel, or into a thread with thread_ts. Slack answers 200 even on
+        failure; slack-notify turns its ok:false into an error.
+      params:
+        - {name: channel, location: !body /channel, type: string, required: true, position: 0}
+        - {name: text, location: !body /text, type: string, required: true, position: 1}
+        - {name: thread_ts, location: !body /thread_ts, type: string, position: 2}
+    slack-conversations-history:
+      service: slack
+      method: GET
+      path_template: /conversations.history
+      access: read
+      idempotent: true
+      description: Read a channel's latest messages.
+      params:
+        - {name: channel, location: query, type: string, required: true, position: 0}
+        - {name: limit, location: query, type: integer, default: 20, position: 1}
+      projection:
+        fields:
+          - {name: ok, path: "$.ok", cardinality: one}
+          - {name: text, path: "$.messages[*].text", cardinality: many}
+          - {name: user, path: "$.messages[*].user", cardinality: many}
+          - {name: ts, path: "$.messages[*].ts", cardinality: many}
+  scripts:
+    slack-notify:
+      description: Post `text` to `channel` (into `thread` when given); a Slack ok:false is an error.
+      source: |
+        let r = api("slack", "slack-post-message", #{ "channel": channel, "text": text, "thread_ts": thread }).await?;
+        match r.get("ok") {
+            Some(true) => #{ "channel": r.get("channel"), "ts": r.get("ts") },
+            _ => {
+                let reason = match r.get("error") { Some(e) => e, None => "unknown" };
+                return Err(#{ "kind": "slack_error", "message": reason });
+            }
+        }
+      instances: [slack]
+      params:
+        - {name: channel, location: local, type: string, required: true, position: 0}
+        - {name: text, location: local, type: string, required: true, position: 1}
+        - {name: thread, location: local, type: string, position: 2}
+    slack-normalize:
+      description: >-
+        Turns a slack-events delivery (event() as JSON text) into
+        #{type, user, channel, text, thread, ts}.
+      source: |
+        let e = json_parse(event)?;
+        let ev = match e["body"].get("event") { Some(v) => v, None => #{} };
+        #{
+            "type": e["type"],
+            "user": ev.get("user"),
+            "channel": ev.get("channel"),
+            "text": ev.get("text"),
+            "thread": ev.get("thread_ts"),
+            "ts": ev.get("ts"),
+        }
+      params:
+        - {name: event, location: local, type: string, required: true, position: 0}
+  endpoints:
+    slack:
+      items:
+        - instance: slack
+        - script: slack-notify
+        - script: slack-normalize
+      write_ceiling: write
+      instructions: Slack tools over the plugin's bot token; slack-notify posts, slack-normalize shapes a delivery.

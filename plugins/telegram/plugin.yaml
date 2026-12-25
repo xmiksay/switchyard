@@ -1,0 +1,107 @@
+# Telegram (docs/plugins.md): a bot. The Bot API takes its token in the path (/bot<token>/…), so
+# the token authorization places it as a path prefix (Rozhodnutí 5/O3) — no run, log or error
+# ever records it. Updates arrive through a webhook with a secret token header.
+plugin: telegram
+version: 1.0.0
+description: Telegram Bot API (send a message, who am I), webhook updates and update normalization.
+setup: |
+  1. Create a bot with @BotFather and enter its token as "token"; approve the drafts in Changes.
+  2. Set (or generate) the secret of hook telegram-updates, write a space script that handles
+     the updates, approve it, pick it as the hook's target and enable the hook. The handler
+     normalizes an update with
+       let u = endpoint("telegram", "telegram-normalize", #{ "event": json_stringify(event())? }).await?;
+     and gets #{chat_id, from, text, message_id}; it answers with
+       endpoint("telegram", "telegram-notify", #{ "chat_id": u["chat_id"], "text": "…" }).await?;
+  3. Register the webhook once, by hand (the hook's secret never goes through a run):
+       curl -F url=<URL of hook telegram-updates> -F secret_token=<the hook's secret> \
+            https://api.telegram.org/bot<token>/setWebhook
+config:
+  token:
+    kind: token
+    placement: path_prefix
+    value_template: "/bot{token}"
+    instances: [telegram]
+    description: The bot token from @BotFather
+hook_presets:
+  telegram:
+    preset: token
+    header: x-telegram-bot-api-secret-token
+hooks:
+  telegram-updates:
+    preset: telegram
+    description: Bot updates (X-Telegram-Bot-Api-Secret-Token), handled by a script the admin picks
+pack:
+  version: 2
+  services:
+    telegram:
+      base_url: https://api.telegram.org
+      origin_allowlist: [https://api.telegram.org]
+      timeout_ms: 10000
+      max_concurrency: 4
+      max_response_bytes: 1048576
+  instances:
+    telegram:
+      service: telegram
+  api_calls:
+    telegram-send-message:
+      service: telegram
+      method: POST
+      path_template: /sendMessage
+      access: write
+      description: Send a text message to a chat (its id, or @channelusername).
+      params:
+        - {name: chat_id, location: !body /chat_id, type: string, required: true, position: 0}
+        - {name: text, location: !body /text, type: string, required: true, position: 1}
+      projection:
+        fields:
+          - {name: ok, path: "$.ok", cardinality: one}
+          - {name: message_id, path: "$.result.message_id", cardinality: one}
+    telegram-get-me:
+      service: telegram
+      method: GET
+      path_template: /getMe
+      access: read
+      idempotent: true
+      description: The bot's own identity.
+      projection:
+        fields:
+          - {name: id, path: "$.result.id", cardinality: one}
+          - {name: username, path: "$.result.username", cardinality: one}
+  scripts:
+    telegram-notify:
+      description: Send `text` to `chat_id`.
+      source: |
+        let r = api("telegram", "telegram-send-message", #{ "chat_id": chat_id, "text": text }).await?;
+        match r.get("ok") {
+            Some(true) => #{ "message_id": r.get("message_id") },
+            _ => return Err(#{ "kind": "telegram_error", "message": "the Bot API refused the message" }),
+        }
+      instances: [telegram]
+      params:
+        - {name: chat_id, location: local, type: string, required: true, position: 0}
+        - {name: text, location: local, type: string, required: true, position: 1}
+    telegram-normalize:
+      description: >-
+        Turns a telegram-updates delivery (event() as JSON text) into
+        #{chat_id, from, text, message_id}.
+      source: |
+        let e = json_parse(event)?;
+        let b = e["body"];
+        let get = |o, k| match o { Some(o) => o.get(k), None => None };
+        let m = match b.get("message") { Some(m) => Some(m), None => b.get("edited_message") };
+        #{
+            "chat_id": get(get(m, "chat"), "id"),
+            "from": get(get(m, "from"), "username"),
+            "text": get(m, "text"),
+            "message_id": get(m, "message_id"),
+        }
+      params:
+        - {name: event, location: local, type: string, required: true, position: 0}
+  endpoints:
+    telegram:
+      items:
+        - instance: telegram
+        - script: telegram-notify
+        - script: telegram-normalize
+      write_ceiling: write
+      instructions: Telegram bot tools; telegram-notify sends, telegram-normalize shapes an update.

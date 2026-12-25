@@ -1,0 +1,158 @@
+# GitHub (docs/plugins.md): the REST API over a fine-grained token, repository webhooks and a
+# normalizer that turns a delivery into a small, stable shape.
+plugin: github
+version: 1.0.0
+description: GitHub REST API (issues, pull requests, comments), repository webhooks and event normalization.
+setup: |
+  1. Create a fine-grained personal access token for the repositories you want
+     (Issues: read and write, Pull requests: read and write, Contents: read) and enter it
+     as "token", then approve the drafts in Changes.
+  2. Repository → Settings → Webhooks → Add webhook:
+     Payload URL = the URL of hook github-events, Content type = application/json,
+     Secret = the hook's secret (set or generate it here first).
+  3. Write a space script that handles the events, approve it, pick it as the hook's
+     target and enable the hook. The handler normalizes a delivery with
+       let e = endpoint("github", "github-normalize", #{ "event": json_stringify(event())? }).await?;
+     and gets #{type, action, repo, number, sender, url}.
+config:
+  token:
+    kind: token
+    header_name: Authorization
+    value_template: "Bearer {token}"
+    instances: [github]
+    description: Fine-grained personal access token
+hook_presets:
+  github:
+    preset: hmac
+    header: x-hub-signature-256
+    algorithm: sha256
+    encoding: hex
+    prefix: "sha256="
+    delivery_header: x-github-delivery
+    type_header: x-github-event
+hooks:
+  github-events:
+    preset: github
+    description: Repository events (X-Hub-Signature-256), handled by a script the admin picks
+pack:
+  version: 2
+  services:
+    github:
+      base_url: https://api.github.com
+      origin_allowlist: [https://api.github.com]
+      default_headers:
+        Accept: application/vnd.github+json
+        User-Agent: switchyard
+        X-GitHub-Api-Version: "2022-11-28"
+      timeout_ms: 10000
+      max_concurrency: 4
+      max_response_bytes: 2097152
+  instances:
+    github:
+      service: github
+  api_calls:
+    github-get-issue:
+      service: github
+      method: GET
+      path_template: /repos/{owner}/{repo}/issues/{number}
+      access: read
+      idempotent: true
+      description: Read one issue (or pull request) of a repository by its number.
+      params:
+        - {name: owner, location: path, type: string, required: true, position: 0}
+        - {name: repo, location: path, type: string, required: true, position: 1}
+        - {name: number, location: path, type: integer, required: true, position: 2}
+      projection:
+        fields:
+          - {name: number, path: "$.number", cardinality: one}
+          - {name: title, path: "$.title", cardinality: one}
+          - {name: state, path: "$.state", cardinality: one}
+          - {name: body, path: "$.body", cardinality: one}
+          - {name: author, path: "$.user.login", cardinality: one}
+          - {name: labels, path: "$.labels[*].name", cardinality: many}
+          - {name: url, path: "$.html_url", cardinality: one}
+    github-list-pulls:
+      service: github
+      method: GET
+      path_template: /repos/{owner}/{repo}/pulls
+      access: read
+      idempotent: true
+      description: List a repository's pull requests (open by default), newest first.
+      params:
+        - {name: owner, location: path, type: string, required: true, position: 0}
+        - {name: repo, location: path, type: string, required: true, position: 1}
+        - name: state
+          location: query
+          type: string
+          default: open
+          enum_values: [open, closed, all]
+          position: 2
+        - {name: per_page, location: query, type: integer, default: 30, position: 3}
+      projection:
+        fields:
+          - {name: number, path: "$[*].number", cardinality: many}
+          - {name: title, path: "$[*].title", cardinality: many}
+          - {name: url, path: "$[*].html_url", cardinality: many}
+    github-get-pull:
+      service: github
+      method: GET
+      path_template: /repos/{owner}/{repo}/pulls/{number}
+      access: read
+      idempotent: true
+      description: Read one pull request with its branches and merge state.
+      params:
+        - {name: owner, location: path, type: string, required: true, position: 0}
+        - {name: repo, location: path, type: string, required: true, position: 1}
+        - {name: number, location: path, type: integer, required: true, position: 2}
+      projection:
+        fields:
+          - {name: number, path: "$.number", cardinality: one}
+          - {name: title, path: "$.title", cardinality: one}
+          - {name: state, path: "$.state", cardinality: one}
+          - {name: merged, path: "$.merged", cardinality: one}
+          - {name: head, path: "$.head.ref", cardinality: one}
+          - {name: base, path: "$.base.ref", cardinality: one}
+          - {name: author, path: "$.user.login", cardinality: one}
+          - {name: url, path: "$.html_url", cardinality: one}
+    github-create-comment:
+      service: github
+      method: POST
+      path_template: /repos/{owner}/{repo}/issues/{number}/comments
+      access: write
+      description: Comment on an issue or a pull request.
+      params:
+        - {name: owner, location: path, type: string, required: true, position: 0}
+        - {name: repo, location: path, type: string, required: true, position: 1}
+        - {name: number, location: path, type: integer, required: true, position: 2}
+        - {name: body, location: !body /body, type: string, required: true, position: 3}
+      projection:
+        fields:
+          - {name: id, path: "$.id", cardinality: one}
+          - {name: url, path: "$.html_url", cardinality: one}
+  scripts:
+    github-normalize:
+      description: >-
+        Turns a github-events delivery (event() as JSON text) into
+        #{type, action, repo, number, sender, url}.
+      source: |
+        let e = json_parse(event)?;
+        let b = e["body"];
+        let get = |o, k| match o { Some(o) => o.get(k), None => None };
+        let item = match b.get("issue") { Some(i) => Some(i), None => b.get("pull_request") };
+        #{
+            "type": e["type"],
+            "action": b.get("action"),
+            "repo": get(b.get("repository"), "full_name"),
+            "number": get(item, "number"),
+            "sender": get(b.get("sender"), "login"),
+            "url": get(item, "html_url"),
+        }
+      params:
+        - {name: event, location: local, type: string, required: true, position: 0}
+  endpoints:
+    github:
+      items:
+        - instance: github
+        - script: github-normalize
+      write_ceiling: write
+      instructions: GitHub tools over the plugin's token; github-normalize shapes a webhook delivery.

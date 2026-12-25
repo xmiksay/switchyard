@@ -3,6 +3,7 @@
 //! Fáze 5 — no URL, git or registry import.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use rust_embed::RustEmbed;
 
@@ -31,6 +32,13 @@ impl Catalog {
     pub fn get(&self, name: &str) -> Option<&CatalogEntry> {
         self.entries.get(name)
     }
+}
+
+static SHARED: LazyLock<Catalog> = LazyLock::new(load);
+
+/// The catalog, read once per process.
+pub fn shared() -> &'static Catalog {
+    &SHARED
 }
 
 /// Reads the embedded `plugins/*/plugin.yaml`.
@@ -74,10 +82,5 @@ pub fn load() -> Catalog {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn every_built_in_plugin_validates() {
-        let catalog = super::load();
-        assert!(catalog.broken.is_empty(), "{:?}", catalog.broken);
-    }
-}
+#[path = "catalog_tests.rs"]
+mod tests;

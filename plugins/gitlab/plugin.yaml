@@ -1,0 +1,134 @@
+# GitLab (docs/plugins.md): the REST API v4 of gitlab.com or a self-hosted instance (base_url),
+# project webhooks with a secret token, and a normalizer for their deliveries.
+plugin: gitlab
+version: 1.0.0
+description: GitLab REST API v4 (issues, merge requests, notes), project webhooks and event normalization; gitlab.com or self-hosted.
+setup: |
+  1. Self-hosted GitLab: set base_url to its origin (https://gitlab.example.com).
+  2. Create a personal, project or group access token with the api scope and enter it as
+     "token", then approve the drafts in Changes.
+  3. Project → Settings → Webhooks → Add new webhook:
+     URL = the URL of hook gitlab-events, Secret token = the hook's secret (set or generate it
+     here first); pick the triggers you want.
+  4. Write a space script that handles the events, approve it, pick it as the hook's target
+     and enable the hook. The handler normalizes a delivery with
+       let e = endpoint("gitlab", "gitlab-normalize", #{ "event": json_stringify(event())? }).await?;
+     and gets #{type, action, project, iid, user, url}. A {project} parameter is the
+     project's id or its full path (group/repo).
+config:
+  base_url:
+    kind: base_url
+    service: gitlab
+    default: https://gitlab.com
+    description: The GitLab origin (self-hosted instances)
+  token:
+    kind: token
+    header_name: PRIVATE-TOKEN
+    value_template: "{token}"
+    instances: [gitlab]
+    description: Personal, project or group access token with the api scope
+hook_presets:
+  gitlab:
+    preset: token
+    header: x-gitlab-token
+    delivery_header: x-gitlab-event-uuid
+    type_header: x-gitlab-event
+hooks:
+  gitlab-events:
+    preset: gitlab
+    description: Project events (X-Gitlab-Token), handled by a script the admin picks
+pack:
+  version: 2
+  services:
+    gitlab:
+      base_url: https://gitlab.com
+      origin_allowlist: [https://gitlab.com]
+      default_headers:
+        Accept: application/json
+      timeout_ms: 10000
+      max_concurrency: 4
+      max_response_bytes: 2097152
+  instances:
+    gitlab:
+      service: gitlab
+  api_calls:
+    gitlab-get-issue:
+      service: gitlab
+      method: GET
+      path_template: /api/v4/projects/{project}/issues/{iid}
+      access: read
+      idempotent: true
+      description: Read one issue of a project by its iid.
+      params:
+        - {name: project, location: path, type: string, required: true, position: 0}
+        - {name: iid, location: path, type: integer, required: true, position: 1}
+      projection:
+        fields:
+          - {name: iid, path: "$.iid", cardinality: one}
+          - {name: title, path: "$.title", cardinality: one}
+          - {name: state, path: "$.state", cardinality: one}
+          - {name: description, path: "$.description", cardinality: one}
+          - {name: author, path: "$.author.username", cardinality: one}
+          - {name: labels, path: "$.labels[*]", cardinality: many}
+          - {name: url, path: "$.web_url", cardinality: one}
+    gitlab-get-merge-request:
+      service: gitlab
+      method: GET
+      path_template: /api/v4/projects/{project}/merge_requests/{iid}
+      access: read
+      idempotent: true
+      description: Read one merge request of a project with its branches and merge state.
+      params:
+        - {name: project, location: path, type: string, required: true, position: 0}
+        - {name: iid, location: path, type: integer, required: true, position: 1}
+      projection:
+        fields:
+          - {name: iid, path: "$.iid", cardinality: one}
+          - {name: title, path: "$.title", cardinality: one}
+          - {name: state, path: "$.state", cardinality: one}
+          - {name: source_branch, path: "$.source_branch", cardinality: one}
+          - {name: target_branch, path: "$.target_branch", cardinality: one}
+          - {name: author, path: "$.author.username", cardinality: one}
+          - {name: url, path: "$.web_url", cardinality: one}
+    gitlab-create-mr-note:
+      service: gitlab
+      method: POST
+      path_template: /api/v4/projects/{project}/merge_requests/{iid}/notes
+      access: write
+      description: Comment on a merge request.
+      params:
+        - {name: project, location: path, type: string, required: true, position: 0}
+        - {name: iid, location: path, type: integer, required: true, position: 1}
+        - {name: body, location: !body /body, type: string, required: true, position: 2}
+      projection:
+        fields:
+          - {name: id, path: "$.id", cardinality: one}
+  scripts:
+    gitlab-normalize:
+      description: >-
+        Turns a gitlab-events delivery (event() as JSON text) into
+        #{type, action, project, iid, user, url}.
+      source: |
+        let e = json_parse(event)?;
+        let b = e["body"];
+        let get = |o, k| match o { Some(o) => o.get(k), None => None };
+        let attrs = b.get("object_attributes");
+        let item = match b.get("merge_request") { Some(m) => Some(m), None => b.get("issue") };
+        let iid = match get(item, "iid") { Some(i) => Some(i), None => get(attrs, "iid") };
+        #{
+            "type": b.get("object_kind"),
+            "action": get(attrs, "action"),
+            "project": get(b.get("project"), "path_with_namespace"),
+            "iid": iid,
+            "user": get(b.get("user"), "username"),
+            "url": get(attrs, "url"),
+        }
+      params:
+        - {name: event, location: local, type: string, required: true, position: 0}
+  endpoints:
+    gitlab:
+      items:
+        - instance: gitlab
+        - script: gitlab-normalize
+      write_ceiling: write
+      instructions: GitLab tools over the plugin's token; gitlab-normalize shapes a webhook delivery.
