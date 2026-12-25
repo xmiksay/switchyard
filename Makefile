@@ -20,7 +20,7 @@ NVM := if [ -s "$$NVM_DIR/nvm.sh" ]; then . "$$NVM_DIR/nvm.sh" >/dev/null 2>&1 |
 NOUI := SKIP_UI_BUILD=1
 
 .DEFAULT_GOAL := help
-.PHONY: help deps ui build run dev check fmt lint test test-unit test-int test-ui \
+.PHONY: help deps ui build run runner dev check fmt lint test test-unit test-int test-ui \
         coverage db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image clean
 
 help: ## Show this help
@@ -37,6 +37,9 @@ build: ## Build the binary (build.rs builds the SPA first)
 
 run: ## Run the server
 	cargo run -- serve
+
+runner: ## Run a runner daemon against the local server (SY_RUNNER_SERVER, SY_RUNNER_TOKEN_FILE from the env)
+	$(NOUI) SY_RUNNER_SERVER=$${SY_RUNNER_SERVER:-http://127.0.0.1:8080} cargo run --bin switchyard-runner -- daemon
 
 dev: ## Hot-reload the SPA against a locally running server on :8080
 	cd web && $(NVM) npm run dev
@@ -55,7 +58,7 @@ lint: ## Rust fmt-check + clippy, then eslint + vue-tsc
 test-unit: ## Rust unit tests (lib), no database needed
 	$(NOUI) cargo test --lib
 
-# `make test-int TEST=commands_exec` runs one integration test binary.
+# `make test-int TEST=runners_e2e` runs one integration test binary.
 TEST ?= *
 test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<file> for one
 	$(NOUI) cargo test --test '$(TEST)'

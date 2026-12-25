@@ -10,9 +10,9 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b autorizace a instance,
 2c schvalování a verze, 2d endpointy, HTTP API a runy), **Fáze 3** (hooky a cron), **Fáze 4**
-(commandy na serveru) a **Fáze 5** (pluginy GitHub, GitLab, Slack, Telegram) jsou hotové. Další
-krok je **Fáze 6**.
-Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
+(commandy), **Fáze 5** (pluginy GitHub, GitLab, Slack, Telegram) a **Fáze 6** (runnery;
+commandy od ní běží jen na runnerech) jsou hotové. Další krok je **Fáze 7**.
+Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 
 **Databáze se nemigruje.** Přechod na switchyard maže a zakládá DB znovu, žádná migrace dat
@@ -38,7 +38,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
 | Login a práva | OIDC (produkce). Heslový login jen pro vývoj a testy, ve výchozím stavu vypnutý (`SY_PASSWORD_LOGIN`, 2a/O1). Claim: `member`, `endpoint.<slug>.call|review` (deterministické věci), `agent.<slug>.call|read|write` (agenti, jen systémová práva), exact match, `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
-| Exekuce | Nejdřív příkazy přímo na serveru (jen schválené space commandy). Později runner daemon (odchozí WS) a k8s Job, pak server nic nespouští. |
+| Exekuce | Od Fáze 6 server nic nespouští: commandy běží jen na runnerech (daemon s odchozím WS, později k8s Job). Fáze 4 je spouštěla na serveru. |
 | Nasazení | Server v k8s, 1 replika ve v1. |
 | Runnery | Space runner registruje `admin` a spouští jen schválené space věci. Osobní runner registruje kdokoli a spouští jen osobní definice vlastníka. Runner a provozovatel jsou důvěryhodní. |
 | Claude účet | Autorizace (`token` = API klíč / token předplatného, `runner_login` = existující přihlášení CLI na konkrétním runneru, za které ručí jeho provozovatel; switchyard `claude login` nikdy nevolá), povinná v instanci agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
@@ -47,7 +47,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Agent definice | system prompt, runtime, model, effort, budget, skills, subagenti, setup kroky (checkouty jako v GH Actions), allowlist nástrojů. |
 | Agent režimy | `oneshot` s JSON schema a interaktivní `session` s plochým chatem. |
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §12. |
-| Restart serveru | Runy na runnerech pokračují. Rune skripty na serveru → `interrupted`. |
+| Restart serveru | Rune skripty na serveru → `interrupted`. Runy na runnerech ve F6 také `interrupted` a runner dostane `cancel` (Rozhodnutí 6/O2); pokračování přes restart až s F8. |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
 | Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů vlastní funkcí (`endpoint("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Stav | Key-value DB pro skripty, oddělená per space a uživatel, klíč = namespace + klíč, volný přístup v rámci prostoru, TTL, režimy `value` a `hash` (write/compare), CAS přes verzi. UI: editor čte, approver a admin čtou a upravují. |
@@ -72,7 +72,7 @@ potřeba (`agent` běží, dokud ho poslední fáze nenahradí).
 Každá fáze je jeden issue, jedna větev a jedno PR. Musí projít `make verify` a ve stejném PR
 aktualizovat `.claude/CLAUDE.md`, `docs/architecture.md`, `README` a `.env.example`.
 
-Hotové fáze 0–5 (zadání a splněná kritéria) jsou v [`roadmap_done.md`](roadmap_done.md).
+Hotové fáze 0–6 (zadání a splněná kritéria) jsou v [`roadmap_done.md`](roadmap_done.md).
 
 **Rozhodnutí 5** (pluginy, podrobně [`approvals.md`](approvals.md#rozhodnutí-5) a
 [`plugins.md`](plugins.md)): **O1** jen instalace do space, instaluje `admin` (osobní odložená);
@@ -83,12 +83,14 @@ aktualizace pluginu přepíše ruční úpravy jeho objektů (diff ve schvalová
 `versions.source_plugin_id` mimo hash, `apply` jako jedna transakce (`propose_in`), hooky pluginu
 bez cíle, normalizace jako tool pluginu volaný `endpoint()` s událostí jako JSON textem.
 
-### Fáze 6 — Runnery
-Entita `runner`, registrace (space jen `admin`, osobní kdokoli), WS protokol vázaný na lease,
-binárka `switchyard-runner daemon`, dispatch podle labelů, fronta s `queue_ttl`, obnova
-tokenů jen přes WS, backend `runner` pro commandy, osobní commandy.
-**Hotovo:** integrační test se skutečným runnerem v procesu: command proběhne, ztráta
-heartbeatu → `interrupted`, `queue_ttl` → `expired`, zpráva k cizímu lease se odmítne.
+**Rozhodnutí 6** (runnery, podrobně [`approvals.md`](approvals.md#rozhodnutí-6) a
+[`runners.md`](runners.md)): **O1** commandy běží jen na runnerech (povinné `runner: {labels}`),
+command je seznam shellových řádků spuštěný jako jeden `/bin/sh -e` skript a parametry jdou jen
+jako proměnné prostředí; **O2** restart serveru run na runneru ukončí `interrupted` a runner
+dostane `cancel`; **O3** klouzavá platnost runner tokenu (90 dní) s obnovou přes WS; **O4** bez
+`RUN_AS`, jen dokumentace a varování; **O5** osobní runnery ve výchozím stavu zapnuté; **O6**
+draft space commandu na space runneru jen pro approver/admin autora. Technicky: lease jako
+sloupce `runs`, fronta v paměti serveru, stav `dispatched`, živý výstup v `run_events`.
 
 ### Fáze 7 — Agent oneshot, skills, subagenti, setup
 Entity `agent` a `skill`, `AgentRuntime` + `claude_code`, workspace (`.claude/`, `.mcp.json`),
@@ -222,13 +224,13 @@ Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
   a delegované downstreamy, přijímat jen access tokeny login IdP (ne ID token; `scp`, `iss`,
   `tid`), max. životnost grantu, smazání refresh tokenu při logoutu.
 - **Runner:** server vynucuje `max_duration` i vlastním watchdogem a na runu je uložená
-  identita runneru.
+  identita runneru (splněno ve F6: watchdog → `cancel`, `runs.runner_id` + `exec.runner`).
 - **Náklady a DoS:** `max_concurrent` na agentovi a hooku, rezervace `max_budget_usd` proti
   dennímu limitu při dispatchi, rate limit hooku, paměťový limit Rune.
 - **SSRF:** všechna odchozí spojení serveru (OIDC discovery, JWKS, token endpointy, forge)
   přes guardovaný klient, in-cluster IdP jen explicitním allowlistem.
 - **Revokace:** obnova claimu z refresh tokenu, při
-  revokaci vyprázdnit cache tokenů a poslat `cancel` běžícím runům, zdokumentovat zbytkovou
+  revokaci vyprázdnit cache tokenů a poslat `cancel` běžícím runům (runnerům od F6), zdokumentovat zbytkovou
   životnost downstream tokenů.
 - **Secrets:** AES-GCM s AAD (tabulka, sloupec, id řádku), token k8s Jobu přes Secret
   s `ownerReference`, credentialy až přes WS.
@@ -266,4 +268,5 @@ Otázky k Fázi 3 jsou uzavřené ([`approvals.md`](approvals.md#rozhodnutí-3))
 retence `SY_TRIGGER_RETENTION_DAYS` + `max_pending` / `max_concurrent` per hook, 3 → O2,
 4 → O4, 5 → `type_header`, jinak `type_pointer`.
 
-Otázky k Fázi 5 jsou uzavřené ([Rozhodnutí 5](#2-fáze), O1–O4).
+Otázky k Fázi 5 jsou uzavřené ([Rozhodnutí 5](#2-fáze), O1–O4), k Fázi 6 také
+([Rozhodnutí 6](approvals.md#rozhodnutí-6), O1–O6).

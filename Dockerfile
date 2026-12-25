@@ -33,14 +33,17 @@ COPY --from=ui /src/web/dist/ web/dist/
 # out inside the same RUN because a cache mount is not part of the resulting layer.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked --bin switchyard \
- && cp target/release/switchyard /usr/local/bin/switchyard
+    cargo build --release --locked --bin switchyard --bin switchyard-runner \
+ && cp target/release/switchyard target/release/switchyard-runner /usr/local/bin/
 
 FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/switchyard /usr/local/bin/switchyard
+# The runner daemon (Fáze 6): `docker run --entrypoint switchyard-runner … daemon`. A slimmer
+# runner-only image comes with Fáze 9.
+COPY --from=build /usr/local/bin/switchyard-runner /usr/local/bin/switchyard-runner
 # Numeric UID so a runAsNonRoot pod policy can verify it without an /etc/passwd lookup.
 USER 10001:10001
 ENV SY_HOST=0.0.0.0 \

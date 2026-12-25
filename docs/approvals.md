@@ -254,7 +254,9 @@ Script-facing strana je v [`scripting_commands.md`](scripting_commands.md).
   commandu) i schválení. Pack instance importuje jako `none`, takže command s `env_from` jde
   schválit až s instancí navázanou na autorizaci.
 - **Odloženo:** osobní commandy, `runner`, `image` (F6/F9), živý stream výstupu (O5, F6),
-  stdin, landlock/bubblewrap/síťová izolace, commandy v MCP control plane.
+  stdin, landlock/bubblewrap/síťová izolace, commandy v MCP control plane. Fáze 6 změnila
+  command na skript jen pro runnery ([Rozhodnutí 6](#rozhodnutí-6)); argv a `allow_dash` výše
+  jsou historie.
 
 ## Rozhodnutí 5
 
@@ -288,3 +290,42 @@ jsou v [`plugins.md`](plugins.md).
   `installed`.
 - **O1 — jen space.** Osobní instalace je odložená (`ck_plugins_space_only`, sloupce scope
   zůstávají).
+
+## Rozhodnutí 6
+
+Cílený návrh Fáze 6 (runnery) nad kódem F5; rozhodnutí uživatele mají přednost. Protokol a
+provoz runnerů v [`runners.md`](runners.md), script-facing strana v
+[`scripting_commands.md`](scripting_commands.md).
+
+- **O1 — commandy běží jen na runnerech.** Server od F6 nespouští žádný proces (`serve` nemá
+  `LocalExecutor`, `SY_SERVER_COMMANDS` neexistuje; `SY_MAX_COMMANDS`/`SY_COMMAND_WORKDIR` a
+  limity procesu přešly do `SY_RUNNER_*` daemonu). Selektor `runner: {labels}` je **povinný**
+  u každého commandu (space i osobního, i v packu); bez online runneru run čeká do `queue_ttl`
+  → `expired`. Command je **seznam shellových řádků** (`script`, jako job v GitLab CI) spuštěný
+  jako jeden `/bin/sh -e` skript přes shim `__exec`; typované parametry jdou **jen jako proměnné
+  prostředí** (název parametru = název proměnné, nikdy do textu skriptu). Argv šablona a
+  `allow_dash` odpadly; náhled je `POST /api/commands/{slug}/preview` (skript + prostředí,
+  credentialy `***`). Git checkout ve F6 není (přijde s `setup` v F7).
+- **Runner není verzovaný** (jako hook): mění se hned, space runner `admin`, osobní vlastník.
+  Command s `runner` je dál balíček: **labely jsou v hashi verze**, takže změna labelů je nová
+  čekající verze. Schvalovací obrazovka u commandu ukazuje štítek **„spouští proces na runneru
+  s labely …“**.
+- **Osobní commandy** existují (vlastník, bez verzí, jen na jeho osobních runnerech). Scope
+  pravidla se nemění: `env_from` a manifesty jen ve vlastním scope, takže space credential nikdy
+  neodejde na osobní runner.
+- **O2 — restart serveru** run na runneru ukončí `interrupted`, runner po připojení dostane
+  `cancel`. Pokračování přes restart až s F8.
+- **O3 — runner token** má klouzavou platnost `SY_RUNNER_TOKEN_TTL_DAYS` (90) a obnovuje se jen
+  přes WebSocket (`token_refresh`/`token`/`token_ack`); offline déle než TTL = nová registrace.
+- **O4 — žádné `RUN_AS`.** Jen dokumentace a varování v logu: daemon pod vyhrazeným
+  uživatelem, token `0600`, kód commandu má práva daemonu. Space runner spouští jen schválené
+  commandy (a drafty approver/admin autora), neschválený kód ostatních běží na jejich osobních
+  runnerech.
+- **O5 — osobní runnery ve výchozím stavu zapnuté** (`SY_PERSONAL_RUNNERS=true`), vypínač pro
+  celý systém.
+- **O6 — draft space commandu** smí na space runneru spustit jen autor draftu s rolí
+  `approver`/`admin` (pravidlo F4/O2 beze změny), run je označený jako draft. Editor má jen
+  náhled.
+- **Odloženo:** k8s Job, `image` a jednorázový job token (F9); `stdin`, `waiting_input` (F8);
+  obnova tokenů runu přes lease (F7); přegenerování tokenu existujícího runneru (smazat a
+  registrovat znovu); více replik serveru; sandbox na runneru; samostatný image runneru (F9).

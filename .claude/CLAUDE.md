@@ -18,8 +18,8 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
-(hooks, schedules, `event()`, the trigger grant), Fáze 4 (commands on the server) and Fáze 5
-(plugins: GitHub, GitLab, Slack, Telegram) have landed.
+(hooks, schedules, `event()`, the trigger grant), Fáze 4 (commands), Fáze 5 (plugins: GitHub,
+GitLab, Slack, Telegram) and Fáze 6 (runners — commands run only on them) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); phases and
@@ -36,6 +36,7 @@ Everything goes through `make` — see `make help`. Never retype the underlying 
 make check        # fast typecheck, no SPA build
 make verify       # THE pre-"done" gate: lint + all tests
 make run          # server on :8080
+make runner       # a runner daemon against it (SY_RUNNER_TOKEN_FILE; `switchyard runner add` first)
 make dev          # vite on :5173 proxying /api, /mcp, /oauth, /login to :8080
 make db-create    # create the role and database (idempotent)
 make migrate      # apply migrations
@@ -182,28 +183,25 @@ and deliveries of a space trigger are read by `admin` and the trigger's `review`
 (`/api/hooks/{slug}/replay`) runs the script's draft for its author, a stored delivery only for
 its readers.
 
-**Commands (Fáze 4, [`approvals.md`](../docs/approvals.md#rozhodnutí-4),
-[`scripting_commands.md`](../docs/scripting_commands.md)).** A `command` is a versioned **space**
-object (a personal one is `422 personal_commands_need_runner`): an argv template without a shell
-(`argv[0]` a literal absolute normalized path), typed params with `pattern` / `allow_dash`, static
-`env`, `env_from` (variable → a `token`/`app` instance's raw credential), mandatory `max_duration`
-/ `queue_ttl`, `max_output_bytes`. **Always enabled, no path allowlist (O1)** — approving one lets
-it run on the server, so `SY_APPROVAL_FOUR_EYES=true` is recommended. **Every command is a write
-(O3):** no `access`, a `read` endpoint never lists one, its run marks the first write before the
-spawn. `command::render` is the one argv renderer (preview, test, run); `command::output` masks and
-cuts so no secret prefix survives. `exec::CommandExecutor` is the seam (`LocalExecutor` today; F6
-runner, F9 k8s Job): the `switchyard __exec` shim (rlimits, `no_new_privs`, descriptors above 2 close-on-exec, `execve`; handled in
-`main` before any runtime), its own process group, cleared env, `{SY_COMMAND_WORKDIR}/{run_id}`,
-TERM → grace → KILL at `max_duration` / on a drop / on shutdown, `SY_MAX_COMMANDS` FIFO with
-`queue_ttl` → `expired`. A run goes `queued → running` (`RunStore::begin_running`) and records
-`runs.exec`; its window is `queue_ttl + max_duration + grace`, not `SY_RUN_MAX_DURATION` (also
-behind a nested endpoint; a script's `command()` child stays within the script's run). Scripts
-call `command(slug, args)` through their `commands` manifest (a child run on the command's package
-plan, `PlanKind::Command`). Drafts (O2): an unapproved command runs only for an approver/admin
-author; an editor has `POST /api/commands/{slug}/argv`. `serve` turns itself non-dumpable
-(`PR_SET_DUMPABLE=0`) and at start removes the workdir's run-id-named entries (nothing else; `/`
-is refused). An `Executor` without `with_commands` — the CLI — refuses every command
-(`exec::NoCommands`): only `serve` runs processes.
+**Commands and runners (Fáze 4, 6; [`runners.md`](../docs/runners.md),
+[`scripting_commands.md`](../docs/scripting_commands.md), [Rozhodnutí 6](../docs/approvals.md#rozhodnutí-6)).**
+A `command` is shell lines a **runner** runs as one `/bin/sh -e` script; params reach it **only
+as env variables** (never text), plus `env`, `env_from` (own-scope `token`/`app` instance), a
+mandatory `runner: {labels}` (in the hash) and limits. Space commands are versioned, personal
+ones run only on their owner's runners. **The server spawns no process** (`AppState::commands` =
+`exec::RunnerExecutor`; `LocalExecutor` + `__exec` live in the daemon). Every command is a write.
+`command::render` → `Rendered {argv, params_env}` (preview, test, run); runner and server both
+mask. Runs: `queued → dispatched → running`, `expired` (no runner within `queue_ttl`),
+`interrupted` (runner gone); live output in `run_events` / `RunEvent::Output`. Drafts: only an
+approver/admin author runs one (O6). `runners` (m0008) are not versioned (space: `admin`;
+personal: owner, `SY_PERSONAL_RUNNERS`), token `sy_runner_…` shown once, sha256, sliding TTL
+renewed over the WS (pending until `token_ack`). `GET /runner/connect` (`server::runners`): header
+token checked before the upgrade (`trusted`), `hello` protocol 1, one connection per runner, every
+lease frame authorized by `runner::hub::Hub` against (runner, lease). The 5 s sweep
+(`server::runners::supervisor`) ends expired leases and untrusted runners; a restart interrupts
+runner runs (O2). The daemon is `switchyard-runner daemon` (`runner::daemon`, second `[[bin]]`,
+handles `__exec` first, no DB); no `RUN_AS` (O4). An `Executor` without `with_commands` (the CLI)
+refuses every command (`exec::NoCommands`).
 
 **Plugins (Fáze 5, [`plugins.md`](../docs/plugins.md), [Rozhodnutí 5](../docs/approvals.md#rozhodnutí-5)).**
 Built-in only (`plugins/<name>/plugin.yaml`, `rust-embed`, the Dockerfile copies `plugins/`).
@@ -288,9 +286,9 @@ deployment-specific lives here.
   means `TRYBUILD=overwrite` for those snapshots and nothing else.
 - **The image build has no `.git`.** `build.rs` takes the commit from `SY_COMMIT` when set (the
   Dockerfile's `GIT_COMMIT` build arg), else `git rev-parse`, else `unknown`. The image runs as
-  UID 10001 on a read-only root FS — the server must never need to write outside `/tmp`
-  (commands' working directories are `/tmp/sy/{run_id}`). Tools for commands come from a derived
-  image (`examples/Dockerfile.commands`).
+  UID 10001 on a read-only root FS — the server must never need to write outside `/tmp`. The
+  image also carries `switchyard-runner` (runs' working directories `/tmp/sy-runner/{run_id}`);
+  tools for commands come from a derived image (`examples/Dockerfile.commands`).
 - **`rust-embed` reads from disk in debug builds**, so after `make ui` the new assets are served
   without recompiling.
 - **Scripts are Rune, pinned exactly (`rune = "=0.14.2"`).** Bumping it means re-running the
@@ -325,7 +323,7 @@ deployment-specific lives here.
   pending services' `api_calls`). Authorization starts from `Store::scope_of(slug)`; every other
   lookup still filters by scope (`store::in_scope`) so a reference can never cross scopes.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
-  `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`) that the phases may still edit (an existing dev
+  `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
@@ -344,11 +342,12 @@ deployment-specific lives here.
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
 - **F5 tests share `tests/plugin_support`** (the test-only plugin `tests/fixtures/plugins/example`,
   applied outside the catalog). A normalizer takes the event as JSON text (no `object` params).
-- **F4 tests share `tests/command_support`** (the 2d world plus a `token` instance `tok-inst`,
-  commands `echo-tok` / `fail` / `sleepy`, endpoint `cmds`, script `uses-cmd`); commands run
-  through `CARGO_BIN_EXE_switchyard` as the shim in a workdir under `CARGO_TARGET_TMPDIR`.
-  `tests/commands_exec` drives `LocalExecutor` with no database. `make test-int TEST=<file>` runs
-  one integration test binary.
+- **Command tests share `tests/command_support`** (2d world + `tok-inst`, commands `echo-tok` /
+  `fail` / `sleepy` on label `test`, endpoint `cmds`, script `uses-cmd`): `world_runner` serves the
+  router on a loopback port (lease TTL 1 s) and runs the **real** daemon as a task (shim
+  `CARGO_BIN_EXE_switchyard`); `command_support::raw` drives the protocol by hand; tests call
+  `server::runners::supervisor::sweep` inline. `make test-int TEST=<file>` runs one binary.
+- **A `lease` frame carries credentials:** never log a `ServerFrame` (`kind()` is loggable).
 - **F3 tests share `tests/trigger_support`** (the 2d world plus endpoint `w` and scripts `echo`,
   `read-fail`, `write-fail`, `child-write-fail`, `slow`, `needs-n`); `dispatcher::drain` and
   `scheduler::tick(state, now)` drive the loops inline, without the background tasks.
@@ -385,7 +384,8 @@ mutable and last-write-wins; each run's complete definition snapshot is their hi
 - **Critical parts sit behind a trait** (design §11) so a backend can be swapped or added:
   `secret::SecretBackend` (crypto), `credential::TokenExchanger` (token acquisition),
   `credential::SubjectTokens` (the caller's token), `credential::jwks::AccessTokenValidator` (IdP
-  token validation), `script::ScriptEngine` (scripts), `exec::CommandExecutor` (commands' processes);
+  token validation), `script::ScriptEngine` (scripts), `exec::CommandExecutor` (commands' processes:
+  `RunnerExecutor` on the server, `LocalExecutor` in the daemon);
   later `AgentRuntime`. One trait
   per real seam with one implementation today — no speculative generic layers. Vault/OpenBao
   Transit is an optional later `SecretBackend`, not built.

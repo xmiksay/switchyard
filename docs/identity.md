@@ -300,7 +300,7 @@ obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a
 
 | Claim | Smí |
 |---|---|
-| `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner |
+| `member` | přihlásit se, číst space definice, mít osobní prostor a osobní runner (registruje sám, `SY_PERSONAL_RUNNERS`, F6) |
 | `endpoint.<slug>.call` | volat všechny tools endpointu (přes MCP, HTTP API i z osobních skriptů a rutin) |
 | `endpoint.<slug>.review` | číst všechny runy tools endpointu (vstupy, výstupy, chyby), i cizí, kvůli ladění |
 | `hook.<slug>.review`, `schedule.<slug>.review` | číst runy space hooku / cronu a jeho doručení / spuštění (a přehrát uložené doručení); `approver` bez něj ne (F3) |
@@ -310,7 +310,7 @@ obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a
 | `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |
 | `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit a volat cokoli ve space (runy jen s výslovným `review`) |
-| `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
+| `admin` | vše, včetně autorizací a secrets, hooků, cronů, space runnerů (registrace, revokace, F6) a pluginů |
 
 - **Vlastní hlavičky a konfigurace:** veřejné a pevné (verze API, `Accept`) patří do služby,
   citlivé (`Authorization`, API klíče, tenant hlavičky, které nemají být vidět) do
@@ -375,8 +375,7 @@ Schvalování (definer rights, balíčky, hash) a verze space věcí (piny, sady
   nejde přesunout do jiného řádku. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
 - **Žádný credential z env (2b, O3).** `SY_CRED_*` je pryč: každý secret je zapečetěný v DB.
   Jedinou výjimkou je client secret login IdP (`SY_OIDC_CLIENT_SECRET`), konfigurace provozovatele.
-- **Command nevidí env serveru (F4)**: prázdné env procesu, `PR_SET_DUMPABLE=0` (design §7). Jen
-  `env_from` předá raw credential `token`/`app` instance — výjimka z I4 ([Rozhodnutí 4](approvals.md#rozhodnutí-4)).
+- **Command nevidí env serveru ani runneru (F4, F6)**: běží jen na runneru s prázdným env. Jen `env_from` předá raw credential `token`/`app` instance (výjimka z I4) — server ho pošle jen tomuto runneru v rámci `lease`; runner token (`sy_runner_`, v DB jen sha256) neotevře nic jiného než `/runner/connect` ([Rozhodnutí 6](approvals.md#rozhodnutí-6)).
 - **Šev `SecretBackend` (2b).** Pečetění a otevírání jde přes trait `secret::SecretBackend`;
   dnes jediná implementace je lokální keyring. Vault/OpenBao Transit je **volitelná budoucí**
   komponenta (encrypt/decrypt/rewrap a rotace klíče v Transitu, šifrované hodnoty dál v

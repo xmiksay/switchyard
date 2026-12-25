@@ -55,16 +55,25 @@ screen showed. Production keeps running the approved versions; a draft runs only
 in test runs. `SY_APPROVAL_FOUR_EYES=true` keeps the authors of a set from approving it. A personal
 space has no versions — a change applies at once.
 
-**Commands** (roadmap Fáze 4) are space programs the server runs as tools: an argv without a shell
-(`argv[0]` an absolute path), typed arguments that can never split an element or become an option,
-an empty environment plus `env_from` credentials (masked in the output), a working directory per
-run, hard limits and a kill of the whole process group. They are always enabled — **approving a
-command lets it run on the server** with the server's uid and network, so production should set
-`SY_APPROVAL_FOUR_EYES=true`. The server image carries no tools; build a derived image
-(`examples/Dockerfile.commands`). In Kubernetes give `/tmp` an `emptyDir` with a `sizeLimit`, set
-`automountServiceAccountToken: false` and restrict the pod's egress with a NetworkPolicy: the SSRF
-guard does not apply to a command's own connections. See
-[`docs/scripting_commands.md`](docs/scripting_commands.md).
+**Commands** (roadmap Fáze 4, Fáze 6) are shell scripts — a list of lines run as one `/bin/sh -e`
+script, like a CI job — that **runners** run as tools; the server itself spawns no process. Typed
+parameters reach the script only as environment variables (never as text), plus an empty
+environment, `env_from` credentials (masked in the output, live lines too), a working directory per
+run, hard limits and a kill of the whole process group. Every command names its runners by labels
+(`runner: {labels}`); without a matching runner online a run waits its `queue_ttl`, then expires.
+**Approving a command lets it run on those runners** with the daemon's user and network, so
+production should set `SY_APPROVAL_FOUR_EYES=true`. A personal command runs only on its owner's own
+runner. See [`docs/scripting_commands.md`](docs/scripting_commands.md).
+
+**Runners** (Fáze 6, [`docs/runners.md`](docs/runners.md)): register one in the UI (Runners) or with
+`switchyard runner add --space --name build-1 --labels linux,dig` — the token is printed once — put
+the token in a file only the daemon's user can read (`chmod 600`) and start
+`switchyard-runner daemon --server https://sy.example.com --token-file /path/to/token` (or
+`make runner` against a local server). It dials out over a WebSocket (`/runner/connect`), so it
+works behind NAT; run it as a dedicated OS user — a command has the daemon's rights. The image
+carries `switchyard-runner`; tools for commands come from a derived image
+(`examples/Dockerfile.commands`). In Kubernetes give `/tmp` an `emptyDir` with a `sizeLimit` and
+restrict the runner pod's egress: the SSRF guard does not apply to a command's own connections.
 The demo pack's `demo` instance has no authorization (a pack never carries one); bind one in the
 UI (Instances, Authorizations) when an upstream needs a credential.
 
@@ -137,7 +146,7 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 |---|---|
 | `make check` | fast typecheck, no SPA build |
 | `make verify` | lint + all tests — the pre-"done" gate |
-| `make run` / `make dev` | server on :8080 / vite on :5173 proxying to it |
+| `make run` / `make dev` / `make runner` | server on :8080 / vite on :5173 proxying to it / a runner daemon against it (`SY_RUNNER_TOKEN_FILE`) |
 | `make db-create` / `make migrate` / `make db-reset` | create the DB / apply the schema / recreate and migrate |
 | `make image` | build the container image `switchyard:dev` |
 | `switchyard user add <email> --perms member,admin` | create a dev password user (served only with `SY_PASSWORD_LOGIN=true`) |
@@ -184,9 +193,13 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_PASSWORD_LOGIN` | dev/test only: the local password form, off by default |
 | `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per scope / 10 compares per run) |
 | `SY_RUN_MAX_DURATION` / `SY_API_MAX_WAIT` | the run watchdog in seconds (300) / the cap of `?wait=` on `/api/v1` in seconds (120) |
-| `SY_MAX_COMMANDS` / `SY_COMMAND_WORKDIR` | commands at once (4; more queue up to their `queue_ttl`) / root of the per-run working directories (`/tmp/sy`) |
-| `SY_COMMAND_MAX_DURATION` / `SY_COMMAND_MAX_OUTPUT_BYTES` | ceilings over a command's own `max_duration` (3600 s) and per-stream output (1 MiB) |
-| `SY_COMMAND_MEMORY_BYTES` / `SY_COMMAND_MAX_FILE_BYTES` | `RLIMIT_AS` (2 GiB, `0` = none) / `RLIMIT_FSIZE` (256 MiB) of a command's process |
+| `SY_COMMAND_MAX_DURATION` / `SY_COMMAND_MAX_OUTPUT_BYTES` | ceilings over a command's own `max_duration` (3600 s) and per-stream output (1 MiB); the daemon reads them too |
+| `SY_PERSONAL_RUNNERS` | members may register runners of their own for their personal commands (default `true`) |
+| `SY_RUNNER_HEARTBEAT_SECS` / `SY_RUNNER_LEASE_TTL_SECS` | a runner's heartbeat (10 s) / how long a lease lives without one (30 s, at least twice the heartbeat) before its run is `interrupted` |
+| `SY_RUNNER_TOKEN_TTL_DAYS` | a runner token's sliding lifetime, renewed over the WebSocket past half of it (90) |
+| `SY_RUNNER_SERVER` / `SY_RUNNER_TOKEN_FILE` | **daemon:** the server's URL (https; http only on loopback) / the token file (mode 600, default `$XDG_CONFIG_HOME/switchyard-runner/token`) |
+| `SY_RUNNER_CAPACITY` / `SY_RUNNER_WORKDIR` | **daemon:** jobs at once (2) / root of the per-run working directories (`/tmp/sy-runner`) |
+| `SY_RUNNER_MEMORY_BYTES` / `SY_RUNNER_MAX_FILE_BYTES` | **daemon:** `RLIMIT_AS` (2 GiB, `0` = none) / `RLIMIT_FSIZE` (256 MiB) of a command's process |
 | `SY_TRIGGER_RETENTION_DAYS` | finished hook deliveries (and their dedupe) and schedule firings are kept this many days (7; `0` keeps) |
 | `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
 

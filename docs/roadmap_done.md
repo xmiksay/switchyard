@@ -184,3 +184,19 @@ i v náhledu), secrets nikdy v packu ani v textu DB nebo odpovědi API, vše vzn
 **Rozhodnutí 5:** [`approvals.md`](approvals.md#rozhodnutí-5) a [`roadmap.md`](roadmap.md#2-fáze)
 (O1 jen space, `admin`; O2 `verify.challenge` po ověření podpisu; O3 token jako předpona cesty,
 mimo runy, log a chyby; O4 aktualizace přepíše ruční úpravy).
+
+### Fáze 6 — Runnery
+Entita `runner`, registrace (space jen `admin`, osobní kdokoli), WS protokol vázaný na lease,
+binárka `switchyard-runner daemon`, dispatch podle labelů, fronta s `queue_ttl`, obnova
+tokenů jen přes WS, backend `runner` pro commandy, osobní commandy. Protokol a provoz:
+[`runners.md`](runners.md).
+**Hotovo:** integrační testy se skutečným daemonem v procesu (`tests/runners_e2e.rs`) a ručním
+protokolovým klientem (`tests/runners_protocol.rs`): command proběhne na runneru (lease,
+maskovaný živý výstup v `run_events`, runner na runu), ztráta heartbeatu i mrtvý daemon →
+`interrupted` (proces neběží), `queue_ttl` → `expired` (špatné labely, jiný scope, cizí osobní
+runner), zpráva k cizímu lease → `unknown_lease`, druhé spojení → `already_connected`, cizí
+nebo revokovaný token → `401`. F4 testy commandů běží na runneru v procesu.
+**Rozhodnutí 6:** [`approvals.md`](approvals.md#rozhodnutí-6) (O1 commandy jen na runnerech
+jako skript s parametry v proměnných prostředí, O2 restart → `interrupted` + `cancel`, O3
+klouzavá platnost tokenu, O4 bez `RUN_AS`, O5 osobní runnery zapnuté, O6 draft na space
+runneru jen approver/admin autor).

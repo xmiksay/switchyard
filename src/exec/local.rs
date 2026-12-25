@@ -58,7 +58,7 @@ impl LocalExecutor {
 
     /// Removes every leftover run directory (a crash leaves them behind) — called at startup,
     /// before anything runs. The root itself is created (`0700`) if missing. Only entries named
-    /// like a run id are touched: a mistyped `SY_COMMAND_WORKDIR` must not wipe a shared directory.
+    /// like a run id are touched: a mistyped `SY_RUNNER_WORKDIR` must not wipe a shared directory.
     pub fn clean_workdir(&self) -> std::io::Result<()> {
         let root = &self.cfg.workdir;
         std::fs::DirBuilder::new()

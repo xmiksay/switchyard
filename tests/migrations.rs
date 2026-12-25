@@ -17,7 +17,7 @@ use switchyard::migration::Migrator;
 use switchyard::model::{Access, ApiCall, Origin, Pagination, Scope, Service, Slug};
 use switchyard::store::{StoreError, Stores};
 
-/// Every table the plan's "Database schema" section lists, across all seven migrations.
+/// Every table the plan's "Database schema" section lists, across all eight migrations.
 const EXPECTED_TABLES: &[&str] = &[
     "users",
     "grants",
@@ -54,6 +54,8 @@ const EXPECTED_TABLES: &[&str] = &[
     "command_params",
     "command_env_from",
     "script_commands",
+    "runners",
+    "run_events",
 ];
 
 #[tokio::test]
