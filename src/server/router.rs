@@ -51,6 +51,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/login/oidc/start", get(get_oidc_start))
         .route("/login/oidc/callback", get(get_oidc_callback))
         .route("/logout", get(get_logout))
+        .route(
+            "/hooks/{slug}",
+            axum::routing::post(super::triggers::intake::intake),
+        )
         .nest("/api", api::router())
         .merge(oauth::router())
         .route("/static/{*path}", get(embed::static_handler))

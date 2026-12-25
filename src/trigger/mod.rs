@@ -11,7 +11,7 @@ pub mod delivery;
 pub mod recheck;
 pub mod verify;
 
-pub use recheck::{Acting, problems, recheck_all};
+pub use recheck::{Acting, checked_plan, problems, recheck_all};
 
 /// Retries of a hook delivery whose run failed before its first write (T7): after the 1st,
 /// 2nd, … attempt.

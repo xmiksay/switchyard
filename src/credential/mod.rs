@@ -34,6 +34,8 @@ pub enum GrantKind {
     Session,
     /// The MCP grant an OAuth access token was issued on.
     Mcp,
+    /// The user's trigger grant (Fáze 3): their personal hooks and schedules act as them.
+    Trigger,
 }
 
 /// Whose identity a delegated instance acts as. Never a token from a grant — only a reference.
@@ -70,6 +72,10 @@ impl Delegation {
                 kind: GrantKind::Mcp,
                 ..
             } => Some("mcp"),
+            Delegation::Grant {
+                kind: GrantKind::Trigger,
+                ..
+            } => Some("trigger"),
             Delegation::IdpToken { .. } => Some("idp_token"),
         }
     }

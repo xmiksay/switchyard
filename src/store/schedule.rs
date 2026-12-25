@@ -193,6 +193,17 @@ impl ScheduleStore {
         Ok(Tick { txn })
     }
 
+    /// The earliest due time of any enabled schedule.
+    pub async fn next_due(&self) -> Result<Option<DateTime<Utc>>, StoreError> {
+        let row = schedules::Entity::find()
+            .filter(schedules::Column::Enabled.eq(true))
+            .order_by_asc(schedules::Column::NextRunAt)
+            .one(&self.db)
+            .await
+            .map_err(db_err("schedule::next_due"))?;
+        Ok(row.and_then(|r| r.next_run_at).map(Into::into))
+    }
+
     /// A schedule's firings, newest first.
     pub async fn firings(
         &self,

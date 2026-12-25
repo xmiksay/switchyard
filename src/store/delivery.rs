@@ -208,18 +208,16 @@ impl DeliveryStore {
             .execute(Statement::from_string(
                 DatabaseBackend::Postgres,
                 "UPDATE hook_deliveries d SET \
-                   status = CASE WHEN w.first_write_at IS NULL AND d.attempts < h.max_attempts \
-                                 THEN 'pending' ELSE 'failed' END, \
-                   next_attempt_at = CASE WHEN w.first_write_at IS NULL \
-                                           AND d.attempts < h.max_attempts \
-                                          THEN now() ELSE NULL END, \
-                   finished_at = CASE WHEN w.first_write_at IS NULL \
-                                       AND d.attempts < h.max_attempts \
-                                      THEN NULL ELSE now() END, \
+                   status = CASE WHEN r.again THEN 'pending' ELSE 'failed' END, \
+                   next_attempt_at = CASE WHEN r.again THEN now() END, \
+                   finished_at = CASE WHEN r.again THEN NULL ELSE now() END, \
                    error = 'interrupted by a server restart' \
-                 FROM hooks h, LATERAL (SELECT (SELECT first_write_at FROM runs \
-                                                WHERE id = d.run_id) AS first_write_at) w \
-                 WHERE h.id = d.hook_id AND d.status = 'running'",
+                 FROM (SELECT x.id, \
+                         (SELECT first_write_at FROM runs WHERE id = x.run_id) IS NULL \
+                           AND x.attempts < h.max_attempts AS again \
+                       FROM hook_deliveries x JOIN hooks h ON h.id = x.hook_id \
+                       WHERE x.status = 'running') r \
+                 WHERE d.id = r.id",
             ))
             .await
             .map_err(db_err("delivery::recover"))?;

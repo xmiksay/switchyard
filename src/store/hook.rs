@@ -151,6 +151,17 @@ impl<C: Conn> HookStore<C> {
         Ok(())
     }
 
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<HookDef>, StoreError> {
+        let row = hooks::Entity::find_by_id(id)
+            .one(&self.db)
+            .await
+            .map_err(db_err("hook::by_id"))?;
+        match row {
+            Some(row) => Ok(Some(to_model(&self.db, row).await?)),
+            None => Ok(None),
+        }
+    }
+
     /// The hook `slug`, in whatever scope holds it (slugs are global, the URL names only it).
     pub async fn get(&self, slug: &Slug) -> Result<Option<HookDef>, StoreError> {
         let row = hooks::Entity::find()

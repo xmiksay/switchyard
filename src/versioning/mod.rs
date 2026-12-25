@@ -29,7 +29,7 @@ pub use approve::{
 };
 pub use draft::{DraftChange, DraftError, propose};
 pub use materialize::{MaterializeError, materialize};
-pub use preview::draft_plans;
+pub use preview::{draft_package, draft_plans};
 pub use read::{ObjectVersions, object, objects};
 
 use crate::model::{Scope, VersionRecord};

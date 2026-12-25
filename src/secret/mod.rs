@@ -78,6 +78,12 @@ impl Secret {
         self.0.as_str()
     }
 
+    /// A hook's shared secret as the HMAC key or the token to compare against (Fáze 3) — only
+    /// `trigger::verify` reads it, and nothing it computes leaves the server.
+    pub(crate) fn expose_for_signature(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
     /// The one exit from this type: renders `template` into a sensitive `http::HeaderValue` with
     /// the credential substituted in.
     ///

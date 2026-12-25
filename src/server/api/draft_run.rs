@@ -62,22 +62,13 @@ pub(crate) async fn draft_plan(
         )
     })?;
     let layer = current.id;
-
     let stores = state.stores();
-    let mut entries: BTreeMap<Uuid, (VersionRecord, ChangeKind)> = BTreeMap::new();
-    for pending in [&tgt.pending, &ep.pending].into_iter().flatten() {
-        if let Some(set) = versioning::load_set(&stores, pending.id)
-            .await
-            .map_err(ApiError::from_store)?
-        {
-            for e in set.entries {
-                entries.insert(e.pending.id, (e.pending, e.change));
-            }
-        }
-    }
-    let versions: Vec<VersionRecord> = entries.values().map(|(v, _)| v.clone()).collect();
-    let changes: BTreeMap<ObjectKey, ChangeKind> =
-        entries.values().map(|(v, c)| (v.key(), *c)).collect();
+    let pending: Vec<Uuid> = [&tgt.pending, &ep.pending]
+        .into_iter()
+        .flatten()
+        .map(|v| v.id)
+        .collect();
+    let (versions, changes) = set_entries(state, pending).await?;
 
     let mut plans = versioning::draft_plans(&stores, &versions, std::slice::from_ref(endpoint))
         .await
@@ -91,6 +82,56 @@ pub(crate) async fn draft_plan(
     let containing = approved_containers(state).await?;
     mark_draft(&mut plan, caller, &changes, &containing, layer);
     Ok(Some(plan))
+}
+
+/// The draft package plan of space script `script` (roadmap Fáze 3: a hook delivery replayed
+/// against the draft), or `None` when the script has no pending version. Same rules as
+/// [`draft_plan`]: its author only, every instance classified, the version's state layer.
+pub(crate) async fn draft_package_plan(
+    state: &AppState,
+    caller: &Caller,
+    script: &Slug,
+) -> Result<Option<EndpointPlan>, ApiError> {
+    let tgt = drafts::object(state, ObjectKind::Script, script).await?;
+    let Some(current) = tgt.pending.as_ref() else {
+        return Ok(None);
+    };
+    authz::can_run_draft(&caller.principal, current.author).map_err(|_| {
+        ApiError::Forbidden(
+            "a draft runs only for the author of its current pending version".into(),
+        )
+    })?;
+    let (versions, changes) = set_entries(state, vec![current.id]).await?;
+    let mut plan = versioning::draft_package(&state.stores(), &versions, script)
+        .await
+        .map_err(ApiError::from_store)?
+        .map_err(|e| ApiError::Validation(vec![e]))?
+        .map_err(ApiError::BadRequest)?;
+    let containing = approved_containers(state).await?;
+    mark_draft(&mut plan, caller, &changes, &containing, current.id);
+    Ok(Some(plan))
+}
+
+/// Every version of the change sets holding `pending`, and how each changes its object.
+async fn set_entries(
+    state: &AppState,
+    pending: Vec<Uuid>,
+) -> Result<(Vec<VersionRecord>, BTreeMap<ObjectKey, ChangeKind>), ApiError> {
+    let stores = state.stores();
+    let mut entries: BTreeMap<Uuid, (VersionRecord, ChangeKind)> = BTreeMap::new();
+    for id in pending {
+        if let Some(set) = versioning::load_set(&stores, id)
+            .await
+            .map_err(ApiError::from_store)?
+        {
+            for e in set.entries {
+                entries.insert(e.pending.id, (e.pending, e.change));
+            }
+        }
+    }
+    let versions = entries.values().map(|(v, _)| v.clone()).collect();
+    let changes = entries.values().map(|(v, c)| (v.key(), *c)).collect();
+    Ok((versions, changes))
 }
 
 /// Classifies every instance and endpoint `plan` reaches — and, recursively, those of the

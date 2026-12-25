@@ -34,10 +34,14 @@ pub(crate) mod external_apps;
 mod grants;
 
 mod health;
+mod hook_deliveries;
+mod hooks;
 pub(crate) mod instances;
 mod me;
 mod packs;
+mod replay;
 pub(crate) mod runs;
+mod schedules;
 pub(crate) mod scripts;
 pub(crate) mod services;
 mod space;
@@ -46,6 +50,7 @@ pub(crate) mod tags;
 pub(crate) mod test_run;
 mod test_run_views;
 mod tokens;
+mod triggers;
 mod v1;
 pub(crate) mod validate_write;
 
@@ -73,5 +78,7 @@ pub fn router() -> Router<AppState> {
         .merge(tokens::router())
         .merge(packs::router())
         .merge(changes::router())
+        .merge(hooks::router())
+        .merge(schedules::router())
         .merge(v1::router())
 }

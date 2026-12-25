@@ -1,0 +1,144 @@
+//! `POST /hooks/{slug}` (roadmap Fáze 3, §5): outside `/api`, reads no cookie and no bearer — a
+//! delivery authenticates by its signature or token alone.
+//!
+//! 1. The hook exists, is enabled, and (personal) its owner passes the gate — else `404`, the
+//!    same for unknown, disabled and blocked.
+//! 2. The body, read up to `min(max_payload_bytes, SY_MAX_REQUEST_BYTES)` (`413`), must be UTF-8
+//!    (`415`); JSON when sent as JSON (`400`).
+//! 3. Verified over the raw bytes (`401 {"error":"invalid_signature"}`, nothing written, only
+//!    the hook and the reason logged).
+//! 4. `max_pending` deliveries already waiting: `503` + `Retry-After`.
+//! 5. Stored before answering (dedupe on `(hook, delivery_id)`): `202 accepted`, or `200
+//!    duplicate` with no new run.
+
+use axum::Json;
+use axum::body::{Body, to_bytes};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use chrono::Utc;
+use serde_json::{Value, json};
+
+use crate::authz::EndpointGrants;
+use crate::model::{HookDef, Scope, Slug};
+use crate::server::principal::load_principal;
+use crate::server::state::AppState;
+use crate::store::NewDelivery;
+use crate::trigger::delivery::{BodyError, delivery_id, event_type, kept_headers, parse_body};
+use crate::trigger::verify::verify;
+
+/// How long a sender over `max_pending` is asked to wait.
+const RETRY_AFTER_SECS: u32 = 60;
+
+fn error(status: StatusCode, code: &str) -> Response {
+    (status, Json(json!({"error": code}))).into_response()
+}
+
+pub async fn intake(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let not_found = || error(StatusCode::NOT_FOUND, "not_found");
+    let Some(hook) = live_hook(&state, &slug).await else {
+        return not_found();
+    };
+    let limit = usize::try_from(hook.limits.max_payload_bytes)
+        .unwrap_or(usize::MAX)
+        .min(state.cfg.max_request_bytes);
+    let Ok(raw) = to_bytes(body, limit).await else {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+    };
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let body = match parse_body(content_type, &raw) {
+        Ok(b) => b,
+        Err(BodyError::NotUtf8) => {
+            return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_body");
+        }
+        Err(BodyError::BadJson) => return error(StatusCode::BAD_REQUEST, "invalid_json"),
+    };
+    let stores = state.stores();
+    let secret = match stores.hook().secret(hook.id).await {
+        Ok(Some(s)) => s,
+        Ok(None) => return not_found(),
+        Err(e) => {
+            tracing::error!(error = %e, hook = %hook.slug, "intake: opening the secret failed");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+        }
+    };
+    if let Err(reason) = verify(
+        &hook.verify,
+        secret.expose_for_signature(),
+        &headers,
+        &raw,
+        Utc::now(),
+    ) {
+        tracing::info!(hook = %hook.slug, %reason, "hook delivery refused");
+        return error(StatusCode::UNAUTHORIZED, "invalid_signature");
+    }
+    let deliveries = stores.delivery();
+    match deliveries.pending_count(hook.id).await {
+        Ok(n) if n >= u64::from(hook.limits.max_pending) => {
+            let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "too_many_pending");
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, RETRY_AFTER_SECS.into());
+            return r;
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!(error = %e, "intake: counting pending deliveries failed");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+        }
+    }
+    let id = delivery_id(&hook.verify, &headers, &raw);
+    let kept: Value = kept_headers(&hook.verify, &headers)
+        .into_iter()
+        .map(|(k, v)| (k, Value::String(v)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let new = NewDelivery {
+        hook_id: hook.id,
+        delivery_id: id.clone(),
+        event_type: event_type(&hook.verify, &headers, &body),
+        headers: kept,
+        body,
+    };
+    match deliveries.insert(&new).await {
+        Ok(Some(_)) => {
+            state.triggers.deliveries.notify_one();
+            (
+                StatusCode::ACCEPTED,
+                Json(json!({"status": "accepted", "delivery_id": id})),
+            )
+                .into_response()
+        }
+        Ok(None) => (
+            StatusCode::OK,
+            Json(json!({"status": "duplicate", "delivery_id": id})),
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "intake: storing the delivery failed");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    }
+}
+
+/// The enabled hook `slug` whose owner (if personal) may act right now.
+async fn live_hook(state: &AppState, slug: &str) -> Option<HookDef> {
+    let slug: Slug = slug.parse().ok()?;
+    let hook = state.stores().hook().get(&slug).await.ok().flatten()?;
+    if !hook.enabled {
+        return None;
+    }
+    if let Scope::User(owner) = hook.scope {
+        load_principal(&state.stores(), &state.cfg, owner, EndpointGrants::All)
+            .await
+            .ok()
+            .flatten()?;
+    }
+    Some(hook)
+}

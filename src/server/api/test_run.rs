@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::model::Slug;
 use crate::resolve::plan::{PlannedTool, ToolTarget};
 use crate::resolve::{EndpointPlan, ResolveError};
-use crate::runtime::{ExecutorError, RunResult, RunSpec};
+use crate::runtime::{ExecutorError, RunResult, RunSpec, TriggerEvent};
 use crate::script::ScriptFailure;
 use crate::server::state::AppState;
 use crate::store::{RunChannel, RunOutcome, RunState, RunVisibility, Stores};
@@ -122,24 +122,26 @@ impl TestOptions {
     }
 }
 
-/// Runs `tool` of `plan` as a test run and waits for its end.
+/// Runs `tool` of `plan` as a test run and waits for its end. `trigger` is a replayed hook
+/// delivery (Fáze 3): the script's `event()`.
 async fn run_test(
     state: &AppState,
     caller: &Caller,
     plan: Arc<EndpointPlan>,
-    tool: &PlannedTool,
+    tool: &str,
     args: Value,
+    trigger: Option<TriggerEvent>,
 ) -> Result<RunResult, ApiError> {
     let spec = RunSpec {
         plan,
-        tool: tool.name.clone(),
+        tool: tool.to_owned(),
         args,
         who: caller.principal.clone(),
         caller: caller.run_caller(),
         delegation: caller.delegation.clone(),
         channel: RunChannel::Test,
         parent: None,
-        trigger: None,
+        trigger,
     };
     let mut handle = state
         .runs
@@ -186,7 +188,15 @@ pub async fn run_api_call_test(
             ))
         })?
         .clone();
-    let result = run_test(state, caller, Arc::clone(&plan), &tool, opts.args()).await?;
+    let result = run_test(
+        state,
+        caller,
+        Arc::clone(&plan),
+        &tool.name,
+        opts.args(),
+        None,
+    )
+    .await?;
     let call = last_run_call(&state.stores(), result.run_id).await?;
     Ok(ApiCallTestResult {
         run_id: result.run_id,
@@ -248,14 +258,40 @@ pub async fn run_script_test(
             ))
         })?
         .clone();
-    let result = run_test(state, caller, Arc::clone(&plan), &tool, opts.args()).await?;
+    script_test(
+        state,
+        caller,
+        plan,
+        &tool.name,
+        script_slug,
+        opts.args(),
+        opts.include_raw,
+        None,
+    )
+    .await
+}
+
+/// Test-runs script tool `tool` of `plan` and shapes its result — through an endpoint, or a
+/// replayed hook delivery over the script's own package (Fáze 3).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn script_test(
+    state: &AppState,
+    caller: &Caller,
+    plan: Arc<EndpointPlan>,
+    tool: &str,
+    script_slug: &Slug,
+    args: Value,
+    include_raw: bool,
+    trigger: Option<TriggerEvent>,
+) -> Result<ScriptTestResult, ApiError> {
+    let result = run_test(state, caller, Arc::clone(&plan), tool, args, trigger).await?;
     let calls = script_call_views(
         &state.stores(),
         &plan,
         script_slug,
         result.run_id,
         &result.calls,
-        opts.include_raw,
+        include_raw,
     )
     .await?;
     let failure = match (&result.failure, result.status) {

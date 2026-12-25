@@ -234,6 +234,7 @@ fn valid_header_name(name: &str) -> bool {
 
 /// A hook's per-hook limits (I6): its body size, its runs at once, its queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HookLimits {
     pub max_payload_bytes: u32,
     pub max_concurrent: u32,

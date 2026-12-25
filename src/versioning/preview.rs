@@ -41,3 +41,31 @@ pub async fn draft_plans(
         .map_err(crate::store::db_err("versioning::draft_plans"))?;
     Ok(Ok(out))
 }
+
+/// Script `script`'s package plan (roadmap Fáze 3: what a hook runs) as if `versions` were
+/// approved — a replayed delivery against the draft. `Err` (outer, inner) as for
+/// [`draft_plans`].
+pub async fn draft_package(
+    stores: &Stores,
+    versions: &[VersionRecord],
+    script: &Slug,
+) -> Result<Result<Result<EndpointPlan, String>, String>, StoreError> {
+    let txn = stores
+        .db()
+        .begin()
+        .await
+        .map_err(crate::store::db_err("versioning::draft_package"))?;
+    let tx = stores.in_txn(&txn);
+    let refs: Vec<&VersionRecord> = versions.iter().collect();
+    if let Err(e) = super::materialize(&tx, &refs).await {
+        return Ok(Err(e.to_string()));
+    }
+    let plan = crate::resolve::build_script_plan(&tx, Scope::Space, script)
+        .await
+        .map_err(|e| e.to_string());
+    drop(tx);
+    txn.rollback()
+        .await
+        .map_err(crate::store::db_err("versioning::draft_package"))?;
+    Ok(Ok(plan))
+}

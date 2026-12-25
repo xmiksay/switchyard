@@ -1,7 +1,8 @@
 //! `switchyard serve` — connects, migrates under the advisory lock, builds [`AppState`], starts
-//! the background retention sweep (`server::retention`) and the runs supervisor
-//! (`server::runs_supervisor`: leftover runs `interrupted`, cancels swept), binds, and serves
-//! until ctrl-c.
+//! the background retention sweep (`server::retention`), the runs supervisor
+//! (`server::runs_supervisor`: leftover runs `interrupted`, cancels swept) and the trigger loops
+//! (`server::triggers`: deliveries and firings recovered, the hook dispatcher, the scheduler),
+//! binds, and serves until ctrl-c.
 //!
 //! Refuses to start with no login at all: OIDC (`SY_OIDC_*`, production) or the dev/test
 //! password form (`SY_PASSWORD_LOGIN=true`).
@@ -15,7 +16,7 @@ use crate::config::Config;
 use crate::db;
 use crate::http::{HickoryDns, SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
-use crate::server::{AppState, build_router, retention, runs_supervisor};
+use crate::server::{AppState, build_router, retention, runs_supervisor, triggers};
 
 pub async fn run() -> Result<()> {
     let cfg = Config::from_env()?;
@@ -45,7 +46,10 @@ pub async fn run() -> Result<()> {
     let retention_task = retention::spawn(conn.clone(), cfg.clone());
     let runs = crate::store::RunStore::new(conn);
     runs_supervisor::interrupt_leftovers(&runs).await;
+    triggers::recover(&state.stores()).await;
     let supervisor_task = runs_supervisor::spawn(runs, state.runs.clone());
+    let dispatcher_task = triggers::dispatcher::spawn(state.clone());
+    let scheduler_task = triggers::scheduler::spawn(state.clone());
 
     let router = build_router(state);
     let listener = TcpListener::bind(cfg.bind_addr())
@@ -77,6 +81,8 @@ pub async fn run() -> Result<()> {
     // stopped explicitly here rather than left running past the server it belongs to.
     retention_task.abort();
     supervisor_task.abort();
+    dispatcher_task.abort();
+    scheduler_task.abort();
 
     Ok(())
 }

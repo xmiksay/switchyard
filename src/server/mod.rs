@@ -17,6 +17,7 @@ pub mod retention;
 pub mod router;
 pub mod runs_supervisor;
 pub mod state;
+pub mod triggers;
 
 pub use router::build_router;
 pub use state::AppState;

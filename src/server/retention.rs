@@ -33,6 +33,7 @@ pub fn spawn(db: DatabaseConnection, cfg: Arc<Config>) -> JoinHandle<()> {
         loop {
             interval.tick().await;
             sweep_once(&db, cfg.run_retention_days).await;
+            sweep_triggers(&db, cfg.trigger_retention_days).await;
         }
     })
 }
@@ -80,5 +81,31 @@ pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged expired state entries"),
         Err(e) => tracing::error!(error = %e, "retention: failed to purge expired state entries"),
+    }
+}
+
+/// Deletes finished hook deliveries and schedule firings older than `days` (`0`: keep). A
+/// delivery's dedupe ends with it; an `hmac` preset with a timestamp still refuses an old replay
+/// (its window is at most an hour, and a retention is at least a day).
+pub async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
+    if days == 0 {
+        return;
+    }
+    let before = chrono::Utc::now() - chrono::Duration::days(days.into());
+    match crate::store::DeliveryStore::new(db.clone())
+        .purge(before)
+        .await
+    {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged hook deliveries"),
+        Err(e) => tracing::error!(error = %e, "retention: failed to purge hook deliveries"),
+    }
+    match crate::store::ScheduleStore::new(db.clone())
+        .purge_firings(before)
+        .await
+    {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged schedule firings"),
+        Err(e) => tracing::error!(error = %e, "retention: failed to purge schedule firings"),
     }
 }

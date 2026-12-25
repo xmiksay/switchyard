@@ -48,6 +48,8 @@ pub struct AppState {
     pub idp_tokens: Option<Arc<dyn AccessTokenValidator>>,
     /// The runs this process is running (roadmap 2d): cancel, wait and event streams.
     pub runs: Arc<RunRegistry>,
+    /// Wakes the hook dispatcher and the scheduler (Fáze 3).
+    pub triggers: Arc<super::triggers::TriggerSignals>,
 }
 
 impl AppState {
@@ -113,6 +115,7 @@ impl AppState {
             minter,
             idp_tokens,
             runs: Arc::new(RunRegistry::new()),
+            triggers: Arc::default(),
         })
     }
 

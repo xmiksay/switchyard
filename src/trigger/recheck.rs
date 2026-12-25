@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::authz::{EndpointGrants, Perms, Principal, may_start_script};
 use crate::model::{Scope, TriggerKind, TriggerTarget};
-use crate::resolve::build_script_plan;
+use crate::resolve::{EndpointPlan, build_script_plan};
 use crate::store::{Conn, StoreError, Stores};
 
 /// Who a trigger acts as for the check, and whether its runs carry a trigger grant.
@@ -28,22 +28,44 @@ pub async fn problems<C: Conn>(
     args: &Value,
     acting: &Acting,
 ) -> Vec<String> {
+    checked_plan(stores, kind, scope, target, args, acting)
+        .await
+        .err()
+        .unwrap_or_default()
+}
+
+/// The target's package plan, if the trigger checks; else its problems.
+pub async fn checked_plan<C: Conn>(
+    stores: &Stores<C>,
+    kind: TriggerKind,
+    scope: &Scope,
+    target: Option<&TriggerTarget>,
+    args: &Value,
+    acting: &Acting,
+) -> Result<EndpointPlan, Vec<String>> {
     let Some(target) = target else {
-        return vec!["no script is set, or it was deleted".to_owned()];
+        return Err(vec!["no script is set, or it was deleted".to_owned()]);
     };
     if !may_start_script(&acting.who, scope, &target.script, &target.scope) {
-        return vec![format!(
+        return Err(vec![format!(
             "the owner may not start space script {:?} (it takes script.{}.call)",
             target.script.as_str(),
             target.script.as_str()
-        )];
+        )]);
     }
-    match build_script_plan(stores, target.scope, &target.script).await {
-        Ok(plan) => super::check::check(&plan, kind, args, acting.delegation),
-        Err(e) => vec![format!(
-            "script {:?} does not plan: {e}",
-            target.script.as_str()
-        )],
+    let plan = build_script_plan(stores, target.scope, &target.script)
+        .await
+        .map_err(|e| {
+            vec![format!(
+                "script {:?} does not plan: {e}",
+                target.script.as_str()
+            )]
+        })?;
+    let problems = super::check::check(&plan, kind, args, acting.delegation);
+    if problems.is_empty() {
+        Ok(plan)
+    } else {
+        Err(problems)
     }
 }
 
