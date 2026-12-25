@@ -129,15 +129,16 @@ pub fn render(def: &CommandDef, args: &Value) -> Result<Rendered, ArgError> {
     })
 }
 
-/// The script text: before each line, the line itself is printed as `$ <line>` (like a CI job
-/// log) — on stderr, so stdout stays the command's own value — quoted so the shell prints it and
+/// The script text: before each line, the line itself is printed as `$ <line>` on stdout,
+/// interleaved with the output like a CI job log — so a command's value (its stdout) carries the
+/// echo too, until Fáze 7 adds a dedicated way to return one. Quoted so the shell prints it and
 /// never evaluates it.
 pub fn shell_script(lines: &[String]) -> String {
     let mut out = String::new();
     for line in lines {
         out.push_str("printf '%s\\n' ");
         out.push_str(&single_quoted(&format!("$ {line}")));
-        out.push_str(" >&2\n");
+        out.push('\n');
         out.push_str(line);
         out.push('\n');
     }

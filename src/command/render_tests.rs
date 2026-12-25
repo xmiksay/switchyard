@@ -20,7 +20,7 @@ fn params_become_variables_and_never_touch_the_script() {
     assert_eq!(&r.argv[..3], &["/bin/sh", "-e", "-c"]);
     assert_eq!(
         r.argv[3],
-        "printf '%s\\n' '$ dig +short \"$name\"' >&2\ndig +short \"$name\"\nprintf '%s\\n' '$ echo done' >&2\necho done\n"
+        "printf '%s\\n' '$ dig +short \"$name\"'\ndig +short \"$name\"\nprintf '%s\\n' '$ echo done'\necho done\n"
     );
     assert_eq!(r.params_env["name"], "example.com");
     assert_eq!(r.params_env["n"], "3");
@@ -32,7 +32,7 @@ fn params_become_variables_and_never_touch_the_script() {
 fn a_quote_in_a_line_is_printed_not_evaluated() {
     assert_eq!(
         shell_script(&["echo 'x'".to_owned()]),
-        "printf '%s\\n' '$ echo '\\''x'\\''' >&2\necho 'x'\n"
+        "printf '%s\\n' '$ echo '\\''x'\\'''\necho 'x'\n"
     );
 }
 

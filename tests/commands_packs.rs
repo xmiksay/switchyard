@@ -62,7 +62,7 @@ async fn a_space_import_proposes_the_packs_commands() -> Result<()> {
     let (status, body) = test_run(&w, &cookie, "hi", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
-    assert_eq!(body["value"]["stdout"], json!("hi\n"));
+    assert_eq!(body["value"]["stdout"], json!("$ echo hi\nhi\n"));
 
     // Importing the approved pack again changes nothing.
     let again = pack::import(&w.stores, &pack, true, Scope::Space, Some(w.admin_id)).await?;
@@ -115,7 +115,10 @@ async fn a_personal_import_brings_commands_that_run_on_the_owners_runner() -> Re
     let (status, body) = test_run(&w, &cookie, "mine", json!({"who": "me"})).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
-    assert_eq!(body["value"]["stdout"], json!("mine:me\n"));
+    assert_eq!(
+        body["value"]["stdout"],
+        json!("$ echo \"mine:$who\"\nmine:me\n")
+    );
     assert_eq!(body["exec"]["runner"]["name"], json!("laptop"));
 
     // Without a runner selector a pack command is refused.
@@ -157,7 +160,11 @@ async fn a_nested_command_keeps_its_own_window() -> Result<()> {
     let (_, token) = w.user_token(&["member", "endpoint.outer.call"]).await?;
     let response = w.call_tool(&token, "outer", "nap", json!({})).await;
     let value = nested_support::tool_value(&response);
-    assert_eq!(value["stdout"], json!("rested\n"), "{response:?}");
+    assert_eq!(
+        value["stdout"],
+        json!("$ sleep 2\n$ echo rested\nrested\n"),
+        "{response:?}"
+    );
     assert_eq!(value["exit_code"], json!(0), "{response:?}");
     w.db.teardown().await
 }

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 use nix::fcntl::{FcntlArg, FdFlag};
 use switchyard::command::output;
+use switchyard::command::render::shell_script;
 use switchyard::exec::{
     CommandConfig, CommandExecutor, CommandJob, ExecOutcome, Finished, LocalExecutor, Placement,
 };
@@ -188,6 +189,30 @@ async fn output_is_bounded_and_the_pipe_drained() {
     assert!(out.truncated);
     assert_eq!(out.text.len(), 1024);
     assert_eq!(text(&f.stderr), "done\n");
+}
+
+#[tokio::test]
+async fn the_echo_is_on_stdout_and_masked_like_the_output() {
+    let (exec, _) = executor(4);
+    let secret = "tok-9f8e7d6c5b4a";
+    let script = shell_script(&[
+        format!("echo {secret} >/dev/null"),
+        "echo \"$TOKEN\"".into(),
+    ]);
+    let mut j = job(&script);
+    j.env.insert("TOKEN".into(), Secret::for_tests(secret));
+    j.mask = ["TOKEN".to_owned()].into();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    j.lines = Some(tx);
+    let f = finished(&exec, j).await;
+    let out = output::finish(&f.stdout, 1024, &[secret]);
+    assert_eq!(out.text, "$ echo *** >/dev/null\n$ echo \"$TOKEN\"\n***\n");
+    assert_eq!(text(&f.stderr), "");
+    let mut live = Vec::new();
+    while let Ok(l) = rx.try_recv() {
+        live.push(output::mask_line(&l.line, 1024, &[secret]));
+    }
+    assert_eq!(live, ["$ echo *** >/dev/null", "$ echo \"$TOKEN\"", "***"]);
 }
 
 #[tokio::test]

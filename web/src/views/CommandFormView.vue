@@ -151,7 +151,7 @@ async function submit(): Promise<void> {
       <DetailSection title="script">
         <p class="mb-3 text-xs text-ink-dim">
           Shell lines, run in order as one <code>/bin/sh -e</code> script (like a CI job): variables and <code>cd</code>
-          carry over, the first failing line ends it with its exit code, each line is echoed to stderr as
+          carry over, the first failing line ends it with its exit code, each line is echoed to stdout as
           <code>$ line</code>. Parameters arrive only as environment variables of their name (<code>"$name"</code>) —
           never as text in the script.
         </p>

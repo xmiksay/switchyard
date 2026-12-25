@@ -104,6 +104,15 @@ async fn a_command_runs_on_the_runner_with_masked_live_output() -> Result<()> {
     let text = lines.to_string();
     assert!(text.contains("out:***:via runner"), "{text}");
     assert!(text.contains("err:***"), "{text}");
+    // The `$ <line>` echo is a stdout line of the live log too.
+    let echo = lines.as_array().and_then(|l| {
+        l.iter().find(|l| {
+            l["line"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("$ printf 'out:"))
+        })
+    });
+    assert_eq!(echo.map(|l| &l["stream"]), Some(&json!("stdout")), "{text}");
     while let Ok(e) = rx.try_recv() {
         events.push(e);
     }

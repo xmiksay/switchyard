@@ -139,7 +139,7 @@ async fn an_approver_author_test_runs_their_draft() -> Result<()> {
     let (status, body) = test_run(&w, &approver, "echo-mine", json!({"word": "draft"})).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["draft"], json!(true));
-    assert_eq!(body["value"]["stdout"], json!("draft\n"));
+    assert_eq!(body["value"]["stdout"], json!("$ echo \"$word\"\ndraft\n"));
     // O6: an approver's draft runs on a space runner.
     assert_eq!(body["exec"]["runner"]["name"], json!("test-runner"));
     w.db.teardown().await

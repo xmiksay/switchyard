@@ -17,7 +17,7 @@ use serde_json::json;
 
 use switchyard::store::{RunState, RunVisibility};
 
-use command_support::{TOKEN, all_run_text, test_run, world, world_with};
+use command_support::{TOKEN, all_run_text, echo_tok_stdout, test_run, world, world_with};
 
 #[tokio::test]
 async fn a_test_run_masks_the_credential_and_records_no_secret() -> Result<()> {
@@ -29,11 +29,12 @@ async fn a_test_run_masks_the_credential_and_records_no_secret() -> Result<()> {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
     assert_eq!(body["outcome"], json!("ok"));
-    assert_eq!(body["value"]["stdout"], json!("out:***:hello world"));
-    // The script's lines are echoed to stderr, like a CI log, never with a value in them.
-    let stderr = body["value"]["stderr"].as_str().unwrap_or_default();
-    assert!(stderr.ends_with("err:***"), "{stderr:?}");
-    assert!(stderr.starts_with("$ printf 'out:%s:%s'"), "{stderr:?}");
+    // The script's lines are echoed to stdout, like a CI log, never with a value in them.
+    assert_eq!(
+        body["value"]["stdout"],
+        json!(echo_tok_stdout("hello world"))
+    );
+    assert_eq!(body["value"]["stderr"], json!("err:***"));
     assert_eq!(body["value"]["exit_code"], json!(0));
     assert_eq!(body["exec"]["backend"], json!("runner"));
     assert_eq!(body["exec"]["runner"]["name"], json!("test-runner"));
@@ -107,7 +108,10 @@ async fn a_failing_process_is_an_error_with_its_output() -> Result<()> {
     assert_eq!(body["status"], json!("failed"), "{body:?}");
     assert_eq!(body["outcome"], json!("error"));
     assert_eq!(body["value"]["exit_code"], json!(3));
-    assert_eq!(body["value"]["stdout"], json!("bad\n"));
+    assert_eq!(
+        body["value"]["stdout"],
+        json!("$ echo bad\nbad\n$ exit 3\n")
+    );
     assert_eq!(body["exec"]["error_kind"], json!("exit"));
     w.db.teardown().await
 }
@@ -142,7 +146,11 @@ async fn an_mcp_call_runs_the_command_and_a_cancel_kills_it() -> Result<()> {
         .call_tool(&token, "cmds", "echo-tok", json!({"msg": "via mcp"}))
         .await;
     let value = nested_support::tool_value(&response);
-    assert_eq!(value["stdout"], json!("out:***:via mcp"), "{response:?}");
+    assert_eq!(
+        value["stdout"],
+        json!(echo_tok_stdout("via mcp")),
+        "{response:?}"
+    );
 
     // `sleepy` is cut short by a cancel long before its own max_duration would.
     let (status, body) = w
@@ -292,7 +300,7 @@ async fn a_script_runs_a_command_as_a_child_run() -> Result<()> {
     let value = result.value.expect("a value");
     assert_eq!(
         value["ok"]["stdout"],
-        json!("out:***:from rune"),
+        json!(echo_tok_stdout("from rune")),
         "{value:?}"
     );
     assert_eq!(value["ok"]["exit_code"], json!(0));

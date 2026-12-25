@@ -4,7 +4,7 @@
 //! [test]}`:
 //!
 //! - command `echo-tok` — prints `out:<$TOKEN>:<$msg>` to stdout and `err:<$TOKEN>` to stderr
-//!   (`msg` required, `[a-z ]+`);
+//!   (`msg` required, `[a-z ]+`); its stdout with the `$ <line>` echo is [`echo_tok_stdout`];
 //! - command `fail` — exits 3 after printing `bad`;
 //! - command `sleepy` — `sleep 30`, `max_duration` 3 s;
 //! - endpoint `cmds` (write ceiling) listing all three;
@@ -89,6 +89,14 @@ pub fn echo_tok() -> CommandDef {
 }
 
 /// The world with commands; `max_concurrent` is the runner's capacity.
+/// `echo-tok`'s stdout for `msg`: every script line echoed as `$ <line>` (no value in it),
+/// interleaved with the output — `printf` ends no line, so the next echo follows on the same one.
+pub fn echo_tok_stdout(msg: &str) -> String {
+    format!(
+        "$ printf 'out:%s:%s' \"$TOKEN\" \"$msg\"\nout:***:{msg}$ printf 'err:%s' \"$TOKEN\" >&2\n"
+    )
+}
+
 pub async fn world_with(max_concurrent: usize) -> Result<Option<World>> {
     world_env(max_concurrent, &[]).await
 }
