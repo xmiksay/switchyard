@@ -59,17 +59,21 @@ impl RunStore {
         Ok((res.rows_affected() > 0).then_some(root))
     }
 
-    /// The top of `id`'s run tree.
+    /// The top of `id`'s run tree — the unit one task runs. An agent run is a root of its own
+    /// (Fáze 7): `agent()` detaches it from the script that started it, so its cancel, its sweep
+    /// and its live events are its own, never the script's.
     pub async fn root_of(&self, id: Uuid) -> Result<Uuid, StoreError> {
         let row = self
             .db
             .query_one(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "WITH RECURSIVE up(id, parent_run_id) AS ( \
-                   SELECT id, parent_run_id FROM runs WHERE id = $1 \
-                   UNION ALL SELECT r.id, r.parent_run_id FROM runs r \
-                   JOIN up ON r.id = up.parent_run_id) \
-                 SELECT id FROM up WHERE parent_run_id IS NULL",
+                "WITH RECURSIVE up(id, parent_run_id, is_root) AS ( \
+                   SELECT id, parent_run_id, parent_run_id IS NULL OR target_kind = 'agent' \
+                     FROM runs WHERE id = $1 \
+                   UNION ALL SELECT r.id, r.parent_run_id, \
+                     r.parent_run_id IS NULL OR r.target_kind = 'agent' FROM runs r \
+                   JOIN up ON r.id = up.parent_run_id WHERE NOT up.is_root) \
+                 SELECT id FROM up WHERE is_root",
                 [id.into()],
             ))
             .await
@@ -82,9 +86,10 @@ impl RunStore {
         }
     }
 
-    /// Open (queued, dispatched or running) root runs the server must stop: a cancel was requested (perhaps by another
-    /// process), the initiating user was disabled (`user disable`, identity §7) or the
-    /// initiating space token revoked.
+    /// Open (queued, dispatched or running) root runs the server must stop — an agent run is a
+    /// root of its own ([`Self::root_of`]): a cancel was requested (perhaps by another process),
+    /// the initiating user was disabled (`user disable`, identity §7) or the initiating space
+    /// token revoked.
     pub async fn cancel_candidates(&self) -> Result<Vec<Uuid>, StoreError> {
         let rows = self
             .db
@@ -93,7 +98,8 @@ impl RunStore {
                 "SELECT r.id FROM runs r \
                  LEFT JOIN users u ON u.id = r.initiator_user_id \
                  LEFT JOIN service_tokens t ON t.id = r.initiator_token_id \
-                 WHERE r.status IN ('queued', 'dispatched', 'running') AND r.parent_run_id IS NULL \
+                 WHERE r.status IN ('queued', 'dispatched', 'running') \
+                   AND (r.parent_run_id IS NULL OR r.target_kind = 'agent') \
                    AND (r.cancel_requested_at IS NOT NULL OR u.disabled_at IS NOT NULL \
                         OR t.revoked_at IS NOT NULL)",
             ))
