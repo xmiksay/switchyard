@@ -48,6 +48,9 @@ declares:
   may name (`EndpointPlan::script_endpoints`). A space script names space endpoints; a personal
   one also its owner's, or space ones (checked on the owner's `call` each time). See
   [`scripting_endpoint.md`](scripting_endpoint.md).
+- **`commands`** — the third manifest (Fáze 4): the commands `command(slug, args)` may run
+  (`EndpointPlan::script_commands`). Commands are space objects, so only a space script names
+  any. See [`scripting_commands.md`](scripting_commands.md).
 - **`budgets`** — a script's own `max_calls`/`max_bytes`/`wall_clock`/`max_pages`/
   `max_concurrency`, folded with its endpoint's via `Budgets::fold` (element-wise `min`), so a
   script can only *narrow* what its endpoint allows (I6).
@@ -176,6 +179,12 @@ Every element `api_many` returns, and everything `api_try` returns:
 `endpoint("crm", "fetch-item", #{ id: id }).await?` calls one tool of a whole endpoint from the
 script's `endpoints` manifest, as a child run under that endpoint's ceiling, aliases and limits —
 see [`scripting_endpoint.md`](scripting_endpoint.md) for the rules and its error kinds.
+
+## Running commands: `command(slug, args)`
+
+`command("dig", #{ name: host }).await?` runs a command of the script's `commands` manifest — a
+process on the server — as a child run; `Ok` carries its exit code and (masked, cut) output for
+every process that ran to its end — see [`scripting_commands.md`](scripting_commands.md).
 
 ## Triggers: `event()`
 

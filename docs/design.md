@@ -18,7 +18,7 @@ fází.
 |---|---|
 | `service`, `api_call` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
 | `script` | Rune zdroj, manifest (použité instance API, endpointy, commandy, agenti), budgety. |
-| `command` | argv šablona (žádný shell), typované parametry (hodnota nesmí začínat `-`, pokud to parametr výslovně nepovolí), `runner` selektor, `image` (k8s), `env` allowlist, `env_from` (credential z autorizace), `max_duration`, limity výstupu. |
+| `command` | argv šablona (žádný shell; `argv[0]` literální absolutní normalizovaná cesta, prvek je literál nebo text s `{param}`, hodnota se nikdy nerozdělí, `string_array` jen jako celý prvek, prvek s nepovinným parametrem bez hodnoty vypadne), typované parametry s `pattern` (full match) a `allow_dash` (bez něj hodnota nesmí začínat `-`), statické `env` (není secret, je v diffu), `env_from` (raw credential instance s autorizací `token`/`app`), povinné `max_duration` a `queue_ttl`, `max_output_bytes`; později `runner` selektor a `image` (k8s). Pole `access` není: **každý command je zápis** (F4, Rozhodnutí 4/O3). |
 | `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `account` (autorizace s Claude účtem, povinné), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (členové balíčku agenta), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `image` (k8s). |
 | `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
 | `endpoint` | Explicitní seznam (celé instance API, skripty, commandy, vnořené endpointy), aliasy, rozpočty, strop read/write, který omezuje i api_calls celých instancí; zveřejní se přes MCP i HTTP API (sekce 9). |
@@ -116,8 +116,9 @@ cancelled | interrupted | expired`.
 
 Každý run vždy skončí v terminálním stavu:
 
-- **Povinné limity.** `max_duration` musí mít každý skript, command i agent, `queue_ttl`
-  každý command i agent. Bez nich nejde definici uložit.
+- **Povinné limity.** `max_duration` a `queue_ttl` musí mít každý command a agent. Bez nich
+  nejde definici uložit. Skript povinný limit nemá: chrání ho globální strop
+  `SY_RUN_MAX_DURATION` (Rozhodnutí 4/O4).
 - **Lease.** Runner drží lease na run a obnovuje ho heartbeatem. Když lease vyprší (runner
   zmizel), run přejde na `interrupted`. Když run ve frontě přeleze `queue_ttl`, přejde na
   `expired`.
@@ -130,11 +131,17 @@ Každý run vždy skončí v terminálním stavu:
 **Stav ve 2d:** run vzniká při startu (`running`) a končí terminálním stavem; `status` je
 životní cyklus, `outcome` jemný výsledek (`ok | partial | error | denied | budget_exceeded |
 timeout`; `ok` / `partial` → `succeeded`, `error` / `denied` / `budget_exceeded` → `failed`,
-`timeout` → `timed_out`). `queued`, `dispatched`, `waiting_input` a `expired` přijdou s frontou
-commandů, runnery a agenty. Každý run běží v úloze registru serveru (přežije odpojení klienta);
-watchdog `max_duration` = `min(wall_clock, SY_RUN_MAX_DURATION)` (výchozí 300 s), podřízený run
-navíc nepřežije deadline rodiče. Povinné `max_duration` v definici přijde s commandy a agenty
-(F4 / F7), aby 2d nerozbila existující packy. Stop (`POST /api/runs/{id}/cancel`,
+`timeout` → `timed_out`). `dispatched` a `waiting_input` přijdou s runnery a agenty. Každý run
+běží v úloze registru serveru (přežije odpojení klienta); watchdog `max_duration` =
+`min(wall_clock, SY_RUN_MAX_DURATION)` (výchozí 300 s), podřízený run navíc nepřežije deadline
+rodiče.
+
+**Stav ve F4:** run commandu vzniká `queued`; když dostane slot (`SY_MAX_COMMANDS`), přejde na
+`running` s novým `deadline_at`, jinak po `queue_ttl` skončí `expired` bez `outcome`. Jeho okno
+je `queue_ttl + min(max_duration, SY_COMMAND_MAX_DURATION) + grace`, ne `SY_RUN_MAX_DURATION`.
+Exit 0 → `ok`, jiný exit nebo signál → `error` (výstup je hodnota i tak), přes `max_duration` →
+`timed_out`/`timeout`. Co proces udělal (argv, exit, signál, `killed_by`, bajty, `truncated`,
+fronta) je v `runs.exec`, nikdy ne secret. Stop (`POST /api/runs/{id}/cancel`,
 `/api/v1/runs/{id}/cancel`) smí iniciátor a `admin`; supervisor serveru po 5 s ruší runy se
 žádostí o cancel z jiného procesu a runy zablokovaných iniciátorů (`user disable`).
 
@@ -149,7 +156,7 @@ navíc nepřežije deadline rodiče. Povinné `max_duration` v definici přijde 
 |---|---|
 | `api(instance, metoda, args)`, `api_many`, `api_try` | volání metody (api_call) instance API, např. `api("cyberscore", "tasklist", args)` |
 | `endpoint(name, tool, args)` | volání toolu přes endpoint, např. `endpoint("cyberscore", "tasklist", args)`: platí jeho právo, strop, aliasy, limity a audit |
-| `command(slug, args)` | `#{exit_code, stdout, stderr, duration_ms}` |
+| `command(slug, args)` | podřízený run commandu z manifestu `commands` (jen space skript; stojí 1 volání rozpočtu). `Ok(#{exit_code, signal, stdout, stderr, duration_ms, truncated: #{stdout, stderr}, run_id})` pro každý doběhnutý proces (i exit ≠ 0), jinak `Err(#{kind, message, run_id?})`: `not_declared`, `invalid_args` (+ `param`), `draft_call_denied`, `credential`, `write_not_marked`, `expired`, `timeout` (s výstupem dosud), `spawn_failed`, `budget_exceeded`. Viz [`scripting_commands.md`](scripting_commands.md) |
 | `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space) a **nečeká**. Vrátí id instance (string, jde uložit a použít v jiném běhu). Právo `agent.<slug>.call` |
 | `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.read` |
 | `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
@@ -250,10 +257,19 @@ schedule má každý `member` nad svými skripty (space skript s `script.<slug>.
 
 ## 7. Runnery
 
-**První fáze:** commandy běží přímo na serveru (backend `server` za traitem `Executor`) a
-jen schválené space commandy. Proces commandu má prázdné env, ale běží pod stejným uid jako
-server, takže se přes `/proc` může dostat k prostředí serveru, a to i přes parametr od
-volajícího (`curl {url}`). Je to známé a přijaté riziko do doby runnerů. Nástroje pro commandy (`curl`, `dig`, vlastní skripty) dodá **odvozený
+**První fáze (F4, hotová):** commandy běží přímo na serveru (`exec::LocalExecutor` za traitem
+`exec::CommandExecutor`) a jen schválené space commandy, vždy zapnuté a bez allowlistu cest
+(Rozhodnutí 4/O1). Server spawnuje svou vlastní binárku jako shim `switchyard __exec`: ten
+nastaví rlimity (`CORE=0`, `NOFILE=1024`, `FSIZE`, `AS`, `CPU`), `no_new_privs` a `execve`
+programu podle absolutní cesty (bez `unsafe` v crate). Proces běží ve vlastní procesní
+skupině s prázdným env (jen `PATH`, `HOME`/`TMPDIR` = pracovní adresář, `LANG` + `env` a
+`env_from` definice), `cwd` `{SY_COMMAND_WORKDIR}/{run_id}` (`0700`, smazaný po běhu i při
+startu serveru), stdin `/dev/null`. Při `max_duration`, Stopu, watchdogu i shutdownu dostane
+skupina `SIGTERM` a po grace `SIGKILL`. Výstup se drží omezený (zbytek se drénuje), maskuje
+proti `env_from` a ořízne v původních pozicích, takže secret neprojde ani prefixem. Server je
+`PR_SET_DUMPABLE=0`, takže jeho `/proc/<pid>/{environ,mem}` proces se stejným uid nepřečte.
+Zbývá síť a uid serveru: **schválení commandu = spuštění kódu na serveru**, doporučené
+`SY_APPROVAL_FOUR_EYES=true`. Nástroje pro commandy (`curl`, `dig`, vlastní skripty) dodá **odvozený
 image** (`FROM ghcr.io/xmiksay/switchyard`), který si provozovatel sestaví sám. Ten se později
 stane základem image runneru. S runnery přibude backend `runner` a server pak nic nespouští.
 
@@ -370,9 +386,9 @@ trait na skutečný šev a dnes jedna implementace; žádné spekulativní obecn
 
 | Vrstva | Rozhraní (trait / kontrakt) | Dnes | Později |
 |---|---|---|---|
-| exekuce | `Executor` | server | runner daemon → k8s Job |
+| exekuce commandů | `exec::CommandExecutor` (jedna metoda `execute`, fronta v backendu, cancel = drop) | `LocalExecutor` (server) | runner daemon → k8s Job; setup kroky agenta |
 | agent | `AgentRuntime` | — (Fáze 7) | Claude Code → další CLI |
-| skripty | `script::ScriptEngine` = spustitelný balíček (vstup + host API → výsledek); host API (`api`, `endpoint`, `agent*`, `state_*`, `event`) | `RuneEngine` | deklarativní YAML pravidla (`on`/`when`/`steps`, viz [`roadmap.md`](roadmap.md) Později), jiný engine |
+| skripty | `script::ScriptEngine` = spustitelný balíček (vstup + host API → výsledek); host API (`api`, `endpoint`, `command`, `agent*`, `state_*`, `event`) | `RuneEngine` | deklarativní YAML pravidla (`on`/`when`/`steps`, viz [`roadmap.md`](roadmap.md) Později), jiný engine |
 | kryptografie | `secret::SecretBackend` | lokální keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (volitelně; šifrované hodnoty dál v Postgresu) |
 | získání tokenu | `credential::TokenExchanger` (token endpoint) | OAuth token endpoint: OBO, RFC 8693, client credentials | GitHub App installation, další toky |
 | token volajícího | `credential::SubjectTokens` | session a MCP granty (`server::grant`) | trigger grant (Fáze 3) |
@@ -388,7 +404,10 @@ formát claimů v IdP, HTTP API `/api/v1`, jména MCP toolů a host API skriptů
 I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na argv), I5 a I6 (rozšířeno
 o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: Claude `token`
 v env agenta, token externího MCP v `.mcp.json`, git token z credential helperu a soubory
-po setupu. Výstup commandů chrání maskování `env_from`.
+po setupu a `env_from` commandu (raw credential `token`/`app` instance jde do env procesu, F4).
+Výstup commandů chrání maskování `env_from` (i přes hranici ořezu) a do `runs.*` se credential
+nedostane. I3 platí pro argv: hodnota parametru je vždy celý prvek (nebo jeho část), nikdy se
+nerozdělí ani nestane přepínačem bez `allow_dash`.
 Veřejné `service` default headers nesmí obsahovat citlivé názvy (`Authorization`, `*-Key`, `*-Token`,
 `Cookie`). Credential a citlivé vlastní hlavičky patří do autorizace
 ([`identity.md`](identity.md) §7).

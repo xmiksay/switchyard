@@ -17,8 +17,8 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 (Rune scripts and the script state store), Fáze 2a (identity, permissions, scopes, encrypted
 secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
-endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens) and Fáze 3
-(hooks, schedules, `event()`, the trigger grant) have landed.
+endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
+(hooks, schedules, `event()`, the trigger grant) and Fáze 4 (commands on the server) have landed.
 Target design: [`../docs/design.md`](../docs/design.md), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); phases and
@@ -180,6 +180,26 @@ and deliveries of a space trigger are read by `admin` and the trigger's `review`
 (`/api/hooks/{slug}/replay`) runs the script's draft for its author, a stored delivery only for
 its readers.
 
+**Commands (Fáze 4, [`approvals.md`](../docs/approvals.md#rozhodnutí-4),
+[`scripting_commands.md`](../docs/scripting_commands.md)).** A `command` is a versioned **space**
+object (a personal one is `422 personal_commands_need_runner`): an argv template without a shell
+(`argv[0]` a literal absolute normalized path), typed params with `pattern` / `allow_dash`, static
+`env`, `env_from` (variable → a `token`/`app` instance's raw credential), mandatory `max_duration`
+/ `queue_ttl`, `max_output_bytes`. **Always enabled, no path allowlist (O1)** — approving one lets
+it run on the server, so `SY_APPROVAL_FOUR_EYES=true` is recommended. **Every command is a write
+(O3):** no `access`, a `read` endpoint never lists one, its run marks the first write before the
+spawn. `command::render` is the one argv renderer (preview, test, run); `command::output` masks and
+cuts so no secret prefix survives. `exec::CommandExecutor` is the seam (`LocalExecutor` today; F6
+runner, F9 k8s Job): the `switchyard __exec` shim (rlimits, `no_new_privs`, `execve`; handled in
+`main` before any runtime), its own process group, cleared env, `{SY_COMMAND_WORKDIR}/{run_id}`,
+TERM → grace → KILL at `max_duration` / on a drop / on shutdown, `SY_MAX_COMMANDS` FIFO with
+`queue_ttl` → `expired`. A run goes `queued → running` (`RunStore::begin_running`) and records
+`runs.exec`; its window is `queue_ttl + max_duration + grace`, not `SY_RUN_MAX_DURATION`. Scripts
+call `command(slug, args)` through their `commands` manifest (a child run on the command's package
+plan, `PlanKind::Command`). Drafts (O2): an unapproved command runs only for an approver/admin
+author; an editor has `POST /api/commands/{slug}/argv`. `serve` turns itself non-dumpable
+(`PR_SET_DUMPABLE=0`) and cleans the workdir at start.
+
 **The space changes only by approval** (roadmap 2c, `versioning`, [`approvals.md`](../docs/approvals.md)).
 Live tables hold the approved state; a space write (admin API, MCP control plane, `import --space`,
 `make seed`) proposes a **pending version** (`versioning::propose`: one per object, edited in place,
@@ -254,7 +274,9 @@ deployment-specific lives here.
   means `TRYBUILD=overwrite` for those snapshots and nothing else.
 - **The image build has no `.git`.** `build.rs` takes the commit from `SY_COMMIT` when set (the
   Dockerfile's `GIT_COMMIT` build arg), else `git rev-parse`, else `unknown`. The image runs as
-  UID 10001 on a read-only root FS — the server must never need to write outside `/tmp`.
+  UID 10001 on a read-only root FS — the server must never need to write outside `/tmp`
+  (commands' working directories are `/tmp/sy/{run_id}`). Tools for commands come from a derived
+  image (`examples/Dockerfile.commands`).
 - **`rust-embed` reads from disk in debug builds**, so after `make ui` the new assets are served
   without recompiling.
 - **Scripts are Rune, pinned exactly (`rune = "=0.14.2"`).** Bumping it means re-running the
@@ -267,7 +289,7 @@ deployment-specific lives here.
   the `rune-modules` crate.
 - **The host API is `api` / `api_many` / `api_try` (`(instance, method, args)`, roadmap 2b),
   `endpoint(name, tool, args)` (2d: a child run, only endpoints of the script's `endpoints`
-  manifest), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
+  manifest), `command(slug, args)` (F4: a child run, only commands of its `commands` manifest), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
   `async`, all returning a Rune `Result` (`api("crm", "get-item", #{..}).await?`). It is a contract
   (architecture: replaceable layers); `bindings::BINDING_NAMES` lists it. The engine itself sits
   behind `script::ScriptEngine` (`RuneEngine`). See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
@@ -289,7 +311,7 @@ deployment-specific lives here.
   pending services' `api_calls`). Authorization starts from `Store::scope_of(slug)`; every other
   lookup still filters by scope (`store::in_scope`) so a reference can never cross scopes.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
-  `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`) that the phases may still edit (an existing dev
+  `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
@@ -306,6 +328,11 @@ deployment-specific lives here.
   running are ended with the parent's state (`RunStore::finish_descendants`); their own audit sink
   is dropped with them, so a child's calls are not recorded when its parent stops it. A nested plan is an
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
+- **F4 tests share `tests/command_support`** (the 2d world plus a `token` instance `tok-inst`,
+  commands `echo-tok` / `fail` / `sleepy`, endpoint `cmds`, script `uses-cmd`); commands run
+  through `CARGO_BIN_EXE_switchyard` as the shim in a workdir under `CARGO_TARGET_TMPDIR`.
+  `tests/commands_exec` drives `LocalExecutor` with no database. `make test-int TEST=<file>` runs
+  one integration test binary.
 - **F3 tests share `tests/trigger_support`** (the 2d world plus endpoint `w` and scripts `echo`,
   `read-fail`, `write-fail`, `child-write-fail`, `slow`, `needs-n`); `dispatcher::drain` and
   `scheduler::tick(state, now)` drive the loops inline, without the background tasks.
@@ -342,7 +369,8 @@ mutable and last-write-wins; each run's complete definition snapshot is their hi
 - **Critical parts sit behind a trait** (design §11) so a backend can be swapped or added:
   `secret::SecretBackend` (crypto), `credential::TokenExchanger` (token acquisition),
   `credential::SubjectTokens` (the caller's token), `credential::jwks::AccessTokenValidator` (IdP
-  token validation), `script::ScriptEngine` (scripts); later `Executor`, `AgentRuntime`. One trait
+  token validation), `script::ScriptEngine` (scripts), `exec::CommandExecutor` (commands' processes);
+  later `AgentRuntime`. One trait
   per real seam with one implementation today — no speculative generic layers. Vault/OpenBao
   Transit is an optional later `SecretBackend`, not built.
 - **`BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet`,** anywhere iteration order can be observed.

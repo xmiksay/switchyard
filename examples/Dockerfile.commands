@@ -1,0 +1,16 @@
+# A derived image with the tools your commands run (roadmap Fáze 4). The server image carries
+# none: a command names a program by absolute path, and it must exist here.
+#
+#   docker build -f examples/Dockerfile.commands --build-arg BASE=ghcr.io/xmiksay/switchyard:X.Y.Z \
+#     -t switchyard-tools .
+#
+# Commands run as the server's user (UID 10001), with an empty environment, in /tmp/sy/{run_id}
+# (keep /tmp an emptyDir with a sizeLimit in Kubernetes). Approving a command lets it run here.
+# Releases are pushed as X.Y.Z only (no `latest`); `make image` builds switchyard:dev.
+ARG BASE=switchyard:dev
+FROM ${BASE}
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl dnsutils jq \
+ && rm -rf /var/lib/apt/lists/*
+USER 10001:10001

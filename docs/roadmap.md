@@ -9,8 +9,8 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 ## Stav
 
 Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b autorizace a instance,
-2c schvalování a verze, 2d endpointy, HTTP API a runy) a **Fáze 3** (hooky a cron) jsou hotové.
-Další krok je **Fáze 4**.
+2c schvalování a verze, 2d endpointy, HTTP API a runy), **Fáze 3** (hooky a cron) a **Fáze 4**
+(commandy na serveru) jsou hotové. Další krok je **Fáze 5**.
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
 pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
@@ -204,7 +204,7 @@ doručení přehraje jen jeho čtenář; O4 `state_*` není zápis pro retry; O5
 timestampu deduplikuje i na sha256 těla, ne jen na nepodepsané `delivery_id`).
 
 ### Fáze 4 — Příkazy na serveru
-Entita `command`, backend `server` za traitem `Executor` (později přibude `runner`): argv bez
+Entita `command`, backend `server` za traitem `CommandExecutor` (později přibude `runner`): argv bez
 shellu, `argv[0]` je absolutní cesta, typované parametry (hodnota nesmí začínat `-`, pokud to parametr výslovně nepovolí). Env je
 prázdné: command dostane jen statické hodnoty ze své definice a `env_from`, nic z env serveru.
 `cwd` je dočasný adresář runu (`/tmp/sy/{run_id}`, po běhu smazaný). Strop souběžných commandů
@@ -214,6 +214,32 @@ a kill při `max_duration`. Na serveru běží jen **schválené space commandy*
 odvozený image (`FROM switchyard`), základ budoucího image runneru.
 **Hotovo:** testy timeoutu (zabití celé skupiny), ořezu a maskování výstupu, prázdného env,
 stropu souběhu.
+**Rozhodnutí 4:** [`approvals.md`](approvals.md#rozhodnutí-4) a
+[`scripting_commands.md`](scripting_commands.md).
+
+- **O1 – commandy jsou vždy zapnuté, bez allowlistu cest.** Žádné `SY_COMMAND_ALLOWED_PATHS`
+  ani vypínač. `argv[0]` je dál literální absolutní normalizovaná cesta bez `PATH` lookupu a
+  platí celý hardening (shim `switchyard __exec`, prázdné env, rlimity, procesní skupina
+  s TERM → KILL, `PR_SET_DUMPABLE=0` serveru, úklid pracovních adresářů). **Schválit command
+  znamená spustit kód na serveru** se sítí a uid serveru; provozu se doporučuje
+  `SY_APPROVAL_FOUR_EYES=true`.
+- **O2 – neschválený command** (i draft skriptu, který ho volá, a command se změněnou
+  `env_from` instancí) spustí test-runem jen autor draftu s rolí `approver`/`admin`. Editor má
+  jen náhled argv (`POST /api/commands/{slug}/argv`, nic nespouští). Schválený command
+  test-runuje `approver`/`admin`.
+- **O3 – každý command je zápis.** Pole `access` neexistuje. Run commandu vždy označí první
+  zápis před spawnem (hook se po něm neopakuje) a endpoint se stropem `read` command neuvede
+  (`422`/`400` při uložení). Skript pod takovým endpointem ho přes manifest `commands` volat
+  smí (definer rights, jako `api()`).
+- **O4 – povinné `max_duration`** mají jen commandy (a agenti ve F7). Skripty dál chrání
+  globální `SY_RUN_MAX_DURATION`. Design §4 je opravený.
+- **O5 – výstup až po doběhnutí.** Živý stream přijde ve F6 s `run_events`.
+- **Technicky:** šev `exec::CommandExecutor` (jedna metoda `execute`, fronta patří backendu,
+  cancel = drop future), dnes `LocalExecutor`. Run commandu jde `queued → running` (s novým
+  `deadline_at`) nebo `expired`, vlastní okno `queue_ttl + max_duration + grace` místo
+  `SY_RUN_MAX_DURATION`, co proces udělal je v `runs.exec`. Osobní commandy server odmítne
+  (`422 personal_commands_need_runner`) – přijdou s runnerem. `env_from` smí jen instance
+  s autorizací `token` nebo `app` (kontroluje se plánem při každém draftu i schválení).
 
 ### Fáze 5 — Pluginy
 Entita `plugin` (YAML, verze) a instalace do space nebo osobního prostoru: z manifestu vzniknou
@@ -330,9 +356,13 @@ Přijato po review:
 - **Server je důvěryhodný celek.** Tagy jsou jen štítky pro hledání, obsah endpointu je
   explicitní seznam a je součástí schválení.
 
-- **Command na serveru** běží pod uid serveru. Volající může přes parametr poctivého
-  commandu (např. `curl {url}`) dosáhnout na `/proc` serveru. Známé a přijaté riziko do doby
-  runnerů. Zmírnění: prázdné env commandu.
+- **Command na serveru** běží pod uid serveru (Rozhodnutí 4/O1: bez allowlistu cest, schválení
+  commandu = spuštění kódu na serveru; doporučeno `SY_APPROVAL_FOUR_EYES=true`). `/proc`
+  serveru zavírá `PR_SET_DUMPABLE=0` (`environ`, `mem`, `ptrace` patří rootovi; prázdné env
+  commandu samo nestačí). Zbývá síť serveru (SSRF guard na commandy neplatí; proti `curl {url}`
+  jen `pattern` parametru a NetworkPolicy podu), ServiceAccount token podu
+  (`automountServiceAccountToken: false` do F9) a proces, který z procesní skupiny uteče přes
+  vlastní `setsid`. Plnou izolaci dá až k8s Job (F9).
 
 - **Drafty sdílí editoři.** Dokud čekající verze není schválená, mohou ji upravovat všichni
   editoři a kaskáda může měnit piny v cizím draftu (B3). Editoři jsou pro drafty důvěryhodní.
@@ -341,7 +371,7 @@ Přijato po review:
 - **Odebrání role v IdP** se projeví při příští obnově grantu nebo po `SY_PERMS_TTL`. Okamžité
   zablokování řeší `user disable` (B4).
 - **Hypotetické nálezy B6–B8** (`/proc` serveru, replay bez timestampu, hádání
-  `state_compare`) se neřeší.
+  `state_compare`) se neřeší. *B6 je od F4 zavřený `PR_SET_DUMPABLE=0`.*
 
 Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
 

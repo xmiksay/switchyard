@@ -218,3 +218,40 @@ Cílený návrh Fáze 3 (hooky a cron) nad kódem 2d; rozhodnutí uživatele maj
 - **Odloženo:** `overlap: queue`, `catch_up: last`, sekundové pole cronu, hooky a crony v
   packu / pluginu (F5, sloupec `source_plugin_id` existuje), hooky v MCP control plane a CLI
   (nesou secret, I4), globální rate limit, víc replik.
+
+## Rozhodnutí 4
+
+Cílený návrh Fáze 4 (commandy na serveru) nad kódem F3; rozhodnutí uživatele mají přednost.
+Script-facing strana je v [`scripting_commands.md`](scripting_commands.md).
+
+- **Command je balíček** (`ObjectKind::Command`, mezi instancí a skriptem). Hash verze kryje
+  argv, parametry (`pattern`, `allow_dash`), `env`, `env_from` (pin na verze instancí) a limity.
+  Změna instance v `env_from` kaskáduje novou čekající verzi commandu a dál do skriptů a
+  endpointů, které ho používají. Živá tabulka `commands` drží jen schválený stav a server
+  spouští jen řádky z ní: neschválený argv v produkci nikdy neběží.
+- **Jen space.** Osobní command server odmítne (`422 personal_commands_need_runner`, i v packu
+  a ve storu); přijde s runnerem (F6). Osobní skript na space command dosáhne jen přes
+  `endpoint()` na endpointu, který command uvádí (platí `call` vlastníka, 2d O1).
+- **O1 — vždy zapnuté, bez allowlistu cest.** Kdo command schválí, fakticky dovolí spustit
+  program na serveru (uid a síť serveru). Schvalovací obrazovka u commandu ukazuje štítek
+  **„spouští proces na serveru“** a diff argv po prvcích. Provozu se doporučuje
+  `SY_APPROVAL_FOUR_EYES=true`.
+- **O2 — neschválený command** (nový nebo změněný, i command, jehož `env_from` instance, její
+  služba, autorizace nebo app je v sadě změn, a draft skriptu, který takový command volá)
+  spustí test-runem **jen autor draftu s rolí `approver`/`admin`**; editor má jen náhled argv
+  (`POST /api/commands/{slug}/argv` nic nespouští, smí každý `member`). Nikdy neschválená
+  autorizace v `env_from` se nepoužije nikdy. Schválený, nezměněný command v draftu běží, jak
+  by ho autor spustil v produkci (B1): `approver`/`admin`, nebo `call` na schválený endpoint,
+  který command uvádí. Přímý test-run schváleného commandu (`/api/commands/{slug}/test`) smí
+  `approver`/`admin`.
+- **O3 — každý command je zápis.** Endpoint se stropem `read` command neuvede (plán i pack
+  validace to odmítnou); skript pod takovým endpointem ho přes svůj manifest volat smí
+  (definer rights, jako `api()`). Run commandu označí první zápis (`runs.first_write_at`, celý
+  strom) **před spawnem**, fail-closed: neuložená značka = proces se nespustí. Doručení hooku se
+  po commandu nikdy neopakuje — i když command skončil `expired` (konzervativní).
+- **`env_from` jen `token` nebo `app`.** `delegated` (token volajícího nemá v procesu co dělat)
+  a `none` (není co předat) plán odmítne; kontroluje se při každém draftu (plán každého space
+  commandu) i schválení. Pack instance importuje jako `none`, takže command s `env_from` jde
+  schválit až s instancí navázanou na autorizaci.
+- **Odloženo:** osobní commandy, `runner`, `image` (F6/F9), živý stream výstupu (O5, F6),
+  stdin, landlock/bubblewrap/síťová izolace, commandy v MCP control plane.

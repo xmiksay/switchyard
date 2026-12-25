@@ -54,6 +54,17 @@ and an `approver` (or `admin`) approves or rejects a whole change set in the UI,
 screen showed. Production keeps running the approved versions; a draft runs only for its author,
 in test runs. `SY_APPROVAL_FOUR_EYES=true` keeps the authors of a set from approving it. A personal
 space has no versions — a change applies at once.
+
+**Commands** (roadmap Fáze 4) are space programs the server runs as tools: an argv without a shell
+(`argv[0]` an absolute path), typed arguments that can never split an element or become an option,
+an empty environment plus `env_from` credentials (masked in the output), a working directory per
+run, hard limits and a kill of the whole process group. They are always enabled — **approving a
+command lets it run on the server** with the server's uid and network, so production should set
+`SY_APPROVAL_FOUR_EYES=true`. The server image carries no tools; build a derived image
+(`examples/Dockerfile.commands`). In Kubernetes give `/tmp` an `emptyDir` with a `sizeLimit`, set
+`automountServiceAccountToken: false` and restrict the pod's egress with a NetworkPolicy: the SSRF
+guard does not apply to a command's own connections. See
+[`docs/scripting_commands.md`](docs/scripting_commands.md).
 The demo pack's `demo` instance has no authorization (a pack never carries one); bind one in the
 UI (Instances, Authorizations) when an upstream needs a credential.
 
@@ -164,6 +175,9 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_PASSWORD_LOGIN` | dev/test only: the local password form, off by default |
 | `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per scope / 10 compares per run) |
 | `SY_RUN_MAX_DURATION` / `SY_API_MAX_WAIT` | the run watchdog in seconds (300) / the cap of `?wait=` on `/api/v1` in seconds (120) |
+| `SY_MAX_COMMANDS` / `SY_COMMAND_WORKDIR` | commands at once (4; more queue up to their `queue_ttl`) / root of the per-run working directories (`/tmp/sy`) |
+| `SY_COMMAND_MAX_DURATION` / `SY_COMMAND_MAX_OUTPUT_BYTES` | ceilings over a command's own `max_duration` (3600 s) and per-stream output (1 MiB) |
+| `SY_COMMAND_MEMORY_BYTES` / `SY_COMMAND_MAX_FILE_BYTES` | `RLIMIT_AS` (2 GiB, `0` = none) / `RLIMIT_FSIZE` (256 MiB) of a command's process |
 | `SY_TRIGGER_RETENTION_DAYS` | finished hook deliveries (and their dedupe) and schedule firings are kept this many days (7; `0` keeps) |
 | `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
 
