@@ -117,3 +117,20 @@ proptest::proptest! {
         proptest::prop_assert_eq!(&argv[0], "/usr/bin/dig");
     }
 }
+
+#[test]
+fn an_empty_value_does_not_shield_the_next_from_the_dash_check() {
+    let d = def(
+        &["/bin/echo", "{a}{b}"],
+        vec![
+            param("a", ParamType::String, true),
+            param("b", ParamType::String, true),
+        ],
+    );
+    let err = render(&d, &json!({"a": "", "b": "-x"})).unwrap_err();
+    assert_eq!(err, ArgError::LeadingDash { param: "b".into() });
+    assert_eq!(
+        render(&d, &json!({"a": "x", "b": "-y"})).unwrap(),
+        ["/bin/echo", "x-y"]
+    );
+}

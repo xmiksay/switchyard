@@ -88,7 +88,7 @@ pub fn render(def: &CommandDef, args: &Value) -> Result<Vec<String>, ArgError> {
             continue;
         }
         let mut out = String::new();
-        for (i, seg) in segments.iter().enumerate() {
+        for seg in &segments {
             match seg {
                 Segment::Literal(text) => out.push_str(text),
                 Segment::Param(name) => {
@@ -97,7 +97,9 @@ pub fn render(def: &CommandDef, args: &Value) -> Result<Vec<String>, ArgError> {
                         continue 'elements;
                     };
                     let text = scalar_text(value);
-                    check_value(p, &text, i == 0)?;
+                    // Leading by what was rendered, not by position: `{a}{b}` with `a = ""` puts
+                    // `b` first.
+                    check_value(p, &text, out.is_empty())?;
                     out.push_str(&text);
                 }
             }
