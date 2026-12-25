@@ -1,7 +1,11 @@
 //! Database connection and migration startup.
 
 use anyhow::{Context, Result};
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::sqlx::ConnectOptions as _;
+use sea_orm::sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, SqlxPostgresConnector,
+};
 use sea_orm_migration::MigratorTrait;
 
 use crate::migration::Migrator;
@@ -22,14 +26,35 @@ pub async fn connect(database_url: &str) -> Result<DatabaseConnection> {
     })
 }
 
+/// One Postgres session that stays the same session: a pool of exactly one connection that is
+/// never recycled for idleness or age. Session-scoped advisory locks belong to a backend, so a
+/// lock and its unlock (or a lock meant to be held for the process's life) must go through a
+/// connection like this — on an ordinary pool each statement may land on a different backend.
+pub async fn connect_session(database_url: &str) -> Result<DatabaseConnection> {
+    let redacted = || crate::config::redact_db_url(database_url);
+    let opts: PgConnectOptions = database_url
+        .parse()
+        .with_context(|| format!("parsing {}", redacted()))?;
+    let opts = opts.log_statements(tracing::log::LevelFilter::Debug);
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .min_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(opts)
+        .await
+        .with_context(|| format!("connecting to {}", redacted()))?;
+    Ok(SqlxPostgresConnector::from_sqlx_postgres_pool(pool))
+}
+
 /// Run all pending migrations under a session-scoped `pg_advisory_lock`, so two replicas
 /// starting at once can't race `Migrator::up` and corrupt the schema. The lock key is a
 /// hardcoded constant, never user input, so it is safe to interpolate directly rather than
 /// bind as a query parameter.
 ///
-/// The lock is released on every path, including when migrating fails — a session-scoped
-/// advisory lock would eventually be freed when the connection drops anyway, but leaving a
-/// long-lived pooled connection holding it would wedge every future migration attempt.
+/// `db` must be one session ([`connect_session`]): the lock and the unlock have to reach the
+/// same backend, or the unlock misses and an idle pooled connection keeps the lock. It is
+/// released on every path, including when migrating fails.
 pub async fn run_migrations_locked(db: &DatabaseConnection) -> Result<()> {
     db.execute_unprepared(&format!("SELECT pg_advisory_lock({MIGRATION_LOCK_KEY})"))
         .await

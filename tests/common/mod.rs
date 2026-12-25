@@ -13,6 +13,8 @@ use uuid::Uuid;
 /// that silently skipped without it would read as passed (`make test-int` checks it up front).
 pub struct ScratchDb {
     pub conn: DatabaseConnection,
+    /// The scratch database's own URL, for a test that needs a connection of its own.
+    pub url: String,
     admin_url: String,
     name: String,
 }
@@ -51,6 +53,7 @@ impl ScratchDb {
 
         Ok(Some(Self {
             conn,
+            url: scratch_url,
             admin_url,
             name,
         }))
@@ -58,7 +61,13 @@ impl ScratchDb {
 
     /// Runs every migration, exactly the path the server takes at startup.
     pub async fn migrate_up(&self) -> Result<()> {
-        db::run_migrations_locked(&self.conn).await
+        let session = db::connect_session(&self.url).await?;
+        let migrated = db::run_migrations_locked(&session).await;
+        session
+            .close()
+            .await
+            .context("closing the migration session")?;
+        migrated
     }
 
     /// Creates a throwaway user and returns its id — every owned aggregate (`services`,

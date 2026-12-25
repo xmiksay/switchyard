@@ -35,10 +35,11 @@ pub async fn run() -> Result<()> {
         );
     }
 
-    let conn = db::connect(&cfg.database_url).await?;
-    db::run_migrations_locked(&conn)
+    let session = db::connect_session(&cfg.database_url).await?;
+    db::run_migrations_locked(&session)
         .await
         .context("running startup migrations")?;
+    let conn = db::connect(&cfg.database_url).await?;
 
     let cfg = Arc::new(cfg);
     let upstream = Arc::new(UpstreamPool::new(

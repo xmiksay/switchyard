@@ -79,6 +79,37 @@ async fn up_creates_every_expected_table() -> Result<()> {
     db.teardown().await
 }
 
+/// The migration lock goes and comes back on one session, so nothing in this database holds it
+/// once `up` returned — on a pooled connection the unlock could reach another backend and an
+/// idle connection would keep the lock.
+#[tokio::test]
+async fn the_migration_lock_is_released_after_up() -> Result<()> {
+    let Some(db) = ScratchDb::create().await? else {
+        return Ok(());
+    };
+    let session = switchyard::db::connect_session(&db.url).await?;
+    switchyard::db::run_migrations_locked(&session).await?;
+    let key = switchyard::db::MIGRATION_LOCK_KEY;
+    let held = db
+        .conn
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!(
+                "SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+                 AND classid = {} AND objid = {}",
+                key >> 32,
+                key & 0xffff_ffff
+            ),
+        ))
+        .await?
+        .context("a count row")?
+        .try_get::<i64>("", "n")?;
+    assert_eq!(held, 0, "the migration lock outlived `up`");
+    session.close().await?;
+    db.teardown().await
+}
+
 #[tokio::test]
 async fn up_down_up_round_trips() -> Result<()> {
     let Some(db) = ScratchDb::create().await? else {

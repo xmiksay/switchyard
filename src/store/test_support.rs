@@ -50,7 +50,13 @@ impl ScratchDb {
         let conn = db::connect(&scratch_url)
             .await
             .with_context(|| format!("connecting to scratch database {name}"))?;
-        db::run_migrations_locked(&conn).await?;
+        let session = db::connect_session(&scratch_url).await?;
+        let migrated = db::run_migrations_locked(&session).await;
+        session
+            .close()
+            .await
+            .context("closing the migration session")?;
+        migrated?;
 
         Ok(Some(Self {
             db: conn,
