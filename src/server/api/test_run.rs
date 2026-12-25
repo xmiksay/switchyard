@@ -139,6 +139,7 @@ async fn run_test(
         delegation: caller.delegation.clone(),
         channel: RunChannel::Test,
         parent: None,
+        trigger: None,
     };
     let mut handle = state
         .runs

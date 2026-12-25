@@ -54,7 +54,7 @@ use credentials::Minter;
 use partial::{BatchEntry, BatchStatus};
 
 pub use registry::{RunEvent, RunEvents, RunHandle, RunRegistry};
-pub use run::{ParentRun, RunLink, RunSpec};
+pub use run::{ParentRun, RunLink, RunSpec, TriggerEvent};
 
 /// Errors that keep a run from starting at all — an unknown tool name, or its `runs` row could
 /// not be written. Everything after the start (bad arguments, upstream failure, a budget trip, a

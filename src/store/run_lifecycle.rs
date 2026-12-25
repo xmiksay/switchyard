@@ -16,6 +16,19 @@ use super::run_types::{RunState, RunSummary, RunVisibility};
 use super::{RunStore, StoreError, db_err};
 
 impl RunStore {
+    /// Stamps `first_write_at` on `ids` that have none yet (Fáze 3, T7).
+    pub async fn mark_write(&self, ids: &[Uuid]) -> Result<(), StoreError> {
+        use sea_orm::sea_query::Expr;
+        runs::Entity::update_many()
+            .col_expr(runs::Column::FirstWriteAt, Expr::current_timestamp().into())
+            .filter(runs::Column::Id.is_in(ids.iter().copied()))
+            .filter(runs::Column::FirstWriteAt.is_null())
+            .exec(&self.db)
+            .await
+            .map_err(db_err("run::mark_write"))?;
+        Ok(())
+    }
+
     /// Marks a cancel request on the root of `id`'s tree — the unit a task runs — and returns
     /// that root, or `None` when no such run is visible or none of it is still running.
     pub async fn request_cancel(

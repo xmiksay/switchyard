@@ -15,11 +15,13 @@ mod digest;
 pub mod draft;
 mod instance_bind;
 mod origins;
+mod package;
 pub mod plan;
 mod tools;
 
 pub use cache::PlanCache;
-pub use plan::EndpointPlan;
+pub use package::build_script_plan;
+pub use plan::{EndpointPlan, PlanKind};
 
 use crate::model::Scope;
 use std::collections::BTreeMap;
@@ -171,7 +173,17 @@ async fn plan_one<C: Conn>(
         .ok_or_else(|| ResolveError::EndpointNotFound {
             slug: slug.as_str().to_owned(),
         })?;
+    plan_def(stores, scope, endpoint, plan::PlanKind::Endpoint, visiting).await
+}
 
+/// Plans `endpoint` (a row, or a script's synthetic package — [`package`]).
+async fn plan_def<C: Conn>(
+    stores: &Stores<C>,
+    scope: Scope,
+    endpoint: crate::model::EndpointDef,
+    kind: plan::PlanKind,
+    visiting: &mut Vec<Slug>,
+) -> Result<EndpointPlan, ResolveError> {
     let mut instances = BTreeMap::new();
     let mut broken_instances: BTreeSet<Slug> = BTreeSet::new();
     let mut exposed: BTreeSet<Slug> = BTreeSet::new();
@@ -270,6 +282,7 @@ async fn plan_one<C: Conn>(
     let mut plan = EndpointPlan {
         scope,
         slug: endpoint.slug,
+        kind,
         write_ceiling: endpoint.write_ceiling,
         instructions: endpoint.instructions,
         tools,

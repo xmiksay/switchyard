@@ -106,6 +106,7 @@ async fn run_named_tool(
         delegation: caller.delegation.clone(),
         channel: RunChannel::Mcp,
         parent: None,
+        trigger: None,
     };
     let mut handle = match state.runs.launch(state.executor(), spec).await {
         Ok(handle) => handle,

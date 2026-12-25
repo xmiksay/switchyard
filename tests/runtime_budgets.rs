@@ -307,6 +307,7 @@ async fn run_tool_persists_a_complete_run_with_no_credential_leaked() {
             delegation: switchyard::credential::Delegation::None,
             channel: switchyard::store::RunChannel::Mcp,
             parent: None,
+            trigger: None,
         })
         .await
         .expect("the run starts");

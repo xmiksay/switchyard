@@ -27,6 +27,7 @@ fn review_visibility_reaches_the_lineage_with_one_bound_value_per_slug() {
         user_id: uuid::Uuid::nil(),
         review_slugs: vec!["a".to_owned(), "b".to_owned()],
         endpoints: None,
+        trigger_reviews: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -45,6 +46,7 @@ fn an_endpoint_restriction_narrows_every_run_the_user_sees() {
         user_id: uuid::Uuid::nil(),
         review_slugs: Vec::new(),
         endpoints: Some(vec!["a".to_owned()]),
+        trigger_reviews: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -53,6 +55,27 @@ fn an_endpoint_restriction_narrows_every_run_the_user_sees() {
     assert!(
         sql.contains(
             r#"AND ("runs"."endpoint_slug" IN ('a') OR jsonb_exists("runs"."review_lineage", 'a'))"#
+        ),
+        "{sql}"
+    );
+}
+
+#[test]
+fn a_trigger_review_reaches_only_runs_no_person_started() {
+    use sea_orm::QueryTrait;
+    let vis = RunVisibility::For {
+        user_id: uuid::Uuid::nil(),
+        review_slugs: Vec::new(),
+        endpoints: None,
+        trigger_reviews: vec![("hook".to_owned(), "gh".to_owned())],
+    };
+    let sql = runs::Entity::find()
+        .filter(visibility_cond(&vis))
+        .build(DatabaseBackend::Postgres)
+        .to_string();
+    assert!(
+        sql.contains(
+            r#"("runs"."owner_id" IS NULL AND "runs"."initiator_user_id" IS NULL AND "runs"."caller_kind" = 'hook' AND "runs"."caller_id" = 'gh')"#
         ),
         "{sql}"
     );

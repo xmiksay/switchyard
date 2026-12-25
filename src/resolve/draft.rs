@@ -73,7 +73,9 @@ pub async fn plan_versions<C: Conn>(
         }
         Ok(())
     };
-    add(ObjectKind::Endpoint, &plan.slug).await?;
+    if let Some(endpoint) = plan.endpoint_slug() {
+        add(ObjectKind::Endpoint, endpoint).await?;
+    }
     for (slug, instance) in &plan.instances {
         add(ObjectKind::Instance, slug).await?;
         add(ObjectKind::Service, &instance.service.slug).await?;

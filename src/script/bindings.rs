@@ -1,5 +1,6 @@
 //! The script host API (design §5): `api` / `api_many` / `api_try`, `endpoint` (a whole endpoint's
-//! tool as a child run, roadmap 2d) and `state_get` / `state_set` / `state_delete` /
+//! tool as a child run, roadmap 2d), `event` (the trigger's delivery or firing, Fáze 3 — the one
+//! synchronous binding, reaching nothing outside the VM) and `state_get` / `state_set` / `state_delete` /
 //! `state_compare` / `state_cas`. These are the only script-callable
 //! functions that reach anything outside the VM, and even they do not do so directly: each
 //! marshals its arguments to JSON, sends a [`HostCall`] across the bridge and awaits the reply.
@@ -36,6 +37,7 @@ pub const BINDING_NAMES: &[&str] = &[
     "api_many",
     "api_try",
     "endpoint",
+    "event",
     "state_cas",
     "state_compare",
     "state_delete",
@@ -49,6 +51,8 @@ pub struct Host {
     pub tx: mpsc::UnboundedSender<HostCall>,
     /// Set when the bridge answered `Terminated` — the reason the VM was stopped.
     pub terminated: Arc<Mutex<Option<String>>>,
+    /// The trigger's event (Fáze 3) — `event()`; `None` outside a hook or schedule run.
+    pub event: Option<Arc<Json>>,
 }
 
 type Reply = VmResult<Result<Value, Value>>;
@@ -177,6 +181,14 @@ async fn or_refused<F: Future<Output = Reply>>(prepared: Result<F, Json>) -> Rep
 }
 
 pub fn register(module: &mut Module, host: Host) -> Result<(), ContextError> {
+    // Synchronous: the event is fixed for the run, no bridge round trip.
+    let event = host.event.clone();
+    module
+        .function("event", move || -> VmResult<Value> {
+            to_rune(event.as_deref().unwrap_or(&Json::Null))
+        })
+        .build()?;
+
     let h = host.clone();
     module
         .function(

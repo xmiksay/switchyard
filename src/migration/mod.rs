@@ -17,6 +17,7 @@ mod m0002_definitions;
 mod m0003_endpoints;
 mod m0004_runs_state;
 mod m0005_versions;
+mod m0006_triggers;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -31,6 +32,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0003_endpoints::Migration),
             Box::new(m0004_runs_state::Migration),
             Box::new(m0005_versions::Migration),
+            Box::new(m0006_triggers::Migration),
         ]
     }
 }

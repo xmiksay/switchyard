@@ -45,6 +45,9 @@ pub struct Perms {
     agent_call: BTreeSet<Slug>,
     agent_read: BTreeSet<Slug>,
     agent_write: BTreeSet<Slug>,
+    script_call: BTreeSet<Slug>,
+    hook_review: BTreeSet<Slug>,
+    schedule_review: BTreeSet<Slug>,
     raw: Vec<String>,
 }
 
@@ -72,6 +75,9 @@ impl Perms {
                 ("agent", "call") => &mut perms.agent_call,
                 ("agent", "read") => &mut perms.agent_read,
                 ("agent", "write") => &mut perms.agent_write,
+                ("script", "call") => &mut perms.script_call,
+                ("hook", "review") => &mut perms.hook_review,
+                ("schedule", "review") => &mut perms.schedule_review,
                 _ => continue,
             };
             set.insert(slug);
@@ -98,6 +104,34 @@ impl Perms {
     /// Every endpoint this snapshot may review — what the run list filters space runs by.
     pub fn reviewable_endpoints(&self) -> &BTreeSet<Slug> {
         &self.endpoint_review
+    }
+
+    /// `script.<slug>.call` (Fáze 3): a personal trigger may start this approved space script.
+    pub fn script_call(&self, slug: &Slug) -> bool {
+        self.script_call.contains(slug)
+    }
+
+    /// `hook.<slug>.review` / `schedule.<slug>.review` (Fáze 3): reads a space trigger's runs
+    /// and deliveries or firings.
+    pub fn trigger_review(&self, kind: crate::model::TriggerKind, slug: &Slug) -> bool {
+        match kind {
+            crate::model::TriggerKind::Hook => self.hook_review.contains(slug),
+            crate::model::TriggerKind::Schedule => self.schedule_review.contains(slug),
+        }
+    }
+
+    /// Every space trigger this snapshot may review, as `(kind, slug)`.
+    pub fn reviewable_triggers(&self) -> Vec<(crate::model::TriggerKind, &Slug)> {
+        use crate::model::TriggerKind;
+        self.hook_review
+            .iter()
+            .map(|s| (TriggerKind::Hook, s))
+            .chain(
+                self.schedule_review
+                    .iter()
+                    .map(|s| (TriggerKind::Schedule, s)),
+            )
+            .collect()
     }
 
     /// Parsed and kept for Fáze 7; nothing checks them yet.

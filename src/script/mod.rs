@@ -87,6 +87,8 @@ pub struct ScriptJob {
     /// Frozen for the run (`execution_start()`).
     pub execution_start: DateTime<Utc>,
     pub host: mpsc::UnboundedSender<bridge::HostCall>,
+    /// What `event()` returns: the hook delivery or schedule firing (Fáze 3); `None` → `()`.
+    pub event: Option<Arc<Value>>,
 }
 
 /// The engine every run uses today.
@@ -130,6 +132,11 @@ pub async fn run_script(
         deadline: wall_clock_deadline(host.meter),
         execution_start: host.meter.execution_start(),
         host: tx,
+        event: host
+            .link
+            .and_then(|l| l.run)
+            .and_then(|(_, spec, _)| spec.trigger.as_ref())
+            .map(|t| Arc::clone(&t.event)),
     };
     let engine = Arc::clone(&host.engine);
     let handle = tokio::runtime::Handle::current();

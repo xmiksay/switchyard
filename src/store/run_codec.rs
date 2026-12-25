@@ -36,6 +36,8 @@ codec!(RunCallerKind, "runs.caller_kind", caller_kind_to_str, str_to_caller_kind
     IdpToken => "idp_token",
     ServiceToken => "service_token",
     Cli => "cli",
+    Hook => "hook",
+    Schedule => "schedule",
 ]);
 
 codec!(RunOutcome, "runs.outcome", outcome_to_str, str_to_outcome, [
@@ -65,6 +67,8 @@ codec!(RunChannel, "runs.channel", channel_to_str, str_to_channel, [
     Cli => "cli",
     Nested => "nested",
     Script => "script",
+    Hook => "hook",
+    Schedule => "schedule",
 ]);
 
 impl RunState {
@@ -95,7 +99,7 @@ impl super::run_types::NewRun {
             scope,
             initiator_user_id: initiator,
             initiator_token_id: None,
-            endpoint_slug: slug(endpoint),
+            endpoint_slug: Some(slug(endpoint)),
             tool_name: "thing".to_owned(),
             target_kind: RunTargetKind::ApiCall,
             target_slug: slug("thing"),
@@ -115,6 +119,7 @@ impl super::run_types::NewRun {
             channel: RunChannel::Mcp,
             review_lineage: Vec::new(),
             deadline_at: chrono::Utc::now(),
+            trigger_event_id: None,
         }
     }
 }

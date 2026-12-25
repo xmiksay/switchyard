@@ -145,10 +145,16 @@ async fn service_one(
         instance: call.instance.clone(),
         method: call.method.clone(),
     };
-    let marker = match dispatch::resolve(plan, Some(caller_script), &name) {
-        Ok((instance, planned)) => InFlightCall::of(instance, planned),
+    let (marker, writes) = match dispatch::resolve(plan, Some(caller_script), &name) {
+        Ok((instance, planned)) => (
+            InFlightCall::of(instance, planned),
+            planned.api_call.access == crate::model::Access::Write,
+        ),
         Err(err) => return BridgeReply::Refused(error_object::of_dispatch_error(&err)),
     };
+    if writes && let Some(link) = host.link {
+        link.mark_write().await;
+    }
     let marked = host
         .link
         .map(|l| l.in_flight.begin(vec![marker; call.batch.len()]));

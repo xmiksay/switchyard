@@ -68,7 +68,7 @@ fn run_view(d: &RunDetail) -> Value {
     let s = &d.summary;
     json!({
         "run_id": s.id,
-        "endpoint": s.endpoint_slug.as_str(),
+        "endpoint": s.endpoint_slug.as_ref().map(|e| e.as_str()),
         "tool": s.tool_name,
         "status": state_to_str(s.status),
         "outcome": s.outcome.map(outcome_to_str),

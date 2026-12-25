@@ -73,6 +73,8 @@ pub(crate) fn caller_kind_str(k: RunCallerKind) -> &'static str {
         RunCallerKind::IdpToken => "idp_token",
         RunCallerKind::ServiceToken => "service_token",
         RunCallerKind::Cli => "cli",
+        RunCallerKind::Hook => "hook",
+        RunCallerKind::Schedule => "schedule",
     }
 }
 
@@ -82,7 +84,8 @@ pub(crate) struct RunSummaryView {
     #[serde(flatten)]
     scope: super::access::ScopeView,
     initiator_user_id: Option<Uuid>,
-    endpoint_slug: String,
+    /// `None` for a trigger's run over a script (Fáze 3).
+    endpoint_slug: Option<String>,
     tool_name: String,
     target_kind: &'static str,
     target_slug: String,
@@ -104,7 +107,7 @@ pub(crate) fn summary_view(s: &RunSummary) -> RunSummaryView {
         id: s.id,
         scope: s.scope.into(),
         initiator_user_id: s.initiator_user_id,
-        endpoint_slug: s.endpoint_slug.as_str().to_owned(),
+        endpoint_slug: s.endpoint_slug.as_ref().map(|e| e.as_str().to_owned()),
         tool_name: s.tool_name.clone(),
         target_kind: target_kind_str(s.target_kind),
         target_slug: s.target_slug.as_str().to_owned(),
@@ -235,6 +238,10 @@ pub(crate) struct RunDetailView {
     state_layer: Option<Uuid>,
     deadline_at: String,
     cancel_requested_at: Option<String>,
+    /// The hook delivery or schedule firing the run served (Fáze 3).
+    trigger_event_id: Option<Uuid>,
+    /// The first `write` dispatch in its tree — a hook delivery is not retried past it.
+    first_write_at: Option<String>,
     calls: Vec<RunCallView>,
     /// The child runs (a nested tool, `endpoint()` calls) this caller may read.
     children: Vec<RunSummaryView>,
@@ -277,6 +284,8 @@ pub(crate) async fn get_visible(
         state_layer: detail.state_layer,
         deadline_at: detail.deadline_at.to_rfc3339(),
         cancel_requested_at: detail.cancel_requested_at.map(|t| t.to_rfc3339()),
+        trigger_event_id: detail.trigger_event_id,
+        first_write_at: detail.first_write_at.map(|t| t.to_rfc3339()),
         calls: calls.iter().map(|c| call_view(c, include_raw)).collect(),
         children: children.iter().map(summary_view).collect(),
     })

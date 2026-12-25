@@ -36,9 +36,17 @@ impl Executor {
             .as_ref()
             .map(|p| p.lineage.clone())
             .unwrap_or_default();
-        if parent_spec.plan.scope == Scope::Space {
-            lineage.push(parent_spec.plan.slug.clone());
+        if parent_spec.plan.scope == Scope::Space
+            && let Some(endpoint) = parent_spec.plan.endpoint_slug()
+        {
+            lineage.push(endpoint.clone());
         }
+        let mut ancestors = parent_spec
+            .parent
+            .as_ref()
+            .map(|p| p.ancestors.clone())
+            .unwrap_or_default();
+        ancestors.push(started.id);
         let spec = RunSpec {
             plan: child.plan,
             tool: child.tool,
@@ -52,7 +60,9 @@ impl Executor {
                 deadline: started.deadline(),
                 lineage,
                 budgets: child.budgets,
+                ancestors,
             }),
+            trigger: child.trigger,
         };
         let child_started = self.start(&spec).await?;
         if let Some(events) = &link.events {
@@ -102,6 +112,7 @@ impl Executor {
             args: spec.args.clone(),
             channel: RunChannel::Nested,
             budgets: tool.budgets,
+            trigger: spec.trigger.clone(),
         };
         match self.run_child(spec, started, link, child).await {
             Ok(r) => Body {
@@ -122,6 +133,7 @@ pub(crate) struct ChildCall {
     pub args: Value,
     pub channel: RunChannel,
     pub budgets: Budgets,
+    pub trigger: Option<super::TriggerEvent>,
 }
 
 /// B1 for a draft reaching an approved endpoint its author may not call.
@@ -210,6 +222,8 @@ pub(crate) async fn script_endpoint(
         args,
         channel: RunChannel::Script,
         budgets: meter.remaining(),
+        // An explicit call with its own arguments: `event()` is `()` there.
+        trigger: None,
     };
     let result = match exec.run_child(spec, started, link, child).await {
         Ok(r) => r,

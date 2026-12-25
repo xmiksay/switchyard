@@ -3,12 +3,15 @@
 //! **`runs`** carry the scope of the endpoint they ran through (who may read them, identity §7),
 //! `initiator_user_id` (the person who started the run — `NULL` for the CLI or a deleted user),
 //! `initiator_token_id` (a space token that started it) and `endpoint_slug` (what
-//! `endpoint.<slug>.review` matches). A run is written when it starts (roadmap 2d): `status` is
+//! `endpoint.<slug>.review` matches; `NULL` for a hook's or schedule's run, which targets an
+//! approved script directly — roadmap Fáze 3, its trigger in `caller_kind`/`caller_id`). A run is written when it starts (roadmap 2d): `status` is
 //! its lifecycle (`running` until a terminal state; `queued` / `expired` arrive with commands),
 //! `outcome` the finer result once it finished. `parent_run_id` makes the tree of a nested tool or
 //! an `endpoint()` call; `review_lineage` holds the ancestors' space endpoints, whose reviewers
 //! read the child too (O3). `deadline_at` is the watchdog; `cancel_requested_at` the request the
-//! server's sweeper acts on.
+//! server's sweeper acts on. `trigger_event_id` is the hook delivery or schedule firing a run
+//! serves (no FK: audit); `first_write_at` the first dispatch of a `write` api_call anywhere in
+//! its tree, which ends a hook delivery's retries (Fáze 3, T7).
 //!
 //! **`state_entries`** are partitioned by scope: `UNIQUE NULLS NOT DISTINCT (owner_id, namespace,
 //! key)` makes the space (`owner_id IS NULL`) one partition like any user's. `mode` decides which
@@ -36,13 +39,14 @@ const UP: &[&str] = &[
         scope_kind          text        NOT NULL CHECK (scope_kind IN ('space', 'user')),
         owner_id            uuid        NULL REFERENCES users(id) ON DELETE CASCADE,
         initiator_user_id   uuid        NULL REFERENCES users(id) ON DELETE SET NULL,
-        endpoint_slug       text        NOT NULL,
+        endpoint_slug       text        NULL,
         tool_name           text        NOT NULL,
         target_kind         text        NOT NULL
                                         CHECK (target_kind IN ('api_call', 'script', 'endpoint')),
         target_slug         text        NOT NULL,
         caller_kind         text        NOT NULL
-                                        CHECK (caller_kind IN ('session', 'oauth', 'idp_token', 'service_token', 'cli')),
+                                        CHECK (caller_kind IN ('session', 'oauth', 'idp_token', 'service_token', 'cli',
+                                            'hook', 'schedule')),
         caller_id           text        NOT NULL,
         delegation          text        NULL
                                         CHECK (delegation IN ('session', 'mcp', 'idp_token', 'trigger')),
@@ -60,11 +64,14 @@ const UP: &[&str] = &[
                                         CHECK (outcome IN ('ok', 'partial', 'error', 'denied', 'budget_exceeded', 'timeout')),
         parent_run_id       uuid        NULL REFERENCES runs(id) ON DELETE CASCADE,
         channel             text        NOT NULL
-                                        CHECK (channel IN ('mcp', 'http', 'test', 'cli', 'nested', 'script')),
+                                        CHECK (channel IN ('mcp', 'http', 'test', 'cli', 'nested', 'script',
+                                            'hook', 'schedule')),
         initiator_token_id  uuid        NULL REFERENCES service_tokens(id) ON DELETE SET NULL,
         review_lineage      jsonb       NOT NULL DEFAULT '[]',
         deadline_at         timestamptz NOT NULL,
         cancel_requested_at timestamptz NULL,
+        trigger_event_id    uuid        NULL,
+        first_write_at      timestamptz NULL,
         finished_at         timestamptz NULL,
         errors              jsonb       NULL,
         calls_made          integer     NOT NULL DEFAULT 0,
@@ -75,8 +82,10 @@ const UP: &[&str] = &[
         created_at          timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT ck_runs_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
         CONSTRAINT ck_runs_finished CHECK ((status IN ('queued', 'running')) = (finished_at IS NULL)),
-        CONSTRAINT ck_runs_outcome CHECK (outcome IS NULL OR finished_at IS NOT NULL)
+        CONSTRAINT ck_runs_outcome CHECK (outcome IS NULL OR finished_at IS NOT NULL),
+        CONSTRAINT ck_runs_endpoint CHECK (endpoint_slug IS NOT NULL OR target_kind = 'script')
     )",
+    "CREATE INDEX ix_runs_trigger_event ON runs (trigger_event_id) WHERE trigger_event_id IS NOT NULL",
     "CREATE INDEX ix_runs_created_at ON runs (created_at)",
     "CREATE INDEX ix_runs_parent ON runs (parent_run_id)",
     "CREATE INDEX ix_runs_active ON runs (status) WHERE status IN ('queued', 'running')",

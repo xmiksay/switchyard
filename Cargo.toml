@@ -50,6 +50,8 @@ serde_norway = "0.9"
 aes-gcm = "0.10"
 argon2 = "0.6"
 sha2 = "0.11"
+# Hook signatures (trigger::verify): HMAC over the raw body, compared in constant time.
+hmac = "0.13"
 rand = "0.9"
 base64 = "0.22"
 # Validates raw login-IdP access tokens on /mcp (credential::jwks). RS256/ES256/PS256 only.
@@ -59,6 +61,10 @@ zeroize = { version = "1", features = ["derive"] }
 # Script-facing text matching. The regex crate is linear-time by construction (no backtracking),
 # so a pattern cannot be crafted to hang a script the way a PCRE-style engine can.
 regex = "1"
+
+# Schedules (trigger::cron): 5-field cron expressions evaluated in an IANA time zone, DST included.
+croner = "5.1"
+chrono-tz = "0.10"
 
 # Errors / logging / CLI / misc
 anyhow = "1"

@@ -51,7 +51,7 @@ impl RunStore {
             owner_id: Set(run.scope.owner_id()),
             initiator_user_id: Set(run.initiator_user_id),
             initiator_token_id: Set(run.initiator_token_id),
-            endpoint_slug: Set(run.endpoint_slug.as_str().to_owned()),
+            endpoint_slug: Set(run.endpoint_slug.as_ref().map(|s| s.as_str().to_owned())),
             tool_name: Set(run.tool_name.clone()),
             target_kind: Set(target_kind_to_str(run.target_kind).to_owned()),
             target_slug: Set(run.target_slug.as_str().to_owned()),
@@ -82,6 +82,8 @@ impl RunStore {
             draft: Set(run.draft),
             versions: Set(run.versions.clone()),
             state_layer: Set(run.state_layer),
+            trigger_event_id: Set(run.trigger_event_id),
+            first_write_at: Set(None),
             ..Default::default()
         }
         .insert(&self.db)
@@ -276,6 +278,7 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
             user_id,
             review_slugs,
             endpoints,
+            trigger_reviews,
         } => {
             let mut any = Condition::any()
                 .add(runs::Column::OwnerId.eq(*user_id))
@@ -285,6 +288,17 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
                     Condition::all()
                         .add(runs::Column::OwnerId.is_null())
                         .add(through_any(review_slugs)),
+                );
+            }
+            // A space trigger's run tree (no person initiated it) for its reviewers; children
+            // carry the trigger as their caller too, so its log flows to them as well.
+            for (kind, slug) in trigger_reviews {
+                any = any.add(
+                    Condition::all()
+                        .add(runs::Column::OwnerId.is_null())
+                        .add(runs::Column::InitiatorUserId.is_null())
+                        .add(runs::Column::CallerKind.eq(kind.as_str()))
+                        .add(runs::Column::CallerId.eq(slug.as_str())),
                 );
             }
             match endpoints {

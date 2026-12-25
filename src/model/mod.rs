@@ -18,6 +18,7 @@ mod service;
 mod slug;
 mod state;
 mod tag;
+pub mod trigger;
 mod version;
 
 pub use api_call::{Access, ApiCall, Pagination};
@@ -42,4 +43,5 @@ pub use state::{
     StateWriteOutcome,
 };
 pub use tag::Tag;
+pub use trigger::{HookDef, HookLimits, Preset, ScheduleDef, TriggerKind, TriggerTarget, Verify};
 pub use version::{Decision, ObjectKey, ObjectKind, VersionRecord, VersionStatus};

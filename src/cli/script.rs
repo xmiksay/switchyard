@@ -92,6 +92,7 @@ pub async fn execute(
             delegation: Delegation::None,
             channel: RunChannel::Cli,
             parent: None,
+            trigger: None,
         })
         .await
         .map_err(|e| anyhow!("starting the run: {e}"))?;

@@ -13,6 +13,7 @@ const PROBES: &[&str] = &[
     "api_many(\"a\", [])",
     "api_try(\"a\", #{})",
     "endpoint(\"a\", \"t\", #{})",
+    "event()",
     "state_cas(\"ns\", \"k\", 0, 1, #{})",
     "state_compare(\"ns\", \"k\", \"pin\")",
     "state_delete(\"ns\", \"k\")",
@@ -99,6 +100,7 @@ fn probe_context() -> Context {
     let host = Host {
         tx,
         terminated: Arc::new(std::sync::Mutex::new(None)),
+        event: None,
     };
     build_context(Some(host), Utc::now(), BTreeMap::new()).expect("context builds")
 }

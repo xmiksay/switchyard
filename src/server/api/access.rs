@@ -236,6 +236,8 @@ pub fn run_visibility(caller: &Caller) -> RunVisibility {
     let p = &caller.principal;
     match (p.subject, &p.endpoint_grants) {
         (authz::Subject::SpaceToken(token_id), _) => RunVisibility::Token(token_id),
+        // Never an API caller; no token holds its id, so it reads nothing.
+        (authz::Subject::SpaceTrigger(id), _) => RunVisibility::Token(id),
         (authz::Subject::Cli, _) => RunVisibility::All,
         (authz::Subject::User(_), EndpointGrants::All) if p.perms.has(Role::Admin) => {
             RunVisibility::All
@@ -259,10 +261,20 @@ pub fn run_visibility(caller: &Caller) -> RunVisibility {
                     .map(|s| s.as_str().to_owned())
                     .collect(),
             };
+            let trigger_reviews = if p.perms.has(Role::Admin) {
+                Vec::new()
+            } else {
+                p.perms
+                    .reviewable_triggers()
+                    .into_iter()
+                    .map(|(k, s)| (k.as_str().to_owned(), s.as_str().to_owned()))
+                    .collect()
+            };
             RunVisibility::For {
                 user_id,
                 review_slugs,
                 endpoints,
+                trigger_reviews,
             }
         }
     }

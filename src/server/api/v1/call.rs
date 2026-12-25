@@ -65,6 +65,7 @@ pub(super) async fn call(
         delegation: caller.delegation.clone(),
         channel: RunChannel::Http,
         parent: None,
+        trigger: None,
     };
     let mut handle = match state.runs.launch(state.executor(), spec).await {
         Ok(h) => h,

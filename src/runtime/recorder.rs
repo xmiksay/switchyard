@@ -38,6 +38,7 @@ pub struct RunStart<'a> {
     pub channel: RunChannel,
     pub review_lineage: Vec<Slug>,
     pub deadline_at: DateTime<Utc>,
+    pub trigger_event_id: Option<Uuid>,
 }
 
 /// The `runs` row of a starting run.
@@ -45,7 +46,7 @@ pub fn new_run(run: RunStart<'_>) -> NewRun {
     let (target_kind, target_slug) = target_of(run.tool);
     NewRun {
         scope: run.plan.scope,
-        endpoint_slug: run.plan.slug.clone(),
+        endpoint_slug: run.plan.endpoint_slug().cloned(),
         tool_name: run.tool.name.clone(),
         target_kind,
         target_slug,
@@ -67,6 +68,7 @@ pub fn new_run(run: RunStart<'_>) -> NewRun {
         channel: run.channel,
         review_lineage: run.review_lineage,
         deadline_at: run.deadline_at,
+        trigger_event_id: run.trigger_event_id,
     }
 }
 
@@ -130,6 +132,7 @@ pub async fn record(stores: &Stores, run: RunRecord<'_>) -> Result<Uuid, StoreEr
         channel: RunChannel::Cli,
         review_lineage: Vec::new(),
         deadline_at: Utc::now(),
+        trigger_event_id: None,
     });
     let (finish, calls) = run_finish(
         RunState::of_outcome(run.outcome),

@@ -139,6 +139,18 @@ pub struct PlannedTool {
     pub gate: BTreeSet<Slug>,
 }
 
+/// What a plan was built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanKind {
+    /// An endpoint: its items, ceiling, aliases and budgets.
+    Endpoint,
+    /// One approved script as a package of its own (roadmap Fáze 3, Rozhodnutí 3/O1): the script
+    /// as its only tool, its manifest's instances and endpoints, its own budgets — and no write
+    /// ceiling (the approved manifest is definer rights). What a hook or schedule runs; `slug`
+    /// is the script's.
+    Script,
+}
+
 /// The compiled, immutable plan for one endpoint. See [`super::build_plan`] for how this gets
 /// built; nothing downstream may re-derive any of these fields.
 #[derive(Debug, Clone)]
@@ -146,6 +158,7 @@ pub struct EndpointPlan {
     /// The endpoint's own scope; every item was resolved in it.
     pub scope: Scope,
     pub slug: Slug,
+    pub kind: PlanKind,
     pub write_ceiling: Access,
     pub instructions: Option<String>,
 
@@ -195,6 +208,11 @@ pub struct EndpointPlan {
 }
 
 impl EndpointPlan {
+    /// The endpoint the plan is, if it is one (`runs.endpoint_slug`).
+    pub fn endpoint_slug(&self) -> Option<&Slug> {
+        (self.kind == PlanKind::Endpoint).then_some(&self.slug)
+    }
+
     pub fn tool(&self, name: &str) -> Option<&PlannedTool> {
         self.tools.iter().find(|t| t.name == name)
     }
@@ -300,6 +318,7 @@ impl EndpointPlan {
         Self {
             scope: Scope::Space,
             slug: slug.parse().expect("valid test slug"),
+            kind: PlanKind::Endpoint,
             write_ceiling: Access::Write,
             instructions: None,
             tools,

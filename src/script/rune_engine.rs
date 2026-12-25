@@ -17,6 +17,7 @@ impl ScriptEngine for RuneEngine {
         let host = bindings::Host {
             tx: job.host,
             terminated: Arc::new(Mutex::new(None)),
+            event: job.event,
         };
         let terminated = Arc::clone(&host.terminated);
         let context = engine::build_context(Some(host), job.execution_start, job.params)

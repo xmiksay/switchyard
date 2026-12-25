@@ -85,6 +85,10 @@ impl Stores {
     pub fn meta(&self) -> MetaStore {
         MetaStore::new(self.db.clone())
     }
+
+    pub fn delivery(&self) -> DeliveryStore {
+        DeliveryStore::new(self.db.clone())
+    }
 }
 
 impl<C: Conn> Stores<C> {
@@ -131,6 +135,16 @@ impl<C: Conn> Stores<C> {
 
     pub fn version(&self) -> VersionStore<C> {
         VersionStore::new(self.db.clone(), self.secrets.clone())
+    }
+
+    /// Triggers are not versioned; generic only so an approval re-checks them in its own
+    /// transaction.
+    pub fn hook(&self) -> HookStore<C> {
+        HookStore::new(self.db.clone(), self.secrets.clone())
+    }
+
+    pub fn schedule(&self) -> ScheduleStore<C> {
+        ScheduleStore::new(self.db.clone())
     }
 
     pub fn endpoint(&self) -> EndpointStore<C> {

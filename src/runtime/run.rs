@@ -5,6 +5,7 @@
 //! its instruction budget (as with the script's own wall clock); a child run left behind is ended
 //! with its parent's state. Its own calls still in flight are recorded ([`super::inflight`]).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -44,6 +45,18 @@ pub struct RunSpec {
     pub delegation: Delegation,
     pub channel: RunChannel,
     pub parent: Option<ParentRun>,
+    /// The hook delivery or schedule firing the run serves (Fáze 3): what `event()` returns. A
+    /// nested tool's child inherits it (nesting is transparent); an `endpoint()` child does not.
+    pub trigger: Option<TriggerEvent>,
+}
+
+/// What a trigger hands its run.
+#[derive(Debug, Clone)]
+pub struct TriggerEvent {
+    /// `hook_deliveries.id` / `schedule_firings.id` (`runs.trigger_event_id`).
+    pub id: Uuid,
+    /// The script's `event()`.
+    pub event: Arc<Value>,
 }
 
 /// A child run's link to its parent (a nested tool, an `endpoint()` call).
@@ -56,6 +69,8 @@ pub struct ParentRun {
     pub lineage: Vec<Slug>,
     /// Folded into the child's own budgets (a nested tool's are the parent endpoint's too).
     pub budgets: crate::model::Budgets,
+    /// Every run above this one, root first — a write anywhere marks them all (T7).
+    pub ancestors: Vec<Uuid>,
 }
 
 /// A started run: its row exists and its clock runs.
@@ -83,9 +98,33 @@ pub struct RunLink<'a> {
     pub events: Option<Arc<RunEvents>>,
     /// What a child run (`endpoint()`) starts from.
     pub(crate) run: Option<(&'a Executor, &'a RunSpec, &'a Started)>,
+    /// This run already marked its first write.
+    pub(crate) wrote: AtomicBool,
 }
 
 impl RunLink<'_> {
+    /// Before the first dispatch of a `write` api_call (sent or not, its effect is unknown):
+    /// stamps `first_write_at` on this run and every ancestor, and waits for it, so the mark
+    /// survives a crash right after the send. A hook delivery is never retried past it (T7).
+    /// `state_*` writes do not count (Rozhodnutí 3/O4).
+    pub async fn mark_write(&self) {
+        if self.wrote.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some((exec, spec, started)) = self.run else {
+            return;
+        };
+        let mut ids = spec
+            .parent
+            .as_ref()
+            .map(|p| p.ancestors.clone())
+            .unwrap_or_default();
+        ids.push(started.id);
+        if let Err(e) = exec.stores.run().mark_write(&ids).await {
+            tracing::error!(error = %e, run_id = %started.id, "marking the first write failed");
+        }
+    }
+
     /// Publishes `entries` (already re-indexed onto the run's `seq`) as `call` events.
     pub fn publish_calls(&self, entries: &[BatchEntry]) {
         let Some(events) = &self.events else {
@@ -149,6 +188,7 @@ impl Executor {
                 .map(|p| p.lineage.clone())
                 .unwrap_or_default(),
             deadline_at: Utc::now() + remaining,
+            trigger_event_id: spec.trigger.as_ref().map(|t| t.id),
         });
         let id = self
             .stores
@@ -187,6 +227,7 @@ impl Executor {
             in_flight: &in_flight,
             events,
             run: Some((self, &spec, &started)),
+            wrote: AtomicBool::new(false),
         };
         let ended = tokio::select! {
             body = self.body(&spec, &started, &link) => Ended::Done(body),
@@ -322,8 +363,14 @@ impl Executor {
             }
             ToolTarget::Method { .. } => {
                 let name = CallName::Tool(spec.tool.clone());
-                let marked = super::dispatch::resolve(plan, None, &name)
-                    .map(|(i, m)| link.in_flight.begin(vec![InFlightCall::of(i, m)]));
+                let resolved = super::dispatch::resolve(plan, None, &name);
+                if let Ok((_, m)) = &resolved
+                    && m.api_call.access == crate::model::Access::Write
+                {
+                    link.mark_write().await;
+                }
+                let marked =
+                    resolved.map(|(i, m)| link.in_flight.begin(vec![InFlightCall::of(i, m)]));
                 let batch = run_batch(
                     plan,
                     &ctx,

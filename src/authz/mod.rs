@@ -19,12 +19,14 @@
 pub mod drafts;
 mod perms;
 pub mod scope_rules;
+mod triggers;
 
 pub use drafts::{
     Approver, can_approve, can_discard, can_run_draft, can_write_credentials, draft_call,
     may_run_unapproved_application,
 };
 pub use perms::{Perms, Role};
+pub use triggers::{can_manage_trigger, can_read_trigger, may_start_script};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -63,6 +65,9 @@ pub enum Subject {
     /// A space system token (identity §2): no person, no permission snapshot, no delegation —
     /// exactly the space endpoints it was issued for.
     SpaceToken(Uuid),
+    /// A space hook or schedule firing (Fáze 3): no person, no rights of its own — it starts
+    /// only its approved script, which runs on its approval (definer rights).
+    SpaceTrigger(Uuid),
 }
 
 /// An authenticated caller as authorization sees it.
@@ -100,11 +105,20 @@ impl Principal {
         }
     }
 
-    /// The person behind the caller; `None` for the CLI and a space token.
+    /// A space trigger's run identity: no rights, no endpoint, no delegation.
+    pub fn space_trigger(trigger_id: Uuid) -> Self {
+        Self {
+            subject: Subject::SpaceTrigger(trigger_id),
+            perms: Arc::new(Perms::default()),
+            endpoint_grants: EndpointGrants::Only(BTreeSet::new()),
+        }
+    }
+
+    /// The person behind the caller; `None` for the CLI, a space token and a space trigger.
     pub fn user_id(&self) -> Option<Uuid> {
         match self.subject {
             Subject::User(id) => Some(id),
-            Subject::Cli | Subject::SpaceToken(_) => None,
+            Subject::Cli | Subject::SpaceToken(_) | Subject::SpaceTrigger(_) => None,
         }
     }
 
@@ -112,7 +126,7 @@ impl Principal {
     pub fn space_token_id(&self) -> Option<Uuid> {
         match self.subject {
             Subject::SpaceToken(id) => Some(id),
-            Subject::Cli | Subject::User(_) => None,
+            Subject::Cli | Subject::User(_) | Subject::SpaceTrigger(_) => None,
         }
     }
 
@@ -171,6 +185,10 @@ pub fn check(
     if !caller.endpoint_grants.allows(endpoint.slug) {
         return Err(Denied::NotFound);
     }
+    if let Subject::SpaceTrigger(_) = caller.subject {
+        // Starts its script and nothing else; that script's manifest is definer rights.
+        return Err(Denied::NotFound);
+    }
     if let Subject::SpaceToken(_) = caller.subject {
         // Its grant list is its whole authority: a space endpoint it names, called — never
         // reviewed, never anything personal.
@@ -202,7 +220,7 @@ pub fn check(
 pub fn owner_may_call(who: &Principal, slug: &Slug) -> bool {
     match who.subject {
         Subject::Cli => true,
-        Subject::SpaceToken(_) => false,
+        Subject::SpaceToken(_) | Subject::SpaceTrigger(_) => false,
         Subject::User(_) => {
             let p = &who.perms;
             p.has(Role::Admin) || p.has(Role::Approver) || p.endpoint_call(slug)
@@ -258,6 +276,9 @@ pub struct RunRef<'a> {
     /// The space endpoints of every ancestor run (roadmap 2d, O3): a nested or `endpoint()`
     /// child run is also its parents' log, so their reviewers read it too.
     pub ancestor_endpoints: &'a [Slug],
+    /// The space trigger whose tree the run belongs to (no person started it, Fáze 3): its
+    /// `hook.<slug>.review` / `schedule.<slug>.review` holders read it.
+    pub trigger: Option<(crate::model::TriggerKind, &'a Slug)>,
 }
 
 /// The initiator, the owner of a personal run, `admin`, and — for a space run made through an
@@ -276,11 +297,15 @@ pub fn can_read_run(caller: &Principal, run: RunRef<'_>) -> bool {
     }
     match run.scope {
         Scope::User(_) => caller.owns(run.scope),
-        Scope::Space => run
-            .endpoint_slug
-            .into_iter()
-            .chain(run.ancestor_endpoints)
-            .any(|slug| caller.perms.endpoint_review(slug)),
+        Scope::Space => {
+            run.trigger
+                .is_some_and(|(kind, slug)| caller.perms.trigger_review(kind, slug))
+                || run
+                    .endpoint_slug
+                    .into_iter()
+                    .chain(run.ancestor_endpoints)
+                    .any(|slug| caller.perms.endpoint_review(slug))
+        }
     }
 }
 

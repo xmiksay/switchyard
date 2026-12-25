@@ -35,6 +35,10 @@ pub enum RunCallerKind {
     ServiceToken,
     /// The trusted local operator invoking the `switchyard` binary directly.
     Cli,
+    /// A hook delivery (Fáze 3); `caller_id` is the hook's slug.
+    Hook,
+    /// A schedule firing (Fáze 3); `caller_id` is the schedule's slug.
+    Schedule,
 }
 
 /// How a finished run came out — the fine taxonomy under [`RunState`] (design §4 keeps the
@@ -92,6 +96,10 @@ pub enum RunChannel {
     Nested,
     /// `endpoint()` from a script.
     Script,
+    /// A hook delivery (Fáze 3).
+    Hook,
+    /// A schedule firing (Fáze 3).
+    Schedule,
 }
 
 /// A run as it starts: everything known before it executes.
@@ -103,7 +111,8 @@ pub struct NewRun {
     pub initiator_user_id: Option<Uuid>,
     /// The space token that started it.
     pub initiator_token_id: Option<Uuid>,
-    pub endpoint_slug: Slug,
+    /// `None` for a trigger's run over a script (Fáze 3).
+    pub endpoint_slug: Option<Slug>,
     pub tool_name: String,
     pub target_kind: RunTargetKind,
     pub target_slug: Slug,
@@ -132,6 +141,8 @@ pub struct NewRun {
     pub review_lineage: Vec<Slug>,
     /// The watchdog: past it the run is `timed_out`.
     pub deadline_at: DateTime<Utc>,
+    /// The hook delivery or schedule firing it serves (Fáze 3).
+    pub trigger_event_id: Option<Uuid>,
 }
 
 /// How a run ended: everything written when it reaches a terminal state.
@@ -173,7 +184,7 @@ pub struct RunSummary {
     pub scope: Scope,
     pub initiator_user_id: Option<Uuid>,
     pub initiator_token_id: Option<Uuid>,
-    pub endpoint_slug: Slug,
+    pub endpoint_slug: Option<Slug>,
     pub tool_name: String,
     pub target_kind: RunTargetKind,
     pub target_slug: Slug,
@@ -214,6 +225,8 @@ pub struct RunDetail {
     pub state_layer: Option<Uuid>,
     pub deadline_at: DateTime<Utc>,
     pub cancel_requested_at: Option<DateTime<Utc>>,
+    pub trigger_event_id: Option<Uuid>,
+    pub first_write_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone)]
@@ -278,6 +291,9 @@ pub enum RunVisibility {
         user_id: Uuid,
         review_slugs: Vec<String>,
         endpoints: Option<Vec<String>>,
+        /// Space triggers whose runs this user reviews (`hook.<slug>.review`,
+        /// `schedule.<slug>.review`, Fáze 3), as `(caller_kind, slug)`.
+        trigger_reviews: Vec<(String, String)>,
     },
     /// A space token: only the runs it started.
     Token(Uuid),

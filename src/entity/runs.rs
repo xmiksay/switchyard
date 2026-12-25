@@ -18,12 +18,14 @@ pub struct Model {
     pub owner_id: Option<Uuid>,
     /// Who started the run; `NULL` for the CLI or once the user is deleted.
     pub initiator_user_id: Option<Uuid>,
-    pub endpoint_slug: String,
+    /// `NULL` for a trigger's run over a script (Fáze 3).
+    pub endpoint_slug: Option<String>,
     pub tool_name: String,
     /// `api_call` | `script` | `endpoint` (a nested endpoint's tool, run as a child run).
     pub target_kind: String,
     pub target_slug: String,
-    /// `oauth` | `service_token`.
+    /// `session` | `oauth` | `idp_token` | `service_token` | `cli` | `hook` | `schedule` (the
+    /// trigger's slug in `caller_id`).
     pub caller_kind: String,
     pub caller_id: String,
     /// `session` | `mcp` | `idp_token` | `trigger`, or `NULL` without a delegation.
@@ -45,7 +47,7 @@ pub struct Model {
     /// Once finished: `ok` | `partial` | `error` | `denied` | `budget_exceeded` | `timeout`.
     pub outcome: Option<String>,
     pub parent_run_id: Option<Uuid>,
-    /// `mcp` | `http` | `test` | `cli` | `nested` | `script`.
+    /// `mcp` | `http` | `test` | `cli` | `nested` | `script` | `hook` | `schedule`.
     pub channel: String,
     pub initiator_token_id: Option<Uuid>,
     /// The ancestors' space endpoint slugs (a JSON array of strings).
@@ -53,6 +55,10 @@ pub struct Model {
     pub review_lineage: Json,
     pub deadline_at: DateTimeWithTimeZone,
     pub cancel_requested_at: Option<DateTimeWithTimeZone>,
+    /// The hook delivery or schedule firing the run serves.
+    pub trigger_event_id: Option<Uuid>,
+    /// The first `write` dispatch anywhere in the run's tree.
+    pub first_write_at: Option<DateTimeWithTimeZone>,
     pub finished_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub errors: Option<Json>,

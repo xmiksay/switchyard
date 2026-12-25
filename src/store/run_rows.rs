@@ -20,7 +20,7 @@ pub(super) fn summary_to_model(row: runs::Model) -> Result<RunSummary, StoreErro
         scope: Scope::from_owner(row.owner_id),
         initiator_user_id: row.initiator_user_id,
         initiator_token_id: row.initiator_token_id,
-        endpoint_slug: parse_slug(&row.endpoint_slug)?,
+        endpoint_slug: row.endpoint_slug.as_deref().map(parse_slug).transpose()?,
         tool_name: row.tool_name,
         target_kind: str_to_target_kind(&row.target_kind)?,
         target_slug: parse_slug(&row.target_slug)?,
@@ -57,6 +57,8 @@ pub(super) fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError>
     let (draft, versions, state_layer) = (row.draft, row.versions.clone(), row.state_layer);
     let deadline_at = row.deadline_at.with_timezone(&Utc);
     let cancel_requested_at = row.cancel_requested_at.map(|t| t.with_timezone(&Utc));
+    let trigger_event_id = row.trigger_event_id;
+    let first_write_at = row.first_write_at.map(|t| t.with_timezone(&Utc));
     Ok(RunDetail {
         summary: summary_to_model(row)?,
         caller_kind,
@@ -77,6 +79,8 @@ pub(super) fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError>
         state_layer,
         deadline_at,
         cancel_requested_at,
+        trigger_event_id,
+        first_write_at,
     })
 }
 

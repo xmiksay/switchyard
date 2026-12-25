@@ -44,6 +44,10 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "refresh_token",
     },
     SealedColumn {
+        table: "hooks",
+        column: "secret",
+    },
+    SealedColumn {
         table: "versions",
         column: "sealed",
     },
