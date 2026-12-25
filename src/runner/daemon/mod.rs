@@ -45,6 +45,16 @@ struct Daemon {
     out_rx: Mutex<mpsc::UnboundedReceiver<RunnerFrame>>,
 }
 
+impl Drop for Daemon {
+    /// However the daemon ends — even a dropped future — no job outlives it: an aborted job's
+    /// dropped future kills its process group.
+    fn drop(&mut self) {
+        for lease in jobs::ids(&self.running) {
+            jobs::cancel(&self.running, lease);
+        }
+    }
+}
+
 /// Why a session ended.
 enum End {
     /// Try again after the backoff.
@@ -92,9 +102,6 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
             () = tokio::time::sleep(wait) => {}
         }
     };
-    for lease in jobs::ids(&d.running) {
-        jobs::cancel(&d.running, lease);
-    }
     d.exec.shutdown().await;
     result
 }
