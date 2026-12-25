@@ -6,7 +6,8 @@
 //! exponential backoff (1–60 s, jittered). A library function, so a test runs it as a task.
 //!
 //! Its frames go through one queue that outlives a connection: a `finish` produced while the
-//! server is unreachable is delivered after the next `hello`. On shutdown it stops taking
+//! server is unreachable is delivered after the next `hello`, and a frame whose send broke with
+//! the socket is put back ([`Outbox::pending`]) and sent first on the next connection. On shutdown it stops taking
 //! leases and kills every process group; the server ends the leases when they expire.
 //!
 //! The daemon's code — and every command it runs — has the rights of the OS user it runs as
@@ -42,7 +43,14 @@ struct Daemon {
     exec: Arc<LocalExecutor>,
     running: jobs::Running,
     out_tx: mpsc::UnboundedSender<RunnerFrame>,
-    out_rx: Mutex<mpsc::UnboundedReceiver<RunnerFrame>>,
+    out: Mutex<Outbox>,
+}
+
+/// The receiving end of the frame queue, held by the live connection.
+struct Outbox {
+    rx: mpsc::UnboundedReceiver<RunnerFrame>,
+    /// A frame taken off the queue whose send failed: it goes out before anything else.
+    pending: Option<RunnerFrame>,
 }
 
 impl Drop for Daemon {
@@ -81,7 +89,10 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
         exec,
         running: jobs::Running::default(),
         out_tx,
-        out_rx: Mutex::new(out_rx),
+        out: Mutex::new(Outbox {
+            rx: out_rx,
+            pending: None,
+        }),
     };
     tokio::pin!(shutdown);
     let mut backoff = MIN_BACKOFF;
@@ -164,14 +175,17 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
     };
     tracing::info!(url = %d.cfg.connect_url, "runner: connected");
     *backoff = MIN_BACKOFF;
-    let mut out = d.out_rx.lock().await;
+    let mut out = d.out.lock().await;
+    if let Some(frame) = out.pending.take() {
+        send_or_keep(&mut sink, &mut out.pending, frame).await?;
+    }
     let mut tick = tokio::time::interval(heartbeat);
     let mut refreshing = false;
     loop {
         tokio::select! {
-            frame = out.recv() => {
+            frame = out.rx.recv() => {
                 let Some(frame) = frame else { bail!("the frame queue closed") };
-                sink.send(send(&frame)?).await?;
+                send_or_keep(&mut sink, &mut out.pending, frame).await?;
             }
             _ = tick.tick() => {
                 let leases = jobs::ids(&d.running);
@@ -220,6 +234,24 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
     }
 }
 
+/// Sends a frame taken off the queue; if the socket broke, keeps it in `pending` for the next
+/// connection (a lost `finish` would end its run `interrupted` instead of with its result).
+async fn send_or_keep<S>(
+    sink: &mut S,
+    pending: &mut Option<RunnerFrame>,
+    frame: RunnerFrame,
+) -> Result<()>
+where
+    S: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    let text = serde_json::to_string(&frame)?;
+    if let Err(e) = sink.send(Message::Text(text.into())).await {
+        *pending = Some(frame);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 fn refused(code: ErrorCode, message: String) -> End {
     match code {
         ErrorCode::Revoked | ErrorCode::ProtocolUnsupported => {
@@ -241,5 +273,54 @@ fn parse(
         )),
         Some(Ok(Message::Close(_))) => bail!("the server closed the connection"),
         Some(Ok(_)) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::Pin;
+    use std::task::{Context as TaskContext, Poll};
+
+    use tokio_tungstenite::tungstenite::Error as WsError;
+
+    use super::*;
+
+    /// A socket that just broke.
+    struct Broken;
+
+    impl futures::Sink<Message> for Broken {
+        type Error = WsError;
+        fn poll_ready(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Ready(Err(WsError::ConnectionClosed))
+        }
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), WsError> {
+            Err(WsError::ConnectionClosed)
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_whose_send_broke_is_kept_for_the_next_connection() {
+        let lease = uuid::Uuid::new_v4();
+        let frame = RunnerFrame::Started { lease };
+        let mut pending = None;
+        assert!(
+            send_or_keep(&mut Broken, &mut pending, frame)
+                .await
+                .is_err()
+        );
+        assert!(matches!(pending, Some(RunnerFrame::Started { lease: l }) if l == lease));
+
+        let (mut ok, _rx) = futures::channel::mpsc::unbounded::<Message>();
+        let mut pending = None;
+        let frame = RunnerFrame::Started { lease };
+        let mut sink = (&mut ok).sink_map_err(|_| WsError::ConnectionClosed);
+        assert!(send_or_keep(&mut sink, &mut pending, frame).await.is_ok());
+        assert!(pending.is_none());
     }
 }
