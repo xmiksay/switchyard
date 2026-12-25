@@ -236,11 +236,11 @@ používají výhradně přes schválené space instance. Validace to vynucuje p
 použije ve své osobní instanci (i nad space službou). OBO tak jede na jeho vlastním tokenu,
 práva nepřidává.
 
-**`oauth` (2b, O4)** je ve 2b jen rezervovaná hodnota schématu (stejně jako `runner_login`);
-validace ji odmítne. Tok „Připojit účet“ přijde, až ho bude potřebovat první plugin.
-
-UI ukazuje expiraci a stav (`active` / `expired` / `revoked`) a upozorní před vypršením.
-Zrušení autorizace okamžitě zastaví všechny instance a běhy, které ji používají.
+**`oauth` (2b, O4)** je jen rezervovaná hodnota (jako `runner_login`), validace ji odmítne.
+UI ukazuje expiraci a stav (`active` / `expired` / `revoked`); zrušení zastaví instance i běhy.
+**Umístění tokenu (F5/O3):** hlavička (`header_name` + `value_template`), nebo u `token` **předpona
+cesty** (`/bot{token}`, Telegram): jen do URL na drátě; guard ji kontroluje, run, log ani chyba ji nevidí.
+**Plugin** (F5): config `token` = space autorizace `<plugin>-<klíč>` (`admin`, secret jen přes session).
 
 ### Výběr tokenu při volání
 

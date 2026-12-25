@@ -18,7 +18,8 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
-(hooks, schedules, `event()`, the trigger grant) and Fáze 4 (commands on the server) have landed.
+(hooks, schedules, `event()`, the trigger grant), Fáze 4 (commands on the server) and Fáze 5
+(plugins: GitHub, GitLab, Slack, Telegram) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); phases and
@@ -204,6 +205,15 @@ author; an editor has `POST /api/commands/{slug}/argv`. `serve` turns itself non
 is refused). An `Executor` without `with_commands` — the CLI — refuses every command
 (`exec::NoCommands`): only `serve` runs processes.
 
+**Plugins (Fáze 5, [`plugins.md`](../docs/plugins.md), [Rozhodnutí 5](../docs/approvals.md#rozhodnutí-5)).**
+Built-in only (`plugins/<name>/plugin.yaml`, `rust-embed`, the Dockerfile copies `plugins/`).
+`plugin::apply` (install = update = configure; `admin`, or the CLI without secrets; one
+transaction, `dry_run` rolls back) refuses any collision (`409 plugin_conflict`), drafts with
+`versions.source_plugin_id` (outside the hash, inherited, copied to live rows by `materialize`),
+overwrites local edits (O4) but keeps an instance's binding (I5), makes hooks disabled without
+target or secret; `plugin::uninstall` tombstones by provenance, an approval sweeps the row.
+O2: `verify.challenge`; O3: a `token` in the path (`placement = path_prefix`, only the wire URL).
+
 **The space changes only by approval** (roadmap 2c, `versioning`, [`approvals.md`](../docs/approvals.md)).
 Live tables hold the approved state; a space write (admin API, MCP control plane, `import --space`,
 `make seed`) proposes a **pending version** (`versioning::propose`: one per object, edited in place,
@@ -332,6 +342,8 @@ deployment-specific lives here.
   running are ended with the parent's state (`RunStore::finish_descendants`); their own audit sink
   is dropped with them, so a child's calls are not recorded when its parent stops it. A nested plan is an
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
+- **F5 tests share `tests/plugin_support`** (the test-only plugin `tests/fixtures/plugins/example`,
+  applied outside the catalog). A normalizer takes the event as JSON text (no `object` params).
 - **F4 tests share `tests/command_support`** (the 2d world plus a `token` instance `tok-inst`,
   commands `echo-tok` / `fail` / `sleepy`, endpoint `cmds`, script `uses-cmd`); commands run
   through `CARGO_BIN_EXE_switchyard` as the shim in a workdir under `CARGO_TARGET_TMPDIR`.

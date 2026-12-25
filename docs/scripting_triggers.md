@@ -21,3 +21,17 @@ dispatch of a `write` api_call anywhere in the run tree, sent or not — is retr
 hook's `max_attempts`); after it, never. `state_*` writes do **not** count (Rozhodnutí 3/O4), so a
 retried run sees what an earlier attempt stored. Dedupe on state only after the external call
 succeeded, or claim the delivery atomically with `state_cas(ns, event().delivery_id, 0, …)`.
+
+**A plugin's normalizer** (Fáze 5, [`plugins.md`](plugins.md)). A plugin's hook arrives without a
+target: the handler is your own approved space script. Since `endpoint()` does not pass the event
+on, hand it over as JSON text to the plugin's `<plugin>-normalize` tool (a script param is never an
+object) and branch on the small shape it returns:
+
+```rune
+let e = endpoint("github", "github-normalize", #{ "event": json_stringify(event())? }).await?;
+if e["type"] != "issue_comment" { return (); }
+endpoint("github", "github-create-comment", #{ "owner": "o", "repo": "r", "number": e["number"], "body": "seen" }).await?
+```
+
+The handler's `endpoints` manifest names the plugin's endpoint (`github`). A verified URL
+handshake (`verify.challenge`, Slack) never reaches a script: the intake answers it itself.

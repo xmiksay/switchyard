@@ -25,6 +25,7 @@ fází.
 | `skill` | `description`, tělo `SKILL.md`, volitelné textové soubory. |
 | `hook` | URL, `verify` (preset ověření) a secret (write-only), cílový schválený skript, `max_attempts`, limity payloadu a fronty. Žádný filtr ani vlastní logika. Není verzovaný. |
 | `schedule` | Plánovaná úloha (cron): výraz, časová zóna, cílový schválený skript, argumenty. Overlap = skip. Není verzovaný. Sekce 6. |
+| `plugin` | Nainstalovaný vestavěný plugin (jen space, `admin`): verze, manifest, ne-secret parametry, stav `installed`/`uninstalling`. Jeho objekty nesou `source_plugin_id` (verze → živý řádek). Není verzovaný. [`plugins.md`](plugins.md). |
 | `runner` | Registrovaný runner: `kind` (`daemon` / `k8s`), labely, scope (space / osobní), token (sha256), poslední heartbeat. |
 
 ---
@@ -225,8 +226,10 @@ dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE; bez podepsaného timest
 `(hook_id, body_sha256)`, [`approvals.md`](approvals.md#rozhodnutí-3) O5) →
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
 algoritmus, prefix, volitelný podepsaný timestamp s oknem) a `token` (jen hlavička, ne query, aby secret nekončil v logu ingressu).
-Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram…) budou dodávat pluginy
-([`plugins.md`](plugins.md)), zatím se nastavují ručně nad `hmac` a `token`.
+Presety konkrétních služeb (GitHub, GitLab, Slack, Telegram) dodávají pluginy jako pojmenované
+šablony `verify` ([`plugins.md`](plugins.md)); formulář hooku je nabízí i bez instalace.
+`verify.challenge` (`{type, type_pointer, pointer}`, Rozhodnutí 5/O2) odpoví na URL handshake
+(Slack `url_verification`) **až po ověření podpisu** `200` s hodnotou challenge, bez uložení a runu.
 Zapnutý hook bez secretu nejde uložit. **Přehrát doručení:** uložené doručení (jen jeho
 čtenář) nebo vložený payload jde spustit proti draftu cílového skriptu, jen autorem draftu
 ([`approvals.md`](approvals.md#rozhodnutí-3), O3). Secret je write-only. Retry jen při selhání
@@ -342,7 +345,10 @@ Akce nad agenty (spustit, stav, komunikovat) a skills: [`agents.md`](agents.md#a
 
 ## 10. Pluginy
 
-Plugin jako verzovaný pack, instalace, konfigurace a zdroj: [`plugins.md`](plugins.md).
+Plugin = manifest (konfigurace, presety, hooky) nad packem formátu 2, vestavěný v binárce.
+Instalace, aktualizace i konfigurace je jedno idempotentní `apply`: drafty se `source_plugin_id`
+(schvalují se jako cokoli jiného), hooky vypnuté bez cíle a secretu, kolize = `409`.
+Odinstalace = tombstony podle původu. Formát, toky a první pluginy: [`plugins.md`](plugins.md).
 
 ## 11. Vyměnitelné vrstvy
 

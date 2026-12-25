@@ -115,6 +115,14 @@ curl -s -X POST http://127.0.0.1:8080/hooks/gh -H 'Content-Type: application/jso
   -H "X-Hub-Signature-256: $SIG" -H 'X-GitHub-Delivery: d-1' -H 'X-GitHub-Event: push' -d "$BODY"
 ```
 
+**Plugins** bundle a service, its tools, a hook preset and a hook: GitHub, GitLab, Slack and
+Telegram are built in (`plugins/`, embedded in the binary). An admin installs one on the Plugins
+screen — preview, then install: everything arrives as drafts to approve in Changes — fills its
+token there, then sets the hook's secret, picks the handler script and enables it. The handler
+shapes a delivery with the plugin's normalizer, e.g.
+`endpoint("github", "github-normalize", #{ "event": json_stringify(event())? })`. See
+[`docs/plugins.md`](docs/plugins.md).
+
 Then point a client at it:
 
 ```bash
@@ -139,6 +147,7 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 | `switchyard token mint --space --label <l> --endpoint <slug> --expires-in-days <n>` | mint a space system token (no owner, exactly those space endpoints); `token list --space` lists them |
 | `switchyard import --space\|--user <email\|id> <pack>` | propose a pack as space drafts, or import it into a personal space |
 | `switchyard export --endpoint <slug>` | write a portable YAML pack |
+| `switchyard plugin list` / `switchyard plugin install <name> [--dry-run] [--param k=v]` | the built-in plugins / install or update one as space drafts (secrets only in the UI) |
 | `switchyard secrets status` / `switchyard secrets rotate [--dry-run]` | count sealed values per key / rewrap them onto the active key |
 
 `--owner` is only needed once more than one account exists.

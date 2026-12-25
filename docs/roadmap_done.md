@@ -171,3 +171,16 @@ stropu souběhu.
   `SY_RUN_MAX_DURATION`, co proces udělal je v `runs.exec`. Osobní commandy server odmítne
   (`422 personal_commands_need_runner`) – přijdou s runnerem. `env_from` smí jen instance
   s autorizací `token` nebo `app` (kontroluje se plánem při každém draftu i schválení).
+
+### Fáze 5 — Pluginy
+Entita `plugin` (YAML, verze) a instalace do space: z manifestu vzniknou drafty (služby,
+instance bez secrets, skripty, endpointy) s `source_plugin_id` a hooky (vypnuté, bez cíle a
+secretu), instalující vyplní autorizace a secrets, aktualizace = nové čekající verze,
+odinstalace podle `source_plugin_id`. Zdroj `plugins/` v repu, zabalený do binárky. Pluginy
+GitHub, GitLab, Slack a Telegram. Cílený návrh formátu: [`plugins.md`](plugins.md).
+**Hotovo:** instalace, aktualizace a odinstalace pluginu end-to-end (`tests/plugins_*.rs`:
+podepsané doručení → handler → podřízený run normalizace), kolize slugů (`409`, nic nezapsáno,
+i v náhledu), secrets nikdy v packu ani v textu DB nebo odpovědi API, vše vzniká jako draft.
+**Rozhodnutí 5:** [`approvals.md`](approvals.md#rozhodnutí-5) a [`roadmap.md`](roadmap.md#2-fáze)
+(O1 jen space, `admin`; O2 `verify.challenge` po ověření podpisu; O3 token jako předpona cesty,
+mimo runy, log a chyby; O4 aktualizace přepíše ruční úpravy).

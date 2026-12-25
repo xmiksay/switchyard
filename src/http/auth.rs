@@ -36,7 +36,7 @@ const SEGMENT: &AsciiSet = &CONTROLS
     .add(b'}');
 
 /// A rendered credential path prefix (`/bot123:abc`). No `Display`, no `Serialize`; `Debug` is
-/// redacted. Only [`crate::secret::Secret::into_path_prefix`] makes one.
+/// redacted. Only `Secret::into_path_prefix` makes one.
 pub struct PathPrefix {
     rendered: Zeroizing<String>,
     raw: Zeroizing<String>,

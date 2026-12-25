@@ -1,53 +1,153 @@
 # switchyard — pluginy
 
-Část návrhu ([`design.md`](design.md)). **Pluginy jsou Fáze 5** (před runnery a agenty,
-[`roadmap.md`](roadmap.md)). Formát se navrhne těsně před fází, zatím není uzavřený.
+Část návrhu ([`design.md`](design.md)). **Pluginy jsou Fáze 5** (hotová, [`roadmap_done.md`](roadmap_done.md)),
+rozhodnutí: [`approvals.md`](approvals.md#rozhodnutí-5).
 
-Co platí už teď, aby se pozdější implementace nemusela vracet:
+Plugin je **vestavěný, verzovaný manifest**: metadata, konfigurace instalujícího, presety hooků,
+hooky a běžný **pack formátu 2**. Instalace z něj navrhne drafty, které se schvalují jako cokoli
+jiného. Plugin nemá žádnou výjimku.
 
-- Existuje entita **`plugin`**, která drží svůj YAML (manifest a verzi).
-- Každý objekt vzniklý instalací pluginu (služba, instance, hook, balíček…) na plugin
-  **odkazuje** (`source_plugin_id`). Odinstalace a aktualizace tak ví, co plugin vytvořil.
-- Objekty bez pluginu mají odkaz prázdný.
+## Zdroj
 
-Předběžná představa: plugin je **verzovaný pack** (YAML) s manifestem, který balí existující
-věci:
+Pluginy žijí v tomto repozitáři jako `plugins/<name>/plugin.yaml` a do binárky se zabalí přes
+`rust-embed` (`plugin::catalog`, v debug buildu se čtou z disku, jako SPA). UI, API a CLI
+nabízí jen tyto vestavěné. Import odjinud (URL, git, registr) zatím není. Každý vestavěný plugin
+validuje `make test` (`plugin::catalog` testy a `tests/plugins_builtin.rs`).
+
+## Formát
 
 ```yaml
-plugin: slack
-version: 1.2.0
-config:                              # vyplní instalující
-  bot_token: { kind: app_instance, app: slack, type: token }
-  signing_secret: { kind: hook_secret }
-definitions:
-  service: slack                     # https://slack.com/api
-  api_calls: [chat_post_message, conversations_history]
-  hook_preset: slack                 # parametrizace obecného `hmac` (v0 + timestamp)
-packages:
-  notify:                            # notify(channel, text)
-  on_message:                        # Slack event → #{user, channel, text, thread}
+plugin: github                    # = jméno složky; prefix všech slugů
+version: 1.0.0                    # X.Y.Z, porovnává se jen na rovnost
+description: GitHub REST API, webhooky a normalizace událostí.
+setup: |                          # prostý text, UI ho zobrazí na stránce pluginu
+  1. Vytvoř fine-grained PAT a vlož ho jako "token"…
+config:                           # co vyplní instalující
+  token:
+    kind: token                   # space autorizace `github-token` (kind token)
+    header_name: Authorization    # nebo `placement: path_prefix` + `value_template: /bot{token}`
+    value_template: "Bearer {token}"
+    instances: [github]           # instance, které ji dostanou
+    description: Fine-grained personal access token
+  base_url:                       # (GitLab) ne-secret parametr
+    kind: base_url
+    service: gitlab               # přepíše base_url a origin_allowlist služby
+    default: https://gitlab.com
+hook_presets:                     # pojmenované šablony dokumentu `hooks.verify`
+  github:
+    preset: hmac
+    header: x-hub-signature-256
+    algorithm: sha256
+    encoding: hex
+    prefix: "sha256="
+    delivery_header: x-github-delivery
+    type_header: x-github-event
+    # challenge: {type: url_verification, type_pointer: /type, pointer: /challenge}  (Slack)
+hooks:
+  github-events:
+    preset: github                # (+ volitelně `headers: [...]` navíc)
+    description: Události z repozitářů → skript zvolený adminem
+pack:                             # pack formátu 2 (pack::validate), bez `commands`
+  version: 2
+  services: {github: {base_url: https://api.github.com, …}}
+  instances: {github: {service: github}}
+  api_calls: {github-get-issue: {…}, github-create-comment: {…}}
+  scripts:
+    github-normalize:             # event() jako JSON text → stabilní tvar
+      source: |
+        let e = json_parse(event)?;
+        …
+      params: [{name: event, location: local, type: string, required: true, position: 0}]
+  endpoints:
+    github: {items: [{instance: github}, {script: github-normalize}], write_ceiling: write}
 ```
 
-- **Výstup** (poslat zprávu) je balíček pluginu, který ostatní balíčky volají jako jakýkoli
-  jiný schválený balíček.
-- **Vstup** jde přes hook s presetem z pluginu → normalizační balíček → balíček uživatele.
-  Jen veřejný webhook, žádný polling.
-- **Instalace** je import packu do space nebo do osobního prostoru. Všechny věci vzniknou
-  jako **draft** a schvalují se jako cokoli jiného. Plugin nemá žádnou výjimku. Instalace do
-  space smí `admin` (pluginy nesou hooky a autorizace). Kolize s existující věcí, která
-  nepochází z téhož pluginu, je chyba. Hook a cron z packu založí jen `admin`.
-- **Konfigurace:** instalující vyplní autorizace a secret hooku. Secrets nikdy nejsou
-  součástí packu.
-- **Preset hooku (od F3):** preset pluginu je jen pojmenovaná šablona dokumentu `hooks.verify`
-  (`{preset: hmac|token, header, algorithm, encoding, prefix, timestamp?, delivery_header,
-  type_header | type_pointer, headers}`), kterou instalace zkopíruje do hooku a nastaví
-  `source_plugin_id`. Hook z pluginu vzniká **vypnutý a bez secretu**; zapne ho `admin` po
-  vyplnění secretu a schválení cílového skriptu. Schéma ani intake se kvůli pluginům nemění.
-- **Aktualizace** na novou verzi mění hashe, takže dotčené věci jdou znovu do draftu.
-- První pluginy: GitHub, GitLab (místo dřívějších vestavěných presetů), Slack, Telegram.
-- **Zdroj:** pluginy žijí v tomto repozitáři jako YAML ve složce `plugins/<name>/plugin.yaml`
-  a do binárky se zabalí při buildu (jako SPA přes `rust-embed`). UI a CLI
-  (`switchyard plugin list|install`) nabízí jen tyto vestavěné. Import odjinud (URL, git,
-  registr) zatím není.
-- **Později:** chat s agentem přes Slack nebo Telegram jako napojení na rozhraní zpráv session
-  ([`agents.md`](agents.md)).
+**Validace** (`plugin::manifest::validate`, všechny problémy najednou):
+
+- `plugin` = složka a je to validní slug; `version` je `X.Y.Z`.
+- Každý slug (služby, api_calls, instance, skripty, endpointy, hooky) je `<plugin>` nebo
+  `<plugin>-…`; autorizace z configu je `<plugin>-<klíč>`.
+- `pack` projde `pack::validate`, každý parametr jde převést (skript nemá parametr typu
+  `object`, proto normalizátor bere událost jako JSON text) a pack nemá `commands`.
+- Každý preset projde `Verify::normalize`, každý hook jmenuje existující preset.
+- `config` zná jen `token` (instance z packu, každá nejvýš v jednom; `path_prefix` začíná `/` a
+  má `{token}` jednou) a `base_url` (služba z packu, `http(s)` origin bez credentials a query).
+- Backstop: žádný řetězec manifestu nevypadá jako credential (`looks_like_credential`).
+
+**Preset = jen šablona.** Hook z pluginu dostane kopii presetu (a případné `headers`) do
+`hooks.verify`. Formulář hooku nabízí presety všech vestavěných pluginů („načíst preset“) i bez
+instalace (`GET /api/plugins/presets`).
+
+## Toky
+
+**Instalace, aktualizace a konfigurace** jsou jedna idempotentní operace
+`plugin::apply(stores, author, manifest, yaml, {params, secrets}, dry_run)` v **jedné
+transakci** pod zámkem draftů (`versioning::propose_in`):
+
+1. **Kolize:** každý slug pluginu (podle druhu), api_call a hook, který drží něco jiného než tento
+   plugin (space hlava i pending, osobní objekt, jiný plugin), → `409 plugin_conflict`
+   `[{kind, slug, owner: space|personal|plugin X}]`. Nic se nezapíše, ani v náhledu.
+2. **Řádek pluginu** (`plugins`: verze, manifest, ne-secret `params`, `status = installed`).
+   Parametr, který vstup neuvede, si drží uloženou hodnotu; prázdný se vrátí k výchozí.
+3. **Drafty** (`DraftChange::Upsert{plugin: Some(id)}`): služba s api_calls přesně podle
+   manifestu (O4: lokální úpravy se přepíší), instance si drží autorizaci a origin, které navázal
+   člověk (I5 — posun originu autorizované instance je `422`), skripty, endpointy. Nezměněné se
+   přeskočí, takže aktualizace draftuje jen změněné (a kaskádou přepíchnuté závislé).
+4. **Objekty, které nová verze nemá**, dostanou náhrobek.
+5. **`token` se secretem:** neschválená autorizace vznikne jako draft se secretem ve
+   `versions.sealed` a instance z `instances` ji dostanou; schválené se credential vymění hned.
+   Bez secretu (CLI) zůstane instance `none` a report hlásí `missing: [token]`.
+6. **Hooky** (neverzované): chybějící vznikne **vypnutý, bez cíle a bez secretu**; existující
+   dostane jen nový `verify` (a popis); který v manifestu není, se smaže.
+7. **Report:** pro každý objekt, api_call a hook `created | updated | unchanged | deleted`.
+
+`dry_run` udělá všechno a transakci zahodí, takže náhled je přesně to, co by `apply` udělalo.
+
+**Zapnutí hooku** jde běžným hooks API: `admin` nastaví (nebo v prohlížeči vygeneruje) secret,
+vybere cílový **schválený** space skript a hook zapne. Handler volá normalizaci pluginu:
+
+```rune
+let e = endpoint("github", "github-normalize", #{ "event": json_stringify(event())? }).await?;
+if e["type"] != "issue_comment" { return (); }
+```
+
+**Odinstalace** (`DELETE /api/plugins/{slug}`, `admin`, jedna transakce): náhrobek každé space
+hlavy s tímto `source_plugin_id` (nikdy neschválený draft se stáhne), hooky se smažou hned,
+`status = uninstalling`. Řádek pluginu zmizí, jakmile na něj neukazuje žádný živý řádek
+(`PluginStore::sweep` na konci odinstalace a v transakci schválení). Endpoint uživatele, který
+objekt pluginu potřebuje, odinstalaci zablokuje (`422`, nic se nestane). Zamítnutí nechá objekty
+živé a stav `uninstalling`; nové `apply` vrátí `installed`. Plugin odebraný z binárky zůstane v
+seznamu z DB a jde odinstalovat (podle původu, ne podle manifestu).
+
+## Původ (`source_plugin_id`)
+
+`versions.source_plugin_id` je původ verze: mimo hash, dědí ho další verze objektu (úprava
+editorem plugin neodpojí), materializace ho propíše do živého řádku (a api_calls služby).
+Živé tabulky mají `source_plugin_id … ON DELETE RESTRICT`, verze `SET NULL` (historie nedrží
+odinstalovaný plugin). Hook pluginu nese `source_plugin_id` přímo.
+
+## Práva
+
+Seznam, detail a presety čte každý `member`; `apply` a odinstalaci smí jen `admin`
+(`authz::can_manage_plugins`, ostatním `404`). Secrets jen přes session (I4); API vrací jen
+`has_value`. CLI (`switchyard plugin list|install [--dry-run] [--param k=v]`) instaluje jako
+drafty bez autora a secrets nebere. Odinstalace jen v UI a API.
+
+## Vestavěné pluginy
+
+| Plugin | api_calls | Skripty | Hook + preset | Config |
+|---|---|---|---|---|
+| **github** | `github-get-issue`, `github-list-pulls`, `github-get-pull` (read), `github-create-comment` (write) | `github-normalize` → `#{type, action, repo, number, sender, url}` | `github-events`: `hmac` sha256 hex, `x-hub-signature-256`, `sha256=`, `x-github-delivery`, `x-github-event` | `token` (PAT) |
+| **gitlab** | `gitlab-get-issue`, `gitlab-get-merge-request` (read), `gitlab-create-mr-note` (write); `{project}` = id nebo `group/repo` | `gitlab-normalize` → `#{type, action, project, iid, user, url}` | `gitlab-events`: `token` v `x-gitlab-token`, `x-gitlab-event-uuid`, `x-gitlab-event` | `token` (`PRIVATE-TOKEN`), `base_url` |
+| **slack** | `slack-post-message` (write), `slack-conversations-history` (read) | `slack-notify(channel, text, thread?)` (`ok:false` → `Err`), `slack-normalize` → `#{type, user, channel, text, thread, ts}` | `slack-events`: `hmac` `v0=` s timestampem (300 s), `type_pointer: /event/type`, `challenge` (O2) | `token` (bot) |
+| **telegram** | `telegram-send-message` (write), `telegram-get-me` (read) | `telegram-notify(chat_id, text)`, `telegram-normalize` → `#{chat_id, from, text, message_id}` | `telegram-updates`: `token` v `x-telegram-bot-api-secret-token` | `token` jako předpona cesty `/bot{token}` (O3) |
+
+Každý plugin má endpoint se jménem pluginu (strop `write`). Telegram webhook se registruje
+ručně (`setWebhook` se `secret_token` = secret hooku), takže secret nikdy neprojde runem.
+
+## Odloženo
+
+Osobní instalace (O1), import odjinud, crony a commandy v manifestu, autorizace `app`/`oauth`
+v konfiguraci (GitHub App, „Připojit účet“), Rune zdroj v samostatných souborech, hooky v obecném
+packu a v MCP control plane, chat se session agentem přes Slack nebo Telegram
+([`agents.md`](agents.md)).

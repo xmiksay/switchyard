@@ -9,10 +9,10 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 ## Stav
 
 Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b autorizace a instance,
-2c schvalování a verze, 2d endpointy, HTTP API a runy), **Fáze 3** (hooky a cron) a **Fáze 4**
-(commandy na serveru) jsou hotové. Další krok je **Fáze 5**.
-Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: formát
-pluginu a packu (návrh před Fází 5), protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
+2c schvalování a verze, 2d endpointy, HTTP API a runy), **Fáze 3** (hooky a cron), **Fáze 4**
+(commandy na serveru) a **Fáze 5** (pluginy GitHub, GitLab, Slack, Telegram) jsou hotové. Další
+krok je **Fáze 6**.
+Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: protokol runneru, git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 
 **Databáze se nemigruje.** Přechod na switchyard maže a zakládá DB znovu, žádná migrace dat
@@ -52,7 +52,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů vlastní funkcí (`endpoint("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Stav | Key-value DB pro skripty, oddělená per space a uživatel, klíč = namespace + klíč, volný přístup v rámci prostoru, TTL, režimy `value` a `hash` (write/compare), CAS přes verzi. UI: editor čte, approver a admin čtou a upravují. |
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
-| Pluginy | Entita `plugin` s YAML, vzniklé objekty na ni odkazují. Fáze 5, před runnery a agenty, formát se navrhne před fází. Předběžně: verzovaný pack (definice, balíčky, hook preset, konfigurace). Instalace = drafty ke schválení. Jen veřejný webhook. První: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
+| Pluginy | Entita `plugin` (jen space, `admin`), vzniklé objekty na ni odkazují (`source_plugin_id`). Manifest = konfigurace, presety a hooky nad packem formátu 2 ([`plugins.md`](plugins.md)). Instalace = drafty ke schválení. Jen veřejný webhook. Hotové: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „co“, nikdy token. Autorizace nese „jak“. Instance = služba + autorizace. Běh nese identitu a mintuje krátkodobé tokeny až při použití. |
 | Externí aplikace | `external_app` (IdP i forge), autorizace (`none` / `delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + autorizace + scope; schvalování každé space věci, přístup přes endpointy (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace z tokenu v requestu (krátká), z grantu session/MCP, nebo pro osobní triggery z výslovně povoleného trigger grantu. Dlouhé běhy přes nedelegované autorizace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
@@ -72,16 +72,16 @@ potřeba (`agent` běží, dokud ho poslední fáze nenahradí).
 Každá fáze je jeden issue, jedna větev a jedno PR. Musí projít `make verify` a ve stejném PR
 aktualizovat `.claude/CLAUDE.md`, `docs/architecture.md`, `README` a `.env.example`.
 
-Hotové fáze 0–4 (zadání a splněná kritéria) jsou v [`roadmap_done.md`](roadmap_done.md).
+Hotové fáze 0–5 (zadání a splněná kritéria) jsou v [`roadmap_done.md`](roadmap_done.md).
 
-### Fáze 5 — Pluginy
-Entita `plugin` (YAML, verze) a instalace do space nebo osobního prostoru: z manifestu vzniknou
-drafty (služby, instance bez secrets, hooky, skripty, endpointy) s `source_plugin_id`,
-instalující vyplní autorizace a secrets, aktualizace = nové čekající verze, odinstalace podle
-`source_plugin_id`. Zdroj `plugins/` v repu. První pluginy: GitHub, GitLab (presety hooků).
-Před fází cílený návrh formátu pluginu a packu ([`plugins.md`](plugins.md)).
-**Hotovo:** instalace, aktualizace a odinstalace pluginu end-to-end, kolize slugů, secrets
-nikdy v packu, vše vzniká jako draft.
+**Rozhodnutí 5** (pluginy, podrobně [`approvals.md`](approvals.md#rozhodnutí-5) a
+[`plugins.md`](plugins.md)): **O1** jen instalace do space, instaluje `admin` (osobní odložená);
+**O2** obecné rozšíření příjmu hooků — `verify.challenge` odpoví na URL handshake `200` s
+hodnotou challenge až po ověření podpisu, bez uložení a runu; **O3** autorizace `token` smí dát
+credential jako předponu cesty (`/bot{token}`), do runů, logu ani chyb se nedostane; **O4**
+aktualizace pluginu přepíše ruční úpravy jeho objektů (diff ve schvalování). Technicky: původ ve
+`versions.source_plugin_id` mimo hash, `apply` jako jedna transakce (`propose_in`), hooky pluginu
+bez cíle, normalizace jako tool pluginu volaný `endpoint()` s událostí jako JSON textem.
 
 ### Fáze 6 — Runnery
 Entita `runner`, registrace (space jen `admin`, osobní kdokoli), WS protokol vázaný na lease,
@@ -265,3 +265,5 @@ Otevřená a přijatá rizika:
 Otázky k Fázi 3 jsou uzavřené ([`approvals.md`](approvals.md#rozhodnutí-3)): 1 → O3, 2 →
 retence `SY_TRIGGER_RETENTION_DAYS` + `max_pending` / `max_concurrent` per hook, 3 → O2,
 4 → O4, 5 → `type_header`, jinak `type_pointer`.
+
+Otázky k Fázi 5 jsou uzavřené ([Rozhodnutí 5](#2-fáze), O1–O4).

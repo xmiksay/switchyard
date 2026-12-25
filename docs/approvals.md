@@ -255,3 +255,36 @@ Script-facing strana je v [`scripting_commands.md`](scripting_commands.md).
   schválit až s instancí navázanou na autorizaci.
 - **Odloženo:** osobní commandy, `runner`, `image` (F6/F9), živý stream výstupu (O5, F6),
   stdin, landlock/bubblewrap/síťová izolace, commandy v MCP control plane.
+
+## Rozhodnutí 5
+
+Cílený návrh Fáze 5 (pluginy) nad kódem F4; rozhodnutí uživatele mají přednost. Formát a toky
+jsou v [`plugins.md`](plugins.md).
+
+- **Plugin nemá výjimku.** Instalace, aktualizace i konfigurace (`plugin::apply`, jen `admin`,
+  z CLI autor `None`) navrhne **pending verze** jako každá jiná změna; platí
+  `SY_APPROVAL_FOUR_EYES`. Objekty pluginu jsou propojené referencemi, takže obvykle tvoří jednu
+  sadu změn. Po instalaci je `editor` upravuje jako drafty a volání řídí `endpoint.<slug>.call`.
+- **Původ mimo hash.** `versions.source_plugin_id` se do hashe nepočítá a nová verze ho dědí
+  z živé hlavy (úprava editorem plugin neodpojí; náhrobek ho nepředá nováčkovi se stejným
+  slugem). Materializace ho propíše do živého řádku (a api_calls služby). Schvalovací obrazovka
+  ukazuje štítek „z pluginu github 1.0.0“ a běžný diff.
+- **O4 — plugin vlastní své objekty.** Další `apply` přepíše ruční úpravu obsahem manifestu;
+  rozdíl vidí schvalovatel a může ho zamítnout. Instance si ale drží autorizaci a origin, které
+  navázal člověk (I5): `apply`, které by origin autorizované instance posunulo, je `422`.
+- **Kolize** s čímkoli, co nepochází z téhož pluginu (space hlava i pending, osobní objekt,
+  api_call jiné služby, hook), je `409 plugin_conflict` se seznamem; nic se nezapíše, ani v
+  náhledu. Opakované `apply` téže verze je no-op.
+- **Hooky pluginu** nejsou verzované (`admin`, hned): vznikají vypnuté, bez cíle a secretu;
+  aktualizace mění jen `verify` (a popis), secret, cíl a `enabled` zůstanou. Hook, který
+  manifest už nemá, se smaže.
+- **Secret konfigurace** (`token`) jde jen přes session: neschválená autorizace ho nese ve
+  `versions.sealed`, schválené se credential vymění hned (T7). CLI secrets nepřijímá.
+- **Odinstalace = náhrobky** pro každou space hlavu s tímto původem (nikdy neschválený draft se
+  stáhne); hooky se smažou hned. Řádek pluginu má stav `uninstalling`, dokud schválení náhrobků
+  neodstraní poslední živý řádek, který na něj ukazuje (`PluginStore::sweep` v transakci
+  schválení). Když by space bez objektů pluginu neprošel validací (endpoint uživatele ho
+  vnořuje), je to `422` a nic se nestane. Zamítnutí nechá `uninstalling`; nové `apply` vrátí
+  `installed`.
+- **O1 — jen space.** Osobní instalace je odložená (`ck_plugins_space_only`, sloupce scope
+  zůstávají).
