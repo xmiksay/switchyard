@@ -7,8 +7,10 @@
 //!    (`415`); JSON when sent as JSON (`400`).
 //! 3. Verified over the raw bytes (`401 {"error":"invalid_signature"}`, nothing written, only
 //!    the hook and the reason logged).
-//! 4. `max_pending` deliveries already waiting: `503` + `Retry-After`.
-//! 5. Stored before answering (dedupe on `(hook, delivery_id)`, and on `(hook, sha256(body))`
+//! 4. A verified URL handshake (`verify.challenge`, Rozhodnutí 5/O2): `200` with the challenge
+//!    as plain text — nothing stored, no run.
+//! 5. `max_pending` deliveries already waiting: `503` + `Retry-After`.
+//! 6. Stored before answering (dedupe on `(hook, delivery_id)`, and on `(hook, sha256(body))`
 //!    when the signature covers no timestamp — Rozhodnutí 3/O5): `202 accepted`, or `200
 //!    duplicate` with no new run.
 
@@ -26,7 +28,8 @@ use crate::server::principal::load_principal;
 use crate::server::state::AppState;
 use crate::store::NewDelivery;
 use crate::trigger::delivery::{
-    BodyError, body_fingerprint, delivery_id, event_type, kept_headers, parse_body,
+    BodyError, body_fingerprint, challenge_answer, delivery_id, event_type, kept_headers,
+    parse_body,
 };
 use crate::trigger::verify::verify;
 
@@ -81,6 +84,15 @@ pub async fn intake(
     ) {
         tracing::info!(hook = %hook.slug, %reason, "hook delivery refused");
         return error(StatusCode::UNAUTHORIZED, "invalid_signature");
+    }
+    if let Some(answer) = challenge_answer(&hook.verify, &body) {
+        tracing::info!(hook = %hook.slug, "hook url handshake answered");
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            answer,
+        )
+            .into_response();
     }
     let deliveries = stores.delivery();
     let id = delivery_id(&hook.verify, &headers, &raw);

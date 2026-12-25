@@ -83,6 +83,17 @@ pub fn event_type(spec: &Verify, headers: &HeaderMap, body: &Value) -> Option<St
     }
 }
 
+/// The value a verified URL handshake is answered with (Rozhodnutí 5/O2): the string at the
+/// challenge's `pointer` when the body's `type_pointer` holds its `type`. `None`: an ordinary
+/// delivery. Only called after the signature verified.
+pub fn challenge_answer(spec: &Verify, body: &Value) -> Option<String> {
+    let c = spec.challenge.as_ref()?;
+    if body.pointer(&c.type_pointer)?.as_str()? != c.type_value {
+        return None;
+    }
+    body.pointer(&c.pointer)?.as_str().map(str::to_owned)
+}
+
 /// The headers kept with the delivery: the preset's and the allowlist, lower-cased.
 pub fn kept_headers(spec: &Verify, headers: &HeaderMap) -> BTreeMap<String, String> {
     let secret = spec.secret_headers();
@@ -186,6 +197,20 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(body_fingerprint(&slack, b"x"), None);
+    }
+
+    #[test]
+    fn a_challenge_is_answered_only_for_its_type() {
+        let mut spec = github();
+        let body = json!({"type": "url_verification", "challenge": "abc"});
+        assert_eq!(challenge_answer(&spec, &body), None);
+        spec.challenge =
+            serde_json::from_value(json!({"type": "url_verification", "pointer": "/challenge"}))
+                .unwrap();
+        assert_eq!(challenge_answer(&spec, &body).as_deref(), Some("abc"));
+        let event = json!({"type": "event_callback", "challenge": "abc"});
+        assert_eq!(challenge_answer(&spec, &event), None);
+        assert_eq!(challenge_answer(&spec, &json!("url_verification")), None);
     }
 
     #[test]

@@ -201,6 +201,39 @@ impl TWorld {
         )
     }
 
+    /// A raw delivery whose response body is read as text.
+    pub async fn deliver_text(
+        &self,
+        slug: &str,
+        headers: &[(&str, &str)],
+        content_type: Option<&str>,
+        body: Vec<u8>,
+    ) -> (StatusCode, String) {
+        let mut b = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/hooks/{slug}"));
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        if let Some(ct) = content_type {
+            b = b.header("content-type", ct);
+        }
+        let response = self
+            .router
+            .clone()
+            .oneshot(b.body(Body::from(body)).expect("request"))
+            .await
+            .expect("router");
+        let status = response.status();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     /// A signed GitHub-style JSON delivery with delivery id `id`.
     pub async fn deliver_signed(&self, hook: &str, id: &str, body: Value) -> (StatusCode, Value) {
         let bytes = serde_json::to_vec(&body).expect("json");
