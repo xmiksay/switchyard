@@ -76,7 +76,6 @@ pub fn build_snapshot(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
             "budgets": budgets_json(&tool.budgets),
             "endpoint_digest": plan.nested.get(endpoint).map(|p| p.digest.clone()),
         }),
-        // The command's definition and its `env_from` instances' shape — never a credential.
         // The agent, its skills and its setup instances; never a credential (Fáze 7).
         ToolTarget::Agent(slug) => {
             let agent = plan.agents.get(slug);
@@ -97,6 +96,7 @@ pub fn build_snapshot(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
                     .collect::<BTreeMap<_, _>>(),
             })
         }
+        // The command's definition and its `env_from` instances' shape — never a credential.
         ToolTarget::Command(slug) => {
             let command = plan.commands.get(slug);
             json!({
