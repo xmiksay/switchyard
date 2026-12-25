@@ -1,6 +1,6 @@
 //! A command's live output on the server (roadmap Fáze 6, T7): every line a backend hands on is
 //! masked once more against the run's credentials (a runner masked it already — defence in
-//! depth), stored in `run_events` in batches (100 lines or 200 ms) and published as an `output`
+//! depth) and only then cut (`mask_line`; a runner already cut it at `MAX_LINE_BYTES`), stored in `run_events` in batches (100 lines or 200 ms) and published as an `output`
 //! event. Ends when the job's line channel closes.
 
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::command::output::mask_text;
-use crate::exec::{OutputLine, Stream};
+use crate::command::output::mask_line;
+use crate::exec::{MAX_RECEIVED_LINE_BYTES, OutputLine, Stream};
 use crate::store::RunStore;
 
 use super::registry::{RunEvent, RunEvents};
@@ -46,7 +46,7 @@ pub(crate) async fn consume(
         let closed = next.is_none();
         if let Some(Some(l)) = next {
             seq += 1;
-            let line = mask_text(&l.line, &secrets);
+            let line = mask_line(&l.line, MAX_RECEIVED_LINE_BYTES, &secrets);
             if let Some(ev) = &events {
                 ev.publish(RunEvent::Output {
                     run_id,

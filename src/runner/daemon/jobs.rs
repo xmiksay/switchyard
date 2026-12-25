@@ -1,6 +1,6 @@
 //! One lease on the daemon (roadmap Fáze 6): the job runs through the local executor (the
 //! `__exec` shim, its own process group and working directory, TERM → grace → KILL); `started`,
-//! every output line (masked against the lease's `mask` variables) and `finish` (masked and cut,
+//! every output line (masked against the lease's `mask` variables, then cut) and `finish` (masked and cut,
 //! `command::output::finish`) go back to the server. A `cancel` aborts the task: the dropped
 //! future kills the process group.
 
@@ -125,7 +125,7 @@ async fn run(exec: &LocalExecutor, out: &mpsc::UnboundedSender<RunnerFrame>, l: 
                 lease,
                 seq,
                 stream: line.stream,
-                line: output::mask_text(&line.line, &secrets),
+                line: output::mask_line(&line.line, crate::exec::MAX_LINE_BYTES, &secrets),
             });
         }
     };

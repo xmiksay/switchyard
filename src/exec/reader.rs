@@ -1,8 +1,10 @@
 //! One stream of a process being read (split from `local.rs`): into a bounded buffer — the
 //! first `keep` bytes, the rest drained so the process never blocks on a full pipe — and, with a
-//! [`Tap`], line by line to whoever shows live output (Fáze 6). A line is cut at
-//! [`MAX_LINE_BYTES`] with `…`; once the stream has sent `budget` bytes of lines no more are sent;
-//! a full channel drops the line rather than slow the process down.
+//! [`Tap`], line by line to whoever shows live output (Fáze 6). A line is handed on uncut, up to
+//! `keep + 1` bytes: whoever receives it masks first and only then cuts it at [`MAX_LINE_BYTES`]
+//! (`command::output::mask_line`), so a secret straddling the cut is still masked (I4). Once the
+//! stream has sent `budget` bytes of lines no more are sent; a full channel drops the line rather
+//! than slow the process down.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,14 +16,21 @@ use crate::command::Captured;
 
 use super::{OutputLine, Stream};
 
-/// The longest line sent live; longer ones are cut.
+/// The longest line shown live; longer ones are cut (after masking).
 pub const MAX_LINE_BYTES: usize = 4096;
+
+/// The longest line the server takes from a runner: room for a runner's cut line whose masks
+/// grew it (at most 3× for one-byte secrets) plus its `…`. Only a misbehaving runner hits it.
+pub const MAX_RECEIVED_LINE_BYTES: usize = 3 * MAX_LINE_BYTES + 3;
 
 pub(super) struct Tap {
     pub tx: mpsc::Sender<OutputLine>,
     pub stream: Stream,
     /// Bytes of lines this stream may still send.
     pub budget: usize,
+    /// Bytes of one line kept: [`MAX_LINE_BYTES`] plus the longest secret
+    /// (`CommandJob::keep_line_bytes`). One more marks the line as longer.
+    pub keep: usize,
 }
 
 impl Tap {
@@ -30,10 +39,7 @@ impl Tap {
             return;
         }
         let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-        let mut line = String::from_utf8_lossy(&raw[..raw.len().min(MAX_LINE_BYTES)]).into_owned();
-        if raw.len() > MAX_LINE_BYTES {
-            line.push('…');
-        }
+        let line = String::from_utf8_lossy(&raw[..raw.len().min(self.keep + 1)]).into_owned();
         self.budget = self.budget.saturating_sub(raw.len() + 1);
         let _ = self.tx.try_send(OutputLine {
             stream: self.stream,
@@ -70,7 +76,7 @@ where
                             if byte == b'\n' {
                                 tap.send(&pending);
                                 pending.clear();
-                            } else if pending.len() <= MAX_LINE_BYTES {
+                            } else if pending.len() <= tap.keep {
                                 pending.push(byte);
                             }
                         }
@@ -111,6 +117,7 @@ mod tests {
             tx,
             stream: Stream::Stdout,
             budget: 10_000,
+            keep: MAX_LINE_BYTES + 5,
         };
         let r = reader(
             Some(std::io::Cursor::new(data.into_bytes())),
@@ -125,7 +132,7 @@ mod tests {
         }
         assert_eq!(lines[0], "one");
         assert_eq!(lines[1], "two");
-        assert!(lines[2].ends_with('…'));
+        assert_eq!(lines[2].len(), MAX_LINE_BYTES + 6, "uncut, up to keep + 1");
         assert_eq!(lines[3], "last");
 
         let (tx, mut rx) = mpsc::channel(16);
@@ -133,6 +140,7 @@ mod tests {
             tx,
             stream: Stream::Stderr,
             budget: 5,
+            keep: MAX_LINE_BYTES,
         };
         let r = reader(
             Some(std::io::Cursor::new(b"abcdef\nnext\n".to_vec())),
@@ -145,5 +153,25 @@ mod tests {
             Some("abcdef".to_owned())
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_secret_straddling_the_cut_is_masked_whole() {
+        let secret = "SECRET-TOKEN-VALUE";
+        let line = format!("{}{secret}{}\n", "x".repeat(4090), "y".repeat(100));
+        let (tx, mut rx) = mpsc::channel(4);
+        let tap = Tap {
+            tx,
+            stream: Stream::Stdout,
+            budget: 1 << 20,
+            keep: crate::command::Captured::keep_for(MAX_LINE_BYTES, &[secret]),
+        };
+        let r = reader(Some(std::io::Cursor::new(line.into_bytes())), 10, Some(tap));
+        r.collect(Duration::from_secs(5)).await;
+        let sent = rx.try_recv().map(|l| l.line).unwrap_or_default();
+        let shown = crate::command::output::mask_line(&sent, MAX_LINE_BYTES, &[secret]);
+        assert!(!shown.contains("SECRE"), "a prefix of the secret leaked");
+        assert!(shown.starts_with(&"x".repeat(4090)));
+        assert!(shown.ends_with("***…"), "{}", &shown[4080..]);
     }
 }

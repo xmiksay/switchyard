@@ -75,7 +75,28 @@ pub fn finish(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> 
     }
 }
 
-/// Masks every secret in one piece of text (a live output line), with no cut.
+/// One live output line ready to show: masked, then cut at `max` bytes (positions in `line`)
+/// with `…` — masking first, so a secret straddling the cut never leaves a prefix behind (I4).
+/// A runner cuts at [`crate::exec::MAX_LINE_BYTES`]; the server re-masks what it receives with
+/// [`crate::exec::MAX_RECEIVED_LINE_BYTES`], so a runner's cut line passes unchanged.
+pub fn mask_line(line: &str, max: usize, secrets: &[impl AsRef<[u8]>]) -> String {
+    let captured = Captured {
+        kept: line.as_bytes().to_vec(),
+        total: line.len() as u64,
+    };
+    let out = finish(&captured, max, secrets);
+    let mut text = out.text;
+    if out.truncated {
+        // A byte cut may split a character: drop the replacement char it leaves.
+        if !line.is_char_boundary(max) && text.ends_with('\u{FFFD}') {
+            text.pop();
+        }
+        text.push('…');
+    }
+    text
+}
+
+/// Masks every secret in one piece of text, with no cut.
 pub fn mask_text(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
     let mut c = Captured::default();
     c.push(text.as_bytes(), usize::MAX);
@@ -140,6 +161,24 @@ mod tests {
     #[test]
     fn a_line_is_masked_whole() {
         assert_eq!(mask_text("tok=SECRET!", &["SECRET"]), "tok=***!");
+    }
+
+    #[test]
+    fn a_live_line_is_masked_then_cut_and_passes_the_server_unchanged() {
+        use crate::exec::{MAX_LINE_BYTES as MAX, MAX_RECEIVED_LINE_BYTES};
+        let line = format!("{}SECRET{}", "x".repeat(MAX - 2), "y".repeat(10));
+        let shown = mask_line(&line, MAX, &["SECRET"]);
+        assert_eq!(shown, format!("{}***…", "x".repeat(MAX - 2)));
+        let again = mask_line(&shown, MAX_RECEIVED_LINE_BYTES, &["SECRET"]);
+        assert_eq!(again, shown);
+        assert_eq!(mask_line("short", MAX, &["SECRET"]), "short");
+        // Worst case for a runner's masks: every byte a one-byte secret.
+        let ones = mask_line(&"ab".repeat(MAX), MAX, &["a"]);
+        assert_eq!(mask_line(&ones, MAX_RECEIVED_LINE_BYTES, &["a"]), ones);
+        // A cut inside a multi-byte character leaves no replacement character behind.
+        let wide = format!("{}é", "x".repeat(MAX - 1));
+        let cut = mask_line(&wide, MAX, &[] as &[&str]);
+        assert_eq!(cut, format!("{}…", "x".repeat(MAX - 1)));
     }
 
     #[test]

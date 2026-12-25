@@ -14,7 +14,6 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::exec::MAX_LINE_BYTES;
 use crate::model::Runner;
 use crate::runner::hub::{ConnInfo, ConnMsg, LeaseMsg, Route};
 use crate::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame};
@@ -224,22 +223,13 @@ async fn handle(
             return true;
         }
         RunnerFrame::Started { lease } => (lease, LeaseMsg::Started),
+        // Uncut: the server masks it once more and only then cuts it (`command_output`).
         RunnerFrame::Event {
             lease,
             stream,
-            mut line,
+            line,
             ..
-        } => {
-            if line.len() > MAX_LINE_BYTES {
-                let mut cut = MAX_LINE_BYTES;
-                while !line.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                line.truncate(cut);
-                line.push('…');
-            }
-            (lease, LeaseMsg::Event { stream, line })
-        }
+        } => (lease, LeaseMsg::Event { stream, line }),
         RunnerFrame::Finish { lease, result } => (lease, LeaseMsg::Finish(result)),
     };
     match state.hub.route(runner.id, lease, msg) {

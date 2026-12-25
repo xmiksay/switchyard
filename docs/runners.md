@@ -25,7 +25,7 @@ k8s). Rozhodnutí v [`approvals.md`](approvals.md#rozhodnutí-6).
   `failed` s `error_kind runners_disabled`, připojené osobní runnery sweep odpojí.
 - Labely runneru přiděluje server (při registraci, `PUT /api/runners/{id}`), runner je
   nehlásí. Scope není label, plyne z registrace. Runner není verzovaný, změna platí hned
-  (jen pro další dispatch).
+  (jen pro další dispatch), i pro připojený runner (`Hub::update`) — nemusí se znovu připojit.
 - **Token** `sy_runner_…` (32 náhodných bajtů) se ukáže jednou při registraci; v DB je jen
   `sha256` a prefix. Klouzavá platnost `SY_RUNNER_TOKEN_TTL_DAYS` (výchozí 90, O3): připojený
   runner si po polovině životnosti řekne o nový (`token_refresh` → `token`), atomicky ho zapíše
@@ -104,7 +104,8 @@ serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback), `SY_RUNNER
   vlastní skupina procesů, prázdné prostředí, `0700` adresář `{workdir}/{run_id}`, TERM → grace
   → KILL). Při startu smaže z workdiru adresáře pojmenované jako run id.
 - Výstup posílá po řádcích (`event`), maskovaný proti hodnotám z `mask`; server maskuje znovu
-  (obrana do hloubky) a ukládá `run_events`. Tajemství přes konec řádku se neřeší (celý
+  (obrana do hloubky) a ukládá `run_events`. Řádek se nejdřív maskuje a teprve pak řeže na
+  4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý
   výsledek `finish` se maskuje vcelku).
 - Reconnect s exponenciálním backoffem 1–60 s s jitterem; rámce vzniklé bez spojení (`finish`)
   odejdou po dalším `hello`. SIGTERM: přestane brát leasy a zabije své skupiny procesů; server

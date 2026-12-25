@@ -30,7 +30,7 @@ use crate::secret::Secret;
 
 pub use config::CommandConfig;
 pub use local::LocalExecutor;
-pub use reader::MAX_LINE_BYTES;
+pub use reader::{MAX_LINE_BYTES, MAX_RECEIVED_LINE_BYTES};
 pub use runner::RunnerExecutor;
 
 /// Where a job may run (a runner backend reads it): the command's scope and its selector.
@@ -48,7 +48,8 @@ pub enum Stream {
     Stderr,
 }
 
-/// One line of live output (not yet masked by whoever reads it last).
+/// One line of live output, neither masked nor cut yet: whoever hands it on masks and cuts it
+/// with `command::output::mask_line`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputLine {
     pub stream: Stream,
@@ -86,12 +87,21 @@ impl CommandJob {
     /// How many bytes of each stream a backend must keep so masking can still see a whole secret
     /// that starts before the cut.
     pub fn keep_bytes(&self) -> usize {
+        self.keep_for(self.max_output_bytes)
+    }
+
+    /// The same for one live line cut at [`MAX_LINE_BYTES`].
+    pub fn keep_line_bytes(&self) -> usize {
+        self.keep_for(MAX_LINE_BYTES)
+    }
+
+    fn keep_for(&self, max: usize) -> usize {
         let secrets: Vec<&[u8]> = self
             .mask_values()
             .iter()
             .map(|s| s.expose_for_process().as_bytes())
             .collect();
-        Captured::keep_for(self.max_output_bytes, &secrets)
+        Captured::keep_for(max, &secrets)
     }
 }
 

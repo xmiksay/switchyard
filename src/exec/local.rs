@@ -132,11 +132,13 @@ impl LocalExecutor {
         // From here on, however this future ends, the group is killed and the directory removed.
         let group = Group::new(pid as i32, dir, Arc::clone(&self.live), self.cfg.grace);
         let keep = job.keep_bytes();
+        let keep_line = job.keep_line_bytes();
         let tap = |stream| {
             job.lines.clone().map(|tx| super::reader::Tap {
                 tx,
                 stream,
                 budget: job.max_output_bytes,
+                keep: keep_line,
             })
         };
         let stdout = reader(child.stdout.take(), keep, tap(super::Stream::Stdout));
