@@ -315,3 +315,14 @@ async fn a_non_dumpable_server_hides_its_environ() {
     );
     assert!(f.stdout.kept.is_empty());
 }
+
+#[tokio::test]
+async fn a_restart_removes_leftover_working_directories() {
+    let (exec, dir) = executor(4);
+    std::fs::create_dir_all(dir.join("old-run/nested")).unwrap();
+    std::fs::write(dir.join("old-run/nested/file"), b"x").unwrap();
+    std::fs::write(dir.join("stray"), b"x").unwrap();
+    exec.clean_workdir().unwrap();
+    assert!(dir.exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}

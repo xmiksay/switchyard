@@ -65,6 +65,10 @@ pub fn script(s: &ScriptDef) -> DraftChange {
     DraftChange::upsert(s.slug.clone(), Content::script(s, &BTreeSet::new()))
 }
 
+pub fn command(c: &switchyard::model::CommandDef) -> DraftChange {
+    DraftChange::upsert(c.slug.clone(), Content::command(c))
+}
+
 pub fn endpoint(e: &EndpointDef) -> DraftChange {
     DraftChange::upsert(e.slug.clone(), Content::endpoint(e))
 }

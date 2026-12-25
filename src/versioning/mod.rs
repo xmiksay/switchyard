@@ -36,7 +36,7 @@ use crate::model::{Scope, VersionRecord};
 use crate::store::{Conn, Stores};
 
 /// Materializes `versions` into `stores`' transaction and checks the space that results: the
-/// pack rules over every space definition and a plan for every space endpoint. The caller
+/// pack rules over every space definition and a plan for every space endpoint and command. The caller
 /// commits (an approval) or rolls back (a draft check). Every problem found, as messages.
 pub(crate) async fn check<C: Conn>(
     stores: &Stores<C>,
@@ -56,6 +56,19 @@ pub(crate) async fn check<C: Conn>(
     for e in endpoints {
         if let Err(err) = crate::resolve::build_plan(stores, Scope::Space, &e.slug).await {
             errors.push(format!("endpoint {:?}: {err}", e.slug.as_str()));
+        }
+    }
+    // A command no endpoint lists still runs through scripts and test runs (Fáze 4): its
+    // `env_from` must plan too (`token`/`app` instances only).
+    let commands = stores
+        .command()
+        .list_all(Scope::Space)
+        .await
+        .map_err(|e| vec![e.to_string()])?;
+    for c in commands {
+        let item = crate::model::EndpointItem::Command(c.slug.clone());
+        if let Err(err) = crate::resolve::build_package_plan(stores, Scope::Space, &item).await {
+            errors.push(format!("command {:?}: {err}", c.slug.as_str()));
         }
     }
     if errors.is_empty() {

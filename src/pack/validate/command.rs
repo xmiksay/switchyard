@@ -40,3 +40,86 @@ pub(super) fn validate_command(
         Err(e) => push(errors, e.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::pack::{Pack, validate};
+
+    fn pack(extra: &str) -> Pack {
+        let yaml = format!(
+            r#"
+version: 2
+services:
+  svc: {{base_url: "https://svc.example.com/", origin_allowlist: ["https://svc.example.com"], timeout_ms: 1000, max_concurrency: 1, max_response_bytes: 1000}}
+instances:
+  svc-inst: {{service: svc}}
+{extra}
+"#
+        );
+        serde_norway::from_str(&yaml).expect("pack yaml")
+    }
+
+    #[test]
+    fn a_command_round_trips_and_validates() {
+        let p = pack(
+            r#"
+commands:
+  dig:
+    argv: ["/usr/bin/dig", "+short", "{name}"]
+    params: [{name: name, type: string, required: true, pattern: "[a-z.]+"}]
+    env_from: {TOKEN: svc-inst}
+    max_duration_ms: 5000
+    queue_ttl_ms: 5000
+endpoints:
+  ops: {write_ceiling: write, items: [{command: dig}]}
+scripts:
+  s: {source: "1", commands: [dig]}
+"#,
+        );
+        assert_eq!(validate(&p), Ok(()));
+        let yaml = serde_norway::to_string(&p).expect("yaml");
+        let again: Pack = serde_norway::from_str(&yaml).expect("again");
+        assert_eq!(again, p);
+    }
+
+    #[test]
+    fn command_errors_are_reported() {
+        let p = pack(
+            r#"
+commands:
+  bad:
+    argv: ["dig", "{nope}"]
+    env_from: {LD_PRELOAD: ghost}
+    max_duration_ms: 10
+    queue_ttl_ms: 5000
+endpoints:
+  ro: {items: [{command: bad}]}
+scripts:
+  s: {source: "1", commands: [missing]}
+"#,
+        );
+        let errors: Vec<String> = validate(&p)
+            .unwrap_err()
+            .iter()
+            .map(|e| e.to_string())
+            .collect();
+        let all = errors.join("\n");
+        for needle in [
+            "commands.bad: env_from names instance \"ghost\"",
+            "absolute path",
+            "{nope}",
+            "LD_*",
+            "max_duration",
+            "endpoints.ro: command \"bad\" is a write",
+            "scripts.s: commands names \"missing\"",
+        ] {
+            assert!(all.contains(needle), "{needle:?} not in:\n{all}");
+        }
+    }
+
+    #[test]
+    fn unknown_command_fields_in_a_param_are_refused() {
+        let yaml = r#"{argv: ["/bin/true"], params: [{name: x, type: string, sneaky: 1}], max_duration_ms: 1000, queue_ttl_ms: 1000}"#;
+        assert!(serde_norway::from_str::<crate::pack::PackCommand>(yaml).is_err());
+    }
+}
