@@ -1,7 +1,7 @@
 //! `switchyard __exec` — the hidden first step of every command's process (T3). The server
 //! spawns this binary in the command's process group, with the command's environment and working
-//! directory already set; the shim sets its resource limits, turns on `no_new_privs`, and
-//! `execve`s the program by its absolute path — no `PATH` lookup, no shell. Doing this in a
+//! directory already set; the shim sets its resource limits, turns on `no_new_privs`, marks every
+//! descriptor above stderr close-on-exec, and `execve`s the program by its absolute path — no `PATH` lookup, no shell. Doing this in a
 //! separate image instead of a `pre_exec` hook keeps the crate free of `unsafe`; it needs no
 //! database and no configuration.
 //!
@@ -12,6 +12,8 @@
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 
+use nix::errno::Errno;
+use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::sys::resource::{Resource, getrlimit, setrlimit};
 
 /// The hidden subcommand's name (`argv[1]`).
@@ -109,6 +111,40 @@ fn apply(limits: Limits) -> Result<(), String> {
     Ok(())
 }
 
+/// The directory listing this process's open descriptors.
+#[cfg(target_os = "linux")]
+const FD_DIR: &str = "/proc/self/fd";
+#[cfg(not(target_os = "linux"))]
+const FD_DIR: &str = "/dev/fd";
+
+/// Marks every open descriptor above stderr close-on-exec, so the program gets only 0, 1 and 2.
+/// The server opens its own descriptors with `CLOEXEC`, but whatever started the server (a CI
+/// runner, cargo's jobserver, a supervisor) may have handed it one without, and `fork`+`exec`
+/// passes that on to every command. Fails closed: a descriptor the shim cannot see or mark stops
+/// the command.
+fn close_inherited() -> Result<(), String> {
+    // Collected first: the listing's own descriptor is open while it is read.
+    let fds: Vec<i32> = std::fs::read_dir(FD_DIR)
+        .map_err(|e| format!("listing {FD_DIR}: {e}"))?
+        .map(|entry| {
+            let entry = entry.map_err(|e| format!("listing {FD_DIR}: {e}"))?;
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(|| format!("unexpected entry {:?} in {FD_DIR}", entry.file_name()))
+        })
+        .collect::<Result<_, String>>()?;
+    for fd in fds.into_iter().filter(|fd| *fd > 2) {
+        match fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)) {
+            // The listing's own descriptor, closed by now.
+            Ok(_) | Err(Errno::EBADF) => {}
+            Err(e) => return Err(format!("close-on-exec for descriptor {fd}: {e}")),
+        }
+    }
+    Ok(())
+}
+
 /// The shim's whole life: apply the limits and become the program. Returns only on failure,
 /// with the exit code to use.
 pub fn run(args: &[std::ffi::OsString]) -> i32 {
@@ -120,7 +156,7 @@ pub fn run(args: &[std::ffi::OsString]) -> i32 {
         Ok(parsed) => parsed,
         Err(e) => return fail(e),
     };
-    if let Err(e) = apply(limits) {
+    if let Err(e) = apply(limits).and_then(|()| close_inherited()) {
         return fail(e);
     }
     let env: Vec<CString> = std::env::vars_os()

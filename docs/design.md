@@ -260,7 +260,8 @@ schedule má každý `member` nad svými skripty (space skript s `script.<slug>.
 **První fáze (F4, hotová):** commandy běží přímo na serveru (`exec::LocalExecutor` za traitem
 `exec::CommandExecutor`) a jen schválené space commandy, vždy zapnuté a bez allowlistu cest
 (Rozhodnutí 4/O1). Server spawnuje svou vlastní binárku jako shim `switchyard __exec`: ten
-nastaví rlimity (`CORE=0`, `NOFILE=1024`, `FSIZE`, `AS`, `CPU`), `no_new_privs` a `execve`
+nastaví rlimity (`CORE=0`, `NOFILE=1024`, `FSIZE`, `AS`, `CPU`), `no_new_privs`, `CLOEXEC` na všech
+deskriptorech nad 2 (zděděné bez `CLOEXEC` od toho, kdo spustil server, se do commandu nedostanou) a `execve`
 programu podle absolutní cesty (bez `unsafe` v crate). Proces běží ve vlastní procesní
 skupině s prázdným env (jen `PATH`, `HOME`/`TMPDIR` = pracovní adresář, `LANG` + `env` a
 `env_from` definice), `cwd` `{SY_COMMAND_WORKDIR}/{run_id}` (`0700`, smazaný po běhu;
