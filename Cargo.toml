@@ -66,6 +66,9 @@ zeroize = { version = "1", features = ["derive"] }
 # Script-facing text matching. The regex crate is linear-time by construction (no backtracking),
 # so a pattern cannot be crafted to hang a script the way a PCRE-style engine can.
 regex = "1"
+# Full JSON Schema (draft 2020-12) for command/agent `output_schema` (Rozhodnutí 7/Q5); no remote
+# `$ref` resolution (default features off).
+jsonschema = { version = "0.64", default-features = false }
 
 # Schedules (trigger::cron): 5-field cron expressions evaluated in an IANA time zone, DST included.
 croner = "5.1"

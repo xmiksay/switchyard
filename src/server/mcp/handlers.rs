@@ -77,6 +77,9 @@ fn tool_envelope(outcome: ToolCallOutcome) -> Value {
     if outcome.is_error {
         result["isError"] = json!(true);
     }
+    if let Some(structured) = outcome.structured {
+        result["structuredContent"] = structured;
+    }
     result
 }
 
@@ -89,10 +92,12 @@ mod tests {
         let outcome = ToolCallOutcome {
             text: "fine".to_owned(),
             is_error: false,
+            structured: Some(json!({"a": 1})),
         };
         let env = tool_envelope(outcome);
         assert!(env.get("isError").is_none());
         assert_eq!(env["content"][0]["text"], "fine");
+        assert_eq!(env["structuredContent"], json!({"a": 1}));
     }
 
     #[test]
@@ -100,6 +105,7 @@ mod tests {
         let outcome = ToolCallOutcome {
             text: "boom".to_owned(),
             is_error: true,
+            structured: None,
         };
         let env = tool_envelope(outcome);
         assert_eq!(env["isError"], json!(true));

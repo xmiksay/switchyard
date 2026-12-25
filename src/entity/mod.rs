@@ -25,6 +25,7 @@ pub mod authorizations;
 pub mod change_sets;
 pub mod command_env_from;
 pub mod command_params;
+pub mod command_setup_instances;
 pub mod commands;
 pub mod endpoint_aliases;
 pub mod endpoint_items;

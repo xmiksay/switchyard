@@ -54,7 +54,7 @@ pub struct AppState {
     pub hub: Arc<crate::runner::Hub>,
     /// Where commands' processes run: a runner (Fáze 6, `exec::RunnerExecutor`); the server
     /// spawns no process itself (Rozhodnutí 6/O1).
-    pub commands: Arc<dyn crate::exec::CommandExecutor>,
+    pub commands: Arc<dyn crate::exec::JobExecutor>,
 }
 
 impl AppState {
@@ -71,7 +71,7 @@ impl AppState {
             .unwrap_or_default();
         let tokens = Arc::new(TokenCache::new());
         let hub = Arc::new(crate::runner::Hub::new(cfg.runners.lease_ttl));
-        let commands: Arc<dyn crate::exec::CommandExecutor> =
+        let commands: Arc<dyn crate::exec::JobExecutor> =
             Arc::new(crate::exec::RunnerExecutor::new(
                 Arc::clone(&hub),
                 crate::store::RunStore::new(db.clone()),

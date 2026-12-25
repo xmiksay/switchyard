@@ -200,5 +200,9 @@ pub fn exited(stdout: &str) -> JobResult {
         queued_ms: 0,
         stdout: s(stdout),
         stderr: s(""),
+        // The value of a raw run: its stdout as a JSON string in `$SY_RESULT`.
+        result: Some(s(&serde_json::to_string(stdout).unwrap_or_default())),
+        state: None,
+        agent: None,
     }
 }

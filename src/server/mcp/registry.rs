@@ -30,11 +30,31 @@ pub fn tool_list(plan: &EndpointPlan, who: &crate::authz::Principal) -> Value {
 }
 
 fn tool_descriptor(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
-    json!({
+    let mut d = json!({
         "name": tool.name,
         "description": describe(plan, tool),
         "inputSchema": tool.input_schema,
-    })
+    });
+    if let Some(schema) = output_schema(plan, &tool.target) {
+        d["outputSchema"] = schema.clone();
+    }
+    d
+}
+
+/// The MCP `outputSchema` of a tool (Rozhodnutí 7/Q7): a command's `output_schema` when it is an
+/// object schema — MCP's `structuredContent` is an object.
+pub(crate) fn output_schema<'a>(plan: &'a EndpointPlan, target: &ToolTarget) -> Option<&'a Value> {
+    match target {
+        ToolTarget::Command(slug) => plan
+            .commands
+            .get(slug)
+            .and_then(|c| crate::schema::output::mcp_output_schema(&c.def.output_schema)),
+        ToolTarget::Nested { endpoint, tool } => {
+            let inner = plan.nested.get(endpoint)?;
+            output_schema(inner, &inner.tool(tool)?.target)
+        }
+        ToolTarget::Method { .. } | ToolTarget::Script(_) => None,
+    }
 }
 
 /// The human-authored `description` on an `api_call`/`script` is what a model reads to decide
@@ -77,7 +97,7 @@ pub(crate) fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
             .commands
             .get(slug)
             .and_then(|c| c.def.description.clone())
-            .unwrap_or_else(|| format!("command: {} (runs a program on the server)", tool.name)),
+            .unwrap_or_else(|| format!("command: {} (runs a program on a runner)", tool.name)),
     }
 }
 

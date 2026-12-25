@@ -1,0 +1,46 @@
+//! [`AgentRuntime`] — the one seam for an agent CLI on a runner (design §8, §11): how its
+//! process is prepared in the run's workspace, how one line of its output is observed, and what
+//! is reported when it ends. One implementation today, [`ClaudeCode`]; others (Codex, …) later.
+//! It lives in the daemon; the server never runs it.
+
+mod claude_code;
+pub mod stream;
+
+use std::collections::BTreeMap;
+
+pub use claude_code::{ClaudeCode, ClaudeConfig};
+
+/// The daemon variables an agent's CLI receives.
+pub fn claude_code_passthrough() -> &'static [&'static str] {
+    claude_code::PASSTHROUGH
+}
+pub use stream::Observed;
+
+use crate::exec::Workspace;
+use crate::runner::protocol::{AgentJob, AgentReport};
+
+/// The main process of an agent job.
+pub struct Prepared {
+    /// `argv[0]` absolute.
+    pub argv: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    /// Values of `env` the output must never show (the operator's own credentials).
+    pub secrets: Vec<String>,
+}
+
+pub trait AgentRuntime: Send + Sync {
+    /// Writes the job's files into `ws/` and returns the process (over `base`, the runner's
+    /// minimal environment).
+    fn prepare(
+        &self,
+        job: &AgentJob,
+        ws: &Workspace,
+        base: BTreeMap<String, String>,
+    ) -> Result<Prepared, String>;
+
+    /// One (masked) line of stdout. Tolerant: an unknown or broken line is ignored.
+    fn observe(&self, state: &mut Observed, line: &str);
+
+    /// The report once the process ended, from what was observed and its (masked) stderr.
+    fn report(&self, state: Observed, stderr: &str) -> AgentReport;
+}

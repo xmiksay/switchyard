@@ -18,6 +18,7 @@ pub mod runner;
 mod scope;
 mod script;
 mod service;
+pub mod setup;
 mod slug;
 mod state;
 mod tag;
@@ -43,6 +44,7 @@ pub use runner::{Runner, RunnerSelector};
 pub use scope::{Scope, ScopeKind};
 pub use script::ScriptDef;
 pub use service::Service;
+pub use setup::{CheckoutStep, GitRef, RunStep, SetupStep, StateDecl};
 pub use slug::{Slug, SlugError};
 pub use state::{
     StateCompareOutcome, StateEntry, StateLimits, StateMode, StatePartition, StateWrite,

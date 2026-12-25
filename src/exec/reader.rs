@@ -29,22 +29,30 @@ pub(super) struct Tap {
     /// Bytes of lines this stream may still send.
     pub budget: usize,
     /// Bytes of one line kept: [`MAX_LINE_BYTES`] plus the longest secret
-    /// (`CommandJob::keep_line_bytes`). One more marks the line as longer.
+    /// (`exec::keep_for`). One more marks the line as longer.
     pub keep: usize,
+    /// Wait for room instead of dropping a line (an agent's stream-json: its last line is the
+    /// result the runtime must see).
+    pub lossless: bool,
 }
 
 impl Tap {
-    fn send(&mut self, raw: &[u8]) {
+    async fn send(&mut self, raw: &[u8]) {
         if self.budget == 0 {
             return;
         }
         let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
         let line = String::from_utf8_lossy(&raw[..raw.len().min(self.keep + 1)]).into_owned();
         self.budget = self.budget.saturating_sub(raw.len() + 1);
-        let _ = self.tx.try_send(OutputLine {
+        let line = OutputLine {
             stream: self.stream,
             line,
-        });
+        };
+        if self.lossless {
+            let _ = self.tx.send(line).await;
+        } else {
+            let _ = self.tx.try_send(line);
+        }
     }
 }
 
@@ -74,7 +82,7 @@ where
                     if let Some(tap) = tap.as_mut() {
                         for &byte in &chunk[..n] {
                             if byte == b'\n' {
-                                tap.send(&pending);
+                                tap.send(&pending).await;
                                 pending.clear();
                             } else if pending.len() <= tap.keep {
                                 pending.push(byte);
@@ -87,7 +95,7 @@ where
         if let Some(tap) = tap.as_mut()
             && !pending.is_empty()
         {
-            tap.send(&pending);
+            tap.send(&pending).await;
         }
     });
     Reader { buf, task }
@@ -118,6 +126,7 @@ mod tests {
             stream: Stream::Stdout,
             budget: 10_000,
             keep: MAX_LINE_BYTES + 5,
+            lossless: false,
         };
         let r = reader(
             Some(std::io::Cursor::new(data.into_bytes())),
@@ -141,6 +150,7 @@ mod tests {
             stream: Stream::Stderr,
             budget: 5,
             keep: MAX_LINE_BYTES,
+            lossless: false,
         };
         let r = reader(
             Some(std::io::Cursor::new(b"abcdef\nnext\n".to_vec())),
@@ -165,6 +175,7 @@ mod tests {
             stream: Stream::Stdout,
             budget: 1 << 20,
             keep: crate::command::Captured::keep_for(MAX_LINE_BYTES, &[secret]),
+            lossless: false,
         };
         let r = reader(Some(std::io::Cursor::new(line.into_bytes())), 10, Some(tap));
         r.collect(Duration::from_secs(5)).await;

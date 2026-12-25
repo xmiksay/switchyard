@@ -1,44 +1,51 @@
-//! [`LocalExecutor`]: commands as processes of this host — the runner daemon's backend since
-//! Fáze 6 (the server runs no process any more, Rozhodnutí 6/O1).
+//! [`LocalExecutor`]: jobs as processes of this host — the runner daemon's backend since Fáze 6
+//! (the server runs no process, Rozhodnutí 6/O1).
 //!
-//! - **Queue:** a FIFO semaphore of `max_concurrent` slots (the runner's capacity); a job waits at most its
-//!   `queue_ttl`, then it is `Expired` without spawning anything.
-//! - **Process:** this binary's `__exec` shim (limits, `no_new_privs`, `execve` by absolute path),
-//!   in a process group of its own, stdin `/dev/null`, an environment cleared down to `PATH`,
-//!   `HOME`, `TMPDIR`, `LANG` plus the job's own, working directory `{workdir}/{run_id}` (`0700`).
-//! - **End:** at `max_duration` the group gets SIGTERM, then SIGKILL after the grace period;
-//!   whatever the leader leaves behind is killed when it exits; a dropped future (a cancel, the
-//!   run's watchdog) does the same from [`Group`]'s `Drop`. A process that leaves the group with
-//!   its own `setsid` escapes this — full isolation is the Kubernetes Job backend's (Fáze 9).
-//! - **Output:** two readers keep the first `job.keep_bytes()` of each stream and drain the rest,
-//!   so a chatty process never blocks on a full pipe; with `job.lines` they also hand every line
-//!   on as it comes (`exec::reader`, live output, Fáze 6).
+//! - **Queue:** a FIFO semaphore of `max_concurrent` slots (the runner's capacity); a job waits at
+//!   most its `queue_ttl`, then it is `Expired` without spawning anything.
+//! - **Workspace** (Fáze 7, [`Workspace`]): `{workdir}/{run_id}/{ws,home,.sy}`, removed with the
+//!   job however it ends.
+//! - **Setup** (Fáze 7): each step one process in `ws/` (`checkout`: `exec::checkout`; `run`: its
+//!   shell lines); the first failing one ends the job [`ExecOutcome::SetupFailed`]. Then the main
+//!   process: a command's script with `$SY_RESULT` (and `$SY_STATE`) in `.sy/`, read back
+//!   afterwards; or an agent's CLI through the [`AgentRuntime`] (`with_agents`), whose stdout
+//!   lines it observes. `max_duration` covers all of it; a `run` step has its own on top.
+//! - **Processes:** `exec::process` (the `__exec` shim, own process group, TERM → grace → KILL).
+//! - **Output:** each stream keeps the first `max_output_bytes` (+ the longest secret) across all
+//!   processes; with `job.lines` every line is handed on live (an agent's stdout as stream
+//!   `agent`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 
-use super::reader::reader;
+use super::local_steps::{append, setup_failed, summary};
+use super::process::{Live, Spawn, base_env, spawn};
+use super::reader::Tap;
 use super::shim::Limits;
-use super::{CommandConfig, CommandExecutor, CommandJob, ExecOutcome, Finished};
+use super::{
+    CommandConfig, ExecOutcome, Job, JobExecutor, MAX_LINE_BYTES, OutputLine, Stream, Workspace,
+    keep_for,
+};
+use crate::agent::runtime::{AgentRuntime, Observed};
+use crate::command::{Captured, output};
+use crate::runner::protocol::JobMain;
 
-/// The environment every process starts from; nothing of the server's own is passed on.
-const BASE_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+/// The `PATH` every process starts from; nothing of the runner's own environment is passed on.
+pub(super) const BASE_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 pub struct LocalExecutor {
-    shim: PathBuf,
-    cfg: CommandConfig,
+    pub(super) shim: PathBuf,
+    pub(super) cfg: CommandConfig,
     slots: Arc<Semaphore>,
-    /// Process groups alive right now (killed on shutdown).
-    live: Arc<Mutex<BTreeSet<i32>>>,
+    pub(super) live: Live,
+    agents: Option<Arc<dyn AgentRuntime>>,
 }
 
 impl LocalExecutor {
@@ -53,7 +60,14 @@ impl LocalExecutor {
             slots: Arc::new(Semaphore::new(cfg.max_concurrent)),
             cfg,
             live: Arc::default(),
+            agents: None,
         }
+    }
+
+    /// Lets this executor run agent jobs (the daemon).
+    pub fn with_agents(mut self, runtime: Arc<dyn AgentRuntime>) -> Self {
+        self.agents = Some(runtime);
+        self
     }
 
     /// Removes every leftover run directory (a crash leaves them behind) — called at startup,
@@ -85,105 +99,218 @@ impl LocalExecutor {
         Ok(())
     }
 
-    fn limits(&self, job: &CommandJob) -> Limits {
+    fn limits(&self, max: Duration, address_space: u64) -> Limits {
         Limits {
             nofile: 1024,
             fsize: self.cfg.max_file_bytes,
-            address_space: self.cfg.memory_bytes,
+            address_space,
             // A backstop under the wall clock, which is what normally ends a busy process.
-            cpu_seconds: job.max_duration.as_secs() + 5,
+            cpu_seconds: max.as_secs() + 5,
         }
     }
 
-    async fn run(&self, job: CommandJob, queued: Duration) -> ExecOutcome {
-        let dir = self.cfg.workdir.join(job.run_id.to_string());
-        if let Err(e) = make_dir(&self.cfg.workdir, &dir) {
-            return ExecOutcome::SpawnFailed(format!("creating the working directory: {e}"));
-        }
-        let mut cmd = tokio::process::Command::new(&self.shim);
-        cmd.args(self.limits(&job).to_args())
-            .args(&job.argv)
-            .env_clear()
-            .env("PATH", BASE_PATH)
-            .env("HOME", &dir)
-            .env("TMPDIR", &dir)
-            .env("LANG", "C.UTF-8");
-        for (name, value) in &job.env {
-            cmd.env(name, value.expose_for_process());
-        }
-        cmd.current_dir(&dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true);
-        let start = Instant::now();
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
-                return ExecOutcome::SpawnFailed(format!("spawning the process: {e}"));
-            }
-        };
-        let Some(pid) = child.id() else {
-            let _ = std::fs::remove_dir_all(&dir);
-            return ExecOutcome::SpawnFailed("the process has no pid".to_owned());
-        };
-        // From here on, however this future ends, the group is killed and the directory removed.
-        let group = Group::new(pid as i32, dir, Arc::clone(&self.live), self.cfg.grace);
-        let keep = job.keep_bytes();
-        let keep_line = job.keep_line_bytes();
-        let tap = |stream| {
-            job.lines.clone().map(|tx| super::reader::Tap {
-                tx,
-                stream,
-                budget: job.max_output_bytes,
-                keep: keep_line,
-            })
-        };
-        let stdout = reader(child.stdout.take(), keep, tap(super::Stream::Stdout));
-        let stderr = reader(child.stderr.take(), keep, tap(super::Stream::Stderr));
+    fn tap(job: &Job, stream: Stream, keep: usize) -> Option<Tap> {
+        job.lines.clone().map(|tx| Tap {
+            tx,
+            stream,
+            budget: job.max_output_bytes,
+            keep,
+            lossless: false,
+        })
+    }
 
-        let (status, timed_out) = tokio::select! {
-            status = child.wait() => (status, false),
-            _ = tokio::time::sleep(job.max_duration) => {
-                group.signal(Signal::SIGTERM);
-                let status = match tokio::time::timeout(self.cfg.grace, child.wait()).await {
-                    Ok(status) => status,
-                    Err(_) => {
-                        group.signal(Signal::SIGKILL);
-                        child.wait().await
-                    }
-                };
-                (status, true)
+    async fn run(&self, job: Job, queued: Duration) -> ExecOutcome {
+        let ws = match Workspace::create(&self.cfg.workdir, job.run_id) {
+            Ok(ws) => ws,
+            Err(e) => {
+                return ExecOutcome::SpawnFailed(format!("creating the working directory: {e}"));
             }
         };
-        // Whatever the leader left running in its group goes with it.
-        group.signal(Signal::SIGKILL);
-        let duration = start.elapsed();
-        // An escaped process (its own `setsid`) may hold a pipe open: wait a grace period at most.
-        let stdout = stdout.collect(self.cfg.grace).await;
-        let stderr = stderr.collect(self.cfg.grace).await;
-        group.finish();
-        match status {
-            Ok(status) => ExecOutcome::Finished(Finished {
-                exit_code: status.code(),
-                signal: status.signal(),
-                timed_out,
-                stdout,
-                stderr,
-                duration,
-                queued,
-                runner: None,
-            }),
-            Err(e) => ExecOutcome::SpawnFailed(format!("waiting for the process: {e}")),
+        let start = Instant::now();
+        let deadline = start + job.max_duration;
+        let mut secrets = job.mask_values();
+        let base = base_env(&ws.home());
+        let mut out = Captured::default();
+        let mut err = Captured::default();
+        for (i, step) in job.setup.iter().enumerate() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let prepared = self.prepare_step(&ws, step, &base, &job);
+            let (argv, env, cwd, max) = match prepared {
+                Ok((argv, env, cwd, step_max, extra)) => {
+                    secrets.extend(extra);
+                    (argv, env, cwd, step_max.min(remaining))
+                }
+                Err(message) => {
+                    return setup_failed(i, message, None, out, err, start, queued);
+                }
+            };
+            let keep = keep_for(job.max_output_bytes, &secrets);
+            let line_keep = keep_for(MAX_LINE_BYTES, &secrets);
+            let ran = spawn(
+                Spawn {
+                    shim: &self.shim,
+                    limits: self.limits(max, self.cfg.memory_bytes),
+                    argv: &argv,
+                    env: &env,
+                    cwd: &cwd,
+                    max_duration: max,
+                    grace: self.cfg.grace,
+                    keep,
+                    stdout_tap: Self::tap(&job, Stream::Stdout, line_keep),
+                    stderr_tap: Self::tap(&job, Stream::Stderr, line_keep),
+                },
+                &self.live,
+            )
+            .await;
+            let ran = match ran {
+                Ok(r) => r,
+                Err(message) => return setup_failed(i, message, None, out, err, start, queued),
+            };
+            append(&mut out, &ran.stdout, keep);
+            append(&mut err, &ran.stderr, keep);
+            if ran.timed_out || ran.exit_code != Some(0) {
+                let message = if ran.timed_out {
+                    format!("setup step {i} passed its time limit and was killed")
+                } else {
+                    format!("setup step {i} exited with {:?}", ran.exit_code)
+                };
+                let mut finished = summary(out, err, start, queued);
+                finished.exit_code = ran.exit_code;
+                finished.signal = ran.signal;
+                finished.timed_out = ran.timed_out;
+                return ExecOutcome::SetupFailed {
+                    step: i as u32,
+                    message,
+                    finished,
+                };
+            }
         }
+        self.run_main(job, ws, base, secrets, out, err, start, deadline, queued)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_main(
+        &self,
+        job: Job,
+        ws: Workspace,
+        base: BTreeMap<String, String>,
+        mut secrets: Vec<String>,
+        mut out: Captured,
+        mut err: Captured,
+        start: Instant,
+        deadline: Instant,
+        queued: Duration,
+    ) -> ExecOutcome {
+        let mut env = base.clone();
+        env.insert("SY_WORKSPACE".into(), ws.ws().display().to_string());
+        let (argv, memory, agent) = match &job.main {
+            JobMain::Command {
+                argv,
+                env: own,
+                state_file,
+            } => {
+                env.extend(own.clone());
+                env.insert("SY_RESULT".into(), ws.result_file().display().to_string());
+                if *state_file {
+                    env.insert("SY_STATE".into(), ws.state_file().display().to_string());
+                }
+                (argv.clone(), self.cfg.memory_bytes, None)
+            }
+            JobMain::Agent(a) => {
+                let Some(rt) = self.agents.clone() else {
+                    return ExecOutcome::SpawnFailed("this runner does not run agents".into());
+                };
+                match rt.prepare(a, &ws, base) {
+                    Ok(p) => {
+                        env = p.env;
+                        secrets.extend(p.secrets);
+                        (p.argv, self.cfg.agent_memory_bytes, Some(rt))
+                    }
+                    Err(e) => return ExecOutcome::SpawnFailed(e),
+                }
+            }
+        };
+        let max = deadline.saturating_duration_since(Instant::now());
+        let keep = keep_for(job.max_output_bytes, &secrets);
+        let line_keep = keep_for(MAX_LINE_BYTES, &secrets);
+        // An agent's stdout is stream-json: every line is observed (masked first), whole up to
+        // `max_output_bytes`, and only then handed on live — none may be dropped.
+        let (obs_tx, mut obs_rx) = mpsc::channel::<OutputLine>(256);
+        let stdout_tap = match &agent {
+            Some(_) => Some(Tap {
+                tx: obs_tx,
+                stream: Stream::Agent,
+                budget: usize::MAX,
+                keep,
+                lossless: true,
+            }),
+            None => {
+                drop(obs_tx);
+                Self::tap(&job, Stream::Stdout, line_keep)
+            }
+        };
+        let observed = Mutex::new(Observed::default());
+        let observe = async {
+            let mut budget = job.max_output_bytes;
+            while let Some(line) = obs_rx.recv().await {
+                let masked = output::mask_text(&line.line, &secrets);
+                if let (Some(rt), Ok(mut st)) = (&agent, observed.lock()) {
+                    rt.observe(&mut st, &masked);
+                }
+                if let Some(tx) = &job.lines
+                    && budget > 0
+                {
+                    budget = budget.saturating_sub(masked.len() + 1);
+                    let _ = tx.try_send(OutputLine {
+                        stream: Stream::Agent,
+                        line: masked,
+                    });
+                }
+            }
+        };
+        let cwd = ws.ws();
+        let process = spawn(
+            Spawn {
+                shim: &self.shim,
+                limits: self.limits(max, memory),
+                argv: &argv,
+                env: &env,
+                cwd: &cwd,
+                max_duration: max,
+                grace: self.cfg.grace,
+                keep,
+                stdout_tap,
+                stderr_tap: Self::tap(&job, Stream::Stderr, line_keep),
+            },
+            &self.live,
+        );
+        let (ran, ()) = tokio::join!(process, observe);
+        let ran = match ran {
+            Ok(r) => r,
+            Err(e) => return ExecOutcome::SpawnFailed(e),
+        };
+        append(&mut out, &ran.stdout, keep);
+        append(&mut err, &ran.stderr, keep);
+        let mut finished = summary(out, err, start, queued);
+        finished.exit_code = ran.exit_code;
+        finished.signal = ran.signal;
+        finished.timed_out = ran.timed_out;
+        finished.result = Workspace::read_capped(&ws.result_file(), keep);
+        finished.state = Workspace::read_capped(&ws.state_file(), keep);
+        if let Some(rt) = agent {
+            let stderr = output::finish(&finished.stderr, job.max_output_bytes, &secrets).text;
+            let st = observed.into_inner().unwrap_or_else(|p| p.into_inner());
+            finished.agent = Some(rt.report(st, &stderr));
+        }
+        drop(ws);
+        ExecOutcome::Finished(finished)
     }
 }
 
 #[async_trait::async_trait]
-impl CommandExecutor for LocalExecutor {
-    async fn execute(&self, job: CommandJob, started: oneshot::Sender<()>) -> ExecOutcome {
+impl JobExecutor for LocalExecutor {
+    async fn execute(&self, job: Job, started: oneshot::Sender<()>) -> ExecOutcome {
         let waiting = Instant::now();
         let permit = match tokio::time::timeout(
             job.queue_ttl,
@@ -204,11 +331,7 @@ impl CommandExecutor for LocalExecutor {
 
     async fn shutdown(&self) {
         self.slots.close();
-        let groups: Vec<i32> = self
-            .live
-            .lock()
-            .map(|g| g.iter().copied().collect())
-            .unwrap_or_default();
+        let groups: BTreeSet<i32> = self.live.lock().map(|g| g.clone()).unwrap_or_default();
         for pgid in &groups {
             let _ = killpg(Pid::from_raw(*pgid), Signal::SIGTERM);
         }
@@ -218,77 +341,5 @@ impl CommandExecutor for LocalExecutor {
         for pgid in groups {
             let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
         }
-    }
-}
-
-fn make_dir(root: &Path, dir: &Path) -> std::io::Result<()> {
-    let mut b = std::fs::DirBuilder::new();
-    b.mode(0o700);
-    b.recursive(true).create(root)?;
-    b.recursive(false).create(dir)
-}
-
-/// A started process group and its working directory: killed (SIGTERM, grace, SIGKILL) and
-/// removed on drop unless [`Group::finish`] ran — so a dropped run never leaves a process behind.
-struct Group {
-    pgid: i32,
-    dir: PathBuf,
-    live: Arc<Mutex<BTreeSet<i32>>>,
-    grace: Duration,
-    done: bool,
-}
-
-impl Group {
-    fn new(pgid: i32, dir: PathBuf, live: Arc<Mutex<BTreeSet<i32>>>, grace: Duration) -> Self {
-        if let Ok(mut l) = live.lock() {
-            l.insert(pgid);
-        }
-        Self {
-            pgid,
-            dir,
-            live,
-            grace,
-            done: false,
-        }
-    }
-
-    fn signal(&self, sig: Signal) {
-        // ESRCH (nothing left in the group) is the normal case after an exit.
-        let _ = killpg(Pid::from_raw(self.pgid), sig);
-    }
-
-    /// The process exited and its group was killed: only the directory is left to remove.
-    fn finish(mut self) {
-        self.done = true;
-        if let Ok(mut l) = self.live.lock() {
-            l.remove(&self.pgid);
-        }
-        if let Err(e) = std::fs::remove_dir_all(&self.dir) {
-            tracing::warn!(error = %e, dir = %self.dir.display(), "removing a command's working directory failed");
-        }
-    }
-}
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        if self.done {
-            return;
-        }
-        let (pgid, dir, live, grace) = (
-            self.pgid,
-            self.dir.clone(),
-            Arc::clone(&self.live),
-            self.grace,
-        );
-        let _ = killpg(Pid::from_raw(pgid), Signal::SIGTERM);
-        // A plain thread, not a task: this must finish even while the runtime shuts down.
-        std::thread::spawn(move || {
-            std::thread::sleep(grace);
-            let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
-            if let Ok(mut l) = live.lock() {
-                l.remove(&pgid);
-            }
-            let _ = std::fs::remove_dir_all(&dir);
-        });
     }
 }

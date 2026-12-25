@@ -33,7 +33,7 @@ use super::{StoreError, db_err};
 
 #[derive(Clone)]
 pub struct StateStore {
-    db: DatabaseConnection,
+    pub(super) db: DatabaseConnection,
 }
 
 impl StateStore {
@@ -239,61 +239,24 @@ impl StateStore {
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, owner.scope, ctx).await?;
 
-        let (old_version, live) = version_of(&txn, owner, namespace, key).await?;
-
-        if !guard.allows(old_version, live) {
-            return Ok(StateWriteOutcome::VersionMismatch);
+        let row = super::state_batch::write_in(
+            &txn,
+            super::state_batch::Upsert {
+                owner,
+                namespace,
+                key,
+                mode,
+                value,
+                hash,
+                ttl_ms,
+                max_keys,
+                guard,
+            },
+        )
+        .await?;
+        if let StateWriteOutcome::Written(_) = row {
+            txn.commit().await.map_err(db_err(ctx))?;
         }
-
-        if !live {
-            let count = txn
-                .query_one(stmt(
-                    &format!(
-                        "SELECT count(*) AS n FROM state_entries WHERE owner_id IS NOT DISTINCT FROM $1 \
-                         AND layer IS NOT DISTINCT FROM $2 AND mode <> 'tombstone' AND {LIVE}"
-                    ),
-                    vec![owner.scope.owner_id().into(), owner.layer.into()],
-                ))
-                .await
-                .map_err(db_err(ctx))?;
-            let n: i64 = match count {
-                Some(r) => r.try_get("", "n").map_err(db_err(ctx))?,
-                None => 0,
-            };
-            if u64::try_from(n).unwrap_or(u64::MAX) >= max_keys {
-                return Ok(StateWriteOutcome::KeyLimit);
-            }
-        }
-
-        let row = txn
-            .query_one(stmt(
-                "INSERT INTO state_entries \
-                    (scope_kind, owner_id, namespace, key, mode, value, hash, version, expires_at, \
-                     layer) \
-                 VALUES ($8, $1, $2, $3, $4, $5, $6, nextval('state_entry_version'), \
-                         CASE WHEN $7::bigint IS NULL THEN NULL \
-                              ELSE now() + ($7::bigint * interval '1 millisecond') END, $9) \
-                 ON CONFLICT ON CONSTRAINT ux_state_entries_address DO UPDATE SET \
-                    mode = EXCLUDED.mode, value = EXCLUDED.value, hash = EXCLUDED.hash, \
-                    version = EXCLUDED.version, expires_at = EXCLUDED.expires_at, updated_at = now() \
-                 RETURNING version",
-                vec![
-                    owner.scope.owner_id().into(),
-                    namespace.into(),
-                    key.into(),
-                    mode.as_str().into(),
-                    value.into(),
-                    hash.into(),
-                    ttl_ms.into(),
-                    owner.scope.kind().as_db().into(),
-                    owner.layer.into(),
-                ],
-            ))
-            .await
-            .map_err(db_err(ctx))?
-            .ok_or_else(|| StoreError::Internal("state upsert returned no row".into()))?;
-        let new_version: i64 = row.try_get("", "version").map_err(db_err(ctx))?;
-        txn.commit().await.map_err(db_err(ctx))?;
-        Ok(StateWriteOutcome::Written(new_version))
+        Ok(row)
     }
 }

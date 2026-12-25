@@ -24,7 +24,7 @@ fn draft_body(slug: &str) -> Value {
         "script": ["echo \"$word\""],
         "runner": {"labels": ["test"]},
         "params": [{"name": "word", "type": "string", "required": true}],
-        "max_duration_ms": 5000, "queue_ttl_ms": 5000
+        "max_duration_ms": 5000, "queue_ttl_ms": 5000, "output_schema": {}
     })
 }
 
@@ -139,7 +139,7 @@ async fn an_approver_author_test_runs_their_draft() -> Result<()> {
     let (status, body) = test_run(&w, &approver, "echo-mine", json!({"word": "draft"})).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["draft"], json!(true));
-    assert_eq!(body["value"]["stdout"], json!("$ echo \"$word\"\ndraft\n"));
+    assert_eq!(body["exec"]["stdout"], json!("$ echo \"$word\"\ndraft\n"));
     // O6: an approver's draft runs on a space runner.
     assert_eq!(body["exec"]["runner"]["name"], json!("test-runner"));
     w.db.teardown().await

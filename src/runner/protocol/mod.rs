@@ -1,9 +1,13 @@
-//! Protocol v1 between the server and a runner daemon (roadmap Fáze 6, `docs/runners.md`): JSON
-//! text frames over one WebSocket (`GET /runner/connect`, the runner's token in the
+//! Protocol v2 between the server and a runner daemon (roadmap Fáze 6, Fáze 7, `docs/runners.md`):
+//! JSON text frames over one WebSocket (`GET /runner/connect`, the runner's token in the
 //! `Authorization` header). Pure (serde, no I/O); both sides share it. An unknown frame type or
-//! field is a protocol error.
+//! field is a protocol error. v2 (Fáze 7) moved the process into a `lease`'s `setup` + `main`
+//! ([`job`]), added the `agent` stream and `finish`'s `result`, `state`, `agent` and
+//! `setup_failed`; a v1 `hello` gets `protocol_unsupported`.
 
-use std::collections::{BTreeMap, BTreeSet};
+pub mod job;
+
+use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -11,38 +15,14 @@ use uuid::Uuid;
 
 use crate::exec::Stream;
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
-/// One stream's result as a runner reports it: already masked and cut
-/// (`command::output::finish`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StreamResult {
-    pub text: String,
-    pub bytes: u64,
-    pub truncated: bool,
-}
-
-/// How a lease's process ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum JobResult {
-    Exited {
-        exit_code: Option<i32>,
-        signal: Option<i32>,
-        timed_out: bool,
-        duration_ms: u64,
-        queued_ms: u64,
-        stdout: StreamResult,
-        stderr: StreamResult,
-    },
-    SpawnFailed {
-        message: String,
-    },
-}
+pub use job::{AgentJob, AgentReport, JobMain, JobResult, SetupStep, StreamResult};
 
 /// Runner → server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// A wire frame lives for one send; boxing its big variant would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RunnerFrame {
     Hello {
@@ -79,7 +59,9 @@ pub enum RunnerFrame {
 }
 
 /// Server → runner.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// A wire frame lives for one send; boxing its big variant would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ServerFrame {
     Welcome {
@@ -94,14 +76,17 @@ pub enum ServerFrame {
         /// The token's sliding lifetime: past half of it, the runner asks for a fresh one.
         token_ttl_ms: u64,
     },
-    /// A job. The only frame a credential travels in (I4): `env` holds the `env_from` values,
-    /// `mask` names the variables the output must never show.
+    /// A job. The only frame a credential travels in (I4): the `env` maps of `setup` and `main`
+    /// hold the credentials, `mask` names the variables (across all of them) the output must
+    /// never show. `max_duration_ms` covers setup and main together.
     Lease {
         lease: Uuid,
         run_id: Uuid,
-        command: String,
-        argv: Vec<String>,
-        env: BTreeMap<String, String>,
+        /// The command's or agent's slug.
+        name: String,
+        #[serde(default)]
+        setup: Vec<SetupStep>,
+        main: JobMain,
         mask: BTreeSet<String>,
         max_duration_ms: u64,
         max_output_bytes: u64,
@@ -168,10 +153,14 @@ impl RunnerFrame {
 }
 
 /// The largest frame either side accepts for a job of `max_output_bytes` per stream: room for
-/// lossy UTF-8 and JSON escaping of both streams.
+/// lossy UTF-8 and JSON escaping of both streams, `$SY_RESULT`, `$SY_STATE` and the agent's
+/// report, plus a lease's rendered agent files (at most [`MAX_AGENT_FILES_BYTES`]).
 pub fn max_message_bytes(max_output_bytes: u64) -> u64 {
-    64 * 1024 + 12 * max_output_bytes
+    64 * 1024 + 2 * MAX_AGENT_FILES_BYTES + 30 * max_output_bytes
 }
+
+/// The most a lease's agent `files` may hold together.
+pub const MAX_AGENT_FILES_BYTES: u64 = 2 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests {
@@ -182,7 +171,7 @@ mod tests {
         let lease = Uuid::new_v4();
         let frames = vec![
             RunnerFrame::Hello {
-                protocol: 1,
+                protocol: PROTOCOL,
                 runner_version: "0.2.0".into(),
                 hostname: "h".into(),
                 capacity: 2,

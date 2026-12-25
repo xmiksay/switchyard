@@ -12,7 +12,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::authz::scope_rules::Reference;
-use crate::entity::{command_env_from, command_params, commands};
+use crate::entity::{command_env_from, command_params, command_setup_instances, commands};
 use crate::model::{CommandDef, CommandParam, Param, ParamLocation, RunnerSelector, Scope, Slug};
 
 use super::InstanceStore;
@@ -191,6 +191,11 @@ impl<C: Conn> CommandStore<C> {
             max_duration: millis(row.max_duration_ms),
             queue_ttl: millis(row.queue_ttl_ms),
             max_output_bytes: row.max_output_bytes.max(0) as u32,
+            setup: serde_json::from_value(row.setup)
+                .map_err(|e| StoreError::Malformed(format!("commands.setup: {e}")))?,
+            output_schema: row.output_schema,
+            state: serde_json::from_value(row.state)
+                .map_err(|e| StoreError::Malformed(format!("commands.state: {e}")))?,
         })
     }
 
@@ -242,6 +247,26 @@ impl<C: Conn> CommandStore<C> {
             .await
             .map_err(db_err("command::replace_env_from"))?;
         }
+        command_setup_instances::Entity::delete_many()
+            .filter(command_setup_instances::Column::CommandId.eq(id))
+            .exec(conn)
+            .await
+            .map_err(db_err("command::replace_setup"))?;
+        for instance in crate::model::setup::setup_instances(&command.setup) {
+            let instance = parse_slug(&instance)?;
+            let target = check_reference(
+                Reference::SameScope("command", "instance"),
+                command.scope,
+                self.instances.scope_of(&instance).await?,
+            )?;
+            command_setup_instances::ActiveModel {
+                command_id: Set(id),
+                instance_id: Set(self.instances.id_by_slug(target, &instance).await?),
+            }
+            .insert(conn)
+            .await
+            .map_err(db_err("command::replace_setup"))?;
+        }
         Ok(())
     }
 }
@@ -265,6 +290,9 @@ fn to_active_model(c: &CommandDef, id: Uuid, version_id: Option<Uuid>) -> comman
         max_duration_ms: Set(ms(c.max_duration)),
         queue_ttl_ms: Set(ms(c.queue_ttl)),
         max_output_bytes: Set(c.max_output_bytes.min(i32::MAX as u32) as i32),
+        setup: Set(serde_json::to_value(&c.setup).unwrap_or_else(|_| serde_json::json!([]))),
+        output_schema: Set(c.output_schema.clone()),
+        state: Set(serde_json::to_value(&c.state).unwrap_or_else(|_| serde_json::json!({}))),
         ..Default::default()
     }
 }

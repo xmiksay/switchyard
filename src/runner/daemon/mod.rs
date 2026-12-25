@@ -30,7 +30,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use crate::exec::{CommandExecutor, LocalExecutor};
+use crate::exec::{JobExecutor, LocalExecutor};
 
 use super::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame, max_message_bytes};
 
@@ -81,7 +81,8 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
         );
     }
     token_file::read(&cfg.token_file)?;
-    let exec = Arc::new(LocalExecutor::new(cfg.exec.clone()));
+    let claude = crate::agent::runtime::ClaudeCode::new(cfg.claude.clone());
+    let exec = Arc::new(LocalExecutor::new(cfg.exec.clone()).with_agents(Arc::new(claude)));
     exec.clean_workdir()
         .with_context(|| format!("cleaning {}", cfg.exec.workdir.display()))?;
     let d = Daemon {
@@ -195,13 +196,13 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
             incoming = stream.next() => {
                 let Some(frame) = parse(incoming)? else { continue };
                 match frame {
-                    ServerFrame::Lease { lease, run_id, command, argv, env, mask, max_duration_ms, max_output_bytes } => {
+                    ServerFrame::Lease { lease, run_id, name, setup, main, mask, max_duration_ms, max_output_bytes } => {
                         jobs::start(Arc::clone(&d.exec), Arc::clone(&d.running), Arc::clone(&d.queue), jobs::Lease {
                             lease,
                             run_id,
-                            command,
-                            argv,
-                            env,
+                            name,
+                            setup,
+                            main,
                             mask,
                             max_duration: Duration::from_millis(max_duration_ms),
                             max_output_bytes: max_output_bytes as usize,

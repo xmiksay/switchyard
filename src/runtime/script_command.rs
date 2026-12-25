@@ -4,8 +4,10 @@
 //! review lineage and event stream as `endpoint()`. A draft follows its command's draft rules
 //! (Rozhodnutí 4/O2) inside that child.
 //!
-//! `Ok` for every process that ran to its end, whatever its exit code (the script decides);
-//! `Err(#{kind, message, run_id?})` otherwise — `timeout` still carries the output so far.
+//! `Ok(result)` — the command's `$SY_RESULT` value, checked against its `output_schema`, the
+//! same value every other caller gets (Rozhodnutí 7/Q7) — for a successful run;
+//! `Err(#{kind, message, run_id, exit_code?, stdout?, stderr?})` otherwise (`exit` for a non-zero
+//! exit code, `output_schema_violation`, `setup_failed`, `timeout`, …).
 
 use std::sync::Arc;
 
@@ -67,43 +69,31 @@ pub(crate) async fn script_command(
         Ok(r) => r,
         Err(e) => return Err(refusal("internal", &e.to_string())),
     };
-    let ran = result
-        .exec
-        .as_ref()
-        .is_some_and(|e| e.get("exit_code").is_some());
-    let kind = result
-        .exec
-        .as_ref()
-        .and_then(|e| e.get("error_kind"))
+    if result.outcome == Some(RunOutcome::Ok) {
+        return Ok(result.value.unwrap_or(Value::Null));
+    }
+    let exec = result.exec.clone().unwrap_or(Value::Null);
+    let kind = exec
+        .get("error_kind")
         .and_then(Value::as_str)
         .unwrap_or("run_failed")
         .to_owned();
-    if ran && result.outcome != Some(RunOutcome::Timeout) {
-        let mut value = result.value.unwrap_or(Value::Null);
-        value["run_id"] = json!(result.run_id);
-        return Ok(value);
-    }
     let mut error = json!({
         "kind": match result.status {
             RunState::Expired => "expired",
             RunState::Interrupted => "interrupted",
             RunState::Cancelled => "cancelled",
-            RunState::TimedOut if !ran => "timeout",
+            RunState::TimedOut if exec.get("exit_code").is_none() => "timeout",
             _ => kind.as_str(),
         },
         "message": result.error.unwrap_or_else(|| "the command run failed".to_owned()),
         "status": null,
         "run_id": result.run_id,
     });
-    if let Some(Value::Object(output)) = result.value {
-        for key in ["stdout", "stderr", "exit_code", "signal", "truncated"] {
-            if let Some(v) = output.get(key) {
-                error[key] = v.clone();
-            }
+    for key in ["exit_code", "signal", "stdout", "stderr", "param"] {
+        if let Some(v) = exec.get(key) {
+            error[key] = v.clone();
         }
-    }
-    if let Some(param) = result.exec.as_ref().and_then(|e| e.get("param")).cloned() {
-        error["param"] = param;
     }
     Err(error)
 }

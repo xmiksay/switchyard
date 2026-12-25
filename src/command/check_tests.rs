@@ -38,7 +38,21 @@ pub(crate) fn def(script: &[&str], params: Vec<CommandParam>) -> CommandDef {
         max_duration: Duration::from_secs(10),
         queue_ttl: Duration::from_secs(10),
         max_output_bytes: 65536,
+        setup: Vec::new(),
+        output_schema: serde_json::json!({}),
+        state: Default::default(),
     }
+}
+
+#[test]
+fn state_keys_and_output_schema_are_checked() {
+    let mut d = def(&["true"], vec![]);
+    d.state.read = BTreeSet::from(["ci/a-b".to_owned(), "ci/a_b".to_owned(), "bad".to_owned()]);
+    d.output_schema = serde_json::json!("nope");
+    let all = check_def(&d).join("\n");
+    assert!(all.contains("both arrive as SY_STATE_CI_A_B"), "{all}");
+    assert!(all.contains("\"bad\" must be namespace/key"), "{all}");
+    assert!(all.contains("output_schema must be"), "{all}");
 }
 
 #[test]

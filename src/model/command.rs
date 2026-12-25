@@ -4,6 +4,9 @@
 //! may run on, and mandatory limits. Pure data: rendering is `command::render`, running it is
 //! `exec` (on a runner, never on the server).
 //!
+//! Fáze 7 added `setup` steps, a mandatory `output_schema` for the value written to
+//! `$SY_RESULT` (strict JSON), and declared `state` keys.
+//!
 //! **Every command is a write** (Rozhodnutí 4/O3): there is no `access` field. A run marks its
 //! first write before the job is handed to a runner, and an endpoint with a `read` write ceiling
 //! never exposes a command.
@@ -14,6 +17,7 @@ use std::time::Duration;
 use super::Scope;
 use super::param::Param;
 use super::runner::RunnerSelector;
+use super::setup::{SetupStep, StateDecl};
 use super::slug::Slug;
 
 /// One command parameter: the shared [`Param`] (always `ParamLocation::Local`, never `fixed`)
@@ -45,8 +49,15 @@ pub struct CommandDef {
     pub max_duration: Duration,
     /// How long a run may wait for a runner before it is `expired`.
     pub queue_ttl: Duration,
-    /// Per stream (stdout, stderr), after masking.
+    /// Per stream (stdout, stderr), after masking; also `$SY_RESULT` and `$SY_STATE`.
     pub max_output_bytes: u32,
+    /// Steps the runner runs in the workspace first (Fáze 7).
+    pub setup: Vec<SetupStep>,
+    /// JSON Schema of the result, `$SY_RESULT` (Rozhodnutí 7/Q7; `{}`: anything, `null` when
+    /// nothing was written).
+    pub output_schema: serde_json::Value,
+    /// State keys the script reads (as variables) and writes (through `$SY_STATE`).
+    pub state: StateDecl,
 }
 
 impl CommandDef {

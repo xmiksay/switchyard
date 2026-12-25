@@ -5,7 +5,6 @@
 //! Since Fáze 6 this executor is the runner daemon's.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,93 +12,14 @@ use std::time::{Duration, Instant};
 use nix::fcntl::{FcntlArg, FdFlag};
 use switchyard::command::output;
 use switchyard::command::render::shell_script;
-use switchyard::exec::{
-    CommandConfig, CommandExecutor, CommandJob, ExecOutcome, Finished, LocalExecutor, Placement,
-};
-use switchyard::model::Scope;
-use switchyard::secret::Secret;
+use switchyard::exec::{ExecOutcome, JobExecutor, LocalExecutor};
+use switchyard::runner::protocol::JobMain;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-fn workdir() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("sy-exec-{}", Uuid::new_v4()))
-}
+mod exec_support;
 
-fn executor(max_concurrent: usize) -> (Arc<LocalExecutor>, PathBuf) {
-    let dir = workdir();
-    let cfg = CommandConfig {
-        max_concurrent,
-        workdir: dir.clone(),
-        grace: Duration::from_millis(800),
-        shim: Some(PathBuf::from(env!("CARGO_BIN_EXE_switchyard"))),
-        ..CommandConfig::default()
-    };
-    (Arc::new(LocalExecutor::new(cfg)), dir)
-}
-
-fn job(script: &str) -> CommandJob {
-    CommandJob {
-        run_id: Uuid::new_v4(),
-        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
-        env: BTreeMap::new(),
-        max_duration: Duration::from_secs(10),
-        queue_ttl: Duration::from_secs(10),
-        max_output_bytes: 64 * 1024,
-        mask: Default::default(),
-        command: "test".into(),
-        placement: Placement {
-            scope: Scope::Space,
-            labels: Default::default(),
-        },
-        lines: None,
-    }
-}
-
-async fn run(exec: &LocalExecutor, job: CommandJob) -> ExecOutcome {
-    let (tx, _rx) = oneshot::channel();
-    exec.execute(job, tx).await
-}
-
-async fn finished(exec: &LocalExecutor, job: CommandJob) -> Finished {
-    match run(exec, job).await {
-        ExecOutcome::Finished(f) => f,
-        other => panic!("expected a finished process, got {other:?}"),
-    }
-}
-
-fn text(c: &switchyard::command::Captured) -> String {
-    String::from_utf8_lossy(&c.kept).into_owned()
-}
-
-/// Whether `pid` is gone — or a zombie waiting for its (dead) parent's reaper.
-fn gone(pid: i32) -> bool {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Err(_) => true,
-        Ok(stat) => stat
-            .rsplit_once(')')
-            .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')),
-    }
-}
-
-async fn all_gone(pids: &[i32], within: Duration) -> bool {
-    let until = Instant::now() + within;
-    loop {
-        if pids.iter().all(|p| gone(*p)) {
-            return true;
-        }
-        if Instant::now() > until {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-fn pids(stdout: &str) -> Vec<i32> {
-    stdout
-        .split_whitespace()
-        .filter_map(|p| p.parse().ok())
-        .collect()
-}
+use exec_support::*;
 
 #[tokio::test]
 async fn a_timeout_kills_the_whole_process_group() {
@@ -147,7 +67,7 @@ async fn dropping_the_future_kills_the_group_and_removes_the_workdir() {
         let exec = Arc::clone(&exec);
         tokio::spawn(async move { run(&exec, j).await })
     };
-    let pidfile = run_dir.join("pids");
+    let pidfile = run_dir.join("ws").join("pids");
     let until = Instant::now() + Duration::from_secs(5);
     let pids = loop {
         let found = pids(&std::fs::read_to_string(&pidfile).unwrap_or_default());
@@ -200,7 +120,7 @@ async fn the_echo_is_on_stdout_and_masked_like_the_output() {
         "echo \"$TOKEN\"".into(),
     ]);
     let mut j = job(&script);
-    j.env.insert("TOKEN".into(), Secret::for_tests(secret));
+    env(&mut j).insert("TOKEN".into(), secret.into());
     j.mask = ["TOKEN".to_owned()].into();
     let (tx, mut rx) = tokio::sync::mpsc::channel(16);
     j.lines = Some(tx);
@@ -224,7 +144,7 @@ async fn a_secret_is_masked_even_across_the_cut() {
             "head -c {pad} /dev/zero | tr '\\0' x; printf '%s' \"$TOKEN\"; printf 'err %s' \"$TOKEN\" >&2; head -c 5000 /dev/zero"
         ));
         j.max_output_bytes = 1024;
-        j.env.insert("TOKEN".into(), Secret::for_tests(secret));
+        env(&mut j).insert("TOKEN".into(), secret.into());
         j.mask = ["TOKEN".to_owned()].into();
         let f = finished(&exec, j).await;
         let out = output::finish(&f.stdout, 1024, &[secret]);
@@ -246,7 +166,7 @@ async fn a_secret_is_masked_even_across_the_cut() {
 async fn the_environment_is_empty_but_for_the_base_and_the_job() {
     let (exec, dir) = executor(4);
     let mut j = job("/usr/bin/env");
-    j.env.insert("GREETING".into(), Secret::for_tests("hi"));
+    env(&mut j).insert("GREETING".into(), "hi".into());
     let run_dir = dir.join(j.run_id.to_string());
     let f = finished(&exec, j).await;
     let vars: BTreeMap<String, String> = text(&f.stdout)
@@ -260,13 +180,29 @@ async fn the_environment_is_empty_but_for_the_base_and_the_job() {
     let shell = ["PWD", "SHLVL", "_", "OLDPWD"];
     for name in &names {
         assert!(
-            ["GREETING", "HOME", "LANG", "PATH", "TMPDIR"].contains(name) || shell.contains(name),
+            [
+                "GREETING",
+                "HOME",
+                "LANG",
+                "PATH",
+                "TMPDIR",
+                "SY_WORKSPACE",
+                "SY_RESULT"
+            ]
+            .contains(name)
+                || shell.contains(name),
             "unexpected variable {name}"
         );
     }
     assert_eq!(vars["PATH"], "/usr/local/bin:/usr/bin:/bin");
-    assert_eq!(vars["HOME"], run_dir.display().to_string());
-    assert_eq!(vars["TMPDIR"], run_dir.display().to_string());
+    let home = run_dir.join("home").display().to_string();
+    assert_eq!(vars["HOME"], home);
+    assert_eq!(vars["TMPDIR"], home);
+    assert_eq!(vars["PWD"], run_dir.join("ws").display().to_string());
+    assert_eq!(
+        vars["SY_RESULT"],
+        run_dir.join(".sy/result").display().to_string()
+    );
     assert_eq!(vars["GREETING"], "hi");
 }
 
@@ -281,7 +217,9 @@ async fn limits_are_set() {
 /// The descriptors `ls` sees in its own process, listed without a shell in between.
 async fn descriptors_of_a_command(exec: &LocalExecutor) -> Vec<String> {
     let mut j = job("");
-    j.argv = vec!["/bin/ls".into(), "-1".into(), "/proc/self/fd".into()];
+    if let JobMain::Command { argv, .. } = &mut j.main {
+        *argv = vec!["/bin/ls".into(), "-1".into(), "/proc/self/fd".into()];
+    }
     let f = finished(exec, j).await;
     assert_eq!(f.exit_code, Some(0), "{}", text(&f.stderr));
     text(&f.stdout).lines().map(str::to_owned).collect()
@@ -348,7 +286,9 @@ async fn the_concurrency_cap_queues_then_expires() {
 async fn a_missing_program_fails_in_the_shim() {
     let (exec, _) = executor(4);
     let mut j = job("");
-    j.argv = vec!["/nonexistent/program".into()];
+    if let JobMain::Command { argv, .. } = &mut j.main {
+        *argv = vec!["/nonexistent/program".into()];
+    }
     let f = finished(&exec, j).await;
     assert_eq!(f.exit_code, Some(switchyard::exec::shim::EXIT_SHIM_FAILED));
     assert!(text(&f.stderr).contains("execve"), "{}", text(&f.stderr));

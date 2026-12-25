@@ -12,11 +12,12 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
-use crate::command::output;
-use crate::exec::{CommandExecutor, CommandJob, ExecOutcome, LocalExecutor, Placement};
+use crate::command::{Captured, output};
+use crate::exec::{ExecOutcome, Job, JobExecutor, LocalExecutor, Placement};
 use crate::model::Scope;
-use crate::runner::protocol::{JobResult, RunnerFrame, StreamResult};
-use crate::secret::Secret;
+use crate::runner::protocol::{
+    AgentReport, JobMain, JobResult, RunnerFrame, SetupStep, StreamResult,
+};
 
 use super::queue::Queue;
 
@@ -26,9 +27,9 @@ pub type Running = Arc<Mutex<BTreeMap<Uuid, AbortHandle>>>;
 pub struct Lease {
     pub lease: Uuid,
     pub run_id: Uuid,
-    pub command: String,
-    pub argv: Vec<String>,
-    pub env: BTreeMap<String, String>,
+    pub name: String,
+    pub setup: Vec<SetupStep>,
+    pub main: JobMain,
     pub mask: BTreeSet<String>,
     pub max_duration: Duration,
     pub max_output_bytes: usize,
@@ -79,23 +80,12 @@ fn stream_result(o: output::Output) -> StreamResult {
 }
 
 async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
-    let secrets: Vec<Vec<u8>> = l
-        .mask
-        .iter()
-        .filter_map(|v| l.env.get(v))
-        .filter(|v| !v.is_empty())
-        .map(|v| v.as_bytes().to_vec())
-        .collect();
     let (lines_tx, mut lines_rx) = mpsc::channel(1024);
-    let job = CommandJob {
+    let job = Job {
         run_id: l.run_id,
-        command: l.command,
-        argv: l.argv,
-        env: l
-            .env
-            .into_iter()
-            .map(|(k, v)| (k, Secret::from_raw(v)))
-            .collect(),
+        name: l.name,
+        setup: l.setup,
+        main: l.main,
         max_duration: l.max_duration,
         // The server hands out no more leases than the capacity: a slot is free at once.
         queue_ttl: Duration::from_secs(60),
@@ -107,6 +97,9 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
         },
         lines: Some(lines_tx),
     };
+    // The lease's own credentials; the executor masks what it adds (a git header, the
+    // operator's Claude login) itself before anything leaves it.
+    let secrets = job.mask_values();
     let lease = l.lease;
     let (started_tx, started_rx) = oneshot::channel();
     let notify = async {
@@ -128,6 +121,7 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
     };
     let (outcome, (), ()) = tokio::join!(exec.execute(job, started_tx), notify, forward);
     let max = l.max_output_bytes;
+    let stream = |c: &Captured| stream_result(output::finish(c, max, &secrets));
     let result = match outcome {
         ExecOutcome::Finished(f) => JobResult::Exited {
             exit_code: f.exit_code,
@@ -135,13 +129,42 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
             timed_out: f.timed_out,
             duration_ms: f.duration.as_millis() as u64,
             queued_ms: f.queued.as_millis() as u64,
-            stdout: stream_result(output::finish(&f.stdout, max, &secrets)),
-            stderr: stream_result(output::finish(&f.stderr, max, &secrets)),
+            stdout: stream(&f.stdout),
+            stderr: stream(&f.stderr),
+            result: f.result.as_ref().map(stream),
+            state: f.state.as_ref().map(stream),
+            agent: f.agent.map(|a| mask_report(a, &secrets)),
         },
-        ExecOutcome::SpawnFailed(message) => JobResult::SpawnFailed { message },
+        ExecOutcome::SetupFailed {
+            step,
+            message,
+            finished: f,
+        } => JobResult::SetupFailed {
+            step,
+            exit_code: f.exit_code,
+            timed_out: f.timed_out,
+            message: output::mask_text(&message, &secrets),
+            duration_ms: f.duration.as_millis() as u64,
+            queued_ms: f.queued.as_millis() as u64,
+            stdout: stream(&f.stdout),
+            stderr: stream(&f.stderr),
+        },
+        ExecOutcome::SpawnFailed(message) => JobResult::SpawnFailed {
+            message: output::mask_text(&message, &secrets),
+        },
         ExecOutcome::Expired | ExecOutcome::Interrupted { .. } => JobResult::SpawnFailed {
             message: "the runner had no free slot".into(),
         },
     };
     out.push(RunnerFrame::Finish { lease, result });
+}
+
+/// The lease's credentials out of the report's free text (the runtime already saw masked lines;
+/// this covers what it built from them).
+fn mask_report(mut r: AgentReport, secrets: &[String]) -> AgentReport {
+    r.text = r.text.map(|t| output::mask_text(&t, secrets));
+    r.structured_output = r
+        .structured_output
+        .map(|v| crate::command::output::mask_json(v, secrets));
+    r
 }

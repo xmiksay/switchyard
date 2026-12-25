@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use switchyard::exec::Stream;
 use switchyard::model::Scope;
-use switchyard::runner::protocol::{ErrorCode, RunnerFrame, ServerFrame};
+use switchyard::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame};
 
 use command_support::raw::{Raw, exited, raw_world, refused_status, start_held, take_lease};
 use command_support::runner::{LEASE_TTL, register};
@@ -34,7 +34,7 @@ async fn a_frame_about_another_runners_lease_is_refused() -> Result<()> {
     };
     let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
     let (_, b_token) = register(&w, "b", Scope::Space, &["other"]).await?;
-    let (mut a, welcome) = Raw::hello(addr, &a_token, 1).await?;
+    let (mut a, welcome) = Raw::hello(addr, &a_token, PROTOCOL).await?;
     assert!(
         matches!(welcome, ServerFrame::Welcome { .. }),
         "{welcome:?}"
@@ -43,7 +43,7 @@ async fn a_frame_about_another_runners_lease_is_refused() -> Result<()> {
     let lease = take_lease(&mut a).await?;
 
     // A second connection of A is refused; B cannot touch A's lease.
-    let (_, second) = Raw::hello(addr, &a_token, 1).await?;
+    let (_, second) = Raw::hello(addr, &a_token, PROTOCOL).await?;
     assert!(
         matches!(
             second,
@@ -54,7 +54,7 @@ async fn a_frame_about_another_runners_lease_is_refused() -> Result<()> {
         ),
         "{second:?}"
     );
-    let (mut b, _) = Raw::hello(addr, &b_token, 1).await?;
+    let (mut b, _) = Raw::hello(addr, &b_token, PROTOCOL).await?;
     b.send(&RunnerFrame::Heartbeat {
         leases: BTreeSet::from([lease]),
     })
@@ -109,7 +109,7 @@ async fn a_frame_about_another_runners_lease_is_refused() -> Result<()> {
     .await?;
     let done = wait_run(&w, &token, &run_id, Duration::from_secs(5)).await;
     assert_eq!(done["status"], json!("succeeded"), "{done:?}");
-    assert_eq!(done["value"]["stdout"], json!("from a"), "{done:?}");
+    assert_eq!(done["value"], json!("from a"), "{done:?}");
     let (_, lines) = w
         .json(
             Method::GET,
@@ -143,7 +143,8 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
     w.stores.runner().revoke(id).await?;
     assert_eq!(refused_status(addr, &token).await, Some(401));
     let (_, token) = register(&w, "future", Scope::Space, &[]).await?;
-    let (_, reply) = Raw::hello(addr, &token, 2).await?;
+    // A v1 runner (before Fáze 7) is refused: protocol v2 is a breaking change.
+    let (_, reply) = Raw::hello(addr, &token, 1).await?;
     assert!(
         matches!(
             reply,
@@ -163,7 +164,7 @@ async fn a_lease_without_heartbeat_is_interrupted() -> Result<()> {
         return Ok(());
     };
     let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
-    let (mut a, _) = Raw::hello(addr, &a_token, 1).await?;
+    let (mut a, _) = Raw::hello(addr, &a_token, PROTOCOL).await?;
     let run_id = start_held(&w, &token).await;
     let lease = take_lease(&mut a).await?;
     a.send(&RunnerFrame::Started { lease }).await?;
@@ -206,7 +207,7 @@ async fn an_unknown_lease_on_hello_is_cancelled() -> Result<()> {
     // What a runner reports after the server restarted (O2): leases this server never gave.
     let (_, a_token) = register(&w, "a", Scope::Space, &[]).await?;
     let ghost = Uuid::new_v4();
-    let mut req_raw = Raw::hello(addr, &a_token, 1).await?.0;
+    let mut req_raw = Raw::hello(addr, &a_token, PROTOCOL).await?.0;
     req_raw
         .send(&RunnerFrame::Heartbeat {
             leases: BTreeSet::from([ghost]),
@@ -222,7 +223,7 @@ async fn a_renewed_token_replaces_the_old_one_once_acked() -> Result<()> {
         return Ok(());
     };
     let (id, old) = register(&w, "a", Scope::Space, &[]).await?;
-    let (mut a, _) = Raw::hello(addr, &old, 1).await?;
+    let (mut a, _) = Raw::hello(addr, &old, PROTOCOL).await?;
     a.send(&RunnerFrame::TokenRefresh {}).await?;
     let new = match a.until(|f| matches!(f, ServerFrame::Token { .. })).await? {
         ServerFrame::Token { token, expires_at } => {

@@ -5,6 +5,7 @@
 //! is rejected by the same code that would have rejected a caller that read it.
 
 pub(crate) mod coerce;
+pub mod output;
 mod validate;
 
 pub use validate::{ValidationError, bind_args, omit_null_optionals};

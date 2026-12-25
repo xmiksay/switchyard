@@ -62,7 +62,12 @@ async fn a_space_import_proposes_the_packs_commands() -> Result<()> {
     let (status, body) = test_run(&w, &cookie, "hi", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
-    assert_eq!(body["value"]["stdout"], json!("$ echo hi\nhi\n"));
+    assert_eq!(body["exec"]["stdout"], json!("$ echo hi\nhi\n"));
+    assert_eq!(
+        body["value"],
+        json!(null),
+        "output_schema {{}} and no $SY_RESULT: null"
+    );
 
     // Importing the approved pack again changes nothing.
     let again = pack::import(&w.stores, &pack, true, Scope::Space, Some(w.admin_id)).await?;
@@ -79,6 +84,7 @@ commands:
     runner: {labels: [laptop]}
     max_duration_ms: 5000
     queue_ttl_ms: 5000
+    output_schema: {}
 endpoints:
   my-cmds: {write_ceiling: write, items: [{command: mine}]}
 "#;
@@ -116,7 +122,7 @@ async fn a_personal_import_brings_commands_that_run_on_the_owners_runner() -> Re
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
     assert_eq!(
-        body["value"]["stdout"],
+        body["exec"]["stdout"],
         json!("$ echo \"mine:$who\"\nmine:me\n")
     );
     assert_eq!(body["exec"]["runner"]["name"], json!("laptop"));
@@ -133,7 +139,11 @@ async fn a_nested_command_keeps_its_own_window() -> Result<()> {
         return Ok(());
     };
     // Outlives SY_RUN_MAX_DURATION, well within its own max_duration.
-    let nap = command("nap", &["sleep 2", "echo rested"], Vec::new());
+    let nap = command(
+        "nap",
+        &["sleep 2", "echo '\"rested\"' > \"$SY_RESULT\""],
+        Vec::new(),
+    );
     let mut long = endpoint(
         Scope::Space,
         "long",
@@ -160,11 +170,6 @@ async fn a_nested_command_keeps_its_own_window() -> Result<()> {
     let (_, token) = w.user_token(&["member", "endpoint.outer.call"]).await?;
     let response = w.call_tool(&token, "outer", "nap", json!({})).await;
     let value = nested_support::tool_value(&response);
-    assert_eq!(
-        value["stdout"],
-        json!("$ sleep 2\n$ echo rested\nrested\n"),
-        "{response:?}"
-    );
-    assert_eq!(value["exit_code"], json!(0), "{response:?}");
+    assert_eq!(value, json!("rested"), "{response:?}");
     w.db.teardown().await
 }

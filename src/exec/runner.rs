@@ -22,7 +22,7 @@ use crate::runner::hub::LeaseMsg;
 use crate::runner::protocol::{JobResult, ServerFrame, StreamResult};
 use crate::store::RunStore;
 
-use super::{CommandExecutor, CommandJob, ExecOutcome, Finished, OutputLine};
+use super::{ExecOutcome, Finished, Job, JobExecutor, OutputLine};
 
 pub struct RunnerExecutor {
     hub: Arc<Hub>,
@@ -71,9 +71,63 @@ fn captured(s: StreamResult) -> Captured {
     }
 }
 
+/// A runner's `finish` as the core sees it.
+fn outcome(result: JobResult, queued: Duration, runner: crate::exec::RunnerRef) -> ExecOutcome {
+    match result {
+        JobResult::SpawnFailed { message } => ExecOutcome::SpawnFailed(message),
+        JobResult::Exited {
+            exit_code,
+            signal,
+            timed_out,
+            duration_ms,
+            queued_ms,
+            stdout,
+            stderr,
+            result,
+            state,
+            agent,
+        } => ExecOutcome::Finished(Finished {
+            exit_code,
+            signal,
+            timed_out,
+            stdout: captured(stdout),
+            stderr: captured(stderr),
+            duration: Duration::from_millis(duration_ms),
+            queued: queued + Duration::from_millis(queued_ms),
+            runner: Some(runner),
+            result: result.map(captured),
+            state: state.map(captured),
+            agent,
+        }),
+        JobResult::SetupFailed {
+            step,
+            exit_code,
+            timed_out,
+            message,
+            duration_ms,
+            queued_ms,
+            stdout,
+            stderr,
+        } => ExecOutcome::SetupFailed {
+            step,
+            message,
+            finished: Finished {
+                exit_code,
+                timed_out,
+                stdout: captured(stdout),
+                stderr: captured(stderr),
+                duration: Duration::from_millis(duration_ms),
+                queued: queued + Duration::from_millis(queued_ms),
+                runner: Some(runner),
+                ..Finished::default()
+            },
+        },
+    }
+}
+
 #[async_trait::async_trait]
-impl CommandExecutor for RunnerExecutor {
-    async fn execute(&self, job: CommandJob, started: oneshot::Sender<()>) -> ExecOutcome {
+impl JobExecutor for RunnerExecutor {
+    async fn execute(&self, job: Job, started: oneshot::Sender<()>) -> ExecOutcome {
         if !self.personal && !job.placement.scope.is_space() {
             return ExecOutcome::SpawnFailed(
                 "runners_disabled: personal runners are turned off (SY_PERSONAL_RUNNERS)".into(),
@@ -114,13 +168,9 @@ impl CommandExecutor for RunnerExecutor {
         let frame = ServerFrame::Lease {
             lease: runner.lease,
             run_id: job.run_id,
-            command: job.command.clone(),
-            argv: job.argv.clone(),
-            env: job
-                .env
-                .iter()
-                .map(|(k, v)| (k.clone(), v.expose_for_process().to_owned()))
-                .collect(),
+            name: job.name.clone(),
+            setup: job.setup.clone(),
+            main: job.main.clone(),
             mask: job.mask.clone(),
             max_duration_ms: job.max_duration.as_millis() as u64,
             max_output_bytes: job.max_output_bytes as u64,
@@ -146,27 +196,7 @@ impl CommandExecutor for RunnerExecutor {
                 }
                 LeaseMsg::Finish(result) => {
                     guard.done = true;
-                    return match result {
-                        JobResult::SpawnFailed { message } => ExecOutcome::SpawnFailed(message),
-                        JobResult::Exited {
-                            exit_code,
-                            signal,
-                            timed_out,
-                            duration_ms,
-                            queued_ms,
-                            stdout,
-                            stderr,
-                        } => ExecOutcome::Finished(Finished {
-                            exit_code,
-                            signal,
-                            timed_out,
-                            stdout: captured(stdout),
-                            stderr: captured(stderr),
-                            duration: Duration::from_millis(duration_ms),
-                            queued: queued + Duration::from_millis(queued_ms),
-                            runner: Some(runner),
-                        }),
-                    };
+                    return outcome(result, queued, runner);
                 }
                 LeaseMsg::Lost(kind) => {
                     guard.done = true;

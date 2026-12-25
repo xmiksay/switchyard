@@ -20,7 +20,8 @@ pub(super) fn validate_command(
             message,
         })
     };
-    for instance in command.env_from.values() {
+    let setup = crate::model::setup::setup_instances(&command.setup);
+    for instance in command.env_from.values().chain(setup.iter()) {
         if !pack.instances.contains_key(instance) {
             push(
                 errors,
@@ -71,6 +72,10 @@ commands:
     env_from: {TOKEN: svc-inst}
     max_duration_ms: 5000
     queue_ttl_ms: 5000
+    output_schema: {}
+    setup:
+      - checkout: {url: "https://svc.example.com/r.git", ref: main, path: app, auth: svc-inst}
+    state: {read: [ci/last], write: [ci/last]}
 endpoints:
   ops: {write_ceiling: write, items: [{command: dig}]}
 scripts:
@@ -95,6 +100,7 @@ commands:
     env_from: {LD_PRELOAD: ghost}
     max_duration_ms: 10
     queue_ttl_ms: 5000
+    output_schema: {}
 endpoints:
   ro: {items: [{command: bad}]}
 scripts:
@@ -123,7 +129,13 @@ scripts:
 
     #[test]
     fn unknown_command_fields_in_a_param_are_refused() {
-        let yaml = r#"{script: ["true"], runner: {labels: []}, params: [{name: x, type: string, sneaky: 1}], max_duration_ms: 1000, queue_ttl_ms: 1000}"#;
+        let yaml = r#"{script: ["true"], runner: {labels: []}, params: [{name: x, type: string, sneaky: 1}], max_duration_ms: 1000, queue_ttl_ms: 1000, output_schema: {}}"#;
+        assert!(serde_norway::from_str::<crate::pack::PackCommand>(yaml).is_err());
+    }
+
+    #[test]
+    fn a_command_without_an_output_schema_is_refused() {
+        let yaml = r#"{script: ["true"], runner: {labels: []}, max_duration_ms: 1000, queue_ttl_ms: 1000}"#;
         assert!(serde_norway::from_str::<crate::pack::PackCommand>(yaml).is_err());
     }
 

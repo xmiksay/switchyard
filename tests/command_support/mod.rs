@@ -69,6 +69,9 @@ pub fn command(name: &str, script: &[&str], params: Vec<CommandParam>) -> Comman
         max_duration: Duration::from_secs(20),
         queue_ttl: Duration::from_secs(10),
         max_output_bytes: 4096,
+        setup: Vec::new(),
+        output_schema: serde_json::json!({}),
+        state: Default::default(),
     }
 }
 
@@ -80,9 +83,15 @@ pub fn echo_tok() -> CommandDef {
         &[
             "printf 'out:%s:%s' \"$TOKEN\" \"$msg\"",
             "printf 'err:%s' \"$TOKEN\" >&2",
+            "printf '{\"msg\":\"%s\",\"tok\":\"%s\"}' \"$msg\" \"$TOKEN\" > \"$SY_RESULT\"",
         ],
         vec![msg],
     );
+    c.output_schema = serde_json::json!({
+        "type": "object",
+        "required": ["msg"],
+        "properties": {"msg": {"type": "string"}, "tok": {"type": "string"}},
+    });
     c.env_from.insert("TOKEN".into(), slug("tok-inst"));
     c.env.insert("GREETING".into(), "hello".into());
     c
@@ -93,8 +102,14 @@ pub fn echo_tok() -> CommandDef {
 /// interleaved with the output — `printf` ends no line, so the next echo follows on the same one.
 pub fn echo_tok_stdout(msg: &str) -> String {
     format!(
-        "$ printf 'out:%s:%s' \"$TOKEN\" \"$msg\"\nout:***:{msg}$ printf 'err:%s' \"$TOKEN\" >&2\n"
+        "$ printf 'out:%s:%s' \"$TOKEN\" \"$msg\"\nout:***:{msg}$ printf 'err:%s' \"$TOKEN\" >&2\n\
+         $ printf '{{\"msg\":\"%s\",\"tok\":\"%s\"}}' \"$msg\" \"$TOKEN\" > \"$SY_RESULT\"\n"
     )
+}
+
+/// `echo-tok`'s result for `msg`: the credential masked.
+pub fn echo_tok_value(msg: &str) -> serde_json::Value {
+    serde_json::json!({"msg": msg, "tok": "***"})
 }
 
 pub async fn world_with(max_concurrent: usize) -> Result<Option<World>> {

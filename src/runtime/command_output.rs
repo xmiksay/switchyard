@@ -10,20 +10,13 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::command::output::mask_line;
-use crate::exec::{MAX_RECEIVED_LINE_BYTES, OutputLine, Stream};
+use crate::exec::{MAX_RECEIVED_LINE_BYTES, OutputLine};
 use crate::store::RunStore;
 
 use super::registry::{RunEvent, RunEvents};
 
 const BATCH: usize = 100;
 const FLUSH: Duration = Duration::from_millis(200);
-
-fn stream_name(s: Stream) -> &'static str {
-    match s {
-        Stream::Stdout => "stdout",
-        Stream::Stderr => "stderr",
-    }
-}
 
 pub(crate) async fn consume(
     mut rx: mpsc::Receiver<OutputLine>,
@@ -55,7 +48,7 @@ pub(crate) async fn consume(
                     line: line.clone(),
                 });
             }
-            batch.push((seq, stream_name(l.stream), line));
+            batch.push((seq, l.stream.as_str(), line));
             if batch.len() < BATCH {
                 continue;
             }

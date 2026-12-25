@@ -27,6 +27,8 @@ use super::registry::{self, INVOKE_TOOL_NAME, LIST_TOOLS_NAME};
 pub struct ToolCallOutcome {
     pub text: String,
     pub is_error: bool,
+    /// `structuredContent` of a tool with an `outputSchema` (Rozhodnutí 7/Q7).
+    pub structured: Option<Value>,
 }
 
 impl ToolCallOutcome {
@@ -34,6 +36,7 @@ impl ToolCallOutcome {
         Self {
             text: text.into(),
             is_error: false,
+            structured: None,
         }
     }
 
@@ -41,6 +44,7 @@ impl ToolCallOutcome {
         Self {
             text: text.into(),
             is_error: true,
+            structured: None,
         }
     }
 }
@@ -94,9 +98,10 @@ async fn run_named_tool(
 ) -> Result<ToolCallOutcome, DispatchError> {
     // A tool this caller does not see (a nested endpoint's, gated on its owner's rights) is
     // exactly as unknown as a typo.
-    if plan.visible_tool(name, &caller.principal).is_none() {
+    let Some(tool) = plan.visible_tool(name, &caller.principal) else {
         return Err(DispatchError::UnknownTool(name.to_owned()));
-    }
+    };
+    let structured = registry::output_schema(plan, &tool.target).is_some();
     let spec = RunSpec {
         plan: Arc::clone(plan),
         tool: name.to_owned(),
@@ -117,7 +122,16 @@ async fn run_named_tool(
         }
     };
     match handle.wait(None).await {
-        Some(result) => Ok(run_result_outcome(result)),
+        Some(result) => {
+            let mut outcome = run_result_outcome(result.clone());
+            if structured
+                && result.succeeded()
+                && result.value.as_ref().is_some_and(Value::is_object)
+            {
+                outcome.structured = result.value;
+            }
+            Ok(outcome)
+        }
         None => Err(DispatchError::Internal(
             "the run ended without a result".into(),
         )),

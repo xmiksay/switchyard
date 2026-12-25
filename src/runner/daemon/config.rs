@@ -2,13 +2,17 @@
 //! or `http` for a loopback server only), `SY_RUNNER_TOKEN_FILE` (default
 //! `$XDG_CONFIG_HOME/switchyard-runner/token`, refused when the group or others can read it),
 //! and the local executor's `SY_RUNNER_CAPACITY` / `SY_RUNNER_WORKDIR` / `SY_RUNNER_MEMORY_BYTES`
-//! / `SY_RUNNER_MAX_FILE_BYTES` / `SY_COMMAND_MAX_*` (`exec::CommandConfig`). No database, no
-//! server configuration.
+//! / `SY_RUNNER_MAX_FILE_BYTES` / `SY_RUNNER_GIT` / `SY_RUNNER_AGENT_MEMORY_BYTES` /
+//! `SY_COMMAND_MAX_*` (`exec::CommandConfig`), and the agent CLI's `SY_RUNNER_CLAUDE` /
+//! `SY_RUNNER_CLAUDE_CONFIG_DIR` (Fáze 7). No database, no server configuration, no Claude
+//! credential (Rozhodnutí 7/Q2: the operator logs the CLI in; `ANTHROPIC_API_KEY` /
+//! `CLAUDE_CODE_OAUTH_TOKEN` of the daemon's own environment pass through to the CLI).
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
+use crate::agent::runtime::{ClaudeConfig, claude_code_passthrough};
 use crate::exec::CommandConfig;
 
 #[derive(Debug, Clone)]
@@ -17,6 +21,7 @@ pub struct DaemonConfig {
     pub connect_url: url::Url,
     pub token_file: PathBuf,
     pub exec: CommandConfig,
+    pub claude: ClaudeConfig,
 }
 
 /// The connect URL of a server base URL: `https` → `wss`, `http` only on loopback.
@@ -48,6 +53,13 @@ pub fn connect_url(server: &str) -> Result<url::Url> {
     Ok(url)
 }
 
+/// The server's HTTP base (what an agent's `.mcp.json` points at), checked like the connect URL.
+pub fn http_base(server: &str) -> Result<url::Url> {
+    connect_url(server)?;
+    url::Url::parse(server.trim_end_matches('/'))
+        .with_context(|| format!("SY_RUNNER_SERVER {server:?} is not a URL"))
+}
+
 fn default_token_file(get: &impl Fn(&str) -> Option<String>) -> Result<PathBuf> {
     let base = match get("XDG_CONFIG_HOME") {
         Some(dir) => PathBuf::from(dir),
@@ -74,10 +86,29 @@ impl DaemonConfig {
             Some(p) => p,
             None => default_token_file(&get)?,
         };
+        let program = get("SY_RUNNER_CLAUDE").unwrap_or_else(|| "/usr/local/bin/claude".into());
+        let program = PathBuf::from(&program);
+        if !program.is_absolute() {
+            bail!("SY_RUNNER_CLAUDE must be an absolute path");
+        }
+        let config_dir = get("SY_RUNNER_CLAUDE_CONFIG_DIR").map(PathBuf::from);
+        if config_dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+            bail!("SY_RUNNER_CLAUDE_CONFIG_DIR must be an absolute path");
+        }
+        let passthrough = claude_code_passthrough()
+            .iter()
+            .filter_map(|k| get(k).map(|v| ((*k).to_owned(), v)))
+            .collect();
         Ok(Self {
             connect_url: connect_url(&server)?,
             token_file,
             exec: CommandConfig::from_lookup(&get)?,
+            claude: ClaudeConfig {
+                program,
+                server: http_base(&server)?,
+                config_dir,
+                passthrough,
+            },
         })
     }
 }

@@ -1,33 +1,36 @@
-//! A command's run (roadmap Fáze 4, Fáze 6): the arguments rendered to the parameters'
-//! variables (`command::render`), the `env_from` credentials loaded, the first write marked
+//! A command's run (roadmap Fáze 4, 6, 7): the arguments rendered to the parameters'
+//! variables (`command::render`), the `env_from` and setup credentials loaded, the declared
+//! state keys read (`command_state`), the first write marked
 //! (every command is a write, Rozhodnutí 4/O3 — a hook delivery is never retried past it), the job
 //! handed to the backend ([`crate::exec::CommandExecutor`]: a runner), `running` recorded when
 //! its process starts, live output stored as it comes (`command_output`), and what the process
 //! did recorded in `runs.exec` — its output masked against every credential it was given and cut
 //! to `max_output_bytes` (`command::output`), whatever the runner already did.
 //!
-//! A finished process is a finished run whatever its exit code: `ok` for 0, `error` otherwise
-//! (its output still the value), `timeout` past `max_duration`. A job no runner took within its
-//! `queue_ttl` is `expired`, one whose runner went away `interrupted`, both with no outcome.
+//! How the job's end becomes the run's outcome and value is `job_result` (Rozhodnutí 7/Q6–Q7:
+//! the value is `$SY_RESULT` checked against `output_schema`); the `$SY_STATE` writes of a
+//! successful run are applied last (`command_state`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::oneshot;
 
 use crate::command::output;
-use crate::exec::{CommandJob, ExecOutcome, Placement};
+use crate::exec::{ExecOutcome, Job, Placement};
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::draft::DraftCommand;
 use crate::resolve::plan::ToolTarget;
-use crate::secret::Secret;
-use crate::store::{RunOutcome, RunState};
+use crate::runner::protocol::JobMain;
+use crate::store::RunOutcome;
 
 use super::Executor;
 use super::body::{Body, WRITE_NOT_MARKED};
+use super::command_state;
 use super::credentials::RunCredentials;
+use super::job_result::{self, refused};
 use super::run::{RunLink, RunSpec, Started};
 
 /// Slack on top of a command's window for recording its end.
@@ -99,27 +102,23 @@ impl Executor {
                 return body;
             }
         };
-        let mut env: BTreeMap<String, Secret> = command
+        let mut env: BTreeMap<String, String> = command
             .def
             .env
             .iter()
             .chain(rendered.params_env.iter())
-            .map(|(k, v)| (k.clone(), Secret::from_raw(v.clone())))
+            .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env.insert(
-            "SY_RUN_ID".into(),
-            Secret::from_raw(link.run_id.to_string()),
-        );
-        env.insert(
-            "SY_COMMAND".into(),
-            Secret::from_raw(command.def.slug.as_str().to_owned()),
-        );
-        let mut mask = Vec::new();
+        env.insert("SY_RUN_ID".into(), link.run_id.to_string());
+        env.insert("SY_COMMAND".into(), command.def.slug.as_str().to_owned());
+        let mut mask: BTreeSet<String> = BTreeSet::new();
+        let mut secrets: Vec<Vec<u8>> = Vec::new();
         for (var, instance) in &command.env_from {
             match credentials.raw_for(instance).await {
                 Ok(secret) => {
-                    mask.push(secret.clone());
-                    env.insert(var.clone(), secret);
+                    secrets.push(secret.expose_for_process().as_bytes().to_vec());
+                    env.insert(var.clone(), secret.expose_for_process().to_owned());
+                    mask.insert(var.clone());
                 }
                 Err(e) => {
                     let message = format!("env_from {var}: {e}");
@@ -127,6 +126,29 @@ impl Executor {
                 }
             }
         }
+        let setup = match super::setup::render(
+            &command.def.setup,
+            &command.setup,
+            &rendered.params_env,
+            credentials,
+        )
+        .await
+        {
+            Ok(s) => s,
+            Err((kind, message)) => return refused(kind, RunOutcome::Error, &message),
+        };
+        secrets.extend(setup.secrets.iter().cloned());
+        mask.extend(setup.mask.iter().cloned());
+        let part = crate::model::StatePartition {
+            scope: plan.scope,
+            layer: plan.draft.as_ref().map(|d| d.layer),
+        };
+        let state_read =
+            match command_state::read(&self.stores.state(), part, &command.def.state).await {
+                Ok(r) => r,
+                Err(message) => return refused("state", RunOutcome::Error, &message),
+            };
+        env.extend(state_read.env.clone());
         // Fail closed: an unmarked write would let a hook delivery repeat the side effect (T7).
         if link.mark_write().await.is_err() {
             return refused("write_not_marked", RunOutcome::Error, WRITE_NOT_MARKED);
@@ -138,31 +160,64 @@ impl Executor {
         let max_output =
             (command.def.max_output_bytes as usize).min(self.command_cfg.max_output_bytes);
         let (lines_tx, lines_rx) = tokio::sync::mpsc::channel(1024);
-        let job = CommandJob {
+        let job = Job {
             run_id: link.run_id,
-            command: command.def.slug.as_str().to_owned(),
-            argv: rendered.argv,
-            env,
+            name: command.def.slug.as_str().to_owned(),
+            setup: setup.steps,
+            main: JobMain::Command {
+                argv: rendered.argv,
+                env,
+                state_file: !command.def.state.write.is_empty(),
+            },
             max_duration,
             queue_ttl: command.def.queue_ttl,
             max_output_bytes: max_output,
-            mask: command.env_from.keys().cloned().collect(),
+            mask,
             placement: Placement {
                 scope: command.def.scope,
                 labels: command.def.runner.labels.clone(),
             },
             lines: Some(lines_tx),
         };
-        let secrets: Vec<Vec<u8>> = mask
-            .iter()
-            .map(|s| s.expose_for_process().as_bytes().to_vec())
-            .collect();
+        let outcome = self
+            .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
+            .await;
+        let f = match job_result::not_finished(outcome, &secrets, max_output) {
+            Ok(f) => f,
+            Err(body) => return *body,
+        };
+        let mut body =
+            job_result::command_finished(&f, &command.def.output_schema, &secrets, max_output);
+        if body.outcome == RunOutcome::Ok && !command.def.state.write.is_empty() {
+            self.apply_state(
+                &mut body,
+                &f,
+                part,
+                command,
+                &state_read,
+                &secrets,
+                max_output,
+            )
+            .await;
+        }
+        body
+    }
+
+    /// Hands `job` to the backend: `running` when its first process starts, live output stored.
+    pub(super) async fn dispatch_job(
+        &self,
+        job: Job,
+        lines_rx: tokio::sync::mpsc::Receiver<crate::exec::OutputLine>,
+        link: &RunLink<'_>,
+        secrets: Vec<Vec<u8>>,
+        max_duration: Duration,
+    ) -> ExecOutcome {
         let live = super::command_output::consume(
             lines_rx,
             link.run_id,
             self.stores.run(),
             link.events.clone(),
-            secrets.clone(),
+            secrets,
         );
         let (tx, rx) = oneshot::channel();
         let runs = self.stores.run();
@@ -173,115 +228,75 @@ impl Executor {
                     + chrono::Duration::from_std(max_duration + grace + SLACK)
                         .unwrap_or_else(|_| chrono::Duration::zero());
                 if let Err(e) = runs.begin_running(link.run_id, deadline).await {
-                    tracing::error!(error = %e, run_id = %link.run_id, "marking a command running failed");
+                    tracing::error!(error = %e, run_id = %link.run_id, "marking a run running failed");
                 }
             }
         };
         let (outcome, (), ()) = tokio::join!(self.commands.execute(job, tx), running, live);
-        finished(outcome, &secrets, max_output)
+        outcome
     }
-}
 
-/// The body of a command run that never reached its process.
-fn refused(kind: &str, outcome: RunOutcome, message: &str) -> Body {
-    Body {
-        outcome,
-        error: Some(message.to_owned()),
-        exec: Some(json!({"backend": "runner", "error_kind": kind})),
-        ..Body::default()
-    }
-}
-
-/// What a backend reported, as the run records it.
-fn finished(outcome: ExecOutcome, secrets: &[Vec<u8>], max: usize) -> Body {
-    let mut exec = json!({"backend": "runner"});
-    let f = match outcome {
-        ExecOutcome::Expired => {
-            exec["error_kind"] = json!("expired");
-            return Body {
-                status: Some(RunState::Expired),
-                error: Some("expired: no runner took it within the command's queue_ttl".to_owned()),
-                exec: Some(exec),
-                ..Body::default()
-            };
-        }
-        ExecOutcome::SpawnFailed(message) => {
-            let kind = if message.starts_with("runners_disabled") {
-                "runners_disabled"
-            } else {
-                "spawn_failed"
-            };
-            exec["error_kind"] = json!(kind);
-            let message = output::mask_text(&message, secrets);
-            return Body {
-                error: Some(format!("spawn_failed: {message}")),
-                exec: Some(exec),
-                ..Body::default()
-            };
-        }
-        ExecOutcome::Interrupted { kind, runner } => {
-            exec["error_kind"] = json!(kind);
-            if let Some(r) = runner {
-                exec["runner"] = json!({"id": r.id, "name": r.name});
-                exec["lease_id"] = json!(r.lease);
+    /// `$SY_STATE` of a successful run, applied all or nothing; a problem fails the run.
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_state(
+        &self,
+        body: &mut Body,
+        f: &crate::exec::Finished,
+        part: crate::model::StatePartition,
+        command: &crate::resolve::command::PlannedCommand,
+        read: &command_state::StateRead,
+        secrets: &[Vec<u8>],
+        max: usize,
+    ) {
+        let fail = |body: &mut Body, kind: &str, message: String| {
+            body.outcome = RunOutcome::Error;
+            body.value = None;
+            body.error = Some(format!("{kind}: {message}"));
+            if let Some(exec) = body.exec.as_mut() {
+                exec["error_kind"] = json!(kind);
             }
-            return Body {
-                status: Some(RunState::Interrupted),
-                error: Some(format!("interrupted: {kind}: the runner went away mid-run")),
-                exec: Some(exec),
-                ..Body::default()
-            };
-        }
-        ExecOutcome::Finished(f) => f,
-    };
-    if let Some(r) = &f.runner {
-        exec["runner"] = json!({"id": r.id, "name": r.name});
-        exec["lease_id"] = json!(r.lease);
-    }
-    let stdout = output::finish(&f.stdout, max, secrets);
-    let stderr = output::finish(&f.stderr, max, secrets);
-    let (outcome, error, kind) = if f.timed_out {
-        (
-            RunOutcome::Timeout,
-            Some("timeout: the process passed its max_duration and was killed".to_owned()),
-            Some("timeout"),
-        )
-    } else if f.exit_code == Some(0) {
-        (RunOutcome::Ok, None, None)
-    } else {
-        let why = match (f.exit_code, f.signal) {
-            (Some(code), _) => format!("the process exited with code {code}"),
-            (None, Some(sig)) => format!("the process was killed by signal {sig}"),
-            (None, None) => "the process ended without an exit code".to_owned(),
         };
-        (RunOutcome::Error, Some(why), Some("exit"))
-    };
-    let truncated = json!({"stdout": stdout.truncated, "stderr": stderr.truncated});
-    exec["exit_code"] = json!(f.exit_code);
-    exec["signal"] = json!(f.signal);
-    exec["killed_by"] = json!(f.timed_out.then_some("timeout"));
-    exec["stdout_bytes"] = json!(stdout.bytes);
-    exec["stderr_bytes"] = json!(stderr.bytes);
-    exec["truncated"] = truncated.clone();
-    exec["queued_ms"] = json!(f.queued.as_millis() as u64);
-    exec["duration_ms"] = json!(f.duration.as_millis() as u64);
-    if let Some(kind) = kind {
-        exec["error_kind"] = json!(kind);
-    }
-    let value: Value = json!({
-        "exit_code": f.exit_code,
-        "signal": f.signal,
-        "stdout": stdout.text,
-        "stderr": stderr.text,
-        "duration_ms": f.duration.as_millis() as u64,
-        "truncated": truncated,
-    });
-    Body {
-        outcome,
-        value: Some(value),
-        error,
-        exec: Some(exec),
-        ..Body::default()
+        let Some(raw) = &f.state else { return };
+        let text = output::finish(raw, max, secrets);
+        if text.truncated {
+            return fail(
+                body,
+                "state_invalid",
+                format!("$SY_STATE is larger than {max} bytes"),
+            );
+        }
+        let writes = match command_state::parse(
+            &text.text,
+            &command.def.state,
+            self.state_limits.max_value_bytes,
+        ) {
+            Ok(w) => w,
+            Err(e) => return fail(body, "state_invalid", e),
+        };
+        let batch = command_state::batch(writes, &read.versions);
+        match self
+            .stores
+            .state()
+            .apply_batch(part, &batch, self.state_limits.max_keys)
+            .await
+        {
+            Ok(crate::store::BatchOutcome::Applied) => {
+                if let Some(exec) = body.exec.as_mut() {
+                    exec["state_written"] = json!(batch.len());
+                }
+            }
+            Ok(crate::store::BatchOutcome::Conflict(key)) => fail(
+                body,
+                "state_conflict",
+                format!("state {key:?} changed since the run read it; nothing was written"),
+            ),
+            Ok(crate::store::BatchOutcome::KeyLimit) => fail(
+                body,
+                "state_key_limit",
+                "the state key limit (SY_STATE_MAX_KEYS) was reached; nothing was written".into(),
+            ),
+            Err(e) => fail(body, "state_unavailable", e.to_string()),
+        }
     }
 }
 

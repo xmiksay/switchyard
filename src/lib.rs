@@ -65,6 +65,7 @@
 //! version ids it ran on. Personal definitions stay mutable and last-write-wins; each run's
 //! complete definition snapshot is their history.
 
+pub mod agent;
 pub mod authz;
 pub mod cli;
 pub mod command;
@@ -87,6 +88,7 @@ pub mod schema;
 pub mod script;
 pub mod secret;
 pub mod server;
+pub mod setup;
 pub mod store;
 pub mod trigger;
 pub mod version;

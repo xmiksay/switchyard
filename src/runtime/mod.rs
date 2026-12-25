@@ -28,11 +28,13 @@ pub mod budget;
 pub(crate) mod child;
 mod command;
 mod command_output;
+mod command_state;
 pub mod credentials;
 pub mod dispatch;
 pub mod error_object;
 pub mod fanout;
 pub mod inflight;
+pub(crate) mod job_result;
 mod link;
 mod minter;
 pub mod partial;
@@ -40,6 +42,7 @@ pub mod recorder;
 pub mod registry;
 pub mod run;
 pub(crate) mod script_command;
+mod setup;
 pub mod snapshot;
 
 use std::sync::Arc;
@@ -131,7 +134,7 @@ pub struct Executor {
     minter: Arc<Minter>,
     max_duration: Duration,
     /// Where commands' processes run (Fáze 4) and the operator's ceilings over them.
-    commands: Arc<dyn crate::exec::CommandExecutor>,
+    commands: Arc<dyn crate::exec::JobExecutor>,
     command_cfg: crate::exec::CommandConfig,
     /// Added to a command's window so a runner's slow `finish` is not cut by the watchdog (the
     /// lease TTL, Fáze 6).
@@ -160,7 +163,7 @@ impl Executor {
     /// ([`crate::exec::NoCommands`]).
     pub fn with_commands(
         mut self,
-        commands: Arc<dyn crate::exec::CommandExecutor>,
+        commands: Arc<dyn crate::exec::JobExecutor>,
         cfg: crate::exec::CommandConfig,
         lease_slack: Duration,
     ) -> Self {

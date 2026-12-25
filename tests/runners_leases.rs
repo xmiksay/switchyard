@@ -18,7 +18,7 @@ use serde_json::json;
 
 use switchyard::exec::Stream;
 use switchyard::model::Scope;
-use switchyard::runner::protocol::{RunnerFrame, ServerFrame};
+use switchyard::runner::protocol::{PROTOCOL, RunnerFrame, ServerFrame};
 
 use command_support::raw::{Raw, exited, raw_world, start_held, take_lease};
 use command_support::runner::register;
@@ -30,7 +30,7 @@ async fn output_of_a_cancelled_lease_neither_closes_nor_loses_the_others() -> Re
         return Ok(());
     };
     let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
-    let (mut a, _) = Raw::hello(addr, &a_token, 1).await?;
+    let (mut a, _) = Raw::hello(addr, &a_token, PROTOCOL).await?;
     let stopped = start_held(&w, &token).await;
     let first = take_lease(&mut a).await?;
     let kept = start_held(&w, &token).await;
@@ -69,7 +69,7 @@ async fn output_of_a_cancelled_lease_neither_closes_nor_loses_the_others() -> Re
     .await?;
     let done = wait_run(&w, &token, &kept, Duration::from_secs(5)).await;
     assert_eq!(done["status"], json!("succeeded"), "{done:?}");
-    assert_eq!(done["value"]["stdout"], json!("kept"), "{done:?}");
+    assert_eq!(done["value"], json!("kept"), "{done:?}");
 
     // Still open: a heartbeat still gets its answer (the ended lease is cancelled again).
     a.send(&RunnerFrame::Heartbeat {
@@ -86,7 +86,7 @@ async fn a_heartbeat_moves_last_seen() -> Result<()> {
         return Ok(());
     };
     let (id, a_token) = register(&w, "a", Scope::Space, &[]).await?;
-    let (mut a, _) = Raw::hello(addr, &a_token, 1).await?;
+    let (mut a, _) = Raw::hello(addr, &a_token, PROTOCOL).await?;
     let last_seen = || async {
         w.stores
             .runner()

@@ -21,6 +21,9 @@ pub struct Model {
     pub max_duration_ms: i32,
     pub queue_ttl_ms: i32,
     pub max_output_bytes: i32,
+    pub setup: Json,
+    pub output_schema: Json,
+    pub state: Json,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

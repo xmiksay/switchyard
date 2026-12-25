@@ -94,9 +94,14 @@ fn commands_json(commands: &BTreeMap<Slug, super::command::PlannedCommand>) -> V
                 .iter()
                 .map(|(var, i)| (var.clone(), instance_json(i)))
                 .collect();
+            let setup: BTreeMap<_, _> = c
+                .setup
+                .iter()
+                .map(|(name, i)| (name.clone(), instance_json(i)))
+                .collect();
             (
                 slug.as_str().to_owned(),
-                json!({"def": serde_json::to_value(def).unwrap_or(Value::Null), "env_from": env_from}),
+                json!({"def": serde_json::to_value(def).unwrap_or(Value::Null), "env_from": env_from, "setup": setup}),
             )
         })
         .collect::<serde_json::Map<_, _>>()

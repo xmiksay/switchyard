@@ -103,6 +103,23 @@ pub fn mask_text(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
     finish(&c, usize::MAX, secrets).text
 }
 
+/// Masks every secret in every string (keys too) of a JSON value.
+pub fn mask_json(value: serde_json::Value, secrets: &[impl AsRef<[u8]>]) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => Value::String(mask_text(&s, secrets)),
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(|v| mask_json(v, secrets)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (mask_text(&k, secrets), mask_json(v, secrets)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

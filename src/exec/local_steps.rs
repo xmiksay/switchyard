@@ -1,0 +1,117 @@
+//! The setup half of [`LocalExecutor`] (split from `local.rs`, Fáze 7): one setup step as a
+//! process (argv, environment, working directory, time limit, extra secrets), and the helpers
+//! that fold each process's output into the job's.
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use super::{ExecOutcome, Finished, Job, LocalExecutor, Workspace, checkout};
+use crate::command::Captured;
+use crate::runner::protocol::SetupStep;
+
+impl LocalExecutor {
+    #[allow(clippy::type_complexity)]
+    pub(super) fn prepare_step(
+        &self,
+        ws: &Workspace,
+        step: &SetupStep,
+        base: &BTreeMap<String, String>,
+        job: &Job,
+    ) -> Result<
+        (
+            Vec<String>,
+            BTreeMap<String, String>,
+            PathBuf,
+            Duration,
+            Vec<String>,
+        ),
+        String,
+    > {
+        let mut base = base.clone();
+        base.insert("SY_WORKSPACE".into(), ws.ws().display().to_string());
+        base.insert("SY_RUN_ID".into(), job.run_id.to_string());
+        match step {
+            SetupStep::Checkout {
+                path,
+                url,
+                git_ref,
+                depth,
+                username,
+                token_var,
+                env,
+            } => {
+                let dir = ws.in_ws(path)?;
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&dir)
+                    .map_err(|e| format!("creating {path:?}: {e}"))?;
+                let token = token_var.as_ref().and_then(|v| env.get(v));
+                let p = checkout::prepare(
+                    checkout::Checkout {
+                        git: &self.cfg.git.display().to_string(),
+                        url,
+                        git_ref,
+                        depth: *depth,
+                        username: username.as_deref(),
+                        token: token.map(String::as_str),
+                    },
+                    base,
+                )?;
+                Ok((p.argv, p.env, dir, Duration::MAX, p.secrets))
+            }
+            SetupStep::Run {
+                cwd,
+                argv,
+                env,
+                max_duration_ms,
+            } => {
+                let dir = ws.in_ws(cwd)?;
+                let mut e = base;
+                e.extend(env.clone());
+                Ok((
+                    argv.clone(),
+                    e,
+                    dir,
+                    Duration::from_millis(*max_duration_ms),
+                    Vec::new(),
+                ))
+            }
+        }
+    }
+}
+
+pub(super) fn append(dst: &mut Captured, src: &Captured, keep: usize) {
+    dst.push(&src.kept, keep);
+    dst.total += src.total.saturating_sub(src.kept.len() as u64);
+}
+
+pub(super) fn summary(out: Captured, err: Captured, start: Instant, queued: Duration) -> Finished {
+    Finished {
+        stdout: out,
+        stderr: err,
+        duration: start.elapsed(),
+        queued,
+        ..Finished::default()
+    }
+}
+
+pub(super) fn setup_failed(
+    step: usize,
+    message: String,
+    exit_code: Option<i32>,
+    out: Captured,
+    err: Captured,
+    start: Instant,
+    queued: Duration,
+) -> ExecOutcome {
+    let mut finished = summary(out, err, start, queued);
+    finished.exit_code = exit_code;
+    ExecOutcome::SetupFailed {
+        step: step as u32,
+        message,
+        finished,
+    }
+}

@@ -18,6 +18,7 @@ mod instance_bind;
 mod origins;
 mod package;
 pub mod plan;
+mod setup;
 mod tools;
 
 pub use cache::PlanCache;

@@ -1,0 +1,244 @@
+//! The job half of protocol v2 (roadmap Fáze 7): what a `lease` asks a runner to do — the setup
+//! steps (`checkout`, `run`) and the main process ([`JobMain`]: a command or an agent) — and what
+//! its `finish` reports back. Pure serde; both sides share it. Every map that may hold a
+//! credential is an `env` and the lease's `mask` names its variables (I4).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One step run in the run's workspace before the main process (design §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SetupStep {
+    /// `git init` + `fetch --depth` + `checkout --detach FETCH_HEAD` into `ws/<path>`. The
+    /// credential, if any, is `env[token_var]` and reaches only that `git` process as an
+    /// `http.<origin>/.extraHeader` through `GIT_CONFIG_*` — never `.git/config`.
+    Checkout {
+        path: String,
+        url: String,
+        git_ref: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        username: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_var: Option<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+    },
+    /// Shell lines (one `/bin/sh -e -c` argv) in `ws/<cwd>`.
+    Run {
+        cwd: String,
+        argv: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+        max_duration_ms: u64,
+    },
+}
+
+impl SetupStep {
+    pub fn env(&self) -> &BTreeMap<String, String> {
+        match self {
+            SetupStep::Checkout { env, .. } | SetupStep::Run { env, .. } => env,
+        }
+    }
+}
+
+/// The main process of a lease.
+// A wire frame lives for one send; boxing its big variant would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobMain {
+    /// A command's script. The runner adds `SY_RESULT` (always) and `SY_STATE` (with
+    /// `state_file`) pointing into the run's private `.sy/` directory, and reads both back.
+    Command {
+        argv: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+        #[serde(default)]
+        state_file: bool,
+    },
+    Agent(AgentJob),
+}
+
+impl JobMain {
+    pub fn env(&self) -> &BTreeMap<String, String> {
+        match self {
+            JobMain::Command { env, .. } => env,
+            JobMain::Agent(a) => &a.env,
+        }
+    }
+}
+
+/// A oneshot agent (design §8). No account travels here (Rozhodnutí 7/Q2): the runner's operator
+/// logged its CLI in; the daemon runs it with its own allowlisted environment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentJob {
+    /// `claude_code`, the only runtime today.
+    pub runtime: String,
+    pub prompt: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Decimal text (`--max-budget-usd`).
+    pub max_budget_usd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    pub output_schema: Value,
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    #[serde(default)]
+    pub disallowed_tools: Vec<String>,
+    pub permission_mode: String,
+    /// `ws/`-relative path → text (`.claude/agents/*.md`, `.claude/skills/**`,
+    /// `.claude/settings.json`), rendered by the server.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// Endpoint slugs the agent reaches over MCP with its run token (`.mcp.json`).
+    #[serde(default)]
+    pub mcp: Vec<String>,
+    /// `SY_RUN_TOKEN`, `SY_RUN_ID`, `SY_AGENT`.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// What the runner saw of an agent's run (from its stream-json), masked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentReport {
+    #[serde(default)]
+    pub cli_version: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// The `result` event's `subtype`; `None` when it never came.
+    #[serde(default)]
+    pub subtype: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub structured_output: Option<Value>,
+    #[serde(default)]
+    pub total_cost_usd: Option<f64>,
+    #[serde(default)]
+    pub num_turns: Option<u32>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// MCP servers `system/init` reported as not connected.
+    #[serde(default)]
+    pub mcp_failed: Vec<String>,
+    /// The CLI said it is not logged in (Rozhodnutí 7/Q2: the operator's job).
+    #[serde(default)]
+    pub not_logged_in: bool,
+}
+
+/// One stream's (or file's) content as a runner reports it: already masked and cut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamResult {
+    pub text: String,
+    pub bytes: u64,
+    pub truncated: bool,
+}
+
+/// How a lease ended.
+// A wire frame lives for one send; boxing its big variant would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobResult {
+    Exited {
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        timed_out: bool,
+        duration_ms: u64,
+        queued_ms: u64,
+        stdout: StreamResult,
+        stderr: StreamResult,
+        /// `$SY_RESULT` (a command; `None`: not written).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<StreamResult>,
+        /// `$SY_STATE` (a command with `state_file`; `None`: not written).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<StreamResult>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<AgentReport>,
+    },
+    /// A setup step failed (index `step`); the main process never started.
+    SetupFailed {
+        step: u32,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        message: String,
+        duration_ms: u64,
+        queued_ms: u64,
+        stdout: StreamResult,
+        stderr: StreamResult,
+    },
+    SpawnFailed {
+        message: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jobs_round_trip_and_refuse_unknown_fields() {
+        let main = JobMain::Agent(AgentJob {
+            runtime: "claude_code".into(),
+            prompt: "p".into(),
+            model: "m".into(),
+            effort: None,
+            max_budget_usd: "1.5".into(),
+            system_prompt: None,
+            output_schema: serde_json::json!({"type": "object"}),
+            allowed_tools: vec!["Read".into()],
+            disallowed_tools: vec![],
+            permission_mode: "default".into(),
+            files: BTreeMap::new(),
+            mcp: vec!["e".into()],
+            env: BTreeMap::from([("SY_RUN_TOKEN".into(), "t".into())]),
+        });
+        let text = serde_json::to_string(&main).unwrap();
+        assert_eq!(serde_json::from_str::<JobMain>(&text).unwrap(), main);
+        let step = SetupStep::Checkout {
+            path: "app".into(),
+            url: "https://h/r.git".into(),
+            git_ref: "main".into(),
+            depth: Some(1),
+            username: None,
+            token_var: Some("T".into()),
+            env: BTreeMap::from([("T".into(), "s".into())]),
+        };
+        let text = serde_json::to_string(&step).unwrap();
+        assert_eq!(serde_json::from_str::<SetupStep>(&text).unwrap(), step);
+        assert!(serde_json::from_str::<JobMain>(r#"{"kind":"command","argv":[],"x":1}"#).is_err());
+        let finish = JobResult::SetupFailed {
+            step: 1,
+            exit_code: Some(3),
+            timed_out: false,
+            message: "m".into(),
+            duration_ms: 1,
+            queued_ms: 0,
+            stdout: StreamResult {
+                text: String::new(),
+                bytes: 0,
+                truncated: false,
+            },
+            stderr: StreamResult {
+                text: String::new(),
+                bytes: 0,
+                truncated: false,
+            },
+        };
+        let text = serde_json::to_string(&finish).unwrap();
+        assert_eq!(serde_json::from_str::<JobResult>(&text).unwrap(), finish);
+    }
+}

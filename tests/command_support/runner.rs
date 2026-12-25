@@ -124,6 +124,13 @@ pub async fn start(
             shim: Some(PathBuf::from(env!("CARGO_BIN_EXE_switchyard"))),
             ..CommandConfig::default()
         },
+        claude: switchyard::agent::runtime::ClaudeConfig {
+            program: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fake_claude/claude"),
+            server: format!("http://{addr}").parse()?,
+            config_dir: None,
+            passthrough: Default::default(),
+        },
     };
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(switchyard::runner::daemon::run(cfg, async move {

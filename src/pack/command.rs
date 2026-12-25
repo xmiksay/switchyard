@@ -50,6 +50,18 @@ pub struct PackCommand {
     pub queue_ttl_ms: u64,
     #[serde(default = "default_max_output_bytes")]
     pub max_output_bytes: u32,
+    /// Steps run in the workspace before the script (Fáze 7).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "serde_norway::with::singleton_map_recursive"
+    )]
+    pub setup: Vec<crate::model::SetupStep>,
+    /// JSON Schema of the value written to `$SY_RESULT` (mandatory, Rozhodnutí 7/Q7).
+    pub output_schema: Value,
+    /// State keys read as variables and written through `$SY_STATE`.
+    #[serde(default, skip_serializing_if = "crate::model::StateDecl::is_empty")]
+    pub state: crate::model::StateDecl,
 }
 
 /// A command's runner selector: every label must be on the runner (none: any runner of the

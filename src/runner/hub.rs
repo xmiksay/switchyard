@@ -24,6 +24,8 @@ use super::placement::eligible;
 use super::protocol::{ErrorCode, JobResult, ServerFrame};
 
 /// What a connection's writer gets.
+// A wire frame lives for one send; boxing its big variant would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum ConnMsg {
     Frame(ServerFrame),
@@ -32,6 +34,8 @@ pub enum ConnMsg {
 }
 
 /// What a lease's waiter (`exec::RunnerExecutor`) gets.
+// A wire frame lives for one send; boxing its big variant would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum LeaseMsg {
     Started,

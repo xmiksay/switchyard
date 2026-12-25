@@ -20,6 +20,8 @@ pub struct PlannedCommand {
     pub def: CommandDef,
     /// Variable -> the instance whose raw credential fills it.
     pub env_from: BTreeMap<String, PlannedInstance>,
+    /// Instance slug -> the instances its setup steps use (Fáze 7).
+    pub setup: BTreeMap<String, PlannedInstance>,
 }
 
 fn invalid(command: &Slug, message: impl Into<String>) -> ResolveError {
@@ -82,7 +84,14 @@ pub(super) async fn plan_command<C: Conn>(
         }
         env_from.insert(var.clone(), planned);
     }
-    Ok(PlannedCommand { def, env_from })
+    let setup =
+        super::setup::plan_setup(stores, scope, "command", &def.setup, |m| invalid(slug, m))
+            .await?;
+    Ok(PlannedCommand {
+        def,
+        env_from,
+        setup,
+    })
 }
 
 /// The tool a planned command is on a plan.
