@@ -356,7 +356,7 @@ A termination is kind `terminated`; no script code runs after it.
 
 | Absent | Why |
 |---|---|
-| Filesystem, network, processes, environment, randomness | Rune's default modules have none; the `rune-modules` crate that adds them is not a dependency. The golden probe and `tests/script/sandbox_tests.rs` check `std::fs`, `std::net`, `std::process`, `std::env` do not resolve. |
+| Filesystem, network, processes, environment, randomness | Rune's default modules have none; the `rune-modules` crate that adds them is not a dependency. The golden probe and `tests/it/script/sandbox_tests.rs` check `std::fs`, `std::net`, `std::process`, `std::env` do not resolve. |
 | `mod foo;` loading a file | Compilation uses a no-op source loader. |
 | `eval` | Rune has none. |
 | `timestamp()` | Time enters only through `execution_start()`/`now()`, visibly. |

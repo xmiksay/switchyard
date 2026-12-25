@@ -58,11 +58,19 @@ lint: ## Rust fmt-check + clippy, then eslint + vue-tsc
 test-unit: ## Rust unit tests (lib), no database needed
 	$(NOUI) cargo test --lib
 
-# `make test-int TEST=runners_e2e` runs one integration test binary.
-TEST ?= *
-test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<file> for one
+# Integration tests are one binary (tests/it), plus trybuild (compile_fail) and http_upstream,
+# which sets the process-global HTTP_PROXY. `make test-int TEST=runners_e2e` runs one module.
+TEST ?=
+ifeq ($(TEST),)
+INT_ARGS = --test it --test http_upstream --test compile_fail
+else ifneq ($(filter $(TEST),http_upstream compile_fail),)
+INT_ARGS = --test $(TEST)
+else
+INT_ARGS = --test it -- $(TEST)::
+endif
+test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<module> for one
 	@test -n "$$TEST_DATABASE_URL" || { echo "TEST_DATABASE_URL is required (make test-int)"; exit 1; }
-	$(NOUI) cargo test --test '$(TEST)'
+	$(NOUI) cargo test $(INT_ARGS)
 
 # Every scratch database is a copy of a migrated template named after the migrations' content
 # (tests/common/template.rs); a changed baseline leaves the old template behind.

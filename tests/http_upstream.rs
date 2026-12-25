@@ -7,6 +7,9 @@
 //! `tests/http_upstream_timeouts.rs` — the natural split that keeps every file under the
 //! workspace's 400-line cap.
 
+// Shared with tests/it: each binary uses a different part of it.
+#[allow(dead_code)]
+#[path = "it/fixture/mod.rs"]
 mod fixture;
 
 use std::collections::BTreeSet;

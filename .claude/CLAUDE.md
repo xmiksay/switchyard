@@ -182,7 +182,7 @@ and deliveries of a space trigger are read by `admin` and the trigger's `review`
 (`/api/hooks/{slug}/replay`) runs the script's draft for its author, a stored delivery only for
 its readers.
 
-**Agents and skills (Fáze 7, [Rozhodnutí 7](../docs/roadmap.md#rozhodnutí-7), [`scripting_agents.md`](../docs/scripting_agents.md)).** Versioned packages (`agent::spec`, the whole definition in the `spec` jsonb, m0009). An agent plans as a package (`resolve::agent`, `PlanKind::Agent`, `ToolTarget::Agent`; endpoints as `nested`, refused if anything reachable is delegated — on save, approval and start); `runtime::agent` checks args/limits (`max_concurrent`, `daily_budget_usd`, `SY_AGENT_USER_DAILY_USD`) before any write, mints a run token (`sy_run_…`, sha256 in `runs.run_token_hash`, valid only while `dispatched`/`running`, only `/mcp/{its endpoints}`) and hands a `JobMain::Agent` to a runner, where `agent::runtime::ClaudeCode` writes `.claude/` + `.mcp.json` and observes stream-json; the value is `structured_output` checked against `output_schema`, cost in `runs.cost_usd`. switchyard never holds a Claude credential (the runner operator logs the CLI in, Q2). Skills on an endpoint are MCP prompts. `agent()` starts a detached run (`RunRegistry::launch_detached`) that is a task root of its own — cancelled, swept and streamed by its own id (`RunStore::root_of`) —, `agent_status()` reads it; agent runs are read only with `agent.<slug>.read`/admin/owner. Commands gained `setup` (checkout with an instance token only in git's env, I5 on the URL), a mandatory `output_schema` (`$SY_RESULT` strict JSON = the value for every caller; exit/stdout only in `runs.exec`) and `state` (`SY_STATE_*` in, `$SY_STATE` out, applied atomically with CAS). Runner protocol is v2. Agent tests share `tests/agent_support` (fake `tests/fixtures/fake_claude/claude`, scenario from the prompt) and `tests/exec_support` (dumb-HTTP git).
+**Agents and skills (Fáze 7, [Rozhodnutí 7](../docs/roadmap.md#rozhodnutí-7), [`scripting_agents.md`](../docs/scripting_agents.md)).** Versioned packages (`agent::spec`, the whole definition in the `spec` jsonb, m0009). An agent plans as a package (`resolve::agent`, `PlanKind::Agent`, `ToolTarget::Agent`; endpoints as `nested`, refused if anything reachable is delegated — on save, approval and start); `runtime::agent` checks args/limits (`max_concurrent`, `daily_budget_usd`, `SY_AGENT_USER_DAILY_USD`) before any write, mints a run token (`sy_run_…`, sha256 in `runs.run_token_hash`, valid only while `dispatched`/`running`, only `/mcp/{its endpoints}`) and hands a `JobMain::Agent` to a runner, where `agent::runtime::ClaudeCode` writes `.claude/` + `.mcp.json` and observes stream-json; the value is `structured_output` checked against `output_schema`, cost in `runs.cost_usd`. switchyard never holds a Claude credential (the runner operator logs the CLI in, Q2). Skills on an endpoint are MCP prompts. `agent()` starts a detached run (`RunRegistry::launch_detached`) that is a task root of its own — cancelled, swept and streamed by its own id (`RunStore::root_of`) —, `agent_status()` reads it; agent runs are read only with `agent.<slug>.read`/admin/owner. Commands gained `setup` (checkout with an instance token only in git's env, I5 on the URL), a mandatory `output_schema` (`$SY_RESULT` strict JSON = the value for every caller; exit/stdout only in `runs.exec`) and `state` (`SY_STATE_*` in, `$SY_STATE` out, applied atomically with CAS). Runner protocol is v2. Agent tests share `tests/it/agent_support` (fake `tests/fixtures/fake_claude/claude`, scenario from the prompt) and `tests/it/exec_support` (dumb-HTTP git).
 
 **Commands and runners (Fáze 4, 6; [`runners.md`](../docs/runners.md),
 [`scripting_commands.md`](../docs/scripting_commands.md), [Rozhodnutí 6](../docs/approvals.md#rozhodnutí-6)).**
@@ -229,7 +229,7 @@ run over a pending version is a **draft run** (`server::api::draft_run`): author
 over the set in a rolled-back transaction, dispatch refuses `unapproved_instance` (application
 authorization unless the author is approver/admin — O2; never-approved authorization) and
 `draft_call_denied` (B1), state goes to the version's draft layer. The CLI never approves; tests
-approve with `tests/common/versions::approve_all` (`authz::Approver::for_tests`) or
+approve with `tests/it/common/versions::approve_all` (`authz::Approver::for_tests`) or
 `api_support::approve_all` (the HTTP route).
 
 **Every secret is sealed in the database** (`SY_CRED_*` is gone, O3): `authorizations.credential`,
@@ -329,10 +329,10 @@ deployment-specific lives here.
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the
-  public `InstanceStore::create_without_authorization` (`tests/common::instance_for`) or binds an
+  public `InstanceStore::create_without_authorization` (`tests/it/common::instance_for`) or binds an
   authorization through the session API.
 - **A space row cannot be written through a store directly** — it needs the version it came from
-  (`Writes::stamp`). Tests create space objects with `tests/common/versions` (`put` = propose +
+  (`Writes::stamp`). Tests create space objects with `tests/it/common/versions` (`put` = propose +
   approve) or through the API plus `api_support::approve_all`.
 - **A run's body is dropped on cancel or the watchdog** (`runtime::run::drive`): what it already
   did is in the audit sink (`RunLink::audit`) and still recorded, and a call already handed to
@@ -341,27 +341,33 @@ deployment-specific lives here.
   running are ended with the parent's state (`RunStore::finish_descendants`); their own audit sink
   is dropped with them, so a child's calls are not recorded when its parent stops it. A nested plan is an
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
-- **F5 tests share `tests/plugin_support`** (the test-only plugin `tests/fixtures/plugins/example`,
+- **F5 tests share `tests/it/plugin_support`** (the test-only plugin `tests/fixtures/plugins/example`,
   applied outside the catalog). A normalizer takes the event as JSON text (no `object` params).
-- **Command tests share `tests/command_support`** (2d world + `tok-inst`, commands `echo-tok` /
+- **Command tests share `tests/it/command_support`** (2d world + `tok-inst`, commands `echo-tok` /
   `fail` / `sleepy` on label `test`, endpoint `cmds`, script `uses-cmd`): `world_runner` serves the
   router on a loopback port (lease TTL 1 s) and runs the **real** daemon as a task (shim
   `CARGO_BIN_EXE_switchyard`); `command_support::raw` drives the protocol by hand; tests call
-  `server::runners::supervisor::sweep` inline. `make test-int TEST=<file>` runs one binary.
+  `server::runners::supervisor::sweep` inline.
 - **A `lease` frame carries credentials:** never log a `ServerFrame` (`kind()` is loggable).
-- **F3 tests share `tests/trigger_support`** (the 2d world plus endpoint `w` and scripts `echo`,
+- **F3 tests share `tests/it/trigger_support`** (the 2d world plus endpoint `w` and scripts `echo`,
   `read-fail`, `write-fail`, `child-write-fail`, `slow`, `needs-n`); `dispatcher::drain` and
   `scheduler::tick(state, now)` drive the loops inline, without the background tasks.
-- **2d tests share `tests/nested_support`** (a space with endpoints `a` nesting `b`, script `via-b`
+- **2d tests share `tests/it/nested_support`** (a space with endpoints `a` nesting `b`, script `via-b`
   calling `endpoint("b", ..)`, a slow upstream) — `world(&[("SY_RUN_MAX_DURATION", "1")])` overrides
   config.
 - **Tests:** `Config::for_tests()` (with `password_login: true`, unlike production),
   `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
-  list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/oidc_support/idp.rs`
+  list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/it/oidc_support/idp.rs`
   (+ `idp_grants.rs`: RS256 access tokens, `/jwks`, `/authorize`, OBO / token exchange / client
-  credentials); `tests/delegation_support` drives the OAuth dance and delegated test runs.
+  credentials); `tests/it/delegation_support` drives the OAuth dance and delegated test runs.
   `TEST_DATABASE_URL` (e.g. `postgres://switchyard:switchyard@localhost:5432/switchyard`) is
   **required**: `make test-int` refuses to start without it and `ScratchDb::create` fails.
+  Integration tests are **one binary**, `tests/it` (`main.rs` declares every module; shared
+  helpers are `crate::common`, `crate::fixture`, `crate::*_support`), plus `tests/compile_fail.rs`
+  (trybuild) and `tests/http_upstream.rs` (sets the process-global `HTTP_PROXY`). `make test-int
+  TEST=<module>` runs one module. Each scratch database is a copy of a migrated template
+  `switchyard_tpl_<hash of src/migration>` (`tests/it/common/template.rs`); `make test-db-clean`
+  drops templates and leftover scratch databases.
 
 ## Conventions & invariants
 

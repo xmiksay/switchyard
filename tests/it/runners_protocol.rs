@@ -1,0 +1,240 @@
+//! The runner protocol from a hand-driven client (roadmap Fáze 6, "Hotovo"): a frame about
+//! another runner's lease is refused `unknown_lease` and never reaches the run, a second
+//! connection is refused, an unknown or revoked token gets `401` without an upgrade, protocol 2
+//! is unsupported, a lease no heartbeat renews ends `interrupted` (`runner_lost`), a lease the
+//! server does not know (a restart, O2) is cancelled on `hello`, and a renewed token replaces the
+//! old one only once acked (O3).
+
+use crate::command_support;
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use anyhow::{Result, bail};
+use axum::http::Method;
+use serde_json::json;
+use uuid::Uuid;
+
+use switchyard::exec::Stream;
+use switchyard::model::Scope;
+use switchyard::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame};
+
+use command_support::raw::{Raw, exited, raw_world, refused_status, start_held, take_lease};
+use command_support::runner::{LEASE_TTL, register};
+use command_support::wait_run;
+
+#[tokio::test]
+async fn a_frame_about_another_runners_lease_is_refused() -> Result<()> {
+    let (w, addr, token) = raw_world().await?;
+    let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
+    let (_, b_token) = register(&w, "b", Scope::Space, &["other"]).await?;
+    let (mut a, welcome) = Raw::hello(addr, &a_token, PROTOCOL).await?;
+    assert!(
+        matches!(welcome, ServerFrame::Welcome { .. }),
+        "{welcome:?}"
+    );
+    let run_id = start_held(&w, &token).await;
+    let lease = take_lease(&mut a).await?;
+
+    // A second connection of A is refused; B cannot touch A's lease.
+    let (_, second) = Raw::hello(addr, &a_token, PROTOCOL).await?;
+    assert!(
+        matches!(
+            second,
+            ServerFrame::Error {
+                code: ErrorCode::AlreadyConnected,
+                ..
+            }
+        ),
+        "{second:?}"
+    );
+    let (mut b, _) = Raw::hello(addr, &b_token, PROTOCOL).await?;
+    b.send(&RunnerFrame::Heartbeat {
+        leases: BTreeSet::from([lease]),
+    })
+    .await?;
+    assert_eq!(
+        b.recv().await?,
+        ServerFrame::Cancel { lease },
+        "not B's lease"
+    );
+    for frame in [
+        RunnerFrame::Started { lease },
+        RunnerFrame::Event {
+            lease,
+            seq: 1,
+            stream: Stream::Stdout,
+            line: "from b".into(),
+        },
+        RunnerFrame::Finish {
+            lease,
+            result: exited("from b"),
+        },
+    ] {
+        b.send(&frame).await?;
+        let reply = b.recv().await?;
+        assert!(
+            matches!(reply, ServerFrame::Error { code: ErrorCode::UnknownLease, lease: Some(l), .. } if l == lease),
+            "{reply:?}"
+        );
+    }
+    // Three refusals close the connection (after a last `error`).
+    let mut closed = false;
+    for _ in 0..3 {
+        if b.recv().await.is_err() {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "three refusals close the connection");
+
+    a.send(&RunnerFrame::Started { lease }).await?;
+    a.send(&RunnerFrame::Event {
+        lease,
+        seq: 1,
+        stream: Stream::Stdout,
+        line: "from a".into(),
+    })
+    .await?;
+    a.send(&RunnerFrame::Finish {
+        lease,
+        result: exited("from a"),
+    })
+    .await?;
+    let done = wait_run(&w, &token, &run_id, Duration::from_secs(5)).await;
+    assert_eq!(done["status"], json!("succeeded"), "{done:?}");
+    assert_eq!(done["value"], json!("from a"), "{done:?}");
+    let (_, lines) = w
+        .json(
+            Method::GET,
+            &format!("/api/runs/{run_id}/output"),
+            None,
+            Some(&w.admin_cookie),
+            None,
+        )
+        .await;
+    assert!(!lines.to_string().contains("from b"), "{lines:?}");
+    // A late frame for the finished lease is unknown too.
+    a.send(&RunnerFrame::Started { lease }).await?;
+    assert!(matches!(
+        a.recv().await?,
+        ServerFrame::Error {
+            code: ErrorCode::UnknownLease,
+            ..
+        }
+    ));
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
+    let (w, addr, _) = raw_world().await?;
+    assert_eq!(refused_status(addr, "sy_runner_nope").await, Some(401));
+    assert_eq!(refused_status(addr, "").await, Some(401));
+    let (id, token) = register(&w, "gone", Scope::Space, &[]).await?;
+    w.stores.runner().revoke(id).await?;
+    assert_eq!(refused_status(addr, &token).await, Some(401));
+    let (_, token) = register(&w, "future", Scope::Space, &[]).await?;
+    // A v1 runner (before Fáze 7) is refused: protocol v2 is a breaking change.
+    let (_, reply) = Raw::hello(addr, &token, 1).await?;
+    assert!(
+        matches!(
+            reply,
+            ServerFrame::Error {
+                code: ErrorCode::ProtocolUnsupported,
+                ..
+            }
+        ),
+        "{reply:?}"
+    );
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_lease_without_heartbeat_is_interrupted() -> Result<()> {
+    let (w, addr, token) = raw_world().await?;
+    let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
+    let (mut a, _) = Raw::hello(addr, &a_token, PROTOCOL).await?;
+    let run_id = start_held(&w, &token).await;
+    let lease = take_lease(&mut a).await?;
+    a.send(&RunnerFrame::Started { lease }).await?;
+    let (_, running) = w
+        .json(
+            Method::GET,
+            &format!("/api/v1/runs/{run_id}"),
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert!(
+        matches!(running["status"].as_str(), Some("dispatched" | "running")),
+        "{running:?}"
+    );
+    // No heartbeat past the lease TTL.
+    tokio::time::sleep(LEASE_TTL + Duration::from_millis(300)).await;
+    switchyard::server::runners::supervisor::sweep(&w.state, chrono::Utc::now()).await;
+    let done = wait_run(&w, &token, &run_id, Duration::from_secs(5)).await;
+    assert_eq!(done["status"], json!("interrupted"), "{done:?}");
+    let (detail, _) = w
+        .stores
+        .run()
+        .get(&switchyard::store::RunVisibility::All, run_id.parse()?)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("run"))?;
+    assert_eq!(
+        detail.exec.unwrap_or_default()["error_kind"],
+        json!("runner_lost")
+    );
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn an_unknown_lease_on_hello_is_cancelled() -> Result<()> {
+    let (w, addr, _) = raw_world().await?;
+    // What a runner reports after the server restarted (O2): leases this server never gave.
+    let (_, a_token) = register(&w, "a", Scope::Space, &[]).await?;
+    let ghost = Uuid::new_v4();
+    let mut req_raw = Raw::hello(addr, &a_token, PROTOCOL).await?.0;
+    req_raw
+        .send(&RunnerFrame::Heartbeat {
+            leases: BTreeSet::from([ghost]),
+        })
+        .await?;
+    assert_eq!(req_raw.recv().await?, ServerFrame::Cancel { lease: ghost });
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_renewed_token_replaces_the_old_one_once_acked() -> Result<()> {
+    let (w, addr, _) = raw_world().await?;
+    let (id, old) = register(&w, "a", Scope::Space, &[]).await?;
+    let (mut a, _) = Raw::hello(addr, &old, PROTOCOL).await?;
+    a.send(&RunnerFrame::TokenRefresh {}).await?;
+    let new = match a.until(|f| matches!(f, ServerFrame::Token { .. })).await? {
+        ServerFrame::Token { token, expires_at } => {
+            assert!(expires_at.is_some());
+            token
+        }
+        other => bail!("{other:?}"),
+    };
+    let runners = w.stores.runner();
+    assert!(
+        runners.resolve(&old).await?.is_some(),
+        "both work until the ack"
+    );
+    assert!(runners.resolve(&new).await?.is_some_and(|r| r.pending));
+    a.send(&RunnerFrame::TokenAck {}).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        runners.resolve(&old).await?.is_none(),
+        "the old token is gone"
+    );
+    let r = runners
+        .resolve(&new)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("new token"))?;
+    assert_eq!(r.runner.id, id);
+    assert!(!r.pending);
+    w.db.teardown().await
+}

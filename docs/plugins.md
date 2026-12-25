@@ -12,7 +12,7 @@ jiného. Plugin nemá žádnou výjimku.
 Pluginy žijí v tomto repozitáři jako `plugins/<name>/plugin.yaml` a do binárky se zabalí přes
 `rust-embed` (`plugin::catalog`, v debug buildu se čtou z disku, jako SPA). UI, API a CLI
 nabízí jen tyto vestavěné. Import odjinud (URL, git, registr) zatím není. Každý vestavěný plugin
-validuje `make test` (`plugin::catalog` testy a `tests/plugins_builtin.rs`).
+validuje `make test` (`plugin::catalog` testy a `tests/it/plugins_builtin.rs`).
 
 ## Formát
 
