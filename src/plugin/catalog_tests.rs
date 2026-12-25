@@ -217,6 +217,29 @@ fn the_telegram_token_goes_into_the_path_and_the_normalizer_shapes_a_message() {
     });
     assert_eq!(
         normalize("telegram", update),
-        json!({"chat_id": -100, "from": "alice", "text": "/start", "message_id": 5})
+        json!({"chat_id": "-100", "from": "alice", "text": "/start", "message_id": 5})
     );
+}
+
+#[test]
+fn the_telegram_normalizer_output_binds_into_telegram_notify() {
+    // The documented handler passes the normalized chat_id straight to telegram-notify, so the
+    // two scripts' types must agree.
+    let update = json!({
+        "type": null, "delivery_id": "d", "headers": {},
+        "body": {"update_id": 1, "message": {
+            "message_id": 5, "chat": {"id": -100}, "text": "hi"
+        }}
+    });
+    let u = normalize("telegram", update);
+    let e = entry("telegram");
+    let notify = &e.manifest.pack.scripts["telegram-notify"];
+    let args = json!({"chat_id": u["chat_id"], "text": "pong"});
+    let params: Vec<_> = notify
+        .params
+        .iter()
+        .map(|p| crate::pack::convert::param_from_pack(p).expect("a valid param"))
+        .collect();
+    let bound = crate::schema::bind_args(&params, &args).expect("notify accepts it");
+    assert_eq!(bound["chat_id"], json!("-100"));
 }

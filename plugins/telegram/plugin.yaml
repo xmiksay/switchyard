@@ -90,7 +90,8 @@ pack:
         let get = |o, k| match o { Some(o) => o.get(k), None => None };
         let m = match b.get("message") { Some(m) => Some(m), None => b.get("edited_message") };
         #{
-            "chat_id": get(get(m, "chat"), "id"),
+            // A string: telegram-notify's chat_id is one (it also takes @channelusername).
+            "chat_id": match get(get(m, "chat"), "id") { Some(id) => Some(`${id}`), None => None },
             "from": get(get(m, "from"), "username"),
             "text": get(m, "text"),
             "message_id": get(m, "message_id"),
