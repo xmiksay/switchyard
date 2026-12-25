@@ -80,6 +80,17 @@ pub async fn intake(
         return error(StatusCode::UNAUTHORIZED, "invalid_signature");
     }
     let deliveries = stores.delivery();
+    let id = delivery_id(&hook.verify, &headers, &raw);
+    // Dedupe before backpressure: a sender re-sending what is already stored must hear
+    // `duplicate`, not `503`, or it keeps retrying exactly while the queue is full.
+    match deliveries.exists(hook.id, &id).await {
+        Ok(true) => return duplicate(&id),
+        Ok(false) => {}
+        Err(e) => {
+            tracing::error!(error = %e, "intake: looking up the delivery id failed");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+        }
+    }
     match deliveries.pending_count(hook.id).await {
         Ok(n) if n >= u64::from(hook.limits.max_pending) => {
             let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "too_many_pending");
@@ -93,7 +104,6 @@ pub async fn intake(
             return error(StatusCode::INTERNAL_SERVER_ERROR, "internal");
         }
     }
-    let id = delivery_id(&hook.verify, &headers, &raw);
     let kept: Value = kept_headers(&hook.verify, &headers)
         .into_iter()
         .map(|(k, v)| (k, Value::String(v)))
@@ -115,16 +125,20 @@ pub async fn intake(
             )
                 .into_response()
         }
-        Ok(None) => (
-            StatusCode::OK,
-            Json(json!({"status": "duplicate", "delivery_id": id})),
-        )
-            .into_response(),
+        Ok(None) => duplicate(&id),
         Err(e) => {
             tracing::error!(error = %e, "intake: storing the delivery failed");
             error(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         }
     }
+}
+
+fn duplicate(id: &str) -> Response {
+    (
+        StatusCode::OK,
+        Json(json!({"status": "duplicate", "delivery_id": id})),
+    )
+        .into_response()
 }
 
 /// The enabled hook `slug` whose owner (if personal) may act right now.

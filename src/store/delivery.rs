@@ -100,6 +100,17 @@ impl DeliveryStore {
             .map_err(db_err("delivery::insert"))
     }
 
+    /// Whether the hook already has delivery `delivery_id`, whatever its status.
+    pub async fn exists(&self, hook_id: Uuid, delivery_id: &str) -> Result<bool, StoreError> {
+        let n = hook_deliveries::Entity::find()
+            .filter(hook_deliveries::Column::HookId.eq(hook_id))
+            .filter(hook_deliveries::Column::DeliveryId.eq(delivery_id))
+            .count(&self.db)
+            .await
+            .map_err(db_err("delivery::exists"))?;
+        Ok(n > 0)
+    }
+
     /// How many of the hook's deliveries wait for a run.
     pub async fn pending_count(&self, hook_id: Uuid) -> Result<u64, StoreError> {
         let n = hook_deliveries::Entity::find()

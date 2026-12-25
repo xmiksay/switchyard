@@ -170,11 +170,11 @@ a space script only with `script.<slug>.call` — delegating through the owner's
 `delegated` without that grant) refuses save/enable (`422`); `versioning::approve` re-checks every
 trigger in its transaction and **stores `problems` instead of refusing** — every fire while
 broken is `refused`, no run. `POST /hooks/{slug}` (`server::triggers::intake`) reads no cookie or
-bearer: verify over the raw body (`trigger::verify`, `401`), `413`/`415`, `max_pending` → `503`,
-dedupe on `(hook, delivery_id)` → `200 duplicate`, else stored then `202`. The dispatcher works the
+bearer: verify over the raw body (`trigger::verify`, `401`), `413`/`415`, dedupe on `(hook, delivery_id)`
+→ `200 duplicate` (before backpressure), `max_pending` → `503`, else stored then `202`. The dispatcher works the
 delivery queue in Postgres (`claim_next`, `FOR UPDATE SKIP LOCKED`, `max_concurrent`) and retries
 only before the run's first `write` dispatch anywhere in its tree (`runs.first_write_at`,
-`RunLink::mark_write`; `state_*` does not count). The scheduler ticks over `next_run_at`: each due
+`RunLink::mark_write`, fail-closed: an unstored mark refuses the write; `state_*` does not count). The scheduler ticks over `next_run_at`: each due
 time recorded once (`started`/`skipped` on overlap/`missed` after an outage, no catch-up). Runs
 and deliveries of a space trigger are read by `admin` and the trigger's `review` claim; replay
 (`/api/hooks/{slug}/replay`) runs the script's draft for its author, a stored delivery only for
