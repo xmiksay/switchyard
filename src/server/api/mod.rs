@@ -41,6 +41,8 @@ mod hooks;
 pub(crate) mod instances;
 mod me;
 mod packs;
+mod plugins;
+mod plugins_views;
 mod replay;
 pub(crate) mod runs;
 mod schedules;
@@ -83,5 +85,6 @@ pub fn router() -> Router<AppState> {
         .merge(changes::router())
         .merge(hooks::router())
         .merge(schedules::router())
+        .merge(plugins::router())
         .merge(v1::router())
 }

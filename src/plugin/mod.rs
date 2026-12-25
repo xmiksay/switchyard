@@ -11,6 +11,7 @@ mod hooks;
 pub mod manifest;
 mod plan;
 mod report;
+mod status;
 mod uninstall;
 
 pub use apply::apply;
@@ -20,4 +21,5 @@ pub use report::{
     ApplyInput, ApplyReport, Change, Conflict, ObjectChange, PluginError, SecretInput,
     UninstallReport,
 };
+pub use status::{ObjectState, PluginObject, has_value, missing_config, objects};
 pub use uninstall::uninstall;

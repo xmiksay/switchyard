@@ -121,9 +121,6 @@ pub async fn apply(
             )]));
         }
     }
-    let pack = manifest
-        .resolved_pack(&input.params)
-        .map_err(PluginError::Invalid)?;
     let plugin_slug = slug(&manifest.plugin)?;
 
     let txn = stores.db().begin().await.map_err(db_err("plugin::apply"))?;
@@ -131,10 +128,20 @@ pub async fn apply(
     tx.version().lock().await?;
     let installed = tx.plugin().list().await?;
     let names: BTreeMap<Uuid, Slug> = installed.iter().map(|p| (p.id, p.slug.clone())).collect();
-    let ours = installed
-        .iter()
-        .find(|p| p.slug == plugin_slug)
-        .map(|p| p.id);
+    let row = installed.iter().find(|p| p.slug == plugin_slug);
+    let ours = row.map(|p| p.id);
+    // A parameter not given keeps its stored value; an empty one goes back to the default.
+    let mut params = row.map(|p| p.params.clone()).unwrap_or_default();
+    for (k, v) in &input.params {
+        if v.is_empty() {
+            params.remove(k);
+        } else {
+            params.insert(k.clone(), v.clone());
+        }
+    }
+    let pack = manifest
+        .resolved_pack(&params)
+        .map_err(PluginError::Invalid)?;
     let heads = load_heads(&tx).await?;
     let want = wanted(manifest, &pack)?;
     let found = conflicts::find(&tx, &heads, ours, &names, &want).await?;
@@ -149,7 +156,7 @@ pub async fn apply(
             &PluginWrite {
                 version: manifest.version.clone(),
                 manifest: yaml.to_owned(),
-                params: input.params.clone(),
+                params,
                 updated_by: author,
             },
         )

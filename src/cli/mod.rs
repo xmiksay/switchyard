@@ -11,6 +11,7 @@ use clap::{Parser, Subcommand};
 pub mod call;
 pub mod migrate;
 pub mod pack;
+pub mod plugin;
 pub mod script;
 pub mod secrets;
 pub mod serve;
@@ -75,6 +76,11 @@ pub enum Command {
         #[arg(long)]
         user: Option<String>,
     },
+    /// The built-in plugins: list them, or install / update one into the space as drafts.
+    Plugin {
+        #[command(subcommand)]
+        action: PluginAction,
+    },
     /// Manage service tokens.
     Token {
         #[command(subcommand)]
@@ -89,6 +95,23 @@ pub enum Command {
     Secrets {
         #[command(subcommand)]
         action: SecretsAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PluginAction {
+    /// The catalog and what is installed: versions, status, pending drafts, missing config.
+    List,
+    /// Install or update a built-in plugin as drafts (approve them in the UI). Takes no
+    /// secrets: an admin fills them in the UI.
+    Install {
+        name: String,
+        /// Report what would change without writing.
+        #[arg(long)]
+        dry_run: bool,
+        /// A non-secret parameter (`base_url=https://gitlab.example.com`); repeatable.
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        params: Vec<String>,
     },
 }
 
@@ -240,6 +263,7 @@ pub async fn run(cli: Cli) -> Result<()> {
             space: _,
             user,
         } => pack::import(&path, dry_run, user.as_deref()).await,
+        Command::Plugin { action } => plugin::run(action).await,
         Command::Token { action } => token::run(action).await,
         Command::User { action } => user::run(action).await,
         Command::Secrets { action } => secrets::run(action).await,

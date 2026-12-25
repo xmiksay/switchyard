@@ -7,6 +7,8 @@
 //! is `409`); an `editor` discards. A set that would not validate once switched is `422` and
 //! nothing is written. `SY_APPROVAL_FOUR_EYES` keeps every author of a set from approving it.
 
+use std::collections::BTreeMap;
+
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -45,6 +47,37 @@ struct EntryView {
     approved: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pending: Option<Value>,
+    /// The plugin the version came from (Fáze 5): the approver sees its label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin: Option<PluginTag>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PluginTag {
+    slug: String,
+    version: String,
+}
+
+type Plugins = BTreeMap<Uuid, PluginTag>;
+
+async fn plugins(state: &AppState) -> Result<Plugins, ApiError> {
+    Ok(state
+        .stores()
+        .plugin()
+        .list()
+        .await
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .map(|p| {
+            (
+                p.id,
+                PluginTag {
+                    slug: p.slug.as_str().to_owned(),
+                    version: p.version,
+                },
+            )
+        })
+        .collect())
 }
 
 #[derive(Debug, Serialize)]
@@ -73,7 +106,7 @@ struct DetailView {
     four_eyes: bool,
 }
 
-fn entry_view(e: &versioning::ChangeEntry, with_content: bool) -> EntryView {
+fn entry_view(e: &versioning::ChangeEntry, with_content: bool, plugins: &Plugins) -> EntryView {
     EntryView {
         kind: e.pending.kind,
         slug: e.pending.slug.as_str().to_owned(),
@@ -87,16 +120,17 @@ fn entry_view(e: &versioning::ChangeEntry, with_content: bool) -> EntryView {
             .then(|| e.approved.as_ref().map(|a| a.content.clone()))
             .flatten(),
         pending: (with_content && !e.pending.deleted).then(|| e.pending.content.clone()),
+        plugin: e.pending.plugin.and_then(|id| plugins.get(&id).cloned()),
     }
 }
 
-fn set_view(set: &ChangeSet, with_content: bool) -> SetView {
+fn set_view(set: &ChangeSet, with_content: bool, plugins: &Plugins) -> SetView {
     SetView {
         set_hash: set.hash.clone(),
         entries: set
             .entries
             .iter()
-            .map(|e| entry_view(e, with_content))
+            .map(|e| entry_view(e, with_content, plugins))
             .collect(),
     }
 }
@@ -117,7 +151,10 @@ async fn list(
     let sets = versioning::change_sets(&state.stores())
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(sets.iter().map(|s| set_view(s, false)).collect()))
+    let plugins = plugins(&state).await?;
+    Ok(Json(
+        sets.iter().map(|s| set_view(s, false, &plugins)).collect(),
+    ))
 }
 
 async fn load(state: &AppState, version_id: Uuid) -> Result<ChangeSet, ApiError> {
@@ -185,7 +222,7 @@ async fn detail(
         });
     }
     Ok(Json(DetailView {
-        set: set_view(&set, true),
+        set: set_view(&set, true, &plugins(&state).await?),
         tools,
         error,
         four_eyes: state.cfg.approval_four_eyes,
