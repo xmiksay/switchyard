@@ -317,12 +317,21 @@ async fn a_non_dumpable_server_hides_its_environ() {
 }
 
 #[tokio::test]
-async fn a_restart_removes_leftover_working_directories() {
+async fn a_restart_removes_leftover_run_directories_only() {
     let (exec, dir) = executor(4);
-    std::fs::create_dir_all(dir.join("old-run/nested")).unwrap();
-    std::fs::write(dir.join("old-run/nested/file"), b"x").unwrap();
+    let run = dir.join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(run.join("nested")).unwrap();
+    std::fs::write(run.join("nested/file"), b"x").unwrap();
+    std::fs::write(dir.join(Uuid::new_v4().to_string()), b"x").unwrap();
+    // Not a run id: an operator's file under a mistyped SY_COMMAND_WORKDIR survives.
+    std::fs::create_dir_all(dir.join("keep-me/nested")).unwrap();
     std::fs::write(dir.join("stray"), b"x").unwrap();
     exec.clean_workdir().unwrap();
-    assert!(dir.exists());
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    let mut left: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["keep-me", "stray"]);
+    assert!(dir.join("keep-me/nested").is_dir());
 }

@@ -71,6 +71,9 @@ impl CommandConfig {
         if !workdir.is_absolute() {
             bail!("SY_COMMAND_WORKDIR must be an absolute path");
         }
+        if workdir.parent().is_none() {
+            bail!("SY_COMMAND_WORKDIR must not be the root directory");
+        }
         Ok(Self {
             max_concurrent: max_concurrent as usize,
             workdir,
@@ -112,6 +115,7 @@ mod tests {
         assert!(parse(&[("SY_MAX_COMMANDS", "0")]).is_err());
         assert!(parse(&[("SY_COMMAND_MAX_DURATION", "0")]).is_err());
         assert!(parse(&[("SY_COMMAND_WORKDIR", "relative")]).is_err());
+        assert!(parse(&[("SY_COMMAND_WORKDIR", "/")]).is_err());
         assert!(parse(&[("SY_COMMAND_MEMORY_BYTES", "lots")]).is_err());
     }
 }
