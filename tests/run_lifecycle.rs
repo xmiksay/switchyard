@@ -7,7 +7,7 @@ mod nested_support;
 
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
@@ -37,10 +37,23 @@ async fn the_watchdog_ends_a_run_and_its_child_at_max_duration() -> Result<()> {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["status"], json!("timed_out"), "{body:?}");
     assert_eq!(body["outcome"], json!("timeout"));
-    let parent = &w.runs_of("a").await?[0];
+    let runs = w.runs_of("a").await?;
+    let parent = runs.first().context("the parent run on A is stored")?;
     assert!(parent.finished_at.is_some());
-    // The child run on B shares the parent's deadline and never outlives it.
-    let child = &w.runs_of("b").await?[0];
+    // The child run on B shares the parent's deadline and never outlives it. Its row is ended
+    // by the parent's stop, which may land just after the parent's response under load.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let child = loop {
+        let child = w.runs_of("b").await?.into_iter().next();
+        if let Some(c) = child.as_ref().filter(|c| c.finished_at.is_some()) {
+            break c.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no terminal child run on B within 5 s: {child:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert_eq!(child.parent_run_id, Some(parent.id));
     assert_eq!(child.status, RunState::TimedOut);
     assert!(child.finished_at.is_some());
