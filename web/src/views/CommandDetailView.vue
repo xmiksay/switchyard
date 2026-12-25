@@ -85,6 +85,15 @@ async function remove(): Promise<void> {
         <FieldRow label="env_from">
           <span class="font-mono text-xs">{{ Object.entries(command.env_from ?? {}).map(([k, v]) => `${k} ← ${v}`).join(", ") || "—" }}</span>
         </FieldRow>
+        <FieldRow label="output schema">
+          <pre class="font-mono text-xs whitespace-pre-wrap text-ink">{{ JSON.stringify(command.output_schema ?? {}, null, 2) }}</pre>
+        </FieldRow>
+        <FieldRow v-if="command.setup?.length" label="setup">
+          <pre class="font-mono text-xs whitespace-pre-wrap text-ink">{{ JSON.stringify(command.setup, null, 2) }}</pre>
+        </FieldRow>
+        <FieldRow v-if="command.state?.read?.length || command.state?.write?.length" label="state">
+          <span class="font-mono text-xs">read {{ (command.state?.read ?? []).join(", ") || "—" }} · write {{ (command.state?.write ?? []).join(", ") || "—" }}</span>
+        </FieldRow>
         <FieldRow label="limits">
           <span class="text-xs text-ink-dim">
             max {{ command.max_duration_ms / 1000 }} s · queue {{ command.queue_ttl_ms / 1000 }} s · output

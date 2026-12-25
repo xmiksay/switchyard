@@ -1,0 +1,186 @@
+<script setup lang="ts">
+// New/edit form for an agent (Fáze 7). Scalars are fields; the output schema, setup steps and
+// subagents are JSON (`lib/agents`). A space agent is a draft until approved — the approval shows
+// what it may reach (endpoints, tools, runner labels).
+import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ApiError } from "@/api";
+import type { AgentSpec, ScopeKind, SetupStep, SubagentSpec } from "@/api";
+import { useAgentsStore } from "@/stores/agents";
+import { useSessionStore } from "@/stores/session";
+import { blankAgent, parseJsonField, unknownPlaceholders } from "@/lib/agents";
+import { slugError } from "@/lib/slug";
+import PageHeader from "@/components/PageHeader.vue";
+import DetailSection from "@/components/DetailSection.vue";
+import LoadingState from "@/components/LoadingState.vue";
+import FormField from "@/components/form/FormField.vue";
+import ValidationErrors from "@/components/form/ValidationErrors.vue";
+import StringListEditor from "@/components/form/StringListEditor.vue";
+import CommandParamEditor from "@/components/form/CommandParamEditor.vue";
+import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
+
+const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
+const router = useRouter();
+const store = useAgentsStore();
+const roles = useSessionStore().me?.roles ?? [];
+const scope = ref<ScopeKind>(roles.includes("editor") || roles.includes("admin") ? "space" : "personal");
+const slugInput = ref(props.slug ?? "");
+const form = ref<AgentSpec>(blankAgent());
+const json = ref({ schema: "", setup: "", subagents: "" });
+const lists = ref({ endpoints: [] as string[], skills: [] as string[], allowed: [] as string[], disallowed: [] as string[] });
+const labels = ref("");
+const errors = ref<string[]>([]);
+const loading = ref(props.mode === "edit");
+const submitting = ref(false);
+const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
+const placeholderProblems = computed(() =>
+  unknownPlaceholders(form.value.prompt_template, form.value.params.map((p) => p.name)),
+);
+
+function load(a: AgentSpec): void {
+  form.value = { ...a };
+  json.value = {
+    schema: JSON.stringify(a.output_schema ?? {}, null, 2),
+    setup: JSON.stringify(a.setup ?? [], null, 2),
+    subagents: JSON.stringify(a.subagents ?? {}, null, 2),
+  };
+  lists.value = {
+    endpoints: [...(a.endpoints ?? [])],
+    skills: [...(a.skills ?? [])],
+    allowed: [...(a.allowed_tools ?? [])],
+    disallowed: [...(a.disallowed_tools ?? [])],
+  };
+  labels.value = a.runner.labels.join(", ");
+}
+
+onMounted(async () => {
+  if (props.mode === "edit" && props.slug) {
+    const existing = await store.fetchOne(props.slug);
+    if (existing) {
+      load(existing);
+      scope.value = existing.scope;
+    }
+    loading.value = false;
+  } else {
+    load(blankAgent());
+  }
+});
+
+function collect(): string[] {
+  const schema = parseJsonField<Record<string, unknown>>("output schema", json.value.schema, "object");
+  const setup = parseJsonField<SetupStep[]>("setup", json.value.setup, "array");
+  const subagents = parseJsonField<Record<string, SubagentSpec>>("subagents", json.value.subagents, "object");
+  const problems = [schema, setup, subagents].flatMap((r) => ("error" in r ? [r.error] : []));
+  if (problems.length) return problems;
+  const clean = (l: string[]) => l.map((x) => x.trim()).filter(Boolean);
+  form.value = {
+    ...form.value,
+    output_schema: "value" in schema ? schema.value : {},
+    setup: "value" in setup ? setup.value : [],
+    subagents: "value" in subagents ? subagents.value : {},
+    endpoints: clean(lists.value.endpoints),
+    skills: clean(lists.value.skills),
+    allowed_tools: clean(lists.value.allowed),
+    disallowed_tools: clean(lists.value.disallowed),
+    runner: { labels: clean(labels.value.split(",")) },
+  };
+  return [];
+}
+
+async function submit(): Promise<void> {
+  if (slugProblem.value) return;
+  errors.value = collect();
+  if (errors.value.length) return;
+  submitting.value = true;
+  try {
+    const slug = props.mode === "create" ? slugInput.value : props.slug!;
+    if (props.mode === "create") await store.create(slug, { ...form.value, scope: scope.value });
+    else await store.update(slug, form.value);
+    router.push(`/agents/${slug}`);
+  } catch (e) {
+    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  } finally {
+    submitting.value = false;
+  }
+}
+</script>
+
+<template>
+  <LoadingState v-if="loading" label="loading agent" />
+  <div v-else>
+    <PageHeader
+      :title="mode === 'create' ? 'New Agent' : `Edit ${props.slug}`"
+      subtitle="agent — Claude Code once on a runner; a space agent runs only once approved"
+      :back="{ to: '/agents', label: 'agents' }"
+    />
+    <ValidationErrors :errors="errors" />
+    <form class="flex flex-col gap-6" @submit.prevent="submit">
+      <DetailSection title="basics">
+        <div class="grid grid-cols-2 gap-4">
+          <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
+            <input v-model="slugInput" class="font-mono" :class="fieldClass" placeholder="pr-reviewer" />
+          </FormField>
+          <FormField v-if="mode === 'create'" label="scope">
+            <select v-model="scope" :class="fieldClass">
+              <option value="space">space (approved, space runners)</option>
+              <option value="personal">personal (your runners)</option>
+            </select>
+          </FormField>
+          <FormField label="model" required><input v-model="form.model" class="font-mono" :class="fieldClass" /></FormField>
+          <FormField label="effort">
+            <select v-model="form.effort" :class="fieldClass">
+              <option :value="undefined">—</option>
+              <option v-for="e in ['low', 'medium', 'high', 'xhigh', 'max']" :key="e" :value="e">{{ e }}</option>
+            </select>
+          </FormField>
+          <FormField label="max budget per run (USD)" required>
+            <input v-model.number="form.max_budget_usd" type="number" step="0.01" :class="fieldClass" />
+          </FormField>
+          <FormField label="daily budget (USD)">
+            <input v-model.number="form.daily_budget_usd" type="number" step="0.01" :class="fieldClass" />
+          </FormField>
+          <FormField label="max concurrent runs"><input v-model.number="form.max_concurrent" type="number" :class="fieldClass" /></FormField>
+          <FormField label="description"><input v-model="form.description" :class="fieldClass" /></FormField>
+        </div>
+      </DetailSection>
+      <DetailSection title="prompt">
+        <FormField label="system prompt (appended)"><textarea v-model="form.system_prompt" rows="3" :class="textareaClass" /></FormField>
+        <FormField label="prompt template ({{param}} from the vars; the caller's prompt follows as <input>)">
+          <textarea v-model="form.prompt_template" rows="4" class="font-mono" :class="textareaClass" />
+        </FormField>
+        <p v-if="placeholderProblems.length" class="text-xs text-error">no param named {{ placeholderProblems.join(", ") }}</p>
+        <div class="mt-3"><CommandParamEditor v-model="form.params" /></div>
+      </DetailSection>
+      <DetailSection title="result (output schema, JSON Schema)">
+        <textarea v-model="json.schema" rows="6" class="font-mono" :class="textareaClass" />
+      </DetailSection>
+      <DetailSection title="reach">
+        <div class="grid grid-cols-2 gap-4">
+          <FormField label="endpoints (over MCP, as mcp__sy-<endpoint>__<tool>)"><StringListEditor v-model="lists.endpoints" mono placeholder="github-ro" /></FormField>
+          <FormField label="skills"><StringListEditor v-model="lists.skills" mono placeholder="review-pr" /></FormField>
+          <FormField label="allowed tools"><StringListEditor v-model="lists.allowed" mono placeholder="Read" /></FormField>
+          <FormField label="disallowed tools (AskUserQuestion always)"><StringListEditor v-model="lists.disallowed" mono placeholder="WebFetch" /></FormField>
+          <FormField label="permission mode">
+            <select v-model="form.permission_mode" :class="fieldClass">
+              <option v-for="m in ['default', 'acceptEdits', 'plan', 'bypassPermissions']" :key="m" :value="m">{{ m }}</option>
+            </select>
+          </FormField>
+        </div>
+        <FormField label="subagents (JSON: name → {description, prompt, model?, tools?})">
+          <textarea v-model="json.subagents" rows="5" class="font-mono" :class="textareaClass" />
+        </FormField>
+      </DetailSection>
+      <DetailSection title="setup (JSON steps: checkout / run)">
+        <textarea v-model="json.setup" rows="5" class="font-mono" :class="textareaClass" />
+      </DetailSection>
+      <DetailSection title="runner and limits">
+        <div class="grid grid-cols-3 gap-4">
+          <FormField label="runner labels (comma-separated)"><input v-model="labels" class="font-mono" :class="fieldClass" /></FormField>
+          <FormField label="max duration (ms)" required><input v-model.number="form.max_duration_ms" type="number" :class="fieldClass" /></FormField>
+          <FormField label="queue ttl (ms)" required><input v-model.number="form.queue_ttl_ms" type="number" :class="fieldClass" /></FormField>
+        </div>
+      </DetailSection>
+      <div><button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save draft" }}</button></div>
+    </form>
+  </div>
+</template>

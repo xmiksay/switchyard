@@ -22,6 +22,8 @@ import CommandParamEditor from "@/components/form/CommandParamEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
 import { fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import { parseJsonField } from "@/lib/agents";
+import type { SetupStep } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
@@ -41,6 +43,9 @@ function blank(): PackCommand {
     max_duration_ms: 30000,
     queue_ttl_ms: 60000,
     max_output_bytes: 65536,
+    setup: [],
+    output_schema: {},
+    state: { read: [], write: [] },
   };
 }
 
@@ -87,6 +92,7 @@ onMounted(async () => {
     if (existing) {
       form.value = { ...existing };
       scope.value = existing.scope;
+      loadContract(existing);
     }
     loading.value = false;
   }
@@ -94,10 +100,32 @@ onMounted(async () => {
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 
+// Fáze 7: the output contract, setup steps and state keys, edited as JSON / lists.
+const schemaText = ref("{}");
+const setupText = ref("[]");
+const stateRead = ref<string[]>([]);
+const stateWrite = ref<string[]>([]);
+function loadContract(c: PackCommand): void {
+  schemaText.value = JSON.stringify(c.output_schema ?? {}, null, 2);
+  setupText.value = JSON.stringify(c.setup ?? [], null, 2);
+  stateRead.value = [...(c.state?.read ?? [])];
+  stateWrite.value = [...(c.state?.write ?? [])];
+}
+function applyContract(): string[] {
+  const schema = parseJsonField<Record<string, unknown>>("output schema", schemaText.value, "object");
+  const setup = parseJsonField<SetupStep[]>("setup", setupText.value, "array");
+  const problems = ["error" in schema ? schema.error : "", "error" in setup ? setup.error : ""].filter(Boolean);
+  if ("value" in schema) form.value.output_schema = schema.value;
+  if ("value" in setup) form.value.setup = setup.value;
+  form.value.state = { read: stateRead.value.filter(Boolean), write: stateWrite.value.filter(Boolean) };
+  return problems;
+}
+
 async function submit(): Promise<void> {
   if (slugProblem.value) return;
+  errors.value = applyContract();
+  if (errors.value.length) return;
   submitting.value = true;
-  errors.value = [];
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value });
@@ -191,6 +219,36 @@ async function submit(): Promise<void> {
           <span class="font-mono">{{ credentialed.map((i) => i.slug).join(", ") || "none" }}</span>
         </p>
         <KeyValueEditor v-model="envFrom" />
+      </DetailSection>
+
+      <DetailSection title="result (output schema)">
+        <p class="mb-3 text-xs text-ink-dim">
+          The script returns its value by writing strict JSON to <code>"$SY_RESULT"</code> (e.g.
+          <code>printf '"ok"' &gt; "$SY_RESULT"</code>). It is checked against this JSON Schema and is what every
+          caller gets — MCP, HTTP and <code>command()</code>; the log and exit code stay in the run's detail.
+          <code>{}</code> accepts anything (<code>null</code> when nothing was written).
+        </p>
+        <textarea v-model="schemaText" rows="6" class="font-mono" :class="textareaClass" />
+      </DetailSection>
+
+      <DetailSection title="setup">
+        <p class="mb-3 text-xs text-ink-dim">
+          Steps run in the workspace before the script: <code>{"checkout": {"url", "ref", "path", "auth"}}</code> (the
+          instance's token only for that git, its origin must be the URL's) and
+          <code>{"run": {"script": [..], "max_duration_ms"}}</code>.
+        </p>
+        <textarea v-model="setupText" rows="6" class="font-mono" :class="textareaClass" />
+      </DetailSection>
+
+      <DetailSection title="state">
+        <p class="mb-3 text-xs text-ink-dim">
+          <code>ns/key</code> entries. A read key arrives as <code>SY_STATE_&lt;NS&gt;_&lt;KEY&gt;</code> (JSON); a write key is
+          set by a <code>ns/key=&lt;JSON&gt;</code> line in <code>"$SY_STATE"</code>, applied only when the run succeeds.
+        </p>
+        <div class="grid grid-cols-2 gap-4">
+          <FormField label="read"><StringListEditor v-model="stateRead" mono placeholder="ci/last-sha" /></FormField>
+          <FormField label="write"><StringListEditor v-model="stateWrite" mono placeholder="ci/last-sha" /></FormField>
+        </div>
       </DetailSection>
 
       <DetailSection title="limits">

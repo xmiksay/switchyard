@@ -78,20 +78,22 @@ async function run(): Promise<void> {
         <StatusPill :label="result.outcome ?? result.status" :tone="runTone(result.status, result.outcome)" />
         <span v-if="result.draft" class="text-xs text-write">draft</span>
         <RouterLink :to="`/runs/${result.run_id}`" class="text-xs text-read hover:underline">run</RouterLink>
-        <span v-if="result.value" class="font-mono text-xs text-ink-dim">
-          exit {{ result.value.exit_code ?? "—" }} · signal {{ result.value.signal ?? "—" }} · {{ result.value.duration_ms }} ms
+        <span v-if="result.exec" class="font-mono text-xs text-ink-dim">
+          exit {{ result.exec.exit_code ?? "—" }} · signal {{ result.exec.signal ?? "—" }} · {{ result.exec.duration_ms ?? "—" }} ms
         </span>
       </div>
       <p v-if="result.error" class="text-xs text-error">{{ result.error }}</p>
-      <template v-if="result.value">
+      <div class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">result ($SY_RESULT)</div>
+      <JsonViewer :value="result.value ?? null" />
+      <template v-if="result.exec">
         <div class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">
-          stdout<span v-if="result.value.truncated.stdout"> · truncated</span>
+          stdout<span v-if="result.exec.truncated?.stdout"> · truncated</span>
         </div>
-        <pre class="max-h-64 overflow-auto bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{{ result.value.stdout }}</pre>
+        <pre class="max-h-64 overflow-auto bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{{ result.exec.stdout }}</pre>
         <div class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">
-          stderr<span v-if="result.value.truncated.stderr"> · truncated</span>
+          stderr<span v-if="result.exec.truncated?.stderr"> · truncated</span>
         </div>
-        <pre class="max-h-64 overflow-auto bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{{ result.value.stderr }}</pre>
+        <pre class="max-h-64 overflow-auto bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{{ result.exec.stderr }}</pre>
       </template>
       <JsonViewer v-if="result.exec" :value="result.exec" />
     </div>

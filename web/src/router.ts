@@ -147,6 +147,24 @@ const routes: RouteRecordRaw[] = [
     props: (route) => ({ mode: 'edit', slug: route.params.slug }),
   },
 
+  { path: '/agents', name: 'agents', component: () => import('@/views/AgentsListView.vue') },
+  { path: '/agents/new', name: 'agent-new', component: () => import('@/views/AgentFormView.vue'), props: { mode: 'create' } },
+  { path: '/agents/:slug', name: 'agent-detail', component: () => import('@/views/AgentDetailView.vue'), props: true },
+  {
+    path: '/agents/:slug/edit',
+    name: 'agent-edit',
+    component: () => import('@/views/AgentFormView.vue'),
+    props: (route) => ({ mode: 'edit', slug: route.params.slug }),
+  },
+  { path: '/skills', name: 'skills', component: () => import('@/views/SkillsListView.vue') },
+  { path: '/skills/new', name: 'skill-new', component: () => import('@/views/SkillFormView.vue'), props: { mode: 'create' } },
+  {
+    path: '/skills/:slug/edit',
+    name: 'skill-edit',
+    component: () => import('@/views/SkillFormView.vue'),
+    props: (route) => ({ mode: 'edit', slug: route.params.slug }),
+  },
+
   { path: '/endpoints', name: 'endpoints', component: () => import('@/views/EndpointsListView.vue') },
   {
     path: '/endpoints/new',

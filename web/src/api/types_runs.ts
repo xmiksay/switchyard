@@ -147,6 +147,6 @@ export interface RunFilterParams {
 /** One line of a command run's live output (`GET /api/runs/{id}/output`, Fáze 6), masked. */
 export interface RunOutputLine {
   seq: number;
-  stream: "stdout" | "stderr";
+  stream: "stdout" | "stderr" | "agent";
   line: string;
 }

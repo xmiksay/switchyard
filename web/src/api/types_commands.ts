@@ -27,7 +27,27 @@ export interface PackCommand {
   max_duration_ms: number;
   queue_ttl_ms: number;
   max_output_bytes: number;
+  /** Steps run in the workspace before the script (Fáze 7). */
+  setup?: SetupStep[];
+  /** JSON Schema of `$SY_RESULT` (mandatory; `{}` accepts anything, `null` when not written). */
+  output_schema: Record<string, unknown>;
+  /** State keys read as `SY_STATE_*` variables and written through `$SY_STATE`. */
+  state?: { read?: string[]; write?: string[] };
 }
+
+/** A setup step (Fáze 7): a git checkout with an instance's credential, or shell lines. */
+export type SetupStep =
+  | {
+      checkout: {
+        url: string;
+        ref: string | { param: string };
+        path: string;
+        depth?: number;
+        auth?: string;
+        username?: string;
+      };
+    }
+  | { run: { script: string[]; cwd?: string; env?: Record<string, string>; env_from?: Record<string, string>; max_duration_ms: number } };
 
 export interface CommandView extends PackCommand, ScopeFields {
   slug: string;
@@ -37,21 +57,25 @@ export type CommandPreview =
   | { ok: true; argv: string[]; script: string[]; env: Record<string, string>; runner: { labels: string[] } }
   | { ok: false; error: string; param: string | null };
 
-export interface CommandOutput {
-  exit_code: number | null;
-  signal: number | null;
-  stdout: string;
-  stderr: string;
-  duration_ms: number;
-  truncated: { stdout: boolean; stderr: boolean };
+/** What a command's process did, in the run's detail (`runs.exec`) — never in its value. */
+export interface CommandExec {
+  exit_code?: number | null;
+  signal?: number | null;
+  stdout?: string | null;
+  stderr?: string | null;
+  duration_ms?: number;
+  error_kind?: string;
+  truncated?: { stdout: boolean; stderr: boolean };
+  [key: string]: unknown;
 }
 
 export interface CommandTestResult {
   run_id: string;
   status: RunStatus;
   outcome: RunOutcome | null;
-  value: CommandOutput | null;
-  exec: Record<string, unknown> | null;
+  /** `$SY_RESULT`, checked against the output schema — what every caller gets. */
+  value: unknown;
+  exec: CommandExec | null;
   error: string | null;
   draft: boolean;
 }
