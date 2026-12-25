@@ -55,6 +55,8 @@ pub(super) async fn import_space(
     let heads_script = versioning::objects(stores, ObjectKind::Script).await?;
     let heads_cmd = versioning::objects(stores, ObjectKind::Command).await?;
     let heads_ep = versioning::objects(stores, ObjectKind::Endpoint).await?;
+    let heads_skill = versioning::objects(stores, ObjectKind::Skill).await?;
+    let heads_agent = versioning::objects(stores, ObjectKind::Agent).await?;
 
     // Services, with the pack's api_calls merged into their member maps.
     let mut services: BTreeMap<Slug, ServiceContent> = BTreeMap::new();
@@ -167,6 +169,29 @@ pub(super) async fn import_space(
             &mut report.commands,
             slug,
             Content::Command(command.clone()),
+            head,
+        )?;
+    }
+    // Skills and agents (Fáze 7); the change set's dependency order materializes them.
+    for (slug_str, skill) in &pack.skills {
+        let slug = convert::parse_slug(slug_str)?;
+        let head = heads_skill.get(&slug);
+        push(
+            &mut changes,
+            &mut report.skills,
+            slug,
+            Content::Skill(skill.clone()),
+            head,
+        )?;
+    }
+    for (slug_str, agent) in &pack.agents {
+        let slug = convert::parse_slug(slug_str)?;
+        let head = heads_agent.get(&slug);
+        push(
+            &mut changes,
+            &mut report.agents,
+            slug,
+            Content::Agent(agent.clone()),
             head,
         )?;
     }

@@ -223,7 +223,7 @@ na externí aplikaci neodkazuje vůbec.
 | `oauth` | refresh token z `authorization_code` | osobní | uživatel jako on sám (GitHub, Google…) |
 | `token` | ručně zadaný token s expirací (PAT, API klíč) | osobní, nebo ve space aplikační | služba bez OAuth |
 | `app` | `client_credentials` / `app_installation` | aplikační | identita aplikace, webhooky |
-| `runner_login` | existující přihlášení Claude CLI na konkrétním runneru | aplikační | Claude účet agenta ([`agents.md`](agents.md)) |
+| `runner_login` | rezervované; Fáze 7 přihlášení Claude CLI neřeší (je to věc provozovatele runneru, Rozhodnutí 7/Q2) | — | — |
 
 Osobní autorizace (`oauth`, osobní `token`) používá jen osobní prostor vlastníka.
 Space je nikdy nevolá a půjčovat je nejde. Zanikají s `user disable` vlastníka.
@@ -375,6 +375,7 @@ Schvalování (definer rights, balíčky, hash) a verze space věcí (piny, sady
   nejde přesunout do jiného řádku. `switchyard secrets rotate` přešifruje vše na aktivní klíč.
 - **Žádný credential z env (2b, O3).** `SY_CRED_*` je pryč: každý secret je zapečetěný v DB.
   Jedinou výjimkou je client secret login IdP (`SY_OIDC_CLIENT_SECRET`), konfigurace provozovatele.
+- **Run token agenta (F7)** `sy_run_…` (sha256 v `runs.run_token_hash`): jen během runu, jen `/mcp/{endpoint}` jeho endpointů (space: `Subject::RunToken`, osobní: vlastník zúžený na ně), nikdy `/api/v1` ani control plane, bez delegace.
 - **Command nevidí env serveru ani runneru (F4, F6)**: běží jen na runneru s prázdným env. Jen `env_from` předá raw credential `token`/`app` instance (výjimka z I4) — server ho pošle jen tomuto runneru v rámci `lease`; runner token (`sy_runner_`, v DB jen sha256) neotevře nic jiného než `/runner/connect` ([Rozhodnutí 6](approvals.md#rozhodnutí-6)).
 - **Šev `SecretBackend` (2b).** Pečetění a otevírání jde přes trait `secret::SecretBackend`;
   dnes jediná implementace je lokální keyring. Vault/OpenBao Transit je **volitelná budoucí**

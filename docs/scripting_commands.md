@@ -1,16 +1,17 @@
 # Scripting: `command(slug, args)`
 
-Part of [`scripting.md`](scripting.md) (roadmap Fáze 4, reshaped in Fáze 6; decisions in
-[`approvals.md`](approvals.md#rozhodnutí-4) and [Rozhodnutí 6](approvals.md#rozhodnutí-6);
-runners in [`runners.md`](runners.md)).
+Part of [`scripting.md`](scripting.md) (roadmap Fáze 4, reshaped in Fáze 6 and 7; decisions in
+[`approvals.md`](approvals.md#rozhodnutí-4), [Rozhodnutí 6](approvals.md#rozhodnutí-6) and
+[Rozhodnutí 7](roadmap.md#rozhodnutí-7); runners in [`runners.md`](runners.md)).
 
 ```rune
-let r = command("dig", #{ name: host }).await?;
-if r.exit_code != 0 {
-    return Err(#{ kind: "dig_failed", message: r.stderr });
+// The command's script ends with `dig +short "$name" | jq -R -s 'split("\n")' > "$SY_RESULT"`
+// and its output_schema is {"type": "array", "items": {"type": "string"}}.
+match command("dig", #{ name: host }).await {
+    Ok(addresses) => addresses,
+    Err(e) if e.kind == "exit" => Err(#{ kind: "dig_failed", message: e.stderr }),
+    Err(e) => Err(e),
 }
-// stdout is the whole log, the `$ dig …` echo line included (a dedicated return value: Fáze 7).
-r.stdout.split("\n").filter(|l| !l.starts_with("$ ")).collect::<Vec>()
 ```
 
 Runs one **command** — a shell script a **runner** executes with typed parameters as environment
@@ -38,9 +39,27 @@ commands:
   NUL), run in order as **one** `/bin/sh -e` script: variables and `cd` carry over, the first
   failing line ends the job with that line's exit code. Before each line the runner prints
   `$ <line>` to **stdout**, interleaved with the command's own output like a GitLab job log
-  (masked like the rest of it). A command's result — the MCP tool result, `command()`'s `stdout`
-  — is therefore that whole log, echo lines included. There is no dedicated way to return a
-  value yet: a `$SY_RESULT` file or a `sy-return` helper is deferred to Fáze 7.
+  (masked like the rest of it). That log stays in the run's detail; it is never the result.
+- **The result is `$SY_RESULT` (Fáze 7).** The script writes its value as **strict JSON** to the
+  file `"$SY_RESULT"` (`printf '"ok"' > "$SY_RESULT"`, `jq … > "$SY_RESULT"`). After a zero exit
+  it is parsed and validated against the command's mandatory **`output_schema`** (JSON Schema,
+  draft 2020-12): that value is what every caller gets — the MCP tool result (`outputSchema` +
+  `structuredContent` for an object schema), `/api/v1` and `command()`. No file is `null`
+  (fine for `{}`); invalid JSON, a file over `max_output_bytes` or a value the schema refuses
+  is `output_schema_violation`.
+- **State (Fáze 7).** `state: {read: [ns/key…], write: [ns/key…]}` declares the script-state keys
+  it uses (in the hash, shown at approval). A read key arrives as the variable
+  `SY_STATE_<NS>_<KEY>` (upper-cased, other characters `_`; its JSON; unset when absent; a
+  `hash` entry cannot be read). A write is a line `ns/key=<JSON>` in the file `"$SY_STATE"`
+  (`ns/key=` deletes; the last line per key wins), applied **only when the run succeeded**, in
+  one transaction, and refused whole as `state_conflict` when a key the run also read changed
+  meanwhile (CAS), as `state_invalid` for an undeclared key or bad JSON. A draft writes its
+  version's layer.
+- **Setup (Fáze 7).** `setup` steps run first in the run's workspace (`$SY_WORKSPACE`, the
+  script's cwd): `checkout` (`url` — https, its origin the `auth` instance's; `ref` static or
+  `{param: x}` with a `pattern`; `path`; `depth`; `auth` a `token`/`app` instance whose token
+  reaches only that `git`; `username`) and `run` (shell lines, `cwd`, `env`, `env_from`,
+  `max_duration_ms`; the params as variables). A failing step is `setup_failed`.
 - **Parameters are variables, never text.** Each param's value reaches the process only as the
   environment variable of its name (`"$name"` in the script) — it is never interpolated into the
   script, so `"a; rm -rf /"` is just a value. Strings verbatim, numbers and booleans as their JSON
@@ -86,10 +105,8 @@ reaches `runs.*`, `run_events` or the log.
 
 ## Result
 
-`Ok(#{exit_code, signal, stdout, stderr, duration_ms, truncated: #{stdout, stderr}, run_id})`
-for **every process that ran to its end** — whatever its exit code: the script decides what a
-non-zero exit means. (The child run itself is `failed`/`error` for a non-zero exit or a signal,
-`succeeded`/`ok` for 0.)
+`Ok(value)` — the `$SY_RESULT` value checked against `output_schema` (Rozhodnutí 7/Q7) — for a
+successful run (zero exit, a conforming result, its state writes applied).
 
 `Err(e)` otherwise — a tagged object with `kind`, `message` and, where a run exists, `run_id`:
 
@@ -102,7 +119,11 @@ non-zero exit means. (The child run itself is `failed`/`error` for a non-zero ex
 | `write_not_marked` | The run's first write could not be recorded; nothing was handed to a runner (fail-closed). |
 | `expired` | No eligible runner took it within `queue_ttl`. Nothing ran. |
 | `interrupted` | Its runner went away mid-run (lost heartbeat, revoked, server restart). How it ended is unknown. |
-| `timeout` | The process passed `max_duration` and was killed; also `stdout`, `stderr`, `truncated` so far. |
+| `exit` | The process ended with a non-zero exit code or a signal; also `exit_code`, `signal`, `stdout`, `stderr`. |
+| `output_schema_violation` | `$SY_RESULT` is not JSON, too large, or the schema refuses it. |
+| `setup_failed` | A setup step failed; the script never ran. |
+| `state_conflict` / `state_invalid` / `state` | A `$SY_STATE` key changed since it was read / an undeclared key or bad JSON / a read key could not be read. Nothing was written. |
+| `timeout` | The process passed `max_duration` and was killed; also `stdout`, `stderr` so far. |
 | `spawn_failed` | The runner could not start the process (its working directory, the shim). A missing program is a finished process with exit code 127 and the reason in `stderr`. |
 | `runners_disabled` | A personal command while personal runners are off. |
 | `budget_exceeded` | The calling run's call budget is spent: `command()` takes **one call** of it. |

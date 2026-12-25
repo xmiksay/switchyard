@@ -283,7 +283,10 @@ labely; kód má práva uživatele daemonu (O4, bez `RUN_AS`). Nástroje dodá o
 ## 8. Agent
 
 Workspace, setup, Claude Code runtime, účet, rozhraní zpráv a zobrazení session:
-[`agents.md`](agents.md).
+[`agents.md`](agents.md). Stav po Fázi 7 ([Rozhodnutí 7](roadmap.md#rozhodnutí-7)): `agent` a
+`skill` jsou verzované balíčky, agent běží `oneshot` na runneru (`AgentRuntime` = `ClaudeCode`),
+setup (`checkout`, `run`) mají i commandy, výsledek commandu je `$SY_RESULT` a stav jde přes
+`state: {read, write}` (`SY_STATE_*` v leasu, `$SY_STATE` po úspěchu atomicky s CAS).
 
 ---
 
@@ -355,8 +358,8 @@ trait na skutečný šev a dnes jedna implementace; žádné spekulativní obecn
 
 | Vrstva | Rozhraní (trait / kontrakt) | Dnes | Později |
 |---|---|---|---|
-| exekuce commandů | `exec::CommandExecutor` (jedna metoda `execute`, fronta v backendu, cancel = drop) | `RunnerExecutor` (server → runner), `LocalExecutor` (daemon) | k8s Job; setup kroky agenta |
-| agent | `AgentRuntime` | — (Fáze 7) | Claude Code → další CLI |
+| exekuce jobů | `exec::JobExecutor` (jedna metoda `execute`, fronta v backendu, cancel = drop; job = setup + command nebo agent) | `RunnerExecutor` (server → runner), `LocalExecutor` (daemon) | k8s Job |
+| agent | `agent::runtime::AgentRuntime` (v daemonu) | `ClaudeCode` | další CLI |
 | skripty | `script::ScriptEngine` = spustitelný balíček (vstup + host API → výsledek); host API (`api`, `endpoint`, `command`, `agent*`, `state_*`, `event`) | `RuneEngine` | deklarativní YAML pravidla (`on`/`when`/`steps`, viz [`roadmap.md`](roadmap.md) Později), jiný engine |
 | kryptografie | `secret::SecretBackend` | lokální keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (volitelně; šifrované hodnoty dál v Postgresu) |
 | získání tokenu | `credential::TokenExchanger` (token endpoint) | OAuth token endpoint: OBO, RFC 8693, client credentials | GitHub App installation, další toky |
@@ -371,9 +374,10 @@ formát claimů v IdP, HTTP API `/api/v1`, jména MCP toolů a host API skriptů
 ## 12. Invarianty
 
 I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na commandy), I5 a I6 (rozšířeno
-o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: Claude `token`
-v env agenta, token externího MCP v `.mcp.json`, git token z credential helperu a soubory
-po setupu a `env_from` commandu (raw credential `token`/`app` instance jde jen v rámci `lease`
+o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: přihlášení Claude CLI
+provozovatele runneru (switchyard ho nikdy nemá, Q2), run token agenta (jen v env, `.mcp.json`
+ho jen odkazuje), git token (jen v `GIT_CONFIG_*` env procesu `git` v kroku `checkout`, nikdy
+v `.git/config`), token externího MCP (později) a `env_from` commandu (raw credential `token`/`app` instance jde jen v rámci `lease`
 na runner a do env procesu, F4/F6). Výstup commandů maskuje runner i server (i přes hranici
 ořezu) a do `runs.*` ani `run_events` se credential nedostane. I3 platí pro commandy: hodnota
 parametru je vždy jen proměnná prostředí, nikdy text skriptu (F6).

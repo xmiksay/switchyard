@@ -1,10 +1,12 @@
 # switchyard — runnery
 
-Část [`design.md`](design.md) §7. Pořadí v [`roadmap.md`](roadmap.md) (Fáze 6 hotová, Fáze 9
-k8s). Rozhodnutí v [`approvals.md`](approvals.md#rozhodnutí-6).
+Část [`design.md`](design.md) §7. Pořadí v [`roadmap.md`](roadmap.md) (Fáze 6 a 7 hotové, Fáze 9
+k8s). Rozhodnutí v [`approvals.md`](approvals.md#rozhodnutí-6) a
+[Rozhodnutí 7](roadmap.md#rozhodnutí-7).
 
-**Stav po Fázi 6:** commandy běží **jen na runnerech**, server žádný proces nespouští
-(Rozhodnutí 6/O1). Binárka `switchyard-runner` má zatím jeden režim:
+**Stav po Fázi 7:** commandy i agenti běží **jen na runnerech**, server žádný proces nespouští
+(Rozhodnutí 6/O1). Job = kroky `setup` + hlavní proces (command nebo agent). Binárka
+`switchyard-runner` má zatím jeden režim:
 
 - **daemon**: dlouho běží (PC vývojáře, VPS) a sám se připojí odchozím WebSocketem na
   `/runner/connect`, takže funguje i za NATem. Autentizuje se runner tokenem.
@@ -45,7 +47,7 @@ k8s). Rozhodnutí v [`approvals.md`](approvals.md#rozhodnutí-6).
   a spuštěný jako root jen zaloguje varování. Neschválený kód smí na space runner jen autor
   s rolí approver/admin (O6); jinak běží na vlastním osobním runneru.
 
-## Protokol v1
+## Protokol v2
 
 JSON textové rámce `{"type": …}` přes jeden WebSocket (`GET /runner/connect`, token jen v
 hlavičce `Authorization: Bearer`, nikdy v query). Neznámý typ nebo pole = chyba protokolu
@@ -53,13 +55,13 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 
 | Směr | Rámec | Obsah |
 |---|---|---|
-| R→S | `hello` | `{protocol: 1, runner_version, hostname, capacity, leases}` do 10 s po spojení. Jiný `protocol` → `error protocol_unsupported` + close. |
+| R→S | `hello` | `{protocol: 2, runner_version, hostname, capacity, leases}` do 10 s po spojení. Jiný `protocol` (i 1 z Fáze 6) → `error protocol_unsupported` + close: runnery se aktualizují spolu se serverem (jeden image). |
 | S→R | `welcome` | `{runner_id, name, scope, labels, heartbeat_ms, lease_ttl_ms, max_message_bytes, token_expires_at, token_ttl_ms}`. Leasy z `hello`, které server nezná, dostanou `cancel`. |
 | R→S | `heartbeat` | `{leases}` každých `heartbeat_ms`. Server prodlouží jen leasy, které drží tento runner; na cizí nebo neznámé pošle `cancel`. |
-| S→R | `lease` | `{lease, run_id, command, argv, env, mask, max_duration_ms, max_output_bytes}`. Jediný rámec, ve kterém putuje credential (I4); `mask` jmenuje proměnné, jejichž hodnoty výstup nesmí ukázat. |
+| S→R | `lease` | `{lease, run_id, name, setup: [checkout {path, url, git_ref, depth?, username?, token_var?, env} \| run {cwd, argv, env, max_duration_ms}], main: command {argv, env, state_file} \| agent {prompt, model, effort?, max_budget_usd, system_prompt?, output_schema, allowed_tools, disallowed_tools, permission_mode, files, mcp, env}, mask, max_duration_ms, max_output_bytes}`. Jediný rámec, ve kterém putuje credential (I4); `mask` jmenuje proměnné (napříč všemi `env`), jejichž hodnoty výstup nesmí ukázat. `max_duration_ms` kryje setup i hlavní proces. Žádný Claude účet (Q2). |
 | R→S | `started` | `{lease}`: proces startuje → run `running`. |
-| R→S | `event` | `{lease, seq, stream, line}`: jeden řádek, maskovaný runnerem, nejvýš 4 KiB. |
-| R→S | `finish` | `{lease, result}`: `exited {exit_code, signal, timed_out, duration_ms, queued_ms, stdout, stderr}` (maskované a oříznuté) nebo `spawn_failed {message}`. |
+| R→S | `event` | `{lease, seq, stream: stdout \| stderr \| agent, line}`: jeden řádek, maskovaný runnerem, nejvýš 4 KiB (`agent` = stream-json řádek CLI). |
+| R→S | `finish` | `{lease, result}`: `exited {exit_code, signal, timed_out, duration_ms, queued_ms, stdout, stderr, result?, state?, agent?}` (maskované a oříznuté; `result` = `$SY_RESULT`, `state` = `$SY_STATE`, `agent` = co runtime viděl: verze CLI, model, `subtype`, `structured_output`, `total_cost_usd`, …), `setup_failed {step, exit_code, timed_out, message, …}` nebo `spawn_failed {message}`. |
 | S→R | `cancel` | `{lease}`: Stop, watchdog serveru, revokace, restart, neznámý lease. Runner zahodí job (zabije skupinu procesů). |
 | R→S | `token_refresh`, `token_ack` | obnova tokenu (viz výše). |
 | S→R | `token` | `{token, expires_at}`. |
@@ -73,7 +75,7 @@ Tři odmítnutí za minutu spojení zavřou. Rámce k leasu, který server sám 
 lease, revokace), server po dobu lease TTL tiše zahazuje a nepočítá je: runner je mohl odeslat,
 než `cancel` zpracoval. Heartbeat zapisuje `last_seen_at` nejvýš jednou za šest heartbeatů. Na runner smí být **jedno živé spojení**: druhé dostane
 `already_connected` a zaloguje se. Spojení bez rámce déle než lease TTL server zavře. Velikost
-rámce nejvýš `64 KiB + 12 × SY_COMMAND_MAX_OUTPUT_BYTES`.
+rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` agenta nejvýš 2 MiB).
 
 ## Dispatch, lease a stavy
 
@@ -100,18 +102,35 @@ rámce nejvýš `64 KiB + 12 × SY_COMMAND_MAX_OUTPUT_BYTES`.
 serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback), `SY_RUNNER_TOKEN_FILE`
 (výchozí `$XDG_CONFIG_HOME/switchyard-runner/token`), `SY_RUNNER_CAPACITY` (2),
 `SY_RUNNER_WORKDIR` (`/tmp/sy-runner`), `SY_RUNNER_MEMORY_BYTES`, `SY_RUNNER_MAX_FILE_BYTES`,
-`SY_COMMAND_MAX_DURATION`, `SY_COMMAND_MAX_OUTPUT_BYTES`. Žádná DB, žádná konfigurace serveru.
+`SY_COMMAND_MAX_DURATION`, `SY_COMMAND_MAX_OUTPUT_BYTES`, a od Fáze 7 `SY_RUNNER_GIT`
+(`/usr/bin/git`), `SY_RUNNER_CLAUDE` (`/usr/local/bin/claude`), `SY_RUNNER_CLAUDE_CONFIG_DIR`
+a `SY_RUNNER_AGENT_MEMORY_BYTES` (0 = bez `RLIMIT_AS`; Node/V8 si rezervuje velký virtuální
+prostor). Žádná DB, žádná konfigurace serveru, **žádný Claude credential**.
 
 - Job běží přes `LocalExecutor` a shim `__exec` vlastní binárky (rlimity, `no_new_privs`,
   vlastní skupina procesů, prázdné prostředí, `0700` adresář `{workdir}/{run_id}`, TERM → grace
   → KILL). Při startu smaže z workdiru adresáře pojmenované jako run id.
-- **Pracovní adresář je ve F6 jen prázdný `{workdir}/{run_id}`**: runner ho pro každý run
-  založí a po doběhnutí smaže, nic do něj nepřipravuje. Git checkout a příprava workdiru přijdou
-  ve Fázi 7 jako fáze `setup`, společná pro commandy i agenty.
+- **Workspace (F7):** `{workdir}/{run_id}/` (`0700`, smaže se s jobem): `ws/` je cwd setupu i
+  hlavního procesu (`SY_WORKSPACE`), `home/` je `HOME` a `TMPDIR` (žádný `~/.gitconfig` ani
+  `~/.claude` hostitele), `.sy/result` a `.sy/state` jsou `$SY_RESULT` a `$SY_STATE` (mimo `ws/`).
+- **Setup:** každý krok je proces. `checkout` = `git init`, `remote add`, `fetch` jednoho refu
+  (protokoly kromě `https` — a `http` na loopback — vypnuté, hooky vypnuté) a `checkout --detach
+  FETCH_HEAD`; token instance je jen v `GIT_CONFIG_*` hlavičce `Authorization: Basic` toho
+  procesu (nikdy `.git/config`) a maskuje se i v base64. `run` = shellové řádky s parametry
+  jako proměnnými. První selhání → `setup_failed`, hlavní proces se nespustí.
 - Před každým řádkem skriptu se vypíše `$ <řádek>` na **stdout**, prokládaně s výstupem příkazů
-  jako log jobu v GitLabu. Výsledek commandu (výsledek MCP toolu, `stdout` z `command()`) je tedy
-  celý stdout včetně těchto řádků; echo se maskuje stejně jako ostatní výstup. Zvláštní způsob,
-  jak vrátit hodnotu, zatím není (Fáze 7).
+  jako log jobu v GitLabu. Log zůstává v detailu runu; **hodnota** commandu je přísný JSON
+  v `$SY_RESULT` (validovaný proti `output_schema`), zápisy stavu řádky `ns/key=<JSON>`
+  v `$SY_STATE` (server je provede jen u úspěšného runu).
+- **Agent (F7):** runtime `ClaudeCode` zapíše `files` do `ws/.claude/`, `ws/.mcp.json`
+  (`sy-<endpoint>` → `{SY_RUNNER_SERVER}/mcp/<endpoint>`, `Authorization: Bearer
+  ${SY_RUN_TOKEN}` — token jen v env procesu) a spustí `claude -p … --output-format stream-json
+  --setting-sources project --strict-mcp-config …`. Stdout čte po řádcích (stream `agent`),
+  z posledního `system/init` a `result` sestaví hlášení. **Přihlášení CLI je věc provozovatele**
+  (Rozhodnutí 7/Q2): buď `claude login` pro uživatele daemonu a `SY_RUNNER_CLAUDE_CONFIG_DIR`
+  na jeho konfigurační adresář, nebo `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` v prostředí
+  daemonu (jen tyto a proxy proměnné projdou, maskované). Bez nich `CLAUDE_CONFIG_DIR` je
+  prázdný `home/.claude` a run skončí `runner_not_logged_in`.
 - Výstup posílá po řádcích (`event`), maskovaný proti hodnotám z `mask`; server maskuje znovu
   (obrana do hloubky) a ukládá `run_events`. Řádek se nejdřív maskuje a teprve pak řeže na
   4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý
@@ -121,5 +140,7 @@ serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback), `SY_RUNNER
   `started` a `finish` se nezahazují nikdy. SIGTERM: přestane brát leasy a zabije své skupiny procesů; server
   leasy ukončí po TTL.
 - Image `ghcr.io/xmiksay/switchyard` obsahuje i `/usr/local/bin/switchyard-runner`; nástroje
-  pro commandy přidá odvozený image (`examples/Dockerfile.commands`). Samostatný image runneru
-  přijde s F9.
+  pro commandy přidá odvozený image (`examples/Dockerfile.commands`), git, Node a Claude CLI pro
+  agenty `examples/Dockerfile.agents`. Samostatný image runneru přijde s F9.
+- **Upgrade na protokol v2:** server a runnery z jednoho image; runner v1 se nepřipojí
+  (`protocol_unsupported`), aktualizujte runnery spolu se serverem.

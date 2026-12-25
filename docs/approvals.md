@@ -330,3 +330,22 @@ provoz runnerů v [`runners.md`](runners.md), script-facing strana v
 - **Odloženo:** k8s Job, `image` a jednorázový job token (F9); `stdin`, `waiting_input` (F8);
   obnova tokenů runu přes lease (F7); přegenerování tokenu existujícího runneru (smazat a
   registrovat znovu); více replik serveru; sandbox na runneru; samostatný image runneru (F9).
+
+## Rozhodnutí 7
+
+Fáze 7 (agent oneshot, skills, subagenti, setup, `$SY_RESULT`, stav pro commandy): rozhodnutí
+Q1–Q8 jsou v [`roadmap.md`](roadmap.md#rozhodnutí-7). Pro schvalování z nich plyne:
+
+- **Agent a skill jsou balíčky** (`ObjectKind::Agent`, `::Skill`), schvalují se celé: hash kryje
+  model, prompty, nástroje, endpointy, skills, subagenty, setup (URL, ref, instance), labely
+  runneru, limity a `output_schema`. Změna skillu, endpointu nebo setup instance vyvolá kaskádou
+  novou čekající verzi agenta (a skriptů s manifestem `agents`).
+- **Schválení plánuje každého space agenta** (`versioning::check`): nic delegovaného ani
+  tranzitivně přes endpointy, setup instance `token`/`app` na originu checkoutu (I5) — jinak
+  `422` a nic se nezapíše.
+- **Command:** `setup`, `output_schema` a `state` (`read`/`write` klíče) jsou v hashi a vidět
+  v diffu; stávající commandy mají `output_schema: {}`.
+- **Draft agenta** na space runneru spustí jen autor s rolí approver/admin (O6); editor má
+  náhled (`/api/agents/{slug}/preview`).
+- **S6 přijatý:** `agent.<slug>.call` agenta s Bashem na space runneru je fakticky role
+  approvera — doporučení: úzké `allowed_tools` a `SY_APPROVAL_FOUR_EYES=true`.

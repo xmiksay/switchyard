@@ -82,6 +82,9 @@ pub struct ImportReport {
     pub scripts: Vec<(String, ImportChange)>,
     pub commands: Vec<(String, ImportChange)>,
     pub endpoints: Vec<(String, ImportChange)>,
+    /// Fáze 7: into the space only.
+    pub skills: Vec<(String, ImportChange)>,
+    pub agents: Vec<(String, ImportChange)>,
 }
 
 impl ImportReport {
@@ -95,6 +98,8 @@ impl ImportReport {
             &self.scripts,
             &self.commands,
             &self.endpoints,
+            &self.skills,
+            &self.agents,
         ]
         .into_iter()
         .all(|rows| rows.iter().all(|(_, c)| *c == ImportChange::Unchanged))
@@ -122,6 +127,15 @@ pub async fn import(
         return super::import_space::import_space(stores, pack, dry_run, author).await;
     }
     ensure_bindings_kept(stores, pack, scope).await?;
+    // Agents reference endpoints and scripts reference agents: only the space's change set
+    // orders that cycle (by dependency); a personal pack carries neither (Fáze 7).
+    if !pack.skills.is_empty() || !pack.agents.is_empty() {
+        return Err(ImportError::Store(
+            "skills and agents import into the space only (`--space`); create personal ones in \
+             the UI or API"
+                .into(),
+        ));
+    }
     let mut report = ImportReport::default();
 
     for (slug_str, svc) in &pack.services {

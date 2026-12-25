@@ -201,3 +201,19 @@ jako skript s parametry v proměnných prostředí, O2 restart → `interrupted`
 klouzavá platnost tokenu, O4 bez `RUN_AS`, O5 osobní runnery zapnuté, O6 draft na space
 runneru jen approver/admin autor). Echo `$ <řádek>` jde na stdout (výsledek commandu je celý
 stdout log včetně echa); workdir je jen prázdný `{workdir}/{run_id}`, `setup` až ve F7.
+
+### Fáze 7 — Agent oneshot, skills, subagenti, setup
+Entity `agent` a `skill`, `AgentRuntime` + `ClaudeCode`, workspace (`.claude/`, `.mcp.json`),
+`setup` pro commandy i agenty, run token a MCP do agenta, `agent()` / `agent_status()` v Rune,
+`POST /api/v1/agents/{agent}`, práva `agent.<slug>.call|read`, agent jen se systémovými
+instancemi, skills jako MCP prompty, `total_cost_usd` a limity, `$SY_RESULT` + `output_schema`
+a stav pro commandy (`state: {read, write}`), protokol runneru v2.
+**Hotovo:** fake `claude` (`tests/fixtures/fake_claude`): úspěch (výsledek = `structured_output`,
+`runs.cost_usd`, podřízený run MCP přes run token), `output_schema_violation`, `setup_failed`
+(CLI se nespustí, žádná cena), timeout, pád (`agent_failed`), `budget_exceeded`,
+`runner_not_logged_in`; žádný `LEAK` hostitelova `~/.claude`. Checkout přes dumb-HTTP git
+s tokenem jen v env gitu, I5 při schválení; `$SY_RESULT`/`$SY_STATE` (CAS, `state_conflict`);
+run token jen `dispatched|running` a jen `/mcp/{endpointy agenta}`; `404` bez `agent.call`,
+run jen s `agent.read`; `agent_busy` a `daily_budget_exceeded` před zápisem; delegovaná
+instance přes endpoint → schválení `422`; draft agenta jen approver/admin autor.
+**Rozhodnutí 7:** [`roadmap.md`](roadmap.md#rozhodnutí-7).

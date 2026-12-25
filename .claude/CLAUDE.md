@@ -18,8 +18,7 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
-(hooks, schedules, `event()`, the trigger grant), Fáze 4 (commands), Fáze 5 (plugins: GitHub,
-GitLab, Slack, Telegram) and Fáze 6 (runners — commands run only on them) have landed.
+(hooks, schedules, `event()`, the trigger grant), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners) and Fáze 7 (agents, skills, setup, `$SY_RESULT`) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); phases and
@@ -183,6 +182,8 @@ and deliveries of a space trigger are read by `admin` and the trigger's `review`
 (`/api/hooks/{slug}/replay`) runs the script's draft for its author, a stored delivery only for
 its readers.
 
+**Agents and skills (Fáze 7, [Rozhodnutí 7](../docs/roadmap.md#rozhodnutí-7), [`scripting_agents.md`](../docs/scripting_agents.md)).** Versioned packages (`agent::spec`, the whole definition in the `spec` jsonb, m0009). An agent plans as a package (`resolve::agent`, `PlanKind::Agent`, `ToolTarget::Agent`; endpoints as `nested`, refused if anything reachable is delegated — on save, approval and start); `runtime::agent` checks args/limits (`max_concurrent`, `daily_budget_usd`, `SY_AGENT_USER_DAILY_USD`) before any write, mints a run token (`sy_run_…`, sha256 in `runs.run_token_hash`, valid only while `dispatched`/`running`, only `/mcp/{its endpoints}`) and hands a `JobMain::Agent` to a runner, where `agent::runtime::ClaudeCode` writes `.claude/` + `.mcp.json` and observes stream-json; the value is `structured_output` checked against `output_schema`, cost in `runs.cost_usd`. switchyard never holds a Claude credential (the runner operator logs the CLI in, Q2). Skills on an endpoint are MCP prompts. `agent()` starts a detached run (`RunRegistry::launch_detached`), `agent_status()` reads it; agent runs are read only with `agent.<slug>.read`/admin/owner. Commands gained `setup` (checkout with an instance token only in git's env, I5 on the URL), a mandatory `output_schema` (`$SY_RESULT` strict JSON = the value for every caller; exit/stdout only in `runs.exec`) and `state` (`SY_STATE_*` in, `$SY_STATE` out, applied atomically with CAS). Runner protocol is v2. Agent tests share `tests/agent_support` (fake `tests/fixtures/fake_claude/claude`, scenario from the prompt) and `tests/exec_support` (dumb-HTTP git).
+
 **Commands and runners (Fáze 4, 6; [`runners.md`](../docs/runners.md),
 [`scripting_commands.md`](../docs/scripting_commands.md), [Rozhodnutí 6](../docs/approvals.md#rozhodnutí-6)).**
 A `command` is shell lines a **runner** runs as one `/bin/sh -e` script; params reach it **only
@@ -301,7 +302,7 @@ deployment-specific lives here.
   the `rune-modules` crate.
 - **The host API is `api` / `api_many` / `api_try` (`(instance, method, args)`, roadmap 2b),
   `endpoint(name, tool, args)` (2d: a child run, only endpoints of the script's `endpoints`
-  manifest), `command(slug, args)` (F4: a child run, only commands of its `commands` manifest), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
+  manifest), `command(slug, args)` (F4: a child run, only commands of its `commands` manifest), `agent(name, args)` / `agent_status(id)` (F7: a detached run of its `agents` manifest), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
   `async`, all returning a Rune `Result` (`api("crm", "get-item", #{..}).await?`). It is a contract
   (architecture: replaceable layers); `bindings::BINDING_NAMES` lists it. The engine itself sits
   behind `script::ScriptEngine` (`RuneEngine`). See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
@@ -323,7 +324,7 @@ deployment-specific lives here.
   pending services' `api_calls`). Authorization starts from `Store::scope_of(slug)`; every other
   lookup still filters by scope (`store::in_scope`) so a reference can never cross scopes.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
-  `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`) that the phases may still edit (an existing dev
+  `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
@@ -384,9 +385,8 @@ mutable and last-write-wins; each run's complete definition snapshot is their hi
 - **Critical parts sit behind a trait** (design §11) so a backend can be swapped or added:
   `secret::SecretBackend` (crypto), `credential::TokenExchanger` (token acquisition),
   `credential::SubjectTokens` (the caller's token), `credential::jwks::AccessTokenValidator` (IdP
-  token validation), `script::ScriptEngine` (scripts), `exec::CommandExecutor` (commands' processes:
-  `RunnerExecutor` on the server, `LocalExecutor` in the daemon);
-  later `AgentRuntime`. One trait
+  token validation), `script::ScriptEngine` (scripts), `exec::JobExecutor` (jobs:
+  `RunnerExecutor` on the server, `LocalExecutor` in the daemon), `agent::runtime::AgentRuntime` (`ClaudeCode`). One trait
   per real seam with one implementation today — no speculative generic layers. Vault/OpenBao
   Transit is an optional later `SecretBackend`, not built.
 - **`BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet`,** anywhere iteration order can be observed.

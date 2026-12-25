@@ -1,0 +1,24 @@
+# A derived runner image for agents (roadmap Fáze 7): git for setup checkouts, Node and a pinned
+# Claude Code CLI. The CLI's login is the operator's (Rozhodnutí 7/Q2): pass ANTHROPIC_API_KEY or
+# CLAUDE_CODE_OAUTH_TOKEN to the daemon, or mount a logged-in config dir and point
+# SY_RUNNER_CLAUDE_CONFIG_DIR at it. Switchyard never holds a Claude credential.
+#
+#   docker build -f examples/Dockerfile.agents --build-arg BASE=ghcr.io/xmiksay/switchyard:X.Y.Z \
+#     --build-arg CLAUDE_CODE_VERSION=2.1.0 -t switchyard-agents .
+#
+#   docker run -e SY_RUNNER_SERVER=https://sy.example.com -e ANTHROPIC_API_KEY=... \
+#     -v /secrets/runner-token:/token:ro -e SY_RUNNER_TOKEN_FILE=/token switchyard-agents
+#
+# Pin the CLI: its flags and stream-json are checked against one version (roadmap risk 5).
+ARG BASE=switchyard:dev
+FROM ${BASE}
+ARG CLAUDE_CODE_VERSION
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git nodejs npm \
+ && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && rm -rf /var/lib/apt/lists/* /root/.npm
+ENV SY_RUNNER_CLAUDE=/usr/local/bin/claude SY_RUNNER_GIT=/usr/bin/git
+USER 10001:10001
+ENTRYPOINT ["switchyard-runner"]
+CMD ["daemon"]

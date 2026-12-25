@@ -3,6 +3,14 @@
 Část návrhu ([`design.md`](design.md)) o běhu AI agentů: workspace, setup, runtime Claude Code,
 účet, rozhraní zpráv a zobrazení session. Identita a práva: [`identity.md`](identity.md).
 
+**Stav po Fázi 7** ([Rozhodnutí 7](roadmap.md#rozhodnutí-7)): hotový je `oneshot` — workspace
+`{run}/ws` s `.claude/{agents,skills,settings.json}` a `.mcp.json` (run token), setup
+(`checkout`, `run`), `ClaudeCode` runtime, výsledek = `structured_output` proti `output_schema`,
+cena a limity, `agent()` / `agent_status()`, `/api/v1/agents/{agent}`, skills jako MCP prompty.
+**Účet se liší od textu níže:** switchyard Claude credential nedrží ani `runner_login`
+nezavádí — CLI přihlásí provozovatel runneru ([`runners.md`](runners.md#daemon)). Session,
+chat a repozitáře přijdou ve F8 a F10.
+
 ## Workspace
 
 Každý run agenta dostane vlastní kořenový adresář `{runner_workdir_root}/{run_id}/`, který

@@ -10,8 +10,9 @@ Návrh: [`design.md`](design.md), identita a práva: [`identity.md`](identity.md
 
 Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b autorizace a instance,
 2c schvalování a verze, 2d endpointy, HTTP API a runy), **Fáze 3** (hooky a cron), **Fáze 4**
-(commandy), **Fáze 5** (pluginy GitHub, GitLab, Slack, Telegram) a **Fáze 6** (runnery;
-commandy od ní běží jen na runnerech) jsou hotové. Další krok je **Fáze 7**.
+(commandy), **Fáze 5** (pluginy GitHub, GitLab, Slack, Telegram), **Fáze 6** (runnery;
+commandy od ní běží jen na runnerech) a **Fáze 7** (agent oneshot, skills, subagenti, setup,
+`$SY_RESULT`; [Rozhodnutí 7](#rozhodnutí-7)) jsou hotové. Další krok je **Fáze 8**.
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 
@@ -105,7 +106,65 @@ prompty, Claude účet, `total_cost_usd` a limity.
   `$GITHUB_OUTPUT`, nebo helper `sy-return`); do té doby je výsledkem celý stdout log.
 
 **Hotovo:** fake `claude` (nahraný stream-json): úspěch, schema violation, `setup_failed`,
-timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele.
+timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. **Hotová**
+([Rozhodnutí 7](#rozhodnutí-7)).
+
+#### Rozhodnutí 7
+
+- **Výsledek (Q6, Q7):** command i agent mají `params` a povinné `output_schema` (plné JSON Schema
+  draft 2020-12, bez vzdálených `$ref`, crate `jsonschema`). Command vrací hodnotu přísným JSON
+  v souboru `$SY_RESULT` (runner ho čte z `{run}/.sy/`, maskuje a ořezává); agent svým
+  `structured_output` (totéž schéma jde do `--json-schema`). Hodnota zvalidovaná proti schématu
+  je výsledkem pro **všechny** volající: MCP (`outputSchema` + `structuredContent` u objektového
+  schématu, JSON text v `content`), `/api/v1`, Rune `command()` a `agent_status()`. Exit kód,
+  stdout (s echem) a stderr jsou jen v detailu runu (`runs.exec`, `run_events`). Nesplnění
+  schématu, nevalidní nebo příliš velký `$SY_RESULT` = `failed` `output_schema_violation`,
+  nenulový exit = `exit`. Stávající commandy mají `output_schema: {}` a bez `$SY_RESULT` hodnotu
+  `null`. `command()` vrací `Ok(hodnota)` jen pro úspěch, jinak `Err` s `exit_code`/`stdout`.
+- **Stav pro commandy:** `state: {read, write}` (klíče `ns/key`, v hashi). Hodnoty `read` přijdou
+  v leasu jako `SY_STATE_<NS>_<KEY>` (velká písmena, ostatní znaky `_`; JSON text; chybějící
+  klíč = proměnná nenastavená; `hash` klíč nejde číst a run skončí `state`), `check` odmítne dva
+  klíče se stejnou proměnnou (s params/env kolidovat nemůžou, ty `SY_` nesmí). Zápisy řádky
+  `ns/key=<JSON>` (`ns/key=` maže, poslední řádek vyhrává) v `$SY_STATE`; server je provede jen
+  u úspěšného runu, v jedné transakci pod zámkem scope, s CAS proti verzi přečtené při leasu
+  u klíčů v `read` i `write` (`state_conflict`), nedeklarovaný klíč / nevalidní JSON
+  = `state_invalid`, nic se nezapíše. Draft píše do vrstvy své verze.
+- **Setup:** `setup[]` (`checkout`, `run`) mají commandy i agenti, běží na runneru ve `{run}/ws`
+  (`home/` je `HOME`, `.sy/` mimo workspace). `checkout`: `https` (nebo `http` na loopback),
+  ref statický nebo param s `pattern` (runner ho znovu ověří), `auth` = instance `token`/`app`
+  vlastního scope, jejíž origin je origin URL (I5, při každém plánu, uložení i schválení). Token
+  je jen v `GIT_CONFIG_*` hlavičce procesu `git` (nikdy `.git/config`), protokoly kromě `https`
+  vypnuté, hooky vypnuté. Selhání kroku = `setup_failed`, hlavní proces se nespustí.
+- **Protokol runneru v2:** `lease {name, setup, main: command|agent, mask, …}`, `finish` nese
+  `result`, `state`, `agent` a `setup_failed`, stream `agent`; v1 `hello` = `protocol_unsupported`.
+- **Claude účet (Q2):** switchyard přihlášení Claude CLI neřeší. Provozovatel runneru CLI
+  přihlásí (`SY_RUNNER_CLAUDE_CONFIG_DIR`, nebo `ANTHROPIC_API_KEY`/`CLAUDE_CODE_OAUTH_TOKEN`
+  v prostředí daemonu — jen tyto proměnné projdou, maskované). Bez přihlášení run skončí
+  `runner_not_logged_in` s jasnou hláškou. Žádný `runner_login`, žádný Claude token v leasu.
+- **Agent:** verzovaný balíček (`spec` celý v jsonb), jen `oneshot`. Workspace: `.claude/agents`,
+  `.claude/skills`, `.claude/settings.json` (`AskUserQuestion` vždy zakázaný), `.mcp.json` se
+  `sy-<endpoint>` a `Bearer ${SY_RUN_TOKEN}` (token jen v env), `--setting-sources project`,
+  `CLAUDE_CONFIG_DIR` nikdy hostitelův. Agent nemá práva uživatele: nic delegovaného ani
+  tranzitivně (plán, schválení, každý start), space agent nic osobního.
+- **Skill (Q3):** samostatný verzovaný objekt; agent ho má v `.claude/skills`, endpoint ho
+  nabízí jako MCP prompt (položka `skill`).
+- **Run token:** `sy_run_…`, sha256 v `runs.run_token_hash`, platí jen `dispatched|running`,
+  jen `/mcp/{endpoint z agenta}`; volání toolů jsou podřízené runy agenta (`caller_kind
+  run_token`).
+- **Práva:** start space agenta = `admin`, `approver`, `agent.<slug>.call` (nebo skript s
+  manifestem `agents`); čtení runu a stromu pod ním = `admin`, `agent.<slug>.read`, vlastník
+  osobního — iniciátor sám ne. Draft na space runneru jen autor approver/admin (O6).
+- **Limity (Q8):** `max_concurrent` a `daily_budget_usd` agenta, volitelně
+  `SY_AGENT_USER_DAILY_USD` na iniciátora; `max_budget_usd` ≤ `SY_AGENT_MAX_BUDGET_USD`. Vše před
+  zápisem (hook se po `agent_busy` opakuje, po startu agenta ne). `runs.cost_usd` z
+  `total_cost_usd`.
+- **`agent()` a `agent_status()` (Q1) v F7:** `agent()` spustí odpojený run a hned vrátí id
+  (stojí 1 volání, je to zápis), `agent_status()` neblokující čtení runu agenta z manifestu.
+- **Odloženo:** externí MCP servery (Q4), `mode: session`, pokračování přes restart,
+  `AskUserQuestion`, `runner_login`.
+- **Odchylky od cíleného návrhu:** agent a skill mají celou definici v `spec` (jsonb) místo
+  sloupců a `agent_params`; skript smí jen agenty vlastního scope; `agent()` z draftového runu je
+  `draft_call_denied`; draft agent vidí schválené (ne draftové) endpointy.
 
 ### Fáze 8 — Session a chat UI
 `agent_send()`, `agent_status()` (polling, Rune nečeká), právo `agent.<slug>.write`, HTTP API instancí
@@ -276,4 +335,5 @@ retence `SY_TRIGGER_RETENTION_DAYS` + `max_pending` / `max_concurrent` per hook,
 4 → O4, 5 → `type_header`, jinak `type_pointer`.
 
 Otázky k Fázi 5 jsou uzavřené ([Rozhodnutí 5](#2-fáze), O1–O4), k Fázi 6 také
-([Rozhodnutí 6](approvals.md#rozhodnutí-6), O1–O6).
+([Rozhodnutí 6](approvals.md#rozhodnutí-6), O1–O6), k Fázi 7 také ([Rozhodnutí 7](#rozhodnutí-7),
+Q1–Q8 a stav pro commandy).

@@ -200,6 +200,9 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_RUNNER_SERVER` / `SY_RUNNER_TOKEN_FILE` | **daemon:** the server's URL (https; http only on loopback) / the token file (mode 600, default `$XDG_CONFIG_HOME/switchyard-runner/token`) |
 | `SY_RUNNER_CAPACITY` / `SY_RUNNER_WORKDIR` | **daemon:** jobs at once (2) / root of the per-run working directories (`/tmp/sy-runner`) |
 | `SY_RUNNER_MEMORY_BYTES` / `SY_RUNNER_MAX_FILE_BYTES` | **daemon:** `RLIMIT_AS` (2 GiB, `0` = none) / `RLIMIT_FSIZE` (256 MiB) of a command's process |
+| `SY_RUNNER_GIT` / `SY_RUNNER_CLAUDE` | **daemon (F7):** absolute paths of `git` for setup checkouts (`/usr/bin/git`) and of the Claude Code CLI for agents (`/usr/local/bin/claude`) |
+| `SY_RUNNER_CLAUDE_CONFIG_DIR` / `SY_RUNNER_AGENT_MEMORY_BYTES` | **daemon (F7):** where the operator logged the CLI in (unset: the run's own empty `home/.claude`; or pass `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` to the daemon — switchyard holds no Claude credential) / `RLIMIT_AS` of an agent's CLI (`0` = none, the default: Node reserves a large address space) |
+| `SY_AGENT_MAX_DURATION` / `SY_AGENT_MAX_BUDGET_USD` / `SY_AGENT_USER_DAILY_USD` | **server (F7):** ceiling over an agent's `max_duration_ms` (3600 s) / the highest `max_budget_usd` an agent may have (10) / optional spend per user and UTC day across the agents they start |
 | `SY_TRIGGER_RETENTION_DAYS` | finished hook deliveries (and their dedupe) and schedule firings are kept this many days (7; `0` keeps) |
 | `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
 

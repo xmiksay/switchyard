@@ -4,7 +4,6 @@ A **script** is a [Rune](https://rune-rs.github.io/) program that composes sever
 into one model-usable answer, and can keep small pieces of state between runs. This is the
 reference for writing one: every script-callable function, grouped by purpose, with its signature
 and an example. It is written from `src/script/**`; if the two ever disagree, the code wins.
-
 The function list is pinned by `src/script/engine_probe.golden`, which
 `engine::tests::registered_functions_match_the_committed_golden_file` compares against — the test
 that tells you if this page and the engine drift apart. Rune is pinned (`rune = "=0.14.2"`).
@@ -174,8 +173,9 @@ Every element `api_many` returns, and everything `api_try` returns:
 
 `endpoint("crm", "fetch-item", #{ id: id }).await?` calls a tool of an endpoint in the script's
 `endpoints` manifest (under its ceiling, aliases and limits); `command("dig", #{ name: h })`
-runs a server process of its `commands` manifest. Each is a child run; see
-[`scripting_endpoint.md`](scripting_endpoint.md) and [`scripting_commands.md`](scripting_commands.md).
+runs a runner process of its `commands` manifest; `agent(name, args)` / `agent_status(id)` start
+and read a detached agent run ([`scripting_endpoint.md`](scripting_endpoint.md),
+[`scripting_commands.md`](scripting_commands.md), [`scripting_agents.md`](scripting_agents.md)).
 
 ## Triggers: `event()`
 
