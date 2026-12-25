@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use nix::fcntl::{FcntlArg, FdFlag};
 use switchyard::command::output;
 use switchyard::exec::{
     CommandConfig, CommandExecutor, CommandJob, ExecOutcome, Finished, LocalExecutor,
@@ -236,18 +238,45 @@ async fn the_environment_is_empty_but_for_the_base_and_the_job() {
 }
 
 #[tokio::test]
-async fn limits_and_descriptors_are_set() {
+async fn limits_are_set() {
     let (exec, _) = executor(4);
-    let f = finished(
-        &exec,
-        job("ulimit -c; ulimit -n; ls /proc/self/fd | wc -l; pwd"),
-    )
-    .await;
+    let f = finished(&exec, job("ulimit -c; ulimit -n")).await;
     let lines: Vec<String> = text(&f.stdout).lines().map(str::to_owned).collect();
-    assert_eq!(lines[0], "0", "no core dumps");
-    assert_eq!(lines[1], "1024");
-    // stdin, stdout, stderr and `ls`'s own directory handle (plus the pipe into `wc`).
-    assert!(lines[2].trim().parse::<u32>().unwrap() <= 5, "{lines:?}");
+    assert_eq!(lines, ["0", "1024"], "no core dumps, the descriptor cap");
+}
+
+/// The descriptors `ls` sees in its own process, listed without a shell in between.
+async fn descriptors_of_a_command(exec: &LocalExecutor) -> Vec<String> {
+    let mut j = job("");
+    j.argv = vec!["/bin/ls".into(), "-1".into(), "/proc/self/fd".into()];
+    let f = finished(exec, j).await;
+    assert_eq!(f.exit_code, Some(0), "{}", text(&f.stderr));
+    text(&f.stdout).lines().map(str::to_owned).collect()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_command_gets_only_stdin_stdout_and_stderr() {
+    let (exec, _) = executor(4);
+    // 0, 1, 2 and `ls`'s own handle on the directory it lists — the lowest free number.
+    assert_eq!(descriptors_of_a_command(&exec).await, ["0", "1", "2", "3"]);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_descriptor_inherited_without_cloexec_does_not_reach_the_command() {
+    let (exec, _) = executor(4);
+    let file = std::fs::File::open("/dev/null").unwrap();
+    // `dup` never sets close-on-exec: this is what a runner or supervisor hands the server.
+    let leaked = nix::unistd::dup(std::os::fd::AsRawFd::as_raw_fd(&file)).unwrap();
+    let flags = nix::fcntl::fcntl(leaked, FcntlArg::F_GETFD).unwrap();
+    assert!(
+        !FdFlag::from_bits_truncate(flags).contains(FdFlag::FD_CLOEXEC),
+        "the test's descriptor is inheritable"
+    );
+    let seen = descriptors_of_a_command(&exec).await;
+    nix::unistd::close(leaked).unwrap();
+    assert_eq!(seen, ["0", "1", "2", "3"], "descriptor {leaked} leaked");
 }
 
 #[tokio::test]

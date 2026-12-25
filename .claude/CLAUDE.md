@@ -191,7 +191,7 @@ it run on the server, so `SY_APPROVAL_FOUR_EYES=true` is recommended. **Every co
 (O3):** no `access`, a `read` endpoint never lists one, its run marks the first write before the
 spawn. `command::render` is the one argv renderer (preview, test, run); `command::output` masks and
 cuts so no secret prefix survives. `exec::CommandExecutor` is the seam (`LocalExecutor` today; F6
-runner, F9 k8s Job): the `switchyard __exec` shim (rlimits, `no_new_privs`, `execve`; handled in
+runner, F9 k8s Job): the `switchyard __exec` shim (rlimits, `no_new_privs`, descriptors above 2 close-on-exec, `execve`; handled in
 `main` before any runtime), its own process group, cleared env, `{SY_COMMAND_WORKDIR}/{run_id}`,
 TERM → grace → KILL at `max_duration` / on a drop / on shutdown, `SY_MAX_COMMANDS` FIFO with
 `queue_ttl` → `expired`. A run goes `queued → running` (`RunStore::begin_running`) and records
