@@ -74,8 +74,9 @@ async fn hmac_with_a_signed_timestamp_takes_only_a_fresh_one() -> Result<()> {
     let at = |offset: i64| (chrono::Utc::now().timestamp() + offset).to_string();
     for (offset, expect) in [
         (0, StatusCode::ACCEPTED),
-        (-301, StatusCode::UNAUTHORIZED),
-        (301, StatusCode::UNAUTHORIZED),
+        // Well past the 300 s window, so a second ticking over mid-test cannot matter.
+        (-360, StatusCode::UNAUTHORIZED),
+        (360, StatusCode::UNAUTHORIZED),
     ] {
         let ts = at(offset);
         let mut signed = format!("v0:{ts}:").into_bytes();
