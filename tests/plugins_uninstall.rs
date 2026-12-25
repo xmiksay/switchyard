@@ -1,7 +1,8 @@
 //! Fáze 5 "Hotovo": uninstalling tombstones the plugin's objects (by provenance) and deletes its
 //! hooks at once; the approval removes the live rows and the plugin row. A never-approved install
 //! goes at once; a user's object depending on the plugin blocks it (`422`, nothing changes); a
-//! rejected uninstall stays `uninstalling` until the next apply.
+//! rejected uninstall stays `uninstalling` until the next apply, and so does a pending one — which
+//! keeps the token's credential and the instance's binding.
 
 mod common;
 mod fixture;
@@ -17,7 +18,7 @@ use switchyard::versioning;
 
 use common::versions;
 use nested_support::world;
-use plugin_support::{V1, apply, live_plugin, pending, slug};
+use plugin_support::{TOKEN, V1, apply, live_plugin, pending, slug};
 
 async fn uninstall(w: &nested_support::World) -> Result<plugin::UninstallReport, PluginError> {
     plugin::uninstall(&w.stores, Some(w.admin_id), &slug("example")).await
@@ -148,6 +149,51 @@ async fn a_rejected_uninstall_stays_until_the_next_apply() -> Result<()> {
         report.hooks.first().map(|h| h.change),
         Some(Change::Created)
     );
+    let row = w
+        .stores
+        .plugin()
+        .get(&slug("example"))
+        .await?
+        .context("row")?;
+    assert_eq!(row.status, PluginStatus::Installed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_apply_over_a_pending_uninstall_keeps_the_token_and_the_binding() -> Result<()> {
+    let Some(w) = world(&[]).await? else {
+        return Ok(());
+    };
+    apply(&w, V1, Some(TOKEN), false).await?;
+    versions::approve_all(&w.stores, w.admin_id).await?;
+    uninstall(&w).await?;
+    assert!(pending(&w).await?.iter().all(|v| v.deleted));
+
+    let report = apply(&w, V1, None, false).await?;
+    assert!(
+        report.missing.is_empty(),
+        "the live token counts: {report:?}"
+    );
+    assert!(
+        pending(&w).await?.iter().all(|v| !v.deleted),
+        "every tombstone is replaced"
+    );
+    versions::approve_all(&w.stores, w.admin_id).await?;
+
+    let auth = w
+        .stores
+        .authorization()
+        .get(Scope::Space, &slug("example-token"))
+        .await?
+        .context("the authorization stays")?;
+    assert!(auth.credential.is_some());
+    let inst = w
+        .stores
+        .instance()
+        .get(Scope::Space, &slug("example"))
+        .await?
+        .context("the instance stays")?;
+    assert_eq!(inst.authorization, Some(slug("example-token")));
     let row = w
         .stores
         .plugin()

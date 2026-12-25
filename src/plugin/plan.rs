@@ -12,7 +12,7 @@ use crate::store::{Stores, TxConn};
 use crate::versioning::content::{AuthorizationContent, Content, InstanceContent, ServiceContent};
 use crate::versioning::{DraftChange, ObjectVersions};
 
-use super::apply::{head, head_content, origin_of, slug, token_key_of};
+use super::apply::{head, origin_of, slug, token_key_of};
 use super::conflicts::Heads;
 use super::manifest::{ConfigItem, Manifest};
 use super::report::{
@@ -27,6 +27,20 @@ pub(super) struct Credentials {
     /// Approved authorizations whose credential changes at once.
     pub now: Vec<(Slug, SecretInput)>,
     pub missing: BTreeSet<String>,
+}
+
+/// The object's head, or its approved version while an uninstall's tombstone is pending: what a
+/// new apply brings back, binding (I5) included.
+fn current_content(
+    heads: &Heads,
+    kind: ObjectKind,
+    slug: &Slug,
+) -> Result<Option<Content>, PluginError> {
+    head(heads, kind, slug)
+        .and_then(|o| o.head().or(o.approved.as_ref()))
+        .map(|v| Content::parse(v.kind, &v.content))
+        .transpose()
+        .map_err(Into::into)
 }
 
 pub(super) struct Plan<'a> {
@@ -80,7 +94,8 @@ impl Plan<'_> {
                 placement: t.placement.clone().filter(|p| p != "header"),
             });
             let o = head(self.heads, ObjectKind::Authorization, &auth);
-            let alive = o.and_then(ObjectVersions::head).is_some();
+            // A pending uninstall's tombstone does not end it: re-drafting brings it back.
+            let alive = o.is_some_and(|o| o.head().is_some() || o.approved.is_some());
             let live = o.is_some_and(|o| o.approved.is_some());
             match input.secrets.get(key) {
                 Some(secret) if live => {
@@ -138,7 +153,7 @@ impl Plan<'_> {
                 .filter(|(_, c)| &c.service == s)
                 .map(|(k, c)| (k.clone(), c.clone()))
                 .collect();
-            let old = match head_content(self.heads, ObjectKind::Service, &sslug) {
+            let old = match current_content(self.heads, ObjectKind::Service, &sslug)? {
                 Some(Content::Service(c)) => Some(c),
                 _ => None,
             };
@@ -219,7 +234,7 @@ impl Plan<'_> {
                 PluginError::Invalid(vec![format!("instance {s:?} needs a service")])
             })?;
             if let Some(Content::Instance(old)) =
-                head_content(self.heads, ObjectKind::Instance, &islug)
+                current_content(self.heads, ObjectKind::Instance, &islug)?
             {
                 if old.authorization.is_some()
                     && (old.service != content.service || old.bound_origin != content.bound_origin)

@@ -53,10 +53,6 @@ pub(super) fn head<'a>(
     heads.get(&kind).and_then(|m| m.get(slug))
 }
 
-pub(super) fn head_content(heads: &Heads, kind: ObjectKind, slug: &Slug) -> Option<Content> {
-    head(heads, kind, slug).and_then(|o| o.head_content().ok().flatten())
-}
-
 /// The `token` config key whose authorization an instance gets.
 pub(super) fn token_key_of<'a>(manifest: &'a Manifest, instance: &str) -> Option<&'a String> {
     manifest.config.iter().find_map(|(k, c)| match c {
