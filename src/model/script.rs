@@ -25,6 +25,8 @@ pub struct ScriptDef {
     pub endpoints: BTreeSet<Slug>,
     /// The commands its `command()` may run (Fáze 4): space commands, from a space script only.
     pub commands: BTreeSet<Slug>,
+    /// The agents its `agent()` may start (Fáze 7): of its own scope.
+    pub agents: BTreeSet<Slug>,
     /// A script's own budget opinion. Never used standalone — always folded with its endpoint's
     /// via `Budgets::fold` (I6), so it can only narrow, never widen, what the endpoint allows.
     pub budgets: Budgets,

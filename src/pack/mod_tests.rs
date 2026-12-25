@@ -20,6 +20,8 @@ fn minimal_pack() -> Pack {
         instances: BTreeMap::new(),
         scripts: BTreeMap::new(),
         commands: BTreeMap::new(),
+        skills: Default::default(),
+        agents: Default::default(),
         endpoints: BTreeMap::new(),
         tags: BTreeSet::new(),
     }

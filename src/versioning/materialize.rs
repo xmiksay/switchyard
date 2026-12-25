@@ -183,6 +183,26 @@ async fn write<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Err
                 store.create(&command).await?;
             }
         }
+        Content::Skill(spec) => {
+            let store = s.skill();
+            let create = !exists("skill", slug, store.scope_of(slug).await?)?;
+            let def = crate::agent::SkillDef {
+                scope: Scope::Space,
+                slug: slug.clone(),
+                spec,
+            };
+            store.put(&def, create).await?;
+        }
+        Content::Agent(spec) => {
+            let store = s.agent();
+            let create = !exists("agent", slug, store.scope_of(slug).await?)?;
+            let def = crate::agent::AgentDef {
+                scope: Scope::Space,
+                slug: slug.clone(),
+                spec,
+            };
+            store.put(&def, create).await?;
+        }
         Content::Script(c) => {
             let (script, tags) = script_to_model(slug, &c)?;
             let store = s.script();
@@ -217,6 +237,8 @@ async fn remove<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Er
         ObjectKind::Service => s.service().delete(space, slug).await?,
         ObjectKind::Instance => s.instance().delete(space, slug).await?,
         ObjectKind::Command => s.command().delete(space, slug).await?,
+        ObjectKind::Skill => s.skill().delete(space, slug).await?,
+        ObjectKind::Agent => s.agent().delete(space, slug).await?,
         ObjectKind::Script => s.script().delete(space, slug).await?,
         ObjectKind::Endpoint => s.endpoint().delete(space, slug).await?,
     }

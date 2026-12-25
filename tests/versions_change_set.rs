@@ -3,11 +3,10 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::{Result, anyhow};
 use common::ScratchDb;
 use common::versions::{self as v, approve_all};
+use std::collections::{BTreeMap, BTreeSet};
 use switchyard::authz::Approver;
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, EndpointItem, ObjectKind, Origin, Pagination, Scope,
@@ -67,6 +66,7 @@ fn script(name: &str, instance: &Slug) -> ScriptDef {
         description: None,
         endpoints: Default::default(),
         commands: Default::default(),
+        agents: Default::default(),
     }
 }
 

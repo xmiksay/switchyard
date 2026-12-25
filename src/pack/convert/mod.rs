@@ -17,7 +17,7 @@
 mod command;
 mod items;
 
-pub(crate) use command::{command_from_pack, command_to_pack};
+pub(crate) use command::{command_from_pack, command_params_from_pack, command_to_pack};
 pub(crate) use items::{
     api_call_from_pack, api_call_to_pack, endpoint_from_pack, endpoint_to_pack, instance_from_pack,
     instance_to_pack, script_from_pack, script_to_pack,

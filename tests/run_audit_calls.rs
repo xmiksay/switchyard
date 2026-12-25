@@ -265,6 +265,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
                 description: None,
                 endpoints: Default::default(),
                 commands: Default::default(),
+                agents: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )

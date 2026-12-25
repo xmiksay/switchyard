@@ -64,6 +64,7 @@ pub(crate) fn target_kind_str(k: crate::store::RunTargetKind) -> &'static str {
         crate::store::RunTargetKind::Script => "script",
         crate::store::RunTargetKind::Endpoint => "endpoint",
         crate::store::RunTargetKind::Command => "command",
+        crate::store::RunTargetKind::Agent => "agent",
     }
 }
 
@@ -76,6 +77,7 @@ pub(crate) fn caller_kind_str(k: RunCallerKind) -> &'static str {
         RunCallerKind::Cli => "cli",
         RunCallerKind::Hook => "hook",
         RunCallerKind::Schedule => "schedule",
+        RunCallerKind::RunToken => "run_token",
     }
 }
 

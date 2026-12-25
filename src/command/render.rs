@@ -62,11 +62,22 @@ pub struct Rendered {
 
 /// Renders `def` for `args` (a JSON object).
 pub fn render(def: &CommandDef, args: &Value) -> Result<Rendered, ArgError> {
-    let params = def.plain_params();
-    let bound = bind_args(&params, &omit_null_optionals(&params, args))?;
+    let params_env = render_params(&def.params, args)?;
+    let mut argv: Vec<String> = SHELL.iter().map(|s| (*s).to_owned()).collect();
+    argv.push(shell_script(&def.script));
+    Ok(Rendered { argv, params_env })
+}
+
+/// The params' variables for `args` (a JSON object) — a command's, or an agent's `vars` (Fáze 7).
+pub fn render_params(
+    params: &[crate::model::CommandParam],
+    args: &Value,
+) -> Result<BTreeMap<String, String>, ArgError> {
+    let plain: Vec<crate::model::Param> = params.iter().map(|p| p.param.clone()).collect();
+    let bound = bind_args(&plain, &omit_null_optionals(&plain, args))?;
     let mut env = BTreeMap::new();
     let mut bytes = 0;
-    for p in &def.params {
+    for p in params {
         let name = &p.param.name;
         let Some(value) = bound.get(name) else {
             continue;
@@ -121,12 +132,7 @@ pub fn render(def: &CommandDef, args: &Value) -> Result<Rendered, ArgError> {
             max_bytes: limits::MAX_ARG_BYTES,
         });
     }
-    let mut argv: Vec<String> = SHELL.iter().map(|s| (*s).to_owned()).collect();
-    argv.push(shell_script(&def.script));
-    Ok(Rendered {
-        argv,
-        params_env: env,
-    })
+    Ok(env)
 }
 
 /// The script text: before each line, the line itself is printed as `$ <line>` on stdout,

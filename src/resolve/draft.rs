@@ -104,6 +104,17 @@ pub async fn plan_versions<C: Conn>(
     for slug in plan.scripts.keys() {
         add(ObjectKind::Script, slug).await?;
     }
+    for (slug, agent) in &plan.agents {
+        add(ObjectKind::Agent, slug).await?;
+        for skill in agent.skills.keys() {
+            if let Ok(s) = skill.parse::<Slug>() {
+                add(ObjectKind::Skill, &s).await?;
+            }
+        }
+        for instance in agent.setup.values() {
+            add(ObjectKind::Instance, &instance.slug).await?;
+        }
+    }
     for (slug, command) in &plan.commands {
         add(ObjectKind::Command, slug).await?;
         for instance in command.env_from.values() {

@@ -9,6 +9,7 @@
 //! cross-check, I5, I6's static half), decided here, once, before an executor can exist. Any
 //! failure fails the whole plan: a half-valid endpoint must never serve.
 
+pub mod agent;
 mod cache;
 pub mod command;
 mod compile;
@@ -133,6 +134,10 @@ pub enum ResolveError {
 
     #[error("command {command:?}: {message}")]
     Command { command: String, message: String },
+    #[error("agent {agent:?} does not exist")]
+    AgentNotFound { agent: String },
+    #[error("agent {agent:?}: {message}")]
+    Agent { agent: String, message: String },
 
     #[error(
         "endpoint {endpoint:?} lists command {command:?}, which is a write; it needs write_ceiling write"
@@ -287,6 +292,7 @@ async fn plan_def<C: Conn>(
     }
 
     let (command_plans, script_commands) = command::script_commands(stores, &scripts).await?;
+    let (agent_plans, script_agents) = agent::script_agents(stores, &scripts).await?;
 
     let origins = origins::reachable_origins(instances.values().flat_map(|i| i.methods.values()))?;
     let tools = tools::build_tools(
@@ -307,6 +313,7 @@ async fn plan_def<C: Conn>(
         &nested,
         (&commands, &command_plans),
     );
+    let digest = digest::with_agents(digest, &agent_plans);
 
     let mut plan = EndpointPlan {
         scope,
@@ -329,6 +336,9 @@ async fn plan_def<C: Conn>(
         commands,
         command_plans,
         script_commands,
+        agents: Default::default(),
+        agent_plans,
+        script_agents,
     };
     plan.versions = draft::plan_versions(stores, &plan)
         .await

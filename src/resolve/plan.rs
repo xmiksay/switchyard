@@ -123,6 +123,8 @@ pub enum ToolTarget {
     },
     /// A command (Fáze 4) — [`EndpointPlan::commands`].
     Command(Slug),
+    /// An agent (Fáze 7) — [`EndpointPlan::agents`]; only an agent's own package has one.
+    Agent(Slug),
 }
 
 /// One row of `tools/list`: the name the agent sees, its generated `inputSchema`, what it
@@ -154,6 +156,9 @@ pub enum PlanKind {
     /// One approved command as a package of its own (Fáze 4): what a script's `command()` and a
     /// command's test run run on; `slug` is the command's.
     Command,
+    /// One agent as a package of its own (Fáze 7): the agent as its only tool, the endpoints it
+    /// reaches as `nested`; `slug` is the agent's.
+    Agent,
 }
 
 /// The compiled, immutable plan for one endpoint. See [`super::build_plan`] for how this gets
@@ -220,6 +225,16 @@ pub struct EndpointPlan {
 
     /// script slug -> the commands its `command()` may name (I1, extended).
     pub script_commands: BTreeMap<Slug, BTreeSet<Slug>>,
+
+    /// The agent an agent package runs (Fáze 7), keyed by slug.
+    pub agents: BTreeMap<Slug, super::agent::PlannedAgent>,
+
+    /// Every agent its scripts' `agents` manifests name, each planned as a package
+    /// (`PlanKind::Agent`) that `agent()` starts as a detached run.
+    pub agent_plans: BTreeMap<Slug, std::sync::Arc<EndpointPlan>>,
+
+    /// script slug -> the agents its `agent()` may name (I1, extended).
+    pub script_agents: BTreeMap<Slug, BTreeSet<Slug>>,
 }
 
 impl EndpointPlan {
@@ -354,6 +369,9 @@ impl EndpointPlan {
             commands: BTreeMap::new(),
             command_plans: BTreeMap::new(),
             script_commands: BTreeMap::new(),
+            agents: Default::default(),
+            agent_plans: Default::default(),
+            script_agents: Default::default(),
         }
     }
 }

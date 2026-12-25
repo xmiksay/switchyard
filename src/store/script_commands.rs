@@ -14,6 +14,75 @@ use super::conn::Conn;
 use super::{CommandStore, ScriptStore, StoreError, check_reference, db_err};
 
 impl<C: Conn> ScriptStore<C> {
+    fn agents(&self) -> super::AgentStore<C> {
+        let skills = super::SkillStore::new(self.conn().clone());
+        let endpoints = super::EndpointStore::new(self.conn().clone(), self.instances().clone());
+        super::AgentStore::new(
+            self.conn().clone(),
+            skills,
+            endpoints,
+            self.instances().clone(),
+        )
+    }
+
+    /// A script's `agent()` manifest (`script_agents`, Fáze 7): agents of its own scope.
+    pub(super) async fn load_agents(&self, script_id: Uuid) -> Result<BTreeSet<Slug>, StoreError> {
+        let rows = self
+            .conn()
+            .query_all(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Postgres,
+                "SELECT agent_id FROM script_agents WHERE script_id = $1",
+                [script_id.into()],
+            ))
+            .await
+            .map_err(db_err("script::load_agents"))?;
+        let agents = self.agents();
+        let mut out = BTreeSet::new();
+        for row in rows {
+            let id: Uuid = row
+                .try_get("", "agent_id")
+                .map_err(db_err("script::load_agents"))?;
+            out.insert(agents.slug_by_id(id).await?);
+        }
+        Ok(out)
+    }
+
+    pub(super) async fn replace_agents<K: ConnectionTrait>(
+        &self,
+        conn: &K,
+        scope: Scope,
+        script_id: Uuid,
+        manifest: &BTreeSet<Slug>,
+    ) -> Result<(), StoreError> {
+        let stmt = |sql: &str, v: Vec<sea_orm::Value>| {
+            sea_orm::Statement::from_sql_and_values(sea_orm::DatabaseBackend::Postgres, sql, v)
+        };
+        conn.execute(stmt(
+            "DELETE FROM script_agents WHERE script_id = $1",
+            vec![script_id.into()],
+        ))
+        .await
+        .map_err(db_err("script::replace_agents"))?;
+        let agents = self.agents();
+        for slug in manifest {
+            let target = check_reference(
+                Reference::SameScope("script", "agent"),
+                scope,
+                agents.scope_of(slug).await?,
+            )?;
+            conn.execute(stmt(
+                "INSERT INTO script_agents (script_id, agent_id) VALUES ($1, $2)",
+                vec![
+                    script_id.into(),
+                    agents.id_by_slug(target, slug).await?.into(),
+                ],
+            ))
+            .await
+            .map_err(db_err("script::replace_agents"))?;
+        }
+        Ok(())
+    }
+
     fn commands(&self) -> CommandStore<C> {
         CommandStore::new(self.conn().clone(), self.instances().clone())
     }

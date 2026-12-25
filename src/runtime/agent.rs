@@ -1,0 +1,310 @@
+//! An agent's run (roadmap Fáze 7, design §7.2): its arguments checked (`{prompt?, skill?,
+//! vars?}`, `vars` typed by the agent's params), the start-time limits (`max_concurrent`, the
+//! agent's `daily_budget_usd`, `SY_AGENT_USER_DAILY_USD`) checked before anything is written so a
+//! hook may retry, the prompt and workspace rendered (`agent::prompt`), its setup credentials
+//! loaded, a run token minted (sha256 in `runs.run_token_hash`, cleared when the run ends), the
+//! first write marked, the job handed to a runner like a command's, and its end recorded with
+//! the reported cost (`runs.cost_usd`, `agent_result`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use rand::RngCore;
+use serde_json::{Value, json};
+
+use crate::exec::{Job, Placement};
+use crate::model::Slug;
+use crate::resolve::EndpointPlan;
+use crate::resolve::agent::PlannedAgent;
+use crate::runner::protocol::{AgentJob, JobMain};
+use crate::store::RunOutcome;
+
+use super::Executor;
+use super::body::{Body, WRITE_NOT_MARKED};
+use super::credentials::RunCredentials;
+use super::job_result::{self, refused};
+use super::run::{RunLink, RunSpec, Started};
+
+/// Slack on top of an agent's window for recording its end.
+const SLACK: Duration = Duration::from_secs(5);
+
+/// The prefix of a run token.
+pub const RUN_TOKEN_PREFIX: &str = "sy_run_";
+
+/// What a caller asks of an agent run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AgentArgs {
+    pub prompt: Option<String>,
+    pub skill: Option<String>,
+    pub vars: Value,
+}
+
+/// `{prompt?, skill?, vars?}` — anything else is refused.
+pub fn parse_args(args: &Value) -> Result<AgentArgs, String> {
+    let Some(obj) = args.as_object() else {
+        return Err("the arguments must be an object {prompt?, skill?, vars?}".into());
+    };
+    if let Some(k) = obj
+        .keys()
+        .find(|k| !["prompt", "skill", "vars"].contains(&k.as_str()))
+    {
+        return Err(format!(
+            "unknown argument {k:?} (expected prompt, skill, vars)"
+        ));
+    }
+    let text = |k: &str| match obj.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(format!("{k} must be a string")),
+    };
+    Ok(AgentArgs {
+        prompt: text("prompt")?,
+        skill: text("skill")?,
+        vars: match obj.get("vars") {
+            None | Some(Value::Null) => json!({}),
+            Some(v) => v.clone(),
+        },
+    })
+}
+
+/// A refusal before the run starts working: `(error_kind, message)`.
+pub type Refusal = (&'static str, String);
+
+impl Executor {
+    fn agent_max_duration(&self, agent: &PlannedAgent) -> Duration {
+        agent
+            .def
+            .spec
+            .max_duration()
+            .min(self.agent_cfg.max_duration)
+    }
+
+    /// How long an agent run may live: its queue, its job, the kill's grace, the lease's TTL.
+    pub(super) fn agent_window(&self, plan: &EndpointPlan, slug: &Slug) -> Duration {
+        match plan.agents.get(slug) {
+            Some(a) => {
+                a.def.spec.queue_ttl()
+                    + self.agent_max_duration(a)
+                    + self.command_cfg.grace
+                    + self.lease_slack
+                    + SLACK
+            }
+            None => self.max_duration,
+        }
+    }
+
+    /// `max_concurrent` and the daily budgets, counting every other run of the agent (and of the
+    /// initiator): rows of racing starts already exist, so a race refuses rather than overspends.
+    pub async fn agent_limits(
+        &self,
+        agent: &PlannedAgent,
+        initiator: Option<uuid::Uuid>,
+        this_run: Option<uuid::Uuid>,
+    ) -> Result<(), Refusal> {
+        let spec = &agent.def.spec;
+        if spec.max_budget_usd > self.agent_cfg.max_budget_usd {
+            return Err((
+                "invalid_definition",
+                format!(
+                    "max_budget_usd {} is above the server's SY_AGENT_MAX_BUDGET_USD {}",
+                    spec.max_budget_usd, self.agent_cfg.max_budget_usd
+                ),
+            ));
+        }
+        let runs = self.stores.run();
+        let internal = |e: crate::store::StoreError| ("internal", e.to_string());
+        let load = runs
+            .agent_load(Some(agent.def.slug.as_str()), None, this_run)
+            .await
+            .map_err(internal)?;
+        if let Some(max) = spec.max_concurrent
+            && load.active >= i64::from(max)
+        {
+            return Err((
+                "agent_busy",
+                format!(
+                    "agent_busy: {} runs already (max_concurrent {max})",
+                    load.active
+                ),
+            ));
+        }
+        let projected = |spent: f64, active: i64| {
+            spent + active as f64 * spec.max_budget_usd + spec.max_budget_usd
+        };
+        if let Some(daily) = spec.daily_budget_usd
+            && projected(load.spent_today, load.active) > daily
+        {
+            return Err((
+                "daily_budget_exceeded",
+                format!("daily_budget_exceeded: the agent's daily_budget_usd {daily} is spent"),
+            ));
+        }
+        if let (Some(limit), Some(user)) = (self.agent_cfg.user_daily_usd, initiator) {
+            let mine = runs
+                .agent_load(None, Some(user), this_run)
+                .await
+                .map_err(internal)?;
+            if projected(mine.spent_today, mine.active) > limit {
+                return Err((
+                    "daily_budget_exceeded",
+                    format!("daily_budget_exceeded: SY_AGENT_USER_DAILY_USD {limit} is spent"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn agent_tool(
+        &self,
+        spec: &RunSpec,
+        started: &Started,
+        link: &RunLink<'_>,
+        credentials: &RunCredentials,
+        slug: &Slug,
+    ) -> Body {
+        let plan = &*spec.plan;
+        let Some(agent) = plan.agents.get(slug) else {
+            return refused(
+                "internal",
+                RunOutcome::Error,
+                "the agent is not on this plan",
+            );
+        };
+        let a = &agent.def.spec;
+        let args = match parse_args(&spec.args) {
+            Ok(a) => a,
+            Err(e) => return refused("invalid_args", RunOutcome::Error, &e),
+        };
+        if let Some(s) = &args.skill
+            && !agent.skills.contains_key(s)
+        {
+            let message = format!("skill {s:?} is not one of the agent's skills");
+            return refused("invalid_args", RunOutcome::Error, &message);
+        }
+        let params_env = match crate::command::render::render_params(&agent.params, &args.vars) {
+            Ok(env) => env,
+            Err(e) => {
+                let mut body = refused("invalid_args", RunOutcome::Error, &e.to_string());
+                if let (Some(exec), Some(param)) = (body.exec.as_mut(), e.param()) {
+                    exec["param"] = json!(param);
+                }
+                return body;
+            }
+        };
+        if let Err((kind, message)) = self
+            .agent_limits(agent, spec.caller.user_id, Some(link.run_id))
+            .await
+        {
+            return refused(kind, RunOutcome::Error, &message);
+        }
+        let vars: BTreeMap<String, Value> = args
+            .vars
+            .as_object()
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        let prompt =
+            crate::agent::prompt::render(a, &vars, args.prompt.as_deref(), args.skill.as_deref());
+        let setup =
+            match super::setup::render(&a.setup, &agent.setup, &params_env, credentials).await {
+                Ok(s) => s,
+                Err((kind, message)) => return refused(kind, RunOutcome::Error, &message),
+            };
+        let token = mint_run_token();
+        let hash = crate::store::sha256_hex(token.as_bytes());
+        if let Err(e) = self.stores.run().set_run_token(link.run_id, &hash).await {
+            return refused("internal", RunOutcome::Error, &e.to_string());
+        }
+        let mut secrets = setup.secrets.clone();
+        secrets.push(token.as_bytes().to_vec());
+        let mut mask: BTreeSet<String> = setup.mask.clone();
+        mask.insert("SY_RUN_TOKEN".into());
+        // Fail closed: an unmarked write would let a hook delivery repeat the run (T7).
+        if link.mark_write().await.is_err() {
+            return refused("write_not_marked", RunOutcome::Error, WRITE_NOT_MARKED);
+        }
+        let remaining = started.deadline().saturating_duration_since(Instant::now());
+        let max_duration = self
+            .agent_max_duration(agent)
+            .min(remaining.saturating_sub(self.command_cfg.grace));
+        let max_output = (a.max_output_bytes as usize).min(self.command_cfg.max_output_bytes);
+        let job = AgentJob {
+            runtime: a.runtime.clone(),
+            prompt,
+            model: a.model.clone(),
+            effort: a.effort.clone(),
+            max_budget_usd: a.max_budget_usd.to_string(),
+            system_prompt: a.system_prompt.clone(),
+            output_schema: a.output_schema.clone(),
+            allowed_tools: a.allowed_tools.clone(),
+            disallowed_tools: crate::agent::prompt::disallowed(a),
+            permission_mode: a.permission_mode.clone(),
+            files: crate::agent::prompt::workspace_files(a, &agent.skills),
+            mcp: a.endpoints.iter().cloned().collect(),
+            env: BTreeMap::from([
+                ("SY_RUN_TOKEN".to_owned(), token),
+                ("SY_RUN_ID".to_owned(), link.run_id.to_string()),
+                ("SY_AGENT".to_owned(), slug.as_str().to_owned()),
+            ]),
+        };
+        let (lines_tx, lines_rx) = tokio::sync::mpsc::channel(1024);
+        let job = Job {
+            run_id: link.run_id,
+            name: slug.as_str().to_owned(),
+            setup: setup.steps,
+            main: JobMain::Agent(job),
+            max_duration,
+            queue_ttl: a.queue_ttl(),
+            max_output_bytes: max_output,
+            mask,
+            placement: Placement {
+                scope: agent.def.scope,
+                labels: a.runner.labels.clone(),
+            },
+            lines: Some(lines_tx),
+        };
+        let outcome = self
+            .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
+            .await;
+        let f = match job_result::not_finished(outcome, &secrets, max_output) {
+            Ok(f) => f,
+            Err(body) => return *body,
+        };
+        let (body, cost) =
+            super::agent_result::finished(&f, &a.output_schema, &secrets, max_output);
+        if let Some(cost) = cost
+            && let Err(e) = self.stores.run().set_cost(link.run_id, cost).await
+        {
+            tracing::error!(error = %e, run_id = %link.run_id, "recording an agent's cost failed");
+        }
+        body
+    }
+}
+
+/// `sy_run_` + 32 random bytes, base64url.
+pub fn mint_run_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    format!(
+        "{RUN_TOKEN_PREFIX}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments_are_strict() {
+        let a = parse_args(&json!({"prompt": "p", "vars": {"n": 1}})).unwrap();
+        assert_eq!(a.prompt.as_deref(), Some("p"));
+        assert_eq!(a.vars, json!({"n": 1}));
+        assert_eq!(parse_args(&json!({})).unwrap().vars, json!({}));
+        assert!(parse_args(&json!({"other": 1})).is_err());
+        assert!(parse_args(&json!({"prompt": 3})).is_err());
+        assert!(parse_args(&json!([])).is_err());
+        assert!(mint_run_token().starts_with(RUN_TOKEN_PREFIX));
+        assert_ne!(mint_run_token(), mint_run_token());
+    }
+}

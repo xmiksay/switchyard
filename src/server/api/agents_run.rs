@@ -1,0 +1,198 @@
+//! `POST /api/agents/{slug}/preview` and `POST /api/agents/{slug}/test` (roadmap Fáze 7).
+//!
+//! The preview runs nothing and is every reader's: the prompt, the workspace files, the setup
+//! steps (credentials as `***`), the tools, the endpoints and the runner. A test run hands the
+//! job to a runner like a command's: an approved space agent takes `approver`/`admin`; a pending
+//! one runs only for its draft's author, and only when that author is an `approver`/`admin`
+//! (O6) — an `editor` has the preview. A personal agent is its owner's to test.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use serde_json::{Value, json};
+
+use crate::agent::AgentSpec;
+use crate::authz;
+use crate::model::{ObjectKind, Scope, Slug};
+use crate::resolve::EndpointPlan;
+use crate::secret::Secret;
+use crate::server::state::AppState;
+use crate::versioning::content::Content;
+
+use super::access::{self, Kind};
+use super::convert::parse_slug;
+use super::draft_run::{approved_containers, mark_draft, set_entries};
+use super::drafts::{self, shown_content};
+use super::{ApiError, Caller};
+
+/// The spec a reader is shown: a space agent's draft if any, a personal one as stored.
+async fn shown_spec(state: &AppState, scope: Scope, slug: &Slug) -> Result<AgentSpec, ApiError> {
+    let missing = || ApiError::NotFound(format!("agent {:?} not found", slug.as_str()));
+    if !scope.is_space() {
+        return Ok(state
+            .stores()
+            .agent()
+            .get(scope, slug)
+            .await
+            .map_err(ApiError::from_store)?
+            .ok_or_else(missing)?
+            .spec);
+    }
+    let o = drafts::object(state, ObjectKind::Agent, slug).await?;
+    match shown_content(&o)? {
+        Some(Content::Agent(spec)) => Ok(spec),
+        _ => Err(missing()),
+    }
+}
+
+pub(super) async fn preview(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+    Json(args): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let scope = access::readable(&state, &caller, Kind::Agent, &slug).await?;
+    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
+    let spec = shown_spec(&state, scope, &parsed).await?;
+    let args = match crate::runtime::agent::parse_args(&args) {
+        Ok(a) => a,
+        Err(e) => return Ok(Json(json!({"ok": false, "error": e}))),
+    };
+    let params = spec.params().map_err(ApiError::BadRequest)?;
+    let params_env = match crate::command::render::render_params(&params, &args.vars) {
+        Ok(env) => env,
+        Err(e) => {
+            return Ok(Json(
+                json!({"ok": false, "error": e.to_string(), "param": e.param()}),
+            ));
+        }
+    };
+    let mut skills = BTreeMap::new();
+    for s in &spec.skills {
+        if let Ok(p) = s.parse::<Slug>()
+            && let Ok(Some(def)) = state.stores().skill().get(scope, &p).await
+        {
+            skills.insert(s.clone(), def.spec);
+        }
+    }
+    let masked: BTreeMap<String, Secret> = crate::model::setup::setup_instances(&spec.setup)
+        .into_iter()
+        .map(|i| (i, Secret::from_raw(crate::command::MASK.to_owned())))
+        .collect();
+    let setup = crate::setup::render(&spec.setup, &params_env, &masked)
+        .map(|(steps, _)| json!(steps))
+        .unwrap_or_else(|e| json!({"error": e.to_string()}));
+    let vars: BTreeMap<String, Value> = args
+        .vars
+        .as_object()
+        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    Ok(Json(json!({
+        "ok": true,
+        "prompt": crate::agent::prompt::render(&spec, &vars, args.prompt.as_deref(), args.skill.as_deref()),
+        "files": crate::agent::prompt::workspace_files(&spec, &skills),
+        "setup": setup,
+        "model": spec.model,
+        "allowed_tools": spec.allowed_tools,
+        "disallowed_tools": crate::agent::prompt::disallowed(&spec),
+        "endpoints": spec.endpoints,
+        "runner": {"labels": spec.runner.labels},
+        "env": {"SY_RUN_TOKEN": crate::command::MASK, "SY_RUN_ID": "<run id>", "SY_AGENT": slug},
+    })))
+}
+
+/// The draft plan of a space agent with a pending version, for its author only.
+async fn draft_plan(
+    state: &AppState,
+    caller: &Caller,
+    slug: &Slug,
+) -> Result<Option<EndpointPlan>, ApiError> {
+    let o = drafts::object(state, ObjectKind::Agent, slug).await?;
+    let Some(current) = o.pending.as_ref() else {
+        return Ok(None);
+    };
+    authz::can_run_draft(&caller.principal, current.author).map_err(|_| {
+        ApiError::Forbidden(
+            "a draft runs only for the author of its current pending version".into(),
+        )
+    })?;
+    let (versions, changes) = set_entries(state, vec![current.id]).await?;
+    let mut plan = crate::versioning::draft_agent_package(&state.stores(), &versions, slug)
+        .await
+        .map_err(ApiError::from_store)?
+        .map_err(|e| ApiError::Validation(vec![e]))?
+        .map_err(ApiError::BadRequest)?;
+    let containing = approved_containers(state).await?;
+    mark_draft(&mut plan, caller, &changes, &containing, current.id);
+    Ok(Some(plan))
+}
+
+pub(super) async fn test(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+    Json(args): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let scope = access::readable(&state, &caller, Kind::Agent, &slug).await?;
+    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
+    let draft = if scope.is_space() {
+        draft_plan(&state, &caller, &parsed).await?
+    } else {
+        // A personal agent is its owner's alone; an admin reads it but never runs it.
+        access::writable(&state, &caller, Kind::Agent, &slug).await?;
+        None
+    };
+    let is_draft = draft.is_some();
+    let plan = match draft {
+        Some(plan) => {
+            if !authz::may_run_unapproved_command(&caller.principal) {
+                return Err(ApiError::Forbidden(
+                    "an unapproved agent runs only for an approver or admin author; use the \
+                     preview"
+                        .into(),
+                ));
+            }
+            plan
+        }
+        None => {
+            if scope.is_space() && !authz::may_test_command(&caller.principal) {
+                return Err(ApiError::Forbidden(
+                    "test-running an agent takes approver or admin".into(),
+                ));
+            }
+            crate::resolve::agent::agent_package(&state.stores(), scope, &parsed)
+                .await
+                .map_err(|e| match e {
+                    crate::resolve::ResolveError::AgentNotFound { .. } => {
+                        ApiError::NotFound(format!("agent {slug:?} is not approved yet"))
+                    }
+                    other => ApiError::BadRequest(other.to_string()),
+                })?
+        }
+    };
+    let args = match args {
+        Value::Null => json!({}),
+        v => v,
+    };
+    let result =
+        super::test_run::run_test(&state, &caller, Arc::new(plan), parsed.as_str(), args, None)
+            .await?;
+    let cost = state
+        .stores()
+        .run()
+        .cost_of(result.run_id)
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(Json(json!({
+        "run_id": result.run_id,
+        "status": result.status,
+        "outcome": result.outcome,
+        "value": result.value,
+        "exec": result.exec,
+        "error": result.error,
+        "cost_usd": cost,
+        "draft": is_draft,
+    })))
+}

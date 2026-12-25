@@ -42,13 +42,11 @@ pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
     }
 }
 
-pub(crate) fn command_from_pack(
-    scope: Scope,
-    slug: Slug,
-    c: &PackCommand,
-) -> Result<CommandDef, ConvertError> {
-    let params = c
-        .params
+/// Command (and agent) params from their pack shape, positions by order.
+pub(crate) fn command_params_from_pack(
+    params: &[PackCommandParam],
+) -> Result<Vec<CommandParam>, ConvertError> {
+    params
         .iter()
         .enumerate()
         .map(|(i, p)| {
@@ -67,7 +65,15 @@ pub(crate) fn command_from_pack(
                 pattern: p.pattern.clone(),
             })
         })
-        .collect::<Result<Vec<_>, ConvertError>>()?;
+        .collect()
+}
+
+pub(crate) fn command_from_pack(
+    scope: Scope,
+    slug: Slug,
+    c: &PackCommand,
+) -> Result<CommandDef, ConvertError> {
+    let params = command_params_from_pack(&c.params)?;
     let env_from = c
         .env_from
         .iter()

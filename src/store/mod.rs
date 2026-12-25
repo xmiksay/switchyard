@@ -13,6 +13,7 @@
 //! typed `model::` shape here — that conversion, and reporting a malformed value as a typed
 //! [`StoreError::Malformed`] rather than panicking, is this layer's job, not a caller's.
 
+mod agent;
 mod api_call;
 mod api_call_params;
 mod api_call_projection;
@@ -37,6 +38,7 @@ mod pending_slug;
 mod plugin;
 mod refs;
 mod run;
+mod run_agent;
 mod run_codec;
 mod run_lease;
 mod run_lifecycle;
@@ -52,6 +54,7 @@ mod service;
 mod service_token;
 mod service_token_space;
 mod session;
+mod spec_rows;
 mod state;
 mod state_batch;
 mod state_sql;
@@ -63,6 +66,7 @@ mod trigger_save;
 mod user;
 mod version;
 
+pub use agent::{AgentStore, SkillStore};
 pub use api_call::{ApiCallStore, TaggedApiCall};
 pub use authorization::{AuthorizationStore, StoredAuthorization};
 pub use command::CommandStore;
@@ -86,6 +90,7 @@ pub use run::{
     NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunChannel, RunDetail, RunFilter,
     RunFinish, RunOutcome, RunState, RunStore, RunSummary, RunTargetKind, RunVisibility,
 };
+pub use run_agent::{AgentLoad, RunTokenRun};
 pub use run_codec::{channel_to_str, outcome_to_str, state_to_str};
 pub use runner::{RUNNER_TOKEN_PREFIX, ResolvedRunner, RunnerStore};
 pub use schedule::{ScheduleStore, ScheduleWrite};

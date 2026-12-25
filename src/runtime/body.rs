@@ -153,6 +153,10 @@ impl Executor {
                 self.command_tool(spec, started, link, &credentials, slug)
                     .await
             }
+            ToolTarget::Agent(slug) => {
+                self.agent_tool(spec, started, link, &credentials, slug)
+                    .await
+            }
         }
     }
 }

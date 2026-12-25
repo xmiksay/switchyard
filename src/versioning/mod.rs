@@ -30,7 +30,7 @@ pub use approve::{
 };
 pub use draft::{DraftChange, DraftError, propose, propose_in};
 pub use materialize::{MaterializeError, materialize};
-pub use preview::{draft_package, draft_plans};
+pub use preview::{draft_agent_package, draft_package, draft_plans};
 pub use read::{ObjectVersions, object, objects};
 
 use crate::model::{Scope, VersionRecord};
@@ -70,6 +70,19 @@ pub(crate) async fn check<C: Conn>(
         let item = crate::model::EndpointItem::Command(c.slug.clone());
         if let Err(err) = crate::resolve::build_package_plan(stores, Scope::Space, &item).await {
             errors.push(format!("command {:?}: {err}", c.slug.as_str()));
+        }
+    }
+    // Every space agent plans (Fáze 7): nothing it reaches is delegated or personal, its setup
+    // instances stay on their origins.
+    let agents = stores
+        .agent()
+        .list_all(Scope::Space)
+        .await
+        .map_err(|e| vec![e.to_string()])?;
+    for a in agents {
+        if let Err(err) = crate::resolve::agent::agent_package(stores, Scope::Space, &a.slug).await
+        {
+            errors.push(format!("agent {:?}: {err}", a.slug.as_str()));
         }
     }
     if errors.is_empty() {

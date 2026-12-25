@@ -124,6 +124,8 @@ impl<C: Conn> ScriptStore<C> {
             .await?;
         self.replace_endpoints(&txn, script.scope, id, &script.endpoints)
             .await?;
+        self.replace_agents(&txn, script.scope, id, &script.agents)
+            .await?;
         self.replace_commands(&txn, script.scope, id, &script.commands)
             .await?;
         TagStore::new(self.db.clone())
@@ -144,6 +146,8 @@ impl<C: Conn> ScriptStore<C> {
         self.replace_instances(&txn, script.scope, id, &script.instances)
             .await?;
         self.replace_endpoints(&txn, script.scope, id, &script.endpoints)
+            .await?;
+        self.replace_agents(&txn, script.scope, id, &script.agents)
             .await?;
         self.replace_commands(&txn, script.scope, id, &script.commands)
             .await?;
@@ -196,6 +200,7 @@ impl<C: Conn> ScriptStore<C> {
         let mut script = to_model(row, params, instances)?;
         script.endpoints = self.load_endpoints(id).await?;
         script.commands = self.load_commands(id).await?;
+        script.agents = self.load_agents(id).await?;
         Ok(TaggedScript { script, tags })
     }
 
@@ -296,6 +301,7 @@ fn to_model(
         description: row.description,
         endpoints: Default::default(),
         commands: Default::default(),
+        agents: Default::default(),
     })
 }
 

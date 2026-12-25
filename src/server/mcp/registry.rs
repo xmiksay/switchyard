@@ -53,6 +53,10 @@ pub(crate) fn output_schema<'a>(plan: &'a EndpointPlan, target: &ToolTarget) -> 
             let inner = plan.nested.get(endpoint)?;
             output_schema(inner, &inner.tool(tool)?.target)
         }
+        ToolTarget::Agent(slug) => plan
+            .agents
+            .get(slug)
+            .and_then(|a| crate::schema::output::mcp_output_schema(&a.def.spec.output_schema)),
         ToolTarget::Method { .. } | ToolTarget::Script(_) => None,
     }
 }
@@ -98,6 +102,11 @@ pub(crate) fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
             .get(slug)
             .and_then(|c| c.def.description.clone())
             .unwrap_or_else(|| format!("command: {} (runs a program on a runner)", tool.name)),
+        ToolTarget::Agent(slug) => plan
+            .agents
+            .get(slug)
+            .and_then(|a| a.def.spec.description.clone())
+            .unwrap_or_else(|| format!("agent: {}", tool.name)),
     }
 }
 
@@ -265,6 +274,7 @@ mod tests {
             description: None,
             endpoints: Default::default(),
             commands: Default::default(),
+            agents: Default::default(),
         };
         plan.scripts.insert(script.slug.clone(), script);
         let tool = planned_tool("compose", ToolTarget::Script("compose".parse().unwrap()));

@@ -91,6 +91,8 @@ pub struct Config {
     pub commands: crate::exec::CommandConfig,
     /// `SY_PERSONAL_RUNNERS` and `SY_RUNNER_*` (Fáze 6).
     pub runners: crate::runner::RunnerConfig,
+    /// `SY_AGENT_*` (Fáze 7).
+    pub agents: crate::agent::config::AgentConfig,
 }
 
 impl Config {
@@ -155,6 +157,7 @@ impl Config {
                 .map(std::path::PathBuf::from),
             commands: crate::exec::CommandConfig::from_lookup(&get)?,
             runners: crate::runner::RunnerConfig::from_lookup(&get)?,
+            agents: crate::agent::config::AgentConfig::from_lookup(&get)?,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -198,6 +201,7 @@ impl Config {
             federated_token_file: None,
             commands: Default::default(),
             runners: Default::default(),
+            agents: Default::default(),
         }
     }
 

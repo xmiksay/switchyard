@@ -34,7 +34,7 @@ fn runner(exec: &mut Value, r: &Option<RunnerRef>) {
 }
 
 /// Exit code, streams and timings into `exec`.
-fn process(exec: &mut Value, f: &Finished, secrets: &[Vec<u8>], max: usize) {
+pub(crate) fn process(exec: &mut Value, f: &Finished, secrets: &[Vec<u8>], max: usize) {
     runner(exec, &f.runner);
     let stdout = output::finish(&f.stdout, max, secrets);
     let stderr = output::finish(&f.stderr, max, secrets);

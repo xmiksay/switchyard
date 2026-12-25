@@ -49,6 +49,8 @@ fn pack_with(services: &[(&str, &str)], instance: (&str, &str, Option<&str>)) ->
         )]),
         scripts: BTreeMap::new(),
         commands: BTreeMap::new(),
+        skills: Default::default(),
+        agents: Default::default(),
         endpoints: BTreeMap::new(),
         tags: BTreeSet::new(),
     }

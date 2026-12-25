@@ -6,12 +6,10 @@ mod api_support;
 mod common;
 mod fixture;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
-
+use std::collections::{BTreeMap, BTreeSet};
 use switchyard::model::{
     Access, ApiCall, Budgets, Cardinality, EndpointDef, EndpointItem, Origin, Pagination, Param,
     ParamLocation, ParamType, Projection, ProjectionField, Scope, ScriptDef, Service, Slug, Tag,
@@ -268,6 +266,7 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
                 description: None,
                 endpoints: Default::default(),
                 commands: Default::default(),
+                agents: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )
@@ -346,6 +345,7 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
                 description: None,
                 endpoints: Default::default(),
                 commands: Default::default(),
+                agents: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )

@@ -77,6 +77,45 @@ pub fn compute_package(commands: &BTreeMap<Slug, super::command::PlannedCommand>
     finish(&json!({"package": "command", "commands": commands_json(commands)}))
 }
 
+/// An agent package's digest (`resolve::agent::agent_package`): the agent, its skills, its setup
+/// instances and the digests of the endpoints it reaches.
+pub fn compute_agent(
+    agent: &super::agent::PlannedAgent,
+    nested: &BTreeMap<Slug, std::sync::Arc<super::EndpointPlan>>,
+) -> String {
+    let setup: BTreeMap<_, _> = agent
+        .setup
+        .iter()
+        .map(|(name, i)| (name.clone(), instance_json(i)))
+        .collect();
+    let endpoints: BTreeMap<_, _> = nested
+        .iter()
+        .map(|(slug, p)| (slug.as_str().to_owned(), p.digest.clone()))
+        .collect();
+    finish(&json!({
+        "package": "agent",
+        "agent": serde_json::to_value(&agent.def.spec).unwrap_or(Value::Null),
+        "skills": serde_json::to_value(&agent.skills).unwrap_or(Value::Null),
+        "setup": setup,
+        "endpoints": endpoints,
+    }))
+}
+
+/// A plan's digest folded with the agent packages its scripts may start (unchanged without).
+pub fn with_agents(
+    digest: String,
+    agents: &BTreeMap<Slug, std::sync::Arc<super::EndpointPlan>>,
+) -> String {
+    if agents.is_empty() {
+        return digest;
+    }
+    let agents: BTreeMap<_, _> = agents
+        .iter()
+        .map(|(s, p)| (s.as_str().to_owned(), p.digest.clone()))
+        .collect();
+    finish(&json!({"plan": digest, "agent_plans": agents}))
+}
+
 fn finish(snapshot: &Value) -> String {
     let canonical = serde_json::to_vec(snapshot)
         .expect("snapshot is built entirely from json! over already-valid model values");
@@ -263,6 +302,7 @@ fn tool_json(t: &PlannedTool) -> Value {
         ToolTarget::Script(slug) => format!("script:{}", slug.as_str()),
         ToolTarget::Nested { endpoint, tool } => format!("endpoint:{}.{tool}", endpoint.as_str()),
         ToolTarget::Command(slug) => format!("command:{}", slug.as_str()),
+        ToolTarget::Agent(slug) => format!("agent:{}", slug.as_str()),
     };
     json!({
         "target": target,

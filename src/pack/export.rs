@@ -173,6 +173,9 @@ pub async fn export_endpoint(
         scripts,
         commands,
         endpoints,
+        // An endpoint's pack carries no agents or skills (Fáze 7: they travel as drafts).
+        skills: Default::default(),
+        agents: Default::default(),
         tags,
     })
 }

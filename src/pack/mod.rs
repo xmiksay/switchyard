@@ -85,6 +85,12 @@ pub struct Pack {
     pub commands: BTreeMap<String, PackCommand>,
     #[serde(default)]
     pub endpoints: BTreeMap<String, PackEndpoint>,
+    /// Skills (Fáze 7): `SKILL.md` + files, shared by agents and offered as MCP prompts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skills: BTreeMap<String, crate::agent::SkillSpec>,
+    /// Agents (Fáze 7): oneshot Claude Code packages.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, crate::agent::AgentSpec>,
     /// The full tag vocabulary used by [`Self::api_calls`] and [`Self::scripts`] in this pack —
     /// informational (a human skimming the YAML sees the vocabulary in one place without
     /// hunting through every item) and checked by [`validate`] to actually equal that union, so
@@ -253,6 +259,9 @@ pub struct PackScript {
     /// The commands its `command(slug, args)` may run (Fáze 4).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub commands: BTreeSet<String>,
+    /// The agents its `agent(name, ..)` may start (Fáze 7).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub agents: BTreeSet<String>,
     /// Pack-format-1 keys, accepted only to be refused by [`validate`].
     #[serde(default, flatten, skip_serializing)]
     pub v1: V1ScriptKeys,

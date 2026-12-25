@@ -184,6 +184,7 @@ pub fn endpoint_script(scope: Scope, name: &str, target: &str) -> ScriptDef {
         instances: BTreeSet::new(),
         endpoints: BTreeSet::from([slug(target)]),
         commands: BTreeSet::new(),
+        agents: Default::default(),
         budgets: Budgets::default(),
         description: None,
     }

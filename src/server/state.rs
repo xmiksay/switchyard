@@ -140,6 +140,8 @@ impl AppState {
                 .with_state_limits(self.cfg.state)
                 .with_minter(self.minter.clone())
                 .with_max_duration(self.cfg.run_max_duration)
+                .with_agents(self.cfg.agents)
+                .with_runs(self.runs.clone())
                 .with_commands(
                     self.commands.clone(),
                     self.cfg.commands.clone(),

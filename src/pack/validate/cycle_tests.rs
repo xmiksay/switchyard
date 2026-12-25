@@ -27,6 +27,7 @@ fn script(endpoints: &[&str]) -> PackScript {
         instances: BTreeSet::new(),
         endpoints: endpoints.iter().map(|e| (*e).to_owned()).collect(),
         commands: BTreeSet::new(),
+        agents: Default::default(),
         budgets: Default::default(),
         description: None,
         tags: BTreeSet::new(),

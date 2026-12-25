@@ -29,6 +29,7 @@ codec!(RunTargetKind, "runs.target_kind", target_kind_to_str, str_to_target_kind
     Script => "script",
     Endpoint => "endpoint",
     Command => "command",
+    Agent => "agent",
 ]);
 
 codec!(RunCallerKind, "runs.caller_kind", caller_kind_to_str, str_to_caller_kind, [
@@ -39,6 +40,7 @@ codec!(RunCallerKind, "runs.caller_kind", caller_kind_to_str, str_to_caller_kind
     Cli => "cli",
     Hook => "hook",
     Schedule => "schedule",
+    RunToken => "run_token",
 ]);
 
 codec!(RunOutcome, "runs.outcome", outcome_to_str, str_to_outcome, [
@@ -123,6 +125,7 @@ impl super::run_types::NewRun {
             deadline_at: chrono::Utc::now(),
             trigger_event_id: None,
             queued: false,
+            agent_slug: None,
         }
     }
 }

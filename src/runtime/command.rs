@@ -65,6 +65,7 @@ impl Executor {
     ) -> Option<Duration> {
         match target {
             ToolTarget::Command(slug) => Some(self.command_window(plan, slug)),
+            ToolTarget::Agent(slug) => Some(self.agent_window(plan, slug)),
             ToolTarget::Nested { endpoint, tool } => {
                 let inner = plan.nested.get(endpoint)?;
                 self.command_window_of(inner, &inner.tool(tool)?.target)

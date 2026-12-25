@@ -69,3 +69,30 @@ pub async fn draft_package(
         .map_err(crate::store::db_err("versioning::draft_package"))?;
     Ok(Ok(plan))
 }
+
+/// [`draft_package`] for an agent (Fáze 7): its pending version planned over its change set in a
+/// rolled-back transaction.
+pub async fn draft_agent_package(
+    stores: &Stores,
+    versions: &[VersionRecord],
+    slug: &crate::model::Slug,
+) -> Result<Result<Result<EndpointPlan, String>, String>, StoreError> {
+    let txn = stores
+        .db()
+        .begin()
+        .await
+        .map_err(crate::store::db_err("versioning::draft_agent_package"))?;
+    let tx = stores.in_txn(&txn);
+    let refs: Vec<&VersionRecord> = versions.iter().collect();
+    if let Err(e) = super::materialize(&tx, &refs).await {
+        return Ok(Err(e.to_string()));
+    }
+    let plan = crate::resolve::agent::agent_package(&tx, Scope::Space, slug)
+        .await
+        .map_err(|e| e.to_string());
+    drop(tx);
+    txn.rollback()
+        .await
+        .map_err(crate::store::db_err("versioning::draft_agent_package"))?;
+    Ok(Ok(plan))
+}

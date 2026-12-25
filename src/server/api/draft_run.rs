@@ -119,7 +119,7 @@ pub(crate) async fn draft_package_plan(
 }
 
 /// Every version of the change sets holding `pending`, and how each changes its object.
-async fn set_entries(
+pub(super) async fn set_entries(
     state: &AppState,
     pending: Vec<Uuid>,
 ) -> Result<(Vec<VersionRecord>, BTreeMap<ObjectKey, ChangeKind>), ApiError> {
@@ -142,7 +142,7 @@ async fn set_entries(
 
 /// Classifies every instance and endpoint `plan` reaches — and, recursively, those of the
 /// endpoints it reaches, all under the one state layer of the draft (roadmap 2d).
-fn mark_draft(
+pub(super) fn mark_draft(
     plan: &mut EndpointPlan,
     caller: &Caller,
     changes: &BTreeMap<ObjectKey, ChangeKind>,
@@ -273,7 +273,7 @@ fn classify(
 /// Not `plan.instances`: that also holds instances reachable only through a listed script's
 /// manifest (definer rights, design §9). Through production the caller runs only that script's
 /// fixed logic, so counting them would let a draft call such an instance directly (B1).
-async fn approved_containers(state: &AppState) -> Result<Vec<Container>, ApiError> {
+pub(super) async fn approved_containers(state: &AppState) -> Result<Vec<Container>, ApiError> {
     let stores = state.stores();
     let mut out = Vec::new();
     for ep in stores

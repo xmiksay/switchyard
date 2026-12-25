@@ -271,6 +271,8 @@ async fn taken_by_personal<C: Conn>(
         ObjectKind::Authorization => tx.authorization().scope_of(slug).await?,
         ObjectKind::Instance => tx.instance().scope_of(slug).await?,
         ObjectKind::Command => tx.command().scope_of(slug).await?,
+        ObjectKind::Skill => tx.skill().scope_of(slug).await?,
+        ObjectKind::Agent => tx.agent().scope_of(slug).await?,
         ObjectKind::Script => tx.script().scope_of(slug).await?,
         ObjectKind::Endpoint => tx.endpoint().scope_of(slug).await?,
     };

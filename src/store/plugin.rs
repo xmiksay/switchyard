@@ -28,6 +28,8 @@ const LIVE_TABLES: &[&str] = &[
     "api_calls",
     "instances",
     "commands",
+    "skills",
+    "agents",
     "scripts",
     "endpoints",
     "hooks",
@@ -41,6 +43,8 @@ pub(crate) fn live_table(kind: ObjectKind) -> &'static str {
         ObjectKind::Service => "services",
         ObjectKind::Instance => "instances",
         ObjectKind::Command => "commands",
+        ObjectKind::Skill => "skills",
+        ObjectKind::Agent => "agents",
         ObjectKind::Script => "scripts",
         ObjectKind::Endpoint => "endpoints",
     }

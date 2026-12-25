@@ -107,3 +107,17 @@ pub fn instance_over(service: &Service) -> Result<Instance> {
         bound_origin: Origin::of(&service.base_url).context("service origin")?,
     })
 }
+
+pub fn skill(slug: &str, spec: &switchyard::agent::SkillSpec) -> DraftChange {
+    DraftChange::upsert(
+        slug.parse().expect("skill slug"),
+        Content::Skill(spec.clone()),
+    )
+}
+
+pub fn agent(slug: &str, spec: &switchyard::agent::AgentSpec) -> DraftChange {
+    DraftChange::upsert(
+        slug.parse().expect("agent slug"),
+        Content::Agent(spec.clone()),
+    )
+}

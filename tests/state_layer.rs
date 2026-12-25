@@ -33,6 +33,7 @@ async fn pending_layer(stores: &Stores, user: uuid::Uuid, slug: &str) -> Result<
         description: None,
         endpoints: Default::default(),
         commands: Default::default(),
+        agents: Default::default(),
     };
     v::propose(stores, user, vec![v::script(&script)]).await?;
     let set = versioning::change_sets(stores)

@@ -155,6 +155,7 @@ mod tests {
             instances: [slug("crm")].into(),
             endpoints: Default::default(),
             commands: Default::default(),
+            agents: Default::default(),
             budgets: Budgets::default(),
             description: None,
         }

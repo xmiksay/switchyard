@@ -1,0 +1,46 @@
+#!/bin/sh
+# A fake `claude` CLI for the Fáze 7 agent tests. It prints a recorded stream-json scenario,
+# chosen by `scenario:<name>` in the prompt (the process environment is the runner's, not the
+# test's), and reports on stderr what it was started with, so a test can check the workspace:
+# argv, HOME, CLAUDE_CONFIG_DIR, the files under .claude, the .mcp.json, and `LEAK` if the host's
+# home (`real_home:<path>` in the prompt) could be read. With `mcp:<endpoint>/<tool>` in the
+# prompt it calls that tool over MCP with its run token first, like an agent's tool use.
+dir=$(dirname "$0")
+prompt=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-p" ]; then prompt="$a"; fi
+  prev="$a"
+done
+echo "argv: $*" >&2
+echo "HOME=$HOME" >&2
+echo "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR" >&2
+echo "files: $(find .claude -type f 2>/dev/null | sort | tr '\n' ' ')" >&2
+echo "mcp.json: $(cat .mcp.json 2>/dev/null)" >&2
+real=$(printf '%s' "$prompt" | sed -n 's/.*real_home:\([^ ]*\).*/\1/p')
+if [ -n "$real" ]; then
+  case "$HOME" in "$real"*) echo LEAK >&2 ;; esac
+  case "$CLAUDE_CONFIG_DIR" in "$real"*) echo LEAK >&2 ;; esac
+fi
+case "$*" in *"--setting-sources project"*) ;; *) echo LEAK-settings >&2 ;; esac
+mcp=$(printf '%s' "$prompt" | sed -n 's/.*mcp:\([^ ]*\).*/\1/p')
+if [ -n "$mcp" ]; then
+  endpoint=${mcp%%/*}
+  tool=${mcp#*/}
+  url=$(sed -n "s|.*\"sy-$endpoint\":{[^}]*\"url\":\"\([^\"]*\)\".*|\1|p" .mcp.json)
+  [ -n "$url" ] || url=$(sed -n 's|.*"url":"\([^"]*\)".*|\1|p' .mcp.json)
+  echo "mcp-url: $url" >&2
+  curl -s -X POST "$url" -H "Authorization: Bearer $SY_RUN_TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":{\"msg\":\"from agent\"}}}" \
+    > mcp-reply.json 2>&1
+  echo "mcp-reply: $(cat mcp-reply.json)" >&2
+fi
+scenario=$(printf '%s' "$prompt" | sed -n 's/.*scenario:\([a-z_]*\).*/\1/p')
+case "$scenario" in
+  timeout) sleep 60 ;;
+  not_logged_in) echo "Invalid API key · Please run /login" >&2; exit 1 ;;
+  crash) cat "$dir/crash.jsonl"; exit 1 ;;
+  "") echo "no scenario in the prompt" >&2; exit 2 ;;
+  *) cat "$dir/$scenario.jsonl" ;;
+esac

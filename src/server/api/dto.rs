@@ -46,3 +46,5 @@ slugged_dto!(ApiCallCreate, ApiCallView, PackApiCall);
 slugged_dto!(ScriptCreate, ScriptView, PackScript);
 slugged_dto!(EndpointCreate, EndpointView, PackEndpoint);
 slugged_dto!(CommandCreate, CommandView, PackCommand);
+slugged_dto!(SkillCreate, SkillView, crate::agent::SkillSpec);
+slugged_dto!(AgentCreate, AgentView, crate::agent::AgentSpec);

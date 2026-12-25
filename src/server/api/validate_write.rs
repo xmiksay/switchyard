@@ -45,6 +45,10 @@ pub enum PendingChange {
     RemoveEndpoint(String),
     UpsertCommand(String, PackCommand),
     RemoveCommand(String),
+    UpsertSkill(String, crate::agent::SkillSpec),
+    RemoveSkill(String),
+    UpsertAgent(String, crate::agent::AgentSpec),
+    RemoveAgent(String),
 }
 
 /// Applies `change` to `pack` in place, then recomputes `pack.tags` from the (possibly just
@@ -82,6 +86,18 @@ fn apply_change(pack: &mut Pack, change: PendingChange) {
         }
         PendingChange::RemoveCommand(slug) => {
             pack.commands.remove(&slug);
+        }
+        PendingChange::UpsertSkill(slug, s) => {
+            pack.skills.insert(slug, s);
+        }
+        PendingChange::RemoveSkill(slug) => {
+            pack.skills.remove(&slug);
+        }
+        PendingChange::UpsertAgent(slug, a) => {
+            pack.agents.insert(slug, a);
+        }
+        PendingChange::RemoveAgent(slug) => {
+            pack.agents.remove(&slug);
         }
     }
     crate::pack::snapshot::recompute_tags(pack);

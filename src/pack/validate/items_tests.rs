@@ -41,6 +41,7 @@ fn reports_every_failure_at_once() {
             instances: BTreeSet::from(["no-such-instance".to_owned()]),
             endpoints: BTreeSet::new(),
             commands: BTreeSet::new(),
+            agents: Default::default(),
             budgets: Default::default(),
             description: None,
             tags: BTreeSet::new(),

@@ -23,6 +23,8 @@
 //! onto one run-wide, monotonic `run_calls.seq` before the entries reach [`recorder::record`],
 //! since a script run can make more than one batch's worth of calls.
 
+pub mod agent;
+mod agent_result;
 pub(crate) mod body;
 pub mod budget;
 pub(crate) mod child;
@@ -139,6 +141,10 @@ pub struct Executor {
     /// Added to a command's window so a runner's slow `finish` is not cut by the watchdog (the
     /// lease TTL, Fáze 6).
     lease_slack: Duration,
+    /// `SY_AGENT_*` (Fáze 7).
+    agent_cfg: crate::agent::config::AgentConfig,
+    /// The run registry, for runs this one starts detached (a script's `agent()`, Fáze 7).
+    runs: Option<Arc<registry::RunRegistry>>,
 }
 
 impl Executor {
@@ -155,7 +161,22 @@ impl Executor {
             commands: Arc::new(crate::exec::NoCommands),
             command_cfg: Default::default(),
             lease_slack: Duration::ZERO,
+            agent_cfg: Default::default(),
+            runs: None,
         }
+    }
+
+    /// The server's agent ceilings (`SY_AGENT_*`).
+    pub fn with_agents(mut self, cfg: crate::agent::config::AgentConfig) -> Self {
+        self.agent_cfg = cfg;
+        self
+    }
+
+    /// The registry detached runs (a script's `agent()`) are launched in; without it `agent()`
+    /// is `unsupported` (the CLI).
+    pub fn with_runs(mut self, runs: Arc<registry::RunRegistry>) -> Self {
+        self.runs = Some(runs);
+        self
     }
 
     /// The process's command backend (the server's: its runners) and the `SY_COMMAND_*`

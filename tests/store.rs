@@ -178,6 +178,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         description: Some("aggregates two calls".to_owned()),
         endpoints: Default::default(),
         commands: Default::default(),
+        agents: Default::default(),
     };
     stores.script().create(&script, &BTreeSet::new()).await?;
 

@@ -38,6 +38,8 @@ fn nesting_pack() -> Pack {
         instances: BTreeMap::new(),
         scripts: BTreeMap::new(),
         commands: BTreeMap::new(),
+        skills: Default::default(),
+        agents: Default::default(),
         endpoints: BTreeMap::from([
             (
                 "alpha".to_owned(),

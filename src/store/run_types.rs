@@ -16,8 +16,10 @@ pub enum RunTargetKind {
     Script,
     /// A nested endpoint's tool: the run hands the call to a child run on that endpoint.
     Endpoint,
-    /// A command (Fáze 4): a process on the server.
+    /// A command (Fáze 4): a process on a runner.
     Command,
+    /// An agent (Fáze 7): a oneshot agent CLI on a runner.
+    Agent,
 }
 
 /// Mirrors `server::identity::CallerKind` one-for-one (`impl From<CallerKind> for
@@ -41,6 +43,8 @@ pub enum RunCallerKind {
     Hook,
     /// A schedule firing (Fáze 3); `caller_id` is the schedule's slug.
     Schedule,
+    /// An agent's run token (Fáze 7); `caller_id` is the agent run's id.
+    RunToken,
 }
 
 /// How a finished run came out — the fine taxonomy under [`RunState`] (design §4 keeps the
@@ -150,8 +154,10 @@ pub struct NewRun {
     pub deadline_at: DateTime<Utc>,
     /// The hook delivery or schedule firing it serves (Fáze 3).
     pub trigger_event_id: Option<Uuid>,
-    /// A command's run starts `queued` until its process gets a slot (Fáze 4).
+    /// A command's or agent's run starts `queued` until its job gets a slot (Fáze 4, 7).
     pub queued: bool,
+    /// The agent of an agent run (Fáze 7); a child run inherits its parent's.
+    pub agent_slug: Option<String>,
 }
 
 /// How a run ended: everything written when it reaches a terminal state.

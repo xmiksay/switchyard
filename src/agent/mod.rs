@@ -4,4 +4,10 @@
 //! (the [`runtime::AgentRuntime`] seam and its one implementation, Claude Code); the rest is the
 //! server's pure half.
 
+pub mod check;
+pub mod config;
+pub mod prompt;
 pub mod runtime;
+pub mod spec;
+
+pub use spec::{AgentDef, AgentSpec, SkillDef, SkillSpec, SubagentSpec};

@@ -148,9 +148,11 @@ impl RunStore {
         self.db
             .execute(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
+                // An agent run is detached (Fáze 7): it and its subtree outlive whoever started it.
                 "WITH RECURSIVE down(id) AS ( \
-                   SELECT id FROM runs WHERE parent_run_id = $1 \
-                   UNION ALL SELECT r.id FROM runs r JOIN down ON r.parent_run_id = down.id) \
+                   SELECT id FROM runs WHERE parent_run_id = $1 AND target_kind <> 'agent' \
+                   UNION ALL SELECT r.id FROM runs r JOIN down ON r.parent_run_id = down.id \
+                     WHERE r.target_kind <> 'agent') \
                  UPDATE runs SET status = $2, finished_at = now() \
                  WHERE id IN (SELECT id FROM down) AND status IN ('queued', 'dispatched', 'running')",
                 [id.into(), state_to_str(status).into()],

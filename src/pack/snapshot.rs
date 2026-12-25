@@ -42,6 +42,20 @@ pub async fn build_full_pack<C: Conn>(
         .iter()
         .map(|c| (c.slug.as_str().to_owned(), convert::command_to_pack(c)))
         .collect();
+    let skills = stores
+        .skill()
+        .list_all(scope)
+        .await?
+        .into_iter()
+        .map(|s| (s.slug.as_str().to_owned(), s.spec))
+        .collect();
+    let agents = stores
+        .agent()
+        .list_all(scope)
+        .await?
+        .into_iter()
+        .map(|a| (a.slug.as_str().to_owned(), a.spec))
+        .collect();
 
     let mut api_calls = BTreeMap::new();
     let mut tags: BTreeSet<String> = BTreeSet::new();
@@ -109,6 +123,8 @@ pub async fn build_full_pack<C: Conn>(
         scripts,
         commands,
         endpoints: endpoints_map,
+        skills,
+        agents,
         tags,
     };
     Ok((pack, broken))

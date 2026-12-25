@@ -230,6 +230,7 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
         description: None,
         endpoints: Default::default(),
         commands: Default::default(),
+        agents: Default::default(),
     };
     stores
         .script()

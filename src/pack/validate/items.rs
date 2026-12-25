@@ -169,6 +169,14 @@ pub(super) fn validate_script(
             });
         }
     }
+    for agent in &script.agents {
+        if !pack.agents.contains_key(agent) {
+            errors.push(ValidationError::Script {
+                slug: slug.to_owned(),
+                message: format!("agents names {agent:?}, which is not in this pack"),
+            });
+        }
+    }
     for command in &script.commands {
         if !pack.commands.contains_key(command) {
             errors.push(ValidationError::Script {

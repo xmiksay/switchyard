@@ -118,6 +118,7 @@ pub fn script_def(source: &str) -> ScriptDef {
         description: None,
         endpoints: Default::default(),
         commands: Default::default(),
+        agents: Default::default(),
     }
 }
 

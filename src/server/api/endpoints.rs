@@ -312,6 +312,7 @@ pub(crate) async fn plan_visible(
                     ("endpoint", endpoint.as_str().to_owned(), Some(tool.clone()))
                 }
                 ToolTarget::Command(s) => ("command", s.as_str().to_owned(), None),
+                ToolTarget::Agent(s) => ("agent", s.as_str().to_owned(), None),
             };
             ToolView {
                 name: t.name.clone(),

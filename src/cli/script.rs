@@ -58,6 +58,9 @@ pub async fn execute(
         ToolTarget::Nested { endpoint, .. } => {
             bail!("{name:?} is a tool of nested endpoint {endpoint:?}; run it there")
         }
+        ToolTarget::Agent(slug) => {
+            bail!("{name:?} is agent {slug:?}, not a script; the CLI does not run agents")
+        }
         ToolTarget::Command(slug) => {
             bail!("{name:?} is command {slug:?}, not a script; the CLI does not run commands")
         }

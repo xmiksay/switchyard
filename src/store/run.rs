@@ -94,6 +94,22 @@ impl RunStore {
         .insert(&self.db)
         .await
         .map_err(db_err("run::start"))?;
+        // `agent.<slug>.read` reads an agent run and everything under it (Fáze 7).
+        if run.agent_slug.is_some() || run.parent_run_id.is_some() {
+            self.db
+                .execute(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "UPDATE runs SET agent_slug = COALESCE($2, \
+                        (SELECT p.agent_slug FROM runs p WHERE p.id = $3)) WHERE id = $1",
+                    [
+                        id.into(),
+                        run.agent_slug.clone().into(),
+                        run.parent_run_id.into(),
+                    ],
+                ))
+                .await
+                .map_err(db_err("run::start"))?;
+        }
         Ok(id)
     }
 
@@ -112,7 +128,7 @@ impl RunStore {
             DatabaseBackend::Postgres,
             "UPDATE runs SET status = $2, outcome = $3, output_redacted = $4, errors = $5, \
              calls_made = $6, bytes_in = $7, pages_fetched = $8, budget_snapshot = $9, \
-             timings = $10, exec = $11, finished_at = now() \
+             timings = $10, exec = $11, finished_at = now(), run_token_hash = NULL \
              WHERE id = $1 AND status IN ('queued', 'dispatched', 'running')",
             [
                 id.into(),

@@ -22,18 +22,22 @@ pub enum ObjectKind {
     Authorization,
     Service,
     Instance,
+    Skill,
     Command,
+    Agent,
     Script,
     Endpoint,
 }
 
 impl ObjectKind {
-    pub const ALL: [ObjectKind; 7] = [
+    pub const ALL: [ObjectKind; 9] = [
         ObjectKind::ExternalApp,
         ObjectKind::Authorization,
         ObjectKind::Service,
         ObjectKind::Instance,
+        ObjectKind::Skill,
         ObjectKind::Command,
+        ObjectKind::Agent,
         ObjectKind::Script,
         ObjectKind::Endpoint,
     ];
@@ -44,7 +48,9 @@ impl ObjectKind {
             ObjectKind::Authorization => "authorization",
             ObjectKind::Service => "service",
             ObjectKind::Instance => "instance",
+            ObjectKind::Skill => "skill",
             ObjectKind::Command => "command",
+            ObjectKind::Agent => "agent",
             ObjectKind::Script => "script",
             ObjectKind::Endpoint => "endpoint",
         }

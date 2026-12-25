@@ -21,6 +21,8 @@
 // validation directly rather than re-implementing the definition CRUD/test-run pipeline a
 // second time. See each module's own doc for the specific functions it exposes for that reuse.
 pub(crate) mod access;
+mod agents;
+mod agents_run;
 pub(crate) mod api_calls;
 pub(crate) mod authorizations;
 mod changes;
@@ -80,6 +82,7 @@ pub fn router() -> Router<AppState> {
         .merge(api_calls::router())
         .merge(scripts::router())
         .merge(commands::router())
+        .merge(agents::router())
         .merge(runners::router())
         .merge(runs_output::router())
         .merge(endpoints::router())

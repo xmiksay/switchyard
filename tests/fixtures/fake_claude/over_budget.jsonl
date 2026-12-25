@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","claude_code_version":"2.1.0-fake","model":"claude-fake","session_id":"sess-1","mcp_servers":[{"name":"sy-cmds","status":"connected"}],"tools":["Read"]}
+{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":0.5,"num_turns":7,"session_id":"sess-1"}

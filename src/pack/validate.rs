@@ -12,6 +12,7 @@
 //! scripts, endpoints — the shapes that reference the former) to keep both under the workspace's
 //! 400-line cap.
 
+mod agent;
 mod command;
 mod items;
 
@@ -40,6 +41,10 @@ pub enum ValidationError {
     Script { slug: String, message: String },
     #[error("commands.{slug}: {message}")]
     Command { slug: String, message: String },
+    #[error("skills.{slug}: {message}")]
+    Skill { slug: String, message: String },
+    #[error("agents.{slug}: {message}")]
+    Agent { slug: String, message: String },
     #[error("endpoints.{slug}: {message}")]
     Endpoint { slug: String, message: String },
     #[error("tags: {0}")]
@@ -75,6 +80,14 @@ pub fn validate(pack: &Pack) -> Result<(), Vec<ValidationError>> {
     for (slug, command) in &pack.commands {
         check_slug(&mut errors, "commands", slug);
         command::validate_command(&mut errors, pack, slug, command);
+    }
+    for (slug, skill) in &pack.skills {
+        check_slug(&mut errors, "skills", slug);
+        agent::validate_skill(&mut errors, slug, skill);
+    }
+    for (slug, a) in &pack.agents {
+        check_slug(&mut errors, "agents", slug);
+        agent::validate_agent(&mut errors, pack, slug, a);
     }
     for (slug, script) in &pack.scripts {
         check_slug(&mut errors, "scripts", slug);
@@ -255,6 +268,8 @@ mod tests {
             instances: BTreeMap::new(),
             scripts: BTreeMap::new(),
             commands: BTreeMap::new(),
+            skills: Default::default(),
+            agents: Default::default(),
             endpoints: BTreeMap::new(),
             tags: BTreeSet::new(),
         }

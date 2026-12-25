@@ -146,6 +146,9 @@ pub(super) async fn command_package<C: Conn>(
         commands,
         command_plans: BTreeMap::new(),
         script_commands: BTreeMap::new(),
+        agents: Default::default(),
+        agent_plans: Default::default(),
+        script_agents: Default::default(),
     };
     plan.versions = super::draft::plan_versions(stores, &plan)
         .await

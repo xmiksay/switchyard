@@ -76,6 +76,8 @@ pub enum Content {
     Authorization(AuthorizationContent),
     Instance(InstanceContent),
     Command(PackCommand),
+    Skill(crate::agent::SkillSpec),
+    Agent(crate::agent::AgentSpec),
     Script(PackScript),
     Endpoint(PackEndpoint),
 }
@@ -103,6 +105,8 @@ impl Content {
             Content::Authorization(_) => ObjectKind::Authorization,
             Content::Instance(_) => ObjectKind::Instance,
             Content::Command(_) => ObjectKind::Command,
+            Content::Skill(_) => ObjectKind::Skill,
+            Content::Agent(_) => ObjectKind::Agent,
             Content::Script(_) => ObjectKind::Script,
             Content::Endpoint(_) => ObjectKind::Endpoint,
         }
@@ -121,6 +125,8 @@ impl Content {
             ObjectKind::Authorization => Content::Authorization(de(kind, value)?),
             ObjectKind::Instance => Content::Instance(de(kind, value)?),
             ObjectKind::Command => Content::Command(de(kind, value)?),
+            ObjectKind::Skill => Content::Skill(de(kind, value)?),
+            ObjectKind::Agent => Content::Agent(de(kind, value)?),
             ObjectKind::Script => Content::Script(de(kind, value)?),
             ObjectKind::Endpoint => Content::Endpoint(de(kind, value)?),
         })
@@ -135,6 +141,8 @@ impl Content {
             Content::Authorization(c) => serde_json::to_value(c),
             Content::Instance(c) => serde_json::to_value(c),
             Content::Command(c) => serde_json::to_value(c),
+            Content::Skill(c) => serde_json::to_value(c),
+            Content::Agent(c) => serde_json::to_value(c),
             Content::Script(c) => serde_json::to_value(c),
             Content::Endpoint(c) => serde_json::to_value(c),
         };
@@ -166,6 +174,19 @@ impl Content {
                 c.env_from
                     .values()
                     .for_each(|i| add(ObjectKind::Instance, i));
+                crate::model::setup::setup_instances(&c.setup)
+                    .iter()
+                    .for_each(|i| add(ObjectKind::Instance, i));
+            }
+            Content::Skill(_) => {}
+            Content::Agent(a) => {
+                a.skills.iter().for_each(|s| add(ObjectKind::Skill, s));
+                a.endpoints
+                    .iter()
+                    .for_each(|e| add(ObjectKind::Endpoint, e));
+                crate::model::setup::setup_instances(&a.setup)
+                    .iter()
+                    .for_each(|i| add(ObjectKind::Instance, i));
             }
             Content::Script(s) => {
                 s.instances
@@ -175,6 +196,7 @@ impl Content {
                     .iter()
                     .for_each(|e| add(ObjectKind::Endpoint, e));
                 s.commands.iter().for_each(|c| add(ObjectKind::Command, c));
+                s.agents.iter().for_each(|a| add(ObjectKind::Agent, a));
             }
             Content::Endpoint(e) => {
                 for item in &e.items {

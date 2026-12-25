@@ -80,6 +80,7 @@ pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript 
         instances: s.instances.iter().map(|i| i.as_str().to_owned()).collect(),
         endpoints: s.endpoints.iter().map(|e| e.as_str().to_owned()).collect(),
         commands: s.commands.iter().map(|c| c.as_str().to_owned()).collect(),
+        agents: s.agents.iter().map(|c| c.as_str().to_owned()).collect(),
         budgets: budgets_to_pack(&s.budgets),
         description: s.description.clone(),
         tags: tags.iter().map(|t| t.0.as_str().to_owned()).collect(),
@@ -121,6 +122,11 @@ pub(crate) fn script_from_pack(
         description: s.description.clone(),
         endpoints,
         commands,
+        agents: s
+            .agents
+            .iter()
+            .map(|a| parse_slug(a))
+            .collect::<Result<BTreeSet<_>, ConvertError>>()?,
     })
 }
 

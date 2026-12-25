@@ -163,4 +163,18 @@ impl<C: Conn> Stores<C> {
     pub fn endpoint(&self) -> EndpointStore<C> {
         EndpointStore::new(self.db.clone(), self.instance()).with_writes(self.w)
     }
+
+    pub fn skill(&self) -> SkillStore<C> {
+        SkillStore::new(self.db.clone()).with_writes(self.w)
+    }
+
+    pub fn agent(&self) -> AgentStore<C> {
+        AgentStore::new(
+            self.db.clone(),
+            self.skill(),
+            self.endpoint(),
+            self.instance(),
+        )
+        .with_writes(self.w)
+    }
 }

@@ -72,7 +72,12 @@ pub fn new_run(run: RunStart<'_>) -> NewRun {
         queued: matches!(
             run.tool.target,
             crate::resolve::plan::ToolTarget::Command(_)
+                | crate::resolve::plan::ToolTarget::Agent(_)
         ),
+        agent_slug: match &run.tool.target {
+            crate::resolve::plan::ToolTarget::Agent(slug) => Some(slug.as_str().to_owned()),
+            _ => None,
+        },
     }
 }
 
@@ -161,6 +166,7 @@ fn target_of(tool: &PlannedTool) -> (RunTargetKind, Slug) {
             (RunTargetKind::Endpoint, endpoint.clone())
         }
         crate::resolve::plan::ToolTarget::Command(slug) => (RunTargetKind::Command, slug.clone()),
+        crate::resolve::plan::ToolTarget::Agent(slug) => (RunTargetKind::Agent, slug.clone()),
     }
 }
 

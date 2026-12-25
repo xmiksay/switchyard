@@ -52,6 +52,8 @@ fn basic_pack() -> Pack {
         )]),
         scripts: BTreeMap::new(),
         commands: BTreeMap::new(),
+        skills: Default::default(),
+        agents: Default::default(),
         endpoints: BTreeMap::from([(
             "ep-import".to_owned(),
             PackEndpoint {

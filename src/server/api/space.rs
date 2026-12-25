@@ -21,7 +21,7 @@ fn slug_of(s: &str) -> Result<Slug, ApiError> {
 }
 
 /// Every space object of `kind` that is shown (not only a pending tombstone of a new object).
-async fn shown_all(
+pub(super) async fn shown_all(
     state: &AppState,
     kind: ObjectKind,
 ) -> Result<Vec<(Slug, ObjectVersions, Content)>, ApiError> {
@@ -34,7 +34,7 @@ async fn shown_all(
     Ok(out)
 }
 
-async fn shown_one(
+pub(super) async fn shown_one(
     state: &AppState,
     kind: ObjectKind,
     slug: &str,
@@ -46,7 +46,7 @@ async fn shown_one(
 }
 
 /// Proposes `content` for `slug`, then reads the object back as the view shows it.
-async fn put(
+pub(super) async fn put(
     state: &AppState,
     caller: &Caller,
     slug: &Slug,

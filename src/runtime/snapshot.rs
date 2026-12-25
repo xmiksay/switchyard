@@ -77,6 +77,26 @@ pub fn build_snapshot(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
             "endpoint_digest": plan.nested.get(endpoint).map(|p| p.digest.clone()),
         }),
         // The command's definition and its `env_from` instances' shape — never a credential.
+        // The agent, its skills and its setup instances; never a credential (Fáze 7).
+        ToolTarget::Agent(slug) => {
+            let agent = plan.agents.get(slug);
+            json!({
+                "kind": "agent",
+                "target_slug": slug.as_str(),
+                "agent": agent.map(|a| serde_json::to_value(&a.def.spec).unwrap_or(Value::Null)),
+                "skills": agent.map(|a| serde_json::to_value(&a.skills).unwrap_or(Value::Null)),
+                "setup": agent.map(|a| a
+                    .setup
+                    .iter()
+                    .map(|(name, i)| (name.clone(), instance_json(i)))
+                    .collect::<BTreeMap<_, _>>()),
+                "endpoints": plan
+                    .nested
+                    .iter()
+                    .map(|(s, p)| (s.as_str().to_owned(), p.digest.clone()))
+                    .collect::<BTreeMap<_, _>>(),
+            })
+        }
         ToolTarget::Command(slug) => {
             let command = plan.commands.get(slug);
             json!({
@@ -350,6 +370,7 @@ mod tests {
             description: None,
             endpoints: Default::default(),
             commands: Default::default(),
+            agents: Default::default(),
         };
         let plan = EndpointPlan::for_tests(
             "ep",
