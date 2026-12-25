@@ -87,6 +87,23 @@ fn a_lease_is_the_runners_not_the_connections() {
 }
 
 #[test]
+fn an_assignment_nobody_took_frees_its_slot() {
+    let hub = Hub::default();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (_, gone) = hub.enqueue(job(&[]));
+    drop(gone);
+    let (_, mut first) = hub.enqueue(job(&[]));
+    hub.connect(Uuid::new_v4(), info("r", &[], 1), tx).unwrap();
+    let a = first.try_recv().expect("assigned");
+    drop(a);
+    let (_, mut next) = hub.enqueue(job(&[]));
+    assert!(
+        next.try_recv().is_ok(),
+        "the abandoned lease's slot is free again"
+    );
+}
+
+#[test]
 fn kicking_a_runner_loses_its_leases_and_closes_it() {
     let hub = Hub::default();
     let (tx, mut conn_rx) = mpsc::unbounded_channel();

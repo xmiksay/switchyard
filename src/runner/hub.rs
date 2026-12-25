@@ -270,6 +270,9 @@ fn active(inner: &Inner, runner_id: Uuid) -> usize {
 /// Assigns waiting jobs, oldest first, each to the least busy eligible runner with a free slot
 /// (ties by name, so it is deterministic).
 fn dispatch(inner: &mut Inner) {
+    // A waiter that gave up (queue_ttl, cancel) right after its job was assigned never took the
+    // `Assigned` out of the oneshot: no lease frame went out, so its slot is simply freed.
+    inner.leases.retain(|_, l| !l.to_waiter.is_closed());
     let mut i = 0;
     while i < inner.queue.len() {
         let job = &inner.queue[i].placement;
