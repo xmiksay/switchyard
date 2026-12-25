@@ -9,7 +9,8 @@ mod plugin_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use chrono::{Duration, SubsecRound, Utc};
 
 use switchyard::model::{ObjectKind, Scope};
 use switchyard::plugin::{Change, PluginError};
@@ -197,5 +198,42 @@ async fn a_parameter_a_new_version_dropped_does_not_block_the_update() -> Result
         apply_with(&w, &renamed, input, false).await,
         Err(PluginError::Invalid(_))
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_redraft_without_the_secret_keeps_the_drafts_expiry() -> Result<()> {
+    let Some(w) = world(&[]).await? else {
+        return Ok(());
+    };
+    let at = (Utc::now() + Duration::days(30)).trunc_subsecs(0);
+    let mut input = plugin_support::input(&w, Some(TOKEN));
+    input
+        .secrets
+        .get_mut("token")
+        .context("the token")?
+        .expires_at = Some(at);
+    apply_with(&w, V1, input, false).await?;
+    // Changes the authorization's content before the first install is approved.
+    let bearer = V1.replace(
+        "value_template: \"{token}\"",
+        "value_template: \"Bearer {token}\"",
+    );
+    assert_ne!(bearer, V1, "the fixture has the value template");
+    let report = apply(&w, &bearer, None, false).await?;
+    assert_eq!(
+        change_of(&report, "authorization", "example-token"),
+        Some(Change::Updated)
+    );
+    versions::approve_all(&w.stores, w.admin_id).await?;
+    let auth = w
+        .stores
+        .authorization()
+        .get(Scope::Space, &slug("example-token"))
+        .await?
+        .context("approved")?;
+    assert!(auth.credential.is_some());
+    assert_eq!(auth.expires_at, Some(at));
+    assert_eq!(auth.value_template, "Bearer {token}");
     Ok(())
 }

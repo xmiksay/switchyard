@@ -25,7 +25,8 @@ pub enum DraftChange {
         content: Box<Content>,
         /// A credential / client secret for an object with no approved version yet (T7).
         secret: Option<Secret>,
-        /// A new token authorization's expiry.
+        /// A new token authorization's expiry (a plugin's change without a secret keeps the
+        /// stored one).
         expires_at: Option<DateTime<Utc>>,
         /// The plugin proposing it (Fáze 5); `None` keeps the object's provenance.
         plugin: Option<Uuid>,
@@ -119,8 +120,10 @@ pub async fn propose_in(
             } => {
                 upsert(&tx, &mut heads, author, slug.clone(), *content, plugin).await?;
                 // An authorization's expiry is always the body's (so a draft's can be cleared);
-                // a secret only ever replaces the stored one.
-                if secret.is_some() || key.0 == ObjectKind::Authorization {
+                // a secret only ever replaces the stored one. A plugin sends an expiry only with
+                // a secret, so its re-draft without one keeps the expiry given earlier.
+                let keeps_expiry = plugin.is_some() && secret.is_none();
+                if secret.is_some() || (key.0 == ObjectKind::Authorization && !keeps_expiry) {
                     sidecars.push((key, secret, expires_at));
                 }
             }
