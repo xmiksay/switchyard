@@ -4,11 +4,12 @@
 // endpoints an object may reach (2d: its own scope, and a personal one also the space).
 import type { PackAliasTarget, PackEndpointItem, ScopeKind } from "@/api";
 
-export type ItemKind = "instance" | "script" | "endpoint";
+export type ItemKind = "instance" | "script" | "endpoint" | "command";
 
 function itemSlug(item: PackEndpointItem, kind: ItemKind): string | null {
   if (kind === "instance") return "instance" in item ? item.instance : null;
   if (kind === "endpoint") return "endpoint" in item ? item.endpoint : null;
+  if (kind === "command") return "command" in item ? item.command : null;
   return "script" in item ? item.script : null;
 }
 
@@ -19,6 +20,7 @@ export function hasItem(items: PackEndpointItem[], kind: ItemKind, slug: string)
 function makeItem(kind: ItemKind, slug: string): PackEndpointItem {
   if (kind === "instance") return { instance: slug };
   if (kind === "endpoint") return { endpoint: slug };
+  if (kind === "command") return { command: slug };
   return { script: slug };
 }
 
@@ -42,6 +44,7 @@ export function reachableEndpoints<T extends { slug: string; scope: ScopeKind }>
 export function aliasKey(t: PackAliasTarget): string {
   if ("method" in t) return `method:${t.method.instance}:${t.method.method}`;
   if ("endpoint_tool" in t) return `endpoint_tool:${t.endpoint_tool.endpoint}:${t.endpoint_tool.tool}`;
+  if ("command" in t) return `command:${t.command}`;
   return `script:${t.script}`;
 }
 
@@ -51,5 +54,6 @@ export function aliasTarget(key: string): PackAliasTarget | null {
   if (kind === "method" && a && b) return { method: { instance: a, method: b } };
   if (kind === "endpoint_tool" && a && b) return { endpoint_tool: { endpoint: a, tool: b } };
   if (kind === "script" && a && b === undefined) return { script: a };
+  if (kind === "command" && a && b === undefined) return { command: a };
   return null;
 }

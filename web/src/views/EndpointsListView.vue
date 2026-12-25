@@ -58,7 +58,7 @@ function open(row: EndpointView): void {
       <ScopeBadge :item="row" />
     </template>
     <template #cell-items="{ row }">
-      <span class="font-mono text-xs text-ink-dim">{{ row.items.map((i) => ("instance" in i ? i.instance : "endpoint" in i ? `${i.endpoint} (endpoint)` : `${i.script} (script)`)).join(", ") || "—" }}</span>
+      <span class="font-mono text-xs text-ink-dim">{{ row.items.map((i) => ("instance" in i ? i.instance : "endpoint" in i ? `${i.endpoint} (endpoint)` : "command" in i ? `${i.command} (command)` : `${i.script} (script)`)).join(", ") || "—" }}</span>
     </template>
     <template #cell-write_ceiling="{ row }">
       <StatusPill :label="row.write_ceiling" :tone="accessTone(row.write_ceiling)" />

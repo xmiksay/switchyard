@@ -58,6 +58,7 @@ function targetLink(t: PackAliasTarget): { to: string; label: string } {
       label: `endpoint ${t.endpoint_tool.endpoint} · ${t.endpoint_tool.tool}`,
     };
   }
+  if ("command" in t) return { to: `/commands/${t.command}`, label: `command · ${t.command}` };
   return { to: `/scripts/${t.script}`, label: t.script };
 }
 </script>
@@ -100,6 +101,11 @@ function targetLink(t: PackAliasTarget): { to: string; label: string } {
                 :to="`/endpoints/${it.endpoint}`"
                 class="font-mono text-xs text-read hover:underline"
               >{{ it.endpoint }} (endpoint)</RouterLink>
+              <RouterLink
+                v-else-if="'command' in it"
+                :to="`/commands/${it.command}`"
+                class="font-mono text-xs text-read hover:underline"
+              >{{ it.command }} (command)</RouterLink>
               <RouterLink v-else :to="`/scripts/${it.script}`" class="font-mono text-xs text-read hover:underline">
                 {{ it.script }} (script)
               </RouterLink>

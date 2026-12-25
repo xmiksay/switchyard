@@ -9,6 +9,7 @@ import { useEndpointsStore } from "@/stores/endpoints";
 import { useApiCallsStore } from "@/stores/apiCalls";
 import { useScriptsStore } from "@/stores/scripts";
 import { useInstancesStore } from "@/stores/instances";
+import { useCommandsStore } from "@/stores/commands";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -33,6 +34,7 @@ const store = useEndpointsStore();
 const apiCalls = useApiCallsStore();
 const scripts = useScriptsStore();
 const instances = useInstancesStore();
+const commands = useCommandsStore();
 
 function blank(): PackEndpoint {
   return { items: [], write_ceiling: "read", budgets: {}, instructions: undefined, enabled: true, aliases: {} };
@@ -46,7 +48,13 @@ const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 
 onMounted(async () => {
-  await Promise.all([apiCalls.fetchList(), scripts.fetchList(), instances.fetchList(), store.fetchList()]);
+  await Promise.all([
+    apiCalls.fetchList(),
+    scripts.fetchList(),
+    instances.fetchList(),
+    store.fetchList(),
+    commands.fetchList(),
+  ]);
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
@@ -66,6 +74,8 @@ const scopedInstances = computed(() => instances.items.filter((i) => i.scope ===
 const scopedScripts = computed(() => scripts.items.filter((s) => s.scope === scope.value));
 // A personal endpoint may also nest a space one (its tools then exist only while you may call it).
 const nestable = computed(() => reachableEndpoints(store.items, scope.value, props.slug));
+// Commands are space objects, and every one is a write (a read endpoint never lists one).
+const listableCommands = computed(() => (scope.value === "space" ? commands.items : []));
 
 // The nested endpoints' tools, for aliases: read from their plans as they are added.
 const nestedTools = ref<{ endpoint: string; tool: string }[]>([]);
@@ -85,6 +95,8 @@ watch(
   },
   { immediate: true },
 );
+
+const hasCommand = computed(() => form.value.items.some((it) => "command" in it));
 
 function hasItem(kind: ItemKind, slug: string): boolean {
   return itemListed(form.value.items, kind, slug);
@@ -162,7 +174,7 @@ async function submit(): Promise<void> {
           An instance exposes every method of its service (those above the write ceiling are filtered out); a script exposes
           itself; a nested endpoint every tool it has, under its own ceiling and aliases.
         </p>
-        <div class="grid grid-cols-3 gap-4">
+        <div class="grid grid-cols-4 gap-4">
           <div class="flex flex-col gap-1.5">
             <p class="text-xs font-medium text-ink">instances</p>
             <label v-for="i in scopedInstances" :key="i.slug" class="flex items-center gap-2 text-sm text-ink-dim">
@@ -204,6 +216,22 @@ async function submit(): Promise<void> {
             </label>
             <p v-if="nestable.length === 0" class="text-xs text-ink-faint italic">none to nest</p>
           </div>
+          <div class="flex flex-col gap-1.5">
+            <p class="text-xs font-medium text-ink">commands</p>
+            <label v-for="c in listableCommands" :key="c.slug" class="flex items-center gap-2 text-sm text-ink-dim">
+              <input
+                type="checkbox"
+                :class="checkboxClass"
+                :checked="hasItem('command', c.slug)"
+                @change="toggleItem('command', c.slug, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="font-mono">{{ c.slug }}</span>
+            </label>
+            <p v-if="listableCommands.length === 0" class="text-xs text-ink-faint italic">space only</p>
+            <p v-if="hasCommand && form.write_ceiling === 'read'" class="text-xs text-error">
+              a command is a write: set the write ceiling to write
+            </p>
+          </div>
         </div>
       </DetailSection>
 
@@ -215,6 +243,7 @@ async function submit(): Promise<void> {
           :api-calls="apiCalls.items"
           :scripts="scopedScripts"
           :nested-tools="nestedTools"
+          :commands="form.items.filter((it): it is { command: string } => 'command' in it).map((it) => it.command)"
         />
       </DetailSection>
 

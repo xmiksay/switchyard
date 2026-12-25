@@ -67,6 +67,7 @@ const targetPath = computed(() => {
   const r = run.value;
   if (!r) return "#";
   if (r.target_kind === "endpoint") return `/endpoints/${r.target_slug}`;
+  if (r.target_kind === "command") return `/commands/${r.target_slug}`;
   return r.target_kind === "api_call" ? `/api-calls/${r.target_slug}` : `/scripts/${r.target_slug}`;
 });
 
@@ -171,6 +172,13 @@ const showSnapshot = ref(false);
         {{ showSnapshot ? "hide" : "show" }} definition snapshot
       </button>
       <JsonViewer v-if="showSnapshot" :value="run.definition_snapshot" />
+    </DetailSection>
+
+    <DetailSection v-if="run.exec" title="process">
+      <p class="mb-2 text-xs text-ink-faint">
+        What the command's process did on the server. Its output (masked, cut) is the result below.
+      </p>
+      <JsonViewer :value="run.exec" />
     </DetailSection>
 
     <DetailSection title="input">

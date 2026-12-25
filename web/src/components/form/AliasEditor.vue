@@ -15,6 +15,8 @@ const props = defineProps<{
   scripts: ScriptView[];
   /** The tools of the nested endpoints, by their names there. */
   nestedTools?: { endpoint: string; tool: string }[];
+  /** The commands the endpoint lists (Fáze 4). */
+  commands?: string[];
 }>();
 const emit = defineEmits<{ "update:modelValue": [Record<string, PackAliasTarget>] }>();
 
@@ -34,6 +36,7 @@ const options = computed(() => {
     }
   }
   for (const s of props.scripts) out.push({ key: `script:${s.slug}`, label: `script · ${s.slug}` });
+  for (const c of props.commands ?? []) out.push({ key: `command:${c}`, label: `command · ${c}` });
   for (const n of props.nestedTools ?? []) {
     out.push({ key: `endpoint_tool:${n.endpoint}:${n.tool}`, label: `endpoint ${n.endpoint} · ${n.tool}` });
   }

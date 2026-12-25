@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeEntry } from "@/api";
-import { objectRoute, splitEntries, toolsDelta } from "./changes";
+import { objectRoute, runsOnServer, splitEntries, toolsDelta } from "./changes";
 
 function entry(slug: string, change: ChangeEntry["change"]): ChangeEntry {
   return {
@@ -34,5 +34,13 @@ describe("objectRoute", () => {
   it("routes every kind", () => {
     expect(objectRoute("service", "crm")).toBe("/services/crm");
     expect(objectRoute("external_app", "idp")).toBe("/external-apps/idp/edit");
+  });
+});
+
+describe("commands on the approval screen", () => {
+  it("are flagged as a process on the server and routed to their page", () => {
+    expect(runsOnServer("command")).toBe(true);
+    expect(runsOnServer("script")).toBe(false);
+    expect(objectRoute("command", "dig")).toBe("/commands/dig");
   });
 });

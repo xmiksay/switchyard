@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ApiError } from "@/api";
+import { canWrite } from "@/lib/scope";
+import { useSessionStore } from "@/stores/session";
+import { useCommandsStore } from "@/stores/commands";
+import { asPackParams } from "@/lib/commandArgv";
+import PageHeader from "@/components/PageHeader.vue";
+import DetailSection from "@/components/DetailSection.vue";
+import FieldRow from "@/components/FieldRow.vue";
+import ParamTable from "@/components/ParamTable.vue";
+import ScopeBadge from "@/components/ScopeBadge.vue";
+import LoadingState from "@/components/LoadingState.vue";
+import ErrorState from "@/components/ErrorState.vue";
+import ConfirmButton from "@/components/form/ConfirmButton.vue";
+import ValidationErrors from "@/components/form/ValidationErrors.vue";
+import CommandTestPanel from "@/components/CommandTestPanel.vue";
+import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
+
+const props = defineProps<{ slug: string }>();
+const session = useSessionStore();
+const store = useCommandsStore();
+const router = useRouter();
+const command = store.bySlug(props.slug);
+const testing = ref(false);
+const deleting = ref(false);
+const deleteErrors = ref<string[]>([]);
+
+function load(): void {
+  store.fetchOne(props.slug);
+}
+onMounted(load);
+
+async function remove(): Promise<void> {
+  deleting.value = true;
+  deleteErrors.value = [];
+  try {
+    await store.remove(props.slug);
+    router.push("/commands");
+  } catch (e) {
+    deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+  } finally {
+    deleting.value = false;
+  }
+}
+</script>
+
+<template>
+  <LoadingState v-if="store.detailLoading && !command" label="loading command" />
+  <ErrorState v-else-if="store.detailError" :message="store.detailError" @retry="load" />
+  <div v-else-if="command">
+    <PageHeader :title="command.slug" subtitle="command — runs a process on the server" :back="{ to: '/commands', label: 'commands' }">
+      <template #actions>
+        <button type="button" :class="primaryButtonClass" @click="testing = !testing">
+          {{ testing ? "hide test" : "argv / test" }}
+        </button>
+        <template v-if="canWrite(session.me, command)">
+          <RouterLink :to="`/commands/${command.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
+          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+        </template>
+        <ScopeBadge :item="command" />
+      </template>
+    </PageHeader>
+
+    <ValidationErrors :errors="deleteErrors" />
+
+    <DetailSection v-if="testing" title="argv preview and test run">
+      <CommandTestPanel :command="command" />
+    </DetailSection>
+
+    <DetailSection title="declared">
+      <dl>
+        <FieldRow v-if="command.description" label="description">{{ command.description }}</FieldRow>
+        <FieldRow label="argv">
+          <ol class="flex flex-col gap-0.5 font-mono text-xs text-ink">
+            <li v-for="(a, i) in command.argv" :key="i"><span class="text-ink-faint">[{{ i }}]</span> {{ a }}</li>
+          </ol>
+        </FieldRow>
+        <FieldRow label="env">
+          <span class="font-mono text-xs">{{ Object.entries(command.env ?? {}).map(([k, v]) => `${k}=${v}`).join(" ") || "—" }}</span>
+        </FieldRow>
+        <FieldRow label="env_from">
+          <span class="font-mono text-xs">{{ Object.entries(command.env_from ?? {}).map(([k, v]) => `${k} ← ${v}`).join(", ") || "—" }}</span>
+        </FieldRow>
+        <FieldRow label="limits">
+          <span class="text-xs text-ink-dim">
+            max {{ command.max_duration_ms / 1000 }} s · queue {{ command.queue_ttl_ms / 1000 }} s · output
+            {{ command.max_output_bytes }} B per stream
+          </span>
+        </FieldRow>
+      </dl>
+      <p class="mt-2 text-xs text-ink-faint">
+        Every command is a write: a read endpoint never lists it, and a hook delivery that started it is not retried.
+      </p>
+    </DetailSection>
+
+    <DetailSection title="parameters">
+      <ParamTable :params="asPackParams(command.params)" />
+    </DetailSection>
+  </div>
+</template>

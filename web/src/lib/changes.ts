@@ -35,5 +35,12 @@ export function objectRoute(kind: ChangeEntry["kind"], slug: string): string {
       return `/authorizations/${s}/edit`;
     case "external_app":
       return `/external-apps/${s}/edit`;
+    case "command":
+      return `/commands/${s}`;
   }
+}
+
+/** Approving this kind lets a program run on the server (Fáze 4) — the approval screen says so. */
+export function runsOnServer(kind: ChangeEntry["kind"]): boolean {
+  return kind === "command";
 }

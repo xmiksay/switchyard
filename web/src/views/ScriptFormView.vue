@@ -8,6 +8,7 @@ import type { PackScript } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import { useInstancesStore } from "@/stores/instances";
 import { useEndpointsStore } from "@/stores/endpoints";
+import { useCommandsStore } from "@/stores/commands";
 import { reachableEndpoints } from "@/lib/endpointItems";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -28,6 +29,12 @@ const router = useRouter();
 const store = useScriptsStore();
 const instances = useInstancesStore();
 const endpoints = useEndpointsStore();
+const commands = useCommandsStore();
+
+function toggleCommand(slug: string, on: boolean): void {
+  const rest = (form.value.commands ?? []).filter((s) => s !== slug);
+  form.value.commands = on ? [...rest, slug].sort() : rest;
+}
 
 function blank(): PackScript {
   return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [] };
@@ -51,7 +58,7 @@ const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 
 onMounted(async () => {
-  await Promise.all([instances.fetchList(), endpoints.fetchList()]);
+  await Promise.all([instances.fetchList(), endpoints.fetchList(), commands.fetchList()]);
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
@@ -155,6 +162,26 @@ async function submit(): Promise<void> {
             <span class="font-mono">{{ ep.slug }}</span>
             <span class="text-xs text-ink-faint">{{ ep.scope }}</span>
           </label>
+        </div>
+      </DetailSection>
+
+      <DetailSection v-if="scope === 'space'" title="commands">
+        <p class="mb-3 text-xs text-ink-dim">
+          The commands `command("slug", #{..})` may run — each as a child run, a process on the server. Every command is a
+          write. Only a space script names commands.
+        </p>
+        <div class="flex flex-col gap-1.5">
+          <label v-for="c in commands.items" :key="c.slug" class="flex items-center gap-2 text-sm text-ink-dim">
+            <input
+              type="checkbox"
+              :class="checkboxClass"
+              :checked="(form.commands ?? []).includes(c.slug)"
+              @change="toggleCommand(c.slug, ($event.target as HTMLInputElement).checked)"
+            />
+            <span class="font-mono">{{ c.slug }}</span>
+            <span class="font-mono text-xs text-ink-faint">{{ c.argv[0] }}</span>
+          </label>
+          <p v-if="commands.items.length === 0" class="text-xs text-ink-faint italic">no commands</p>
         </div>
       </DetailSection>
 

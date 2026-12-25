@@ -174,6 +174,8 @@ export interface PackScript {
   instances: string[];
   /** Endpoints `endpoint(name, tool, args)` may name (2d); omitted when none. */
   endpoints?: string[];
+  /** Commands `command(slug, args)` may run (Fáze 4, space scripts only); omitted when none. */
+  commands?: string[];
   budgets: PackBudgets;
   description?: string;
   tags: string[];
@@ -184,11 +186,12 @@ export interface ScriptView extends PackScript, ScopeFields {
 
 // Both externally tagged: `{ "instance": "<slug>" }` / `{ "script": "<slug>" }`, and an alias
 // target `{ "method": { "instance", "method" } }` / `{ "script": "<slug>" }`.
-export type PackEndpointItem = { instance: string } | { script: string } | { endpoint: string };
+export type PackEndpointItem = { instance: string } | { script: string } | { endpoint: string } | { command: string };
 export type PackAliasTarget =
   | { method: { instance: string; method: string } }
   | { script: string }
-  | { endpoint_tool: { endpoint: string; tool: string } };
+  | { endpoint_tool: { endpoint: string; tool: string } }
+  | { command: string };
 
 export interface PackEndpoint {
   /** What the endpoint exposes: every method of an instance, a script, or every tool of a nested endpoint. */

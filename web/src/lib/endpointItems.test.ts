@@ -55,3 +55,13 @@ describe("nested endpoints", () => {
     expect(reachableEndpoints(all, "personal", "mine").map((e) => e.slug)).toEqual(["a"]);
   });
 });
+
+describe("command items and aliases", () => {
+  it("toggle and round-trip like the rest", () => {
+    const items = toggleItem([{ script: "s" }], "command", "dig", true);
+    expect(items).toEqual([{ script: "s" }, { command: "dig" }]);
+    expect(hasItem(items, "command", "dig")).toBe(true);
+    expect(hasItem(items, "script", "dig")).toBe(false);
+    expect(aliasTarget(aliasKey({ command: "dig" }))).toEqual({ command: "dig" });
+  });
+});

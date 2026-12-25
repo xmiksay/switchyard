@@ -243,6 +243,8 @@ pub(crate) struct RunDetailView {
     trigger_event_id: Option<Uuid>,
     /// The first `write` dispatch in its tree — a hook delivery is not retried past it.
     first_write_at: Option<String>,
+    /// What a command's process did (Fáze 4): argv, exit code, signal, kill reason, byte counts.
+    exec: Option<Value>,
     calls: Vec<RunCallView>,
     /// The child runs (a nested tool, `endpoint()` calls) this caller may read.
     children: Vec<RunSummaryView>,
@@ -287,6 +289,7 @@ pub(crate) async fn get_visible(
         cancel_requested_at: detail.cancel_requested_at.map(|t| t.to_rfc3339()),
         trigger_event_id: detail.trigger_event_id,
         first_write_at: detail.first_write_at.map(|t| t.to_rfc3339()),
+        exec: detail.exec,
         calls: calls.iter().map(|c| call_view(c, include_raw)).collect(),
         children: children.iter().map(summary_view).collect(),
     })

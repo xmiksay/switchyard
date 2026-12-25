@@ -119,6 +119,26 @@ const routes: RouteRecordRaw[] = [
     props: (route) => ({ mode: 'edit', slug: route.params.slug }),
   },
 
+  { path: '/commands', name: 'commands', component: () => import('@/views/CommandsListView.vue') },
+  {
+    path: '/commands/new',
+    name: 'command-new',
+    component: () => import('@/views/CommandFormView.vue'),
+    props: { mode: 'create' },
+  },
+  {
+    path: '/commands/:slug',
+    name: 'command-detail',
+    component: () => import('@/views/CommandDetailView.vue'),
+    props: true,
+  },
+  {
+    path: '/commands/:slug/edit',
+    name: 'command-edit',
+    component: () => import('@/views/CommandFormView.vue'),
+    props: (route) => ({ mode: 'edit', slug: route.params.slug }),
+  },
+
   { path: '/endpoints', name: 'endpoints', component: () => import('@/views/EndpointsListView.vue') },
   {
     path: '/endpoints/new',

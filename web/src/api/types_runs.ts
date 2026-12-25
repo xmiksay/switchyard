@@ -17,7 +17,7 @@ export type RunStatus =
   | "interrupted"
   | "expired";
 export type RunChannel = "mcp" | "http" | "test" | "cli" | "nested" | "script" | "hook" | "schedule";
-export type RunTargetKind = "api_call" | "script" | "endpoint";
+export type RunTargetKind = "api_call" | "script" | "endpoint" | "command";
 
 export interface RunSummaryView extends ScopeFields {
   id: string;
@@ -128,6 +128,8 @@ export interface RunDetailView extends RunSummaryView {
   trigger_event_id: string | null;
   /** The first `write` dispatch in its tree — a hook delivery is not retried past it. */
   first_write_at: string | null;
+  /** What a command's process did (Fáze 4): argv, exit code, signal, kill reason, byte counts. */
+  exec: Record<string, unknown> | null;
   calls: RunCallView[];
   /** Child runs this caller may read, oldest first. */
   children: RunSummaryView[];

@@ -14,7 +14,7 @@ import StatusPill from "@/components/StatusPill.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { lineDiff, prettyJson } from "@/lib/lineDiff";
-import { objectRoute, splitEntries, toolsDelta } from "@/lib/changes";
+import { objectRoute, runsOnServer, splitEntries, toolsDelta } from "@/lib/changes";
 import { canApprove, canDiscard } from "@/lib/scope";
 import { primaryButtonClass, ghostButtonClass } from "@/lib/formStyle";
 
@@ -125,6 +125,9 @@ async function decide(decision: Decision): Promise<void> {
       :key="e.version_id"
       :title="`${e.change} · ${e.kind} ${e.slug}`"
     >
+      <p v-if="runsOnServer(e.kind)" class="mb-2 text-xs font-medium text-write">
+        runs a process on the server — approving it lets this argv execute with the server's network and user
+      </p>
       <RouterLink v-if="e.change !== 'deleted'" :to="objectRoute(e.kind, e.slug)" class="text-xs text-read hover:underline">
         open {{ e.kind }}
       </RouterLink>

@@ -3,7 +3,14 @@
 // with the decision so a set that moved meanwhile is refused (409).
 import { api } from "./client";
 
-export type ObjectKind = "external_app" | "authorization" | "service" | "instance" | "script" | "endpoint";
+export type ObjectKind =
+  | "external_app"
+  | "authorization"
+  | "service"
+  | "instance"
+  | "command"
+  | "script"
+  | "endpoint";
 export type ChangeKind = "created" | "modified" | "deleted" | "repinned";
 export type Decision = "approve" | "reject" | "discard";
 
