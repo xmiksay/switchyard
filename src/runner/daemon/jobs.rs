@@ -18,6 +18,8 @@ use crate::model::Scope;
 use crate::runner::protocol::{JobResult, RunnerFrame, StreamResult};
 use crate::secret::Secret;
 
+use super::queue::Queue;
+
 /// The leases this daemon runs right now.
 pub type Running = Arc<Mutex<BTreeMap<Uuid, AbortHandle>>>;
 
@@ -40,12 +42,7 @@ pub fn ids(running: &Running) -> BTreeSet<Uuid> {
 }
 
 /// Starts a lease's job (a lease it already runs is ignored).
-pub fn start(
-    exec: Arc<LocalExecutor>,
-    running: Running,
-    out: mpsc::UnboundedSender<RunnerFrame>,
-    lease: Lease,
-) {
+pub fn start(exec: Arc<LocalExecutor>, running: Running, out: Arc<Queue>, lease: Lease) {
     let id = lease.lease;
     let Ok(mut r) = running.lock() else { return };
     if r.contains_key(&id) {
@@ -81,7 +78,7 @@ fn stream_result(o: output::Output) -> StreamResult {
     }
 }
 
-async fn run(exec: &LocalExecutor, out: &mpsc::UnboundedSender<RunnerFrame>, l: Lease) {
+async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
     let secrets: Vec<Vec<u8>> = l
         .mask
         .iter()
@@ -114,14 +111,14 @@ async fn run(exec: &LocalExecutor, out: &mpsc::UnboundedSender<RunnerFrame>, l: 
     let (started_tx, started_rx) = oneshot::channel();
     let notify = async {
         if started_rx.await.is_ok() {
-            let _ = out.send(RunnerFrame::Started { lease });
+            out.push(RunnerFrame::Started { lease });
         }
     };
     let forward = async {
         let mut seq = 0;
         while let Some(line) = lines_rx.recv().await {
             seq += 1;
-            let _ = out.send(RunnerFrame::Event {
+            out.push(RunnerFrame::Event {
                 lease,
                 seq,
                 stream: line.stream,
@@ -146,5 +143,5 @@ async fn run(exec: &LocalExecutor, out: &mpsc::UnboundedSender<RunnerFrame>, l: 
             message: "the runner had no free slot".into(),
         },
     };
-    let _ = out.send(RunnerFrame::Finish { lease, result });
+    out.push(RunnerFrame::Finish { lease, result });
 }

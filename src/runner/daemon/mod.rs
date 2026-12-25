@@ -5,16 +5,18 @@
 //! (`token_refresh` → `token`, written atomically → `token_ack`). It reconnects with an
 //! exponential backoff (1–60 s, jittered). A library function, so a test runs it as a task.
 //!
-//! Its frames go through one queue that outlives a connection: a `finish` produced while the
-//! server is unreachable is delivered after the next `hello`, and a frame whose send broke with
-//! the socket is put back ([`Outbox::pending`]) and sent first on the next connection. On shutdown it stops taking
-//! leases and kills every process group; the server ends the leases when they expire.
+//! Its frames go through one queue that outlives a connection ([`queue`], live `event` frames
+//! capped): a `finish` produced while the server is unreachable is delivered after the next
+//! `hello`, and a frame whose send broke with the socket is put back ([`Outbox::pending`]) and
+//! sent first on the next connection. On shutdown it stops taking leases and kills every process
+//! group; the server ends the leases when they expire.
 //!
 //! The daemon's code — and every command it runs — has the rights of the OS user it runs as
 //! (Rozhodnutí 6/O4): run it as a dedicated user that owns nothing else, the token file `0600`.
 
 pub mod config;
 pub mod jobs;
+pub mod queue;
 pub mod token_file;
 
 use std::sync::Arc;
@@ -23,7 +25,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures::{SinkExt, StreamExt};
 use rand::Rng;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -42,13 +44,12 @@ struct Daemon {
     cfg: DaemonConfig,
     exec: Arc<LocalExecutor>,
     running: jobs::Running,
-    out_tx: mpsc::UnboundedSender<RunnerFrame>,
+    queue: Arc<queue::Queue>,
     out: Mutex<Outbox>,
 }
 
-/// The receiving end of the frame queue, held by the live connection.
+/// The live connection's hold on the frame queue (one connection takes frames at a time).
 struct Outbox {
-    rx: mpsc::UnboundedReceiver<RunnerFrame>,
     /// A frame taken off the queue whose send failed: it goes out before anything else.
     pending: Option<RunnerFrame>,
 }
@@ -83,16 +84,12 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
     let exec = Arc::new(LocalExecutor::new(cfg.exec.clone()));
     exec.clean_workdir()
         .with_context(|| format!("cleaning {}", cfg.exec.workdir.display()))?;
-    let (out_tx, out_rx) = mpsc::unbounded_channel();
     let d = Daemon {
         cfg,
         exec,
         running: jobs::Running::default(),
-        out_tx,
-        out: Mutex::new(Outbox {
-            rx: out_rx,
-            pending: None,
-        }),
+        queue: Arc::new(queue::Queue::default()),
+        out: Mutex::new(Outbox { pending: None }),
     };
     tokio::pin!(shutdown);
     let mut backoff = MIN_BACKOFF;
@@ -183,8 +180,7 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
     let mut refreshing = false;
     loop {
         tokio::select! {
-            frame = out.rx.recv() => {
-                let Some(frame) = frame else { bail!("the frame queue closed") };
+            frame = d.queue.pop() => {
                 send_or_keep(&mut sink, &mut out.pending, frame).await?;
             }
             _ = tick.tick() => {
@@ -200,7 +196,7 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
                 let Some(frame) = parse(incoming)? else { continue };
                 match frame {
                     ServerFrame::Lease { lease, run_id, command, argv, env, mask, max_duration_ms, max_output_bytes } => {
-                        jobs::start(Arc::clone(&d.exec), Arc::clone(&d.running), d.out_tx.clone(), jobs::Lease {
+                        jobs::start(Arc::clone(&d.exec), Arc::clone(&d.running), Arc::clone(&d.queue), jobs::Lease {
                             lease,
                             run_id,
                             command,
