@@ -1,7 +1,6 @@
-//! Integration tests for `POST /api/api_calls/{slug}/test` and `POST /api/scripts/{slug}/test` —
-//! the routes that make a definition editable: run it for real against `tests/fixture::Fixture`
-//! and check raw and projected output side by side, the per-call breakdown, and a failing
-//! script's line number.
+//! `POST /api/api_calls/{slug}/test` and `POST /api/scripts/{slug}/test`: run a definition for real
+//! against `tests/fixture::Fixture` — raw and projected output side by side, the per-call
+//! breakdown, and a failing script's line number.
 
 mod api_support;
 mod common;
@@ -339,8 +338,7 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
             &ScriptDef {
                 scope: h.admin_scope(),
                 slug: slug("broken-script"),
-                // A deliberate syntax error on an existing source line — never reaches the
-                // network, fails to compile — so `snippet_with_caret` has a real line to quote.
+                // A syntax error on a real line: no network, and `snippet_with_caret` quotes it.
                 source: "let x = 1;\nlet y = ;".to_owned(),
                 params: Vec::new(),
                 instances: BTreeSet::new(),
