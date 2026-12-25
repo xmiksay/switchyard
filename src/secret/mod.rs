@@ -70,6 +70,12 @@ impl Secret {
         Secret(Zeroizing::new(value))
     }
 
+    /// A secret built from a literal — for tests only (`exec`'s, a command's `env_from`).
+    #[doc(hidden)]
+    pub fn for_tests(value: &str) -> Secret {
+        Secret::from_raw(value.to_owned())
+    }
+
     /// A token as a form field of a token request (a refresh token, an OBO assertion, an RFC 8693
     /// subject token) — a request body has no sensitive-marking mechanism, so this is the one
     /// exit that yields a `&str`. Only token-request builders (`server::oidc`,

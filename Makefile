@@ -55,8 +55,10 @@ lint: ## Rust fmt-check + clippy, then eslint + vue-tsc
 test-unit: ## Rust unit tests (lib), no database needed
 	$(NOUI) cargo test --lib
 
-test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL
-	$(NOUI) cargo test --test '*'
+# `make test-int TEST=commands_exec` runs one integration test binary.
+TEST ?= *
+test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<file> for one
+	$(NOUI) cargo test --test '$(TEST)'
 
 test-ui: ## Frontend unit tests
 	cd web && $(NVM) npm run test

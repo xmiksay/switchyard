@@ -5,7 +5,7 @@
 use axum::http::StatusCode;
 
 use crate::model::{ObjectKind, Slug};
-use crate::pack::{PackApiCall, PackEndpoint, PackScript, PackService};
+use crate::pack::{PackApiCall, PackCommand, PackEndpoint, PackScript, PackService};
 use crate::server::state::AppState;
 use crate::versioning::content::{Content, ServiceContent};
 use crate::versioning::{DraftChange, ObjectVersions};
@@ -13,7 +13,7 @@ use crate::versioning::{DraftChange, ObjectVersions};
 use super::access::ScopeView;
 use super::convert::parse_slug;
 use super::drafts::{self, ensure_new, existing, objects, shown_content};
-use super::dto::{ApiCallView, EndpointView, ScriptView, ServiceView};
+use super::dto::{ApiCallView, CommandView, EndpointView, ScriptView, ServiceView};
 use super::{ApiError, Caller};
 
 fn slug_of(s: &str) -> Result<Slug, ApiError> {
@@ -281,4 +281,40 @@ pub(crate) async fn put_endpoint(
     let slug = slug_of(slug)?;
     let (o, c) = put(state, caller, &slug, Content::Endpoint(def), create).await?;
     endpoint_view(&slug, &o, c).ok_or(ApiError::Internal)
+}
+
+fn command_view(slug: &Slug, o: &ObjectVersions, c: Content) -> Option<CommandView> {
+    match c {
+        Content::Command(def) => Some(CommandView {
+            slug: slug.as_str().to_owned(),
+            scope: ScopeView::space(o),
+            def,
+        }),
+        _ => None,
+    }
+}
+
+pub(crate) async fn list_commands(state: &AppState) -> Result<Vec<CommandView>, ApiError> {
+    Ok(shown_all(state, ObjectKind::Command)
+        .await?
+        .into_iter()
+        .filter_map(|(s, o, c)| command_view(&s, &o, c))
+        .collect())
+}
+
+pub(crate) async fn get_command(state: &AppState, slug: &str) -> Result<CommandView, ApiError> {
+    let (o, c) = shown_one(state, ObjectKind::Command, slug).await?;
+    command_view(&slug_of(slug)?, &o, c).ok_or(ApiError::Internal)
+}
+
+pub(crate) async fn put_command(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+    def: PackCommand,
+    create: bool,
+) -> Result<CommandView, ApiError> {
+    let slug = slug_of(slug)?;
+    let (o, c) = put(state, caller, &slug, Content::Command(def), create).await?;
+    command_view(&slug, &o, c).ok_or(ApiError::Internal)
 }

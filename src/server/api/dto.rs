@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::access::ScopeView;
 
 use crate::model::ScopeKind;
-use crate::pack::{PackApiCall, PackEndpoint, PackScript, PackService};
+use crate::pack::{PackApiCall, PackCommand, PackEndpoint, PackScript, PackService};
 
 macro_rules! slugged_dto {
     ($create:ident, $view:ident, $pack:ty) => {
@@ -45,3 +45,4 @@ slugged_dto!(ServiceCreate, ServiceView, PackService);
 slugged_dto!(ApiCallCreate, ApiCallView, PackApiCall);
 slugged_dto!(ScriptCreate, ScriptView, PackScript);
 slugged_dto!(EndpointCreate, EndpointView, PackEndpoint);
+slugged_dto!(CommandCreate, CommandView, PackCommand);

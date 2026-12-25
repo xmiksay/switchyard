@@ -84,15 +84,21 @@ pub(crate) async fn draft_plan(
     Ok(Some(plan))
 }
 
-/// The draft package plan of space script `script` (roadmap Fáze 3: a hook delivery replayed
-/// against the draft), or `None` when the script has no pending version. Same rules as
-/// [`draft_plan`]: its author only, every instance classified, the version's state layer.
+/// The draft package plan of a space script (roadmap Fáze 3: a hook delivery replayed against
+/// the draft) or command (Fáze 4: its test run), or `None` when it has no pending version. Same
+/// rules as [`draft_plan`]: its author only, everything classified, the version's state layer.
 pub(crate) async fn draft_package_plan(
     state: &AppState,
     caller: &Caller,
-    script: &Slug,
+    item: &crate::model::EndpointItem,
 ) -> Result<Option<EndpointPlan>, ApiError> {
-    let tgt = drafts::object(state, ObjectKind::Script, script).await?;
+    let (kind, slug) = match item {
+        crate::model::EndpointItem::Command(s) => (ObjectKind::Command, s),
+        crate::model::EndpointItem::Script(s)
+        | crate::model::EndpointItem::Instance(s)
+        | crate::model::EndpointItem::Endpoint(s) => (ObjectKind::Script, s),
+    };
+    let tgt = drafts::object(state, kind, slug).await?;
     let Some(current) = tgt.pending.as_ref() else {
         return Ok(None);
     };
@@ -102,7 +108,7 @@ pub(crate) async fn draft_package_plan(
         )
     })?;
     let (versions, changes) = set_entries(state, vec![current.id]).await?;
-    let mut plan = versioning::draft_package(&state.stores(), &versions, script)
+    let mut plan = versioning::draft_package(&state.stores(), &versions, item)
         .await
         .map_err(ApiError::from_store)?
         .map_err(|e| ApiError::Validation(vec![e]))?

@@ -30,8 +30,9 @@ pub struct PackCommandParam {
     pub pattern: Option<String>,
 }
 
+/// No `deny_unknown_fields`: the API flattens this beside `slug` and `scope` (serde cannot
+/// combine the two); a pack's own top level still refuses unknown sections.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PackCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

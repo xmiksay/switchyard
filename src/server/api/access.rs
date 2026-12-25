@@ -23,6 +23,7 @@ pub enum Kind {
     ApiCall,
     Script,
     Endpoint,
+    Command,
 }
 
 impl Kind {
@@ -37,6 +38,7 @@ impl Kind {
             Kind::ApiCall => return None,
             Kind::Script => O::Script,
             Kind::Endpoint => O::Endpoint,
+            Kind::Command => O::Command,
         })
     }
 
@@ -49,6 +51,7 @@ impl Kind {
             Kind::ApiCall => "api_call",
             Kind::Script => "script",
             Kind::Endpoint => "endpoint",
+            Kind::Command => "command",
         }
     }
 }
@@ -120,6 +123,7 @@ async fn scope_of(state: &AppState, kind: Kind, slug: &str) -> Result<Option<Sco
         Kind::ApiCall => stores.api_call().scope_of(&parsed).await,
         Kind::Script => stores.script().scope_of(&parsed).await,
         Kind::Endpoint => stores.endpoint().scope_of(&parsed).await,
+        Kind::Command => stores.command().scope_of(&parsed).await,
     };
     match found.map_err(ApiError::from_store)? {
         Some(scope) => Ok(Some(scope)),

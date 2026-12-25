@@ -124,7 +124,7 @@ impl TestOptions {
 
 /// Runs `tool` of `plan` as a test run and waits for its end. `trigger` is a replayed hook
 /// delivery (Fáze 3): the script's `event()`.
-async fn run_test(
+pub(crate) async fn run_test(
     state: &AppState,
     caller: &Caller,
     plan: Arc<EndpointPlan>,

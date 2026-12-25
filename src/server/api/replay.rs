@@ -126,7 +126,12 @@ async fn plan_for_replay(
     target: &TriggerTarget,
 ) -> Result<Arc<EndpointPlan>, ApiError> {
     if target.scope == Scope::Space
-        && let Some(plan) = draft_package_plan(state, caller, &target.script).await?
+        && let Some(plan) = draft_package_plan(
+            state,
+            caller,
+            &crate::model::EndpointItem::Script(target.script.clone()),
+        )
+        .await?
     {
         return Ok(Arc::new(plan));
     }
