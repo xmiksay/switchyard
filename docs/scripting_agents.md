@@ -45,3 +45,10 @@ structured output checked against its `output_schema` (the same value every call
 `error` `#{kind, message}` when it failed (`output_schema_violation`, `agent_failed`,
 `budget_exceeded`, `max_turns`, `setup_failed`, `runner_not_logged_in`, `mcp_unavailable`,
 `timeout`, `expired`, …), `cost_usd` what the CLI reported. Any other id is `Err(not_found)`.
+
+**Definer rights, deliberately.** `agent_status()` reads with the script's rights, not the
+caller's: a script with agent X in its manifest reads *any* run of X in its scope — including runs
+other users started through `/api/v1/agents/X` — and reading does not require `agent.X.read`.
+Whoever may call the script's endpoint and knows a run id sees that run's result. This is an
+intended choice ([Rozhodnutí 7](roadmap.md#rozhodnutí-7)), not a gap: keep agents whose results
+must stay private out of manifests of widely callable scripts.

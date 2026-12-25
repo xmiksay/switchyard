@@ -347,5 +347,9 @@ Q1–Q8 jsou v [`roadmap.md`](roadmap.md#rozhodnutí-7). Pro schvalování z nic
   v diffu; stávající commandy mají `output_schema: {}`.
 - **Draft agenta** na space runneru spustí jen autor s rolí approver/admin (O6); editor má
   náhled (`/api/agents/{slug}/preview`).
+- **`agent_status()` je definer rights (záměrně):** skript s agentem X v manifestu čte libovolný
+  run X ve svém scope (i runy jiných uživatelů přes `/api/v1/agents/X`) bez `agent.X.read`; kdo
+  smí volat endpoint skriptu a zná id runu, vidí jeho výsledek. Schválením manifestu `agents`
+  approver tohle čtení povoluje.
 - **S6 přijatý:** `agent.<slug>.call` agenta s Bashem na space runneru je fakticky role
   approvera — doporučení: úzké `allowed_tools` a `SY_APPROVAL_FOUR_EYES=true`.

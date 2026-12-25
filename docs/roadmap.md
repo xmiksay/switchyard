@@ -161,6 +161,10 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
   `total_cost_usd`.
 - **`agent()` a `agent_status()` (Q1) v F7:** `agent()` spustí odpojený run a hned vrátí id
   (stojí 1 volání, je to zápis), `agent_status()` neblokující čtení runu agenta z manifestu.
+- **`agent_status()` je definer rights (záměrně):** skript s agentem X v manifestu přečte
+  libovolný run X ve svém scope, i run, který jiný uživatel spustil přes `/api/v1/agents/X`;
+  čtení nevyžaduje `agent.X.read`. Kdo smí volat endpoint skriptu a zná id runu, vidí jeho
+  výsledek — rozhodnutí uživatele, ne opomenutí.
 - **Odloženo:** externí MCP servery (Q4), `mode: session`, pokračování přes restart,
   `AskUserQuestion`, `runner_login`.
 - **Odchylky od cíleného návrhu:** agent a skill mají celou definici v `spec` (jsonb) místo
