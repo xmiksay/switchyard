@@ -305,7 +305,8 @@ provoz runnerů v [`runners.md`](runners.md), script-facing strana v
   jako jeden `/bin/sh -e` skript přes shim `__exec`; typované parametry jdou **jen jako proměnné
   prostředí** (název parametru = název proměnné, nikdy do textu skriptu). Argv šablona a
   `allow_dash` odpadly; náhled je `POST /api/commands/{slug}/preview` (skript + prostředí,
-  credentialy `***`). Git checkout ve F6 není (přijde s `setup` v F7).
+  credentialy `***`). Git checkout ve F6 není (přijde s `setup` v F7). Echo `$ <řádek>` před
+  každým řádkem jde na stdout prokládaně s výstupem, výsledkem commandu je celý stdout log.
 - **Runner není verzovaný** (jako hook): mění se hned, space runner `admin`, osobní vlastník.
   Command s `runner` je dál balíček: **labely jsou v hashi verze**, takže změna labelů je nová
   čekající verze. Schvalovací obrazovka u commandu ukazuje štítek **„spouští proces na runneru

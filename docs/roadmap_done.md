@@ -199,4 +199,5 @@ nebo revokovaný token → `401`. F4 testy commandů běží na runneru v proces
 **Rozhodnutí 6:** [`approvals.md`](approvals.md#rozhodnutí-6) (O1 commandy jen na runnerech
 jako skript s parametry v proměnných prostředí, O2 restart → `interrupted` + `cancel`, O3
 klouzavá platnost tokenu, O4 bez `RUN_AS`, O5 osobní runnery zapnuté, O6 draft na space
-runneru jen approver/admin autor).
+runneru jen approver/admin autor). Echo `$ <řádek>` jde na stdout (výsledek commandu je celý
+stdout log včetně echa); workdir je jen prázdný `{workdir}/{run_id}`, `setup` až ve F7.

@@ -105,6 +105,13 @@ serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback), `SY_RUNNER
 - Job běží přes `LocalExecutor` a shim `__exec` vlastní binárky (rlimity, `no_new_privs`,
   vlastní skupina procesů, prázdné prostředí, `0700` adresář `{workdir}/{run_id}`, TERM → grace
   → KILL). Při startu smaže z workdiru adresáře pojmenované jako run id.
+- **Pracovní adresář je ve F6 jen prázdný `{workdir}/{run_id}`**: runner ho pro každý run
+  založí a po doběhnutí smaže, nic do něj nepřipravuje. Git checkout a příprava workdiru přijdou
+  ve Fázi 7 jako fáze `setup`, společná pro commandy i agenty.
+- Před každým řádkem skriptu se vypíše `$ <řádek>` na **stdout**, prokládaně s výstupem příkazů
+  jako log jobu v GitLabu. Výsledek commandu (výsledek MCP toolu, `stdout` z `command()`) je tedy
+  celý stdout včetně těchto řádků; echo se maskuje stejně jako ostatní výstup. Zvláštní způsob,
+  jak vrátit hodnotu, zatím není (Fáze 7).
 - Výstup posílá po řádcích (`event`), maskovaný proti hodnotám z `mask`; server maskuje znovu
   (obrana do hloubky) a ukládá `run_events`. Řádek se nejdřív maskuje a teprve pak řeže na
   4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý

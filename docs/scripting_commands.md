@@ -9,7 +9,8 @@ let r = command("dig", #{ name: host }).await?;
 if r.exit_code != 0 {
     return Err(#{ kind: "dig_failed", message: r.stderr });
 }
-r.stdout.split("\n")
+// stdout is the whole log, the `$ dig …` echo line included (a dedicated return value: Fáze 7).
+r.stdout.split("\n").filter(|l| !l.starts_with("$ ")).collect::<Vec>()
 ```
 
 Runs one **command** — a shell script a **runner** executes with typed parameters as environment
@@ -36,7 +37,10 @@ commands:
 - **A script, like a CI job.** `script` is a list of shell lines (1–200, each at most 4 KiB, no
   NUL), run in order as **one** `/bin/sh -e` script: variables and `cd` carry over, the first
   failing line ends the job with that line's exit code. Before each line the runner prints
-  `$ <line>` to **stderr** (stdout stays the command's own value).
+  `$ <line>` to **stdout**, interleaved with the command's own output like a GitLab job log
+  (masked like the rest of it). A command's result — the MCP tool result, `command()`'s `stdout`
+  — is therefore that whole log, echo lines included. There is no dedicated way to return a
+  value yet: a `$SY_RESULT` file or a `sy-return` helper is deferred to Fáze 7.
 - **Parameters are variables, never text.** Each param's value reaches the process only as the
   environment variable of its name (`"$name"` in the script) — it is never interpolated into the
   script, so `"a; rm -rf /"` is just a value. Strings verbatim, numbers and booleans as their JSON

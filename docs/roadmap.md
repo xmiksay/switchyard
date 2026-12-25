@@ -91,12 +91,19 @@ dostane `cancel`; **O3** klouzavá platnost runner tokenu (90 dní) s obnovou p�
 `RUN_AS`, jen dokumentace a varování; **O5** osobní runnery ve výchozím stavu zapnuté; **O6**
 draft space commandu na space runneru jen pro approver/admin autora. Technicky: lease jako
 sloupce `runs`, fronta v paměti serveru, stav `dispatched`, živý výstup v `run_events`.
+Echo `$ <řádek>` před každým řádkem skriptu jde na **stdout** prokládaně s výstupem (jako log
+GitLabu), takže výsledek commandu je celý stdout včetně echa; zvláštní návrat hodnoty až ve F7.
 
 ### Fáze 7 — Agent oneshot, skills, subagenti, setup
 Entity `agent` a `skill`, `AgentRuntime` + `claude_code`, workspace (`.claude/`, `.mcp.json`),
 `setup`, run token a MCP do agenta, `agent()` v Rune, HTTP API agentů (`/api/v1/agents/{agent}`),
 práva `agent.<slug>.call|read`, agent jen se systémovými instancemi, skills jako MCP
 prompty, Claude účet, `total_cost_usd` a limity.
+- `setup` (git checkout + příprava workdiru) platí pro **commandy i agenty**; ve F6 runner
+  zakládá jen prázdný `{workdir}/{run_id}`.
+- Navrhnout zvláštní příkaz pro návrat výsledné hodnoty commandu (např. soubor `$SY_RESULT` jako
+  `$GITHUB_OUTPUT`, nebo helper `sy-return`); do té doby je výsledkem celý stdout log.
+
 **Hotovo:** fake `claude` (nahraný stream-json): úspěch, schema violation, `setup_failed`,
 timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele.
 
