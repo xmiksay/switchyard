@@ -71,7 +71,7 @@ fn verify_hmac(
         Some(ts) => {
             let value = header(headers, &ts.header).ok_or(VerifyError::BadTimestamp)?;
             let at: i64 = value.parse().map_err(|_| VerifyError::BadTimestamp)?;
-            if (now.timestamp() - at).unsigned_abs() > u64::from(ts.window_secs) {
+            if now.timestamp().abs_diff(at) > u64::from(ts.window_secs) {
                 return Err(VerifyError::Stale);
             }
             signed_message(&ts.signed, value, body)

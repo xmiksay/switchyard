@@ -115,6 +115,23 @@ fn slack_signed_timestamp_vector_verifies_inside_the_window_only() {
 }
 
 #[test]
+fn an_extreme_timestamp_is_stale_not_an_overflow() {
+    let now = Utc.timestamp_opt(1531420618, 0).single().expect("a time");
+    for extreme in [i64::MIN, i64::MAX] {
+        let ts = extreme.to_string();
+        let h = headers(&[
+            ("x-slack-signature", SLACK_SIG),
+            ("x-slack-request-timestamp", &ts),
+        ]);
+        assert_eq!(
+            verify(&slack(), SLACK_SECRET, &h, SLACK_BODY.as_bytes(), now),
+            Err(VerifyError::Stale),
+            "{extreme}"
+        );
+    }
+}
+
+#[test]
 fn sha512_base64_verifies() {
     let v = spec(json!({
         "preset": "hmac", "header": "x-sig", "algorithm": "sha512", "encoding": "base64"
