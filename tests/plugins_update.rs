@@ -7,12 +7,12 @@ mod fixture;
 mod nested_support;
 mod plugin_support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 
 use switchyard::model::{ObjectKind, Scope};
-use switchyard::plugin::Change;
+use switchyard::plugin::{Change, PluginError};
 use switchyard::secret::Secret;
 use switchyard::store::HookWrite;
 use switchyard::versioning::DraftChange;
@@ -20,7 +20,9 @@ use switchyard::versioning::content::Content;
 
 use common::versions;
 use nested_support::world;
-use plugin_support::{TOKEN, V1, V2, apply, change_of, pending, pending_of, plugin_id, slug};
+use plugin_support::{
+    TOKEN, V1, V2, apply, apply_with, change_of, pending, pending_of, plugin_id, slug,
+};
 
 #[tokio::test]
 async fn an_update_drafts_only_what_changed() -> Result<()> {
@@ -165,5 +167,35 @@ async fn an_editors_change_keeps_the_provenance_until_the_next_apply() -> Result
             .contains("json_parse")
     );
     assert_eq!(script.plugin, Some(id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_parameter_a_new_version_dropped_does_not_block_the_update() -> Result<()> {
+    let Some(w) = world(&[]).await? else {
+        return Ok(());
+    };
+    apply(&w, V1, None, false).await?;
+    let renamed = V1.replace("version: 1.0.0", "version: 1.0.1").replace(
+        "  base_url:\n    kind: base_url",
+        "  api_url:\n    kind: base_url",
+    );
+    assert_ne!(renamed, V1, "the fixture renames its base_url key");
+
+    // What the UI sends: only the current version's keys.
+    let mut input = plugin_support::input(&w, None);
+    let url = input.params.remove("base_url").expect("base_url");
+    input.params.insert("api_url".to_owned(), url.clone());
+    apply_with(&w, &renamed, input, false).await?;
+    let row = w.stores.plugin().get(&slug("example")).await?.expect("row");
+    assert_eq!(row.params, BTreeMap::from([("api_url".to_owned(), url)]));
+
+    // A key the caller sends is still refused.
+    let mut input = plugin_support::input(&w, None);
+    input.params.insert("nope".to_owned(), "x".to_owned());
+    assert!(matches!(
+        apply_with(&w, &renamed, input, false).await,
+        Err(PluginError::Invalid(_))
+    ));
     Ok(())
 }

@@ -130,8 +130,11 @@ pub async fn apply(
     let names: BTreeMap<Uuid, Slug> = installed.iter().map(|p| (p.id, p.slug.clone())).collect();
     let row = installed.iter().find(|p| p.slug == plugin_slug);
     let ours = row.map(|p| p.id);
-    // A parameter not given keeps its stored value; an empty one goes back to the default.
+    // A parameter not given keeps its stored value; an empty one goes back to the default. A
+    // stored key this version no longer has is dropped, or no update could ever pass (only what
+    // the caller sends is refused as unknown).
     let mut params = row.map(|p| p.params.clone()).unwrap_or_default();
+    params.retain(|k, _| matches!(manifest.config.get(k), Some(ConfigItem::BaseUrl(_))));
     for (k, v) in &input.params {
         if v.is_empty() {
             params.remove(k);
