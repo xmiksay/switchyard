@@ -12,6 +12,7 @@ mod endpoint;
 pub mod graph;
 mod origin;
 mod param;
+mod plugin;
 mod projection;
 mod scope;
 mod script;
@@ -35,6 +36,7 @@ pub use param::{
     AllowedHeaderName, HEADER_PARAM_ALLOWLIST, HeaderNameNotAllowed, Param, ParamLocation,
     ParamType, is_header_param_name_allowed,
 };
+pub use plugin::{PluginRecord, PluginStatus};
 pub use projection::{Cardinality, Projection, ProjectionField};
 pub use scope::{Scope, ScopeKind};
 pub use script::ScriptDef;

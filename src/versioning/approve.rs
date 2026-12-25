@@ -226,6 +226,8 @@ async fn decide(
         .await?;
     if decision == Decision::Approved {
         MetaStore::bump_generation_in(&txn).await?;
+        // An uninstalled plugin's row goes with the last live row pointing at it (Fáze 5).
+        tx.plugin().sweep().await?;
     }
     txn.commit().await.map_err(db)?;
     Ok(id)

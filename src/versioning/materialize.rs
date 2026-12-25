@@ -100,6 +100,13 @@ fn exists(kind: &str, slug: &Slug, scope: Option<Scope>) -> Result<bool, StoreEr
 }
 
 async fn upsert<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Error> {
+    write(stores, v).await?;
+    // Provenance (Fáze 5) rides outside the content: copied onto the row the version just wrote.
+    stores.plugin().stamp_live(v.kind, v.id, v.plugin).await?;
+    Ok(())
+}
+
+async fn write<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Error> {
     let s = stamped(stores, v);
     let slug = &v.slug;
     match Content::parse(v.kind, &v.content)? {

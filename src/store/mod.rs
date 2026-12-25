@@ -33,6 +33,7 @@ mod meta;
 mod oauth;
 mod oauth_tokens;
 mod pending_slug;
+mod plugin;
 mod refs;
 mod run;
 mod run_codec;
@@ -76,6 +77,7 @@ pub use oauth::{
     OauthStore,
 };
 pub use oauth_tokens::{IssuedOauthToken, OauthToken, TokenGrant};
+pub use plugin::{PluginStore, PluginWrite};
 pub use run::{
     NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunChannel, RunDetail, RunFilter,
     RunFinish, RunOutcome, RunState, RunStore, RunSummary, RunTargetKind, RunVisibility,

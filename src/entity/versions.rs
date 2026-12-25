@@ -24,6 +24,8 @@ pub struct Model {
     pub expires_at: Option<DateTimeWithTimeZone>,
     pub author_id: Option<Uuid>,
     pub change_set_id: Option<Uuid>,
+    /// The plugin this version came from (Fáze 5); not part of the hash.
+    pub source_plugin_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

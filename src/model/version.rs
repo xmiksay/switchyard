@@ -157,6 +157,8 @@ pub struct VersionRecord {
     pub pins: BTreeMap<Uuid, Uuid>,
     /// Whether a not-yet-approved secret (credential, client secret) rides with this version.
     pub has_sealed: bool,
+    /// The plugin it came from (Fáze 5): outside the hash, inherited by the object's next version.
+    pub plugin: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

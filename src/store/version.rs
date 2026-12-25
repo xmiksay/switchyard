@@ -96,15 +96,7 @@ impl<C: Conn> VersionStore<C> {
         kind: ObjectKind,
         slug: &Slug,
     ) -> Result<Option<Uuid>, StoreError> {
-        let table = match kind {
-            ObjectKind::ExternalApp => "external_apps",
-            ObjectKind::Authorization => "authorizations",
-            ObjectKind::Service => "services",
-            ObjectKind::Instance => "instances",
-            ObjectKind::Command => "commands",
-            ObjectKind::Script => "scripts",
-            ObjectKind::Endpoint => "endpoints",
-        };
+        let table = super::plugin::live_table(kind);
         let row = self
             .db
             .query_one(Statement::from_sql_and_values(
@@ -163,6 +155,7 @@ impl<C: Conn> VersionStore<C> {
             expires_at: Set(None),
             author_id: Set(rec.author),
             change_set_id: Set(rec.change_set),
+            source_plugin_id: Set(rec.plugin),
             created_at: Set(rec.created_at.into()),
             updated_at: Set(rec.updated_at.into()),
         }
@@ -183,6 +176,7 @@ impl<C: Conn> VersionStore<C> {
             content: Set(rec.content.clone()),
             hash: Set(rec.hash.clone()),
             author_id: Set(rec.author),
+            source_plugin_id: Set(rec.plugin),
             updated_at: Set(Utc::now().into()),
             ..Default::default()
         }
@@ -381,6 +375,7 @@ impl<C: Conn> VersionStore<C> {
                     change_set: row.change_set_id,
                     pins: pins.remove(&row.id).unwrap_or_default(),
                     has_sealed: row.sealed.is_some(),
+                    plugin: row.source_plugin_id,
                     created_at: row.created_at.with_timezone(&Utc),
                     updated_at: row.updated_at.with_timezone(&Utc),
                 })

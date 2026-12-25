@@ -40,6 +40,7 @@ pub mod oauth_codes;
 pub mod oauth_consent_requests;
 pub mod oauth_consents;
 pub mod oauth_tokens;
+pub mod plugins;
 pub mod run_calls;
 pub mod runs;
 pub mod schedule_firings;

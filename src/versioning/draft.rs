@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use sea_orm::TransactionTrait;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 use crate::model::{ObjectKey, ObjectKind, Slug, VersionRecord};
@@ -26,6 +26,8 @@ pub enum DraftChange {
         secret: Option<Secret>,
         /// A new token authorization's expiry.
         expires_at: Option<DateTime<Utc>>,
+        /// The plugin proposing it (Fáze 5); `None` keeps the object's provenance.
+        plugin: Option<Uuid>,
     },
     Delete {
         kind: ObjectKind,
@@ -40,6 +42,7 @@ impl DraftChange {
             content: Box::new(content),
             secret: None,
             expires_at: None,
+            plugin: None,
         }
     }
 
@@ -83,7 +86,20 @@ pub async fn propose(
     changes: Vec<DraftChange>,
 ) -> Result<Vec<VersionRecord>, DraftError> {
     let txn = stores.db().begin().await.map_err(db)?;
-    let tx = stores.in_txn(&txn);
+    let out = propose_in(stores, &txn, author, changes).await?;
+    txn.commit().await.map_err(db)?;
+    Ok(out)
+}
+
+/// [`propose`] inside the caller's transaction (T1 of Fáze 5: a plugin's row, drafts and hooks
+/// commit together); the caller commits.
+pub async fn propose_in(
+    stores: &Stores,
+    txn: &DatabaseTransaction,
+    author: Option<Uuid>,
+    changes: Vec<DraftChange>,
+) -> Result<Vec<VersionRecord>, DraftError> {
+    let tx = stores.in_txn(txn);
     tx.version().lock().await?;
     let mut heads = Heads::from_versions(tx.version().current().await?);
 
@@ -98,8 +114,9 @@ pub async fn propose(
                 content,
                 secret,
                 expires_at,
+                plugin,
             } => {
-                upsert(&tx, &mut heads, author, slug.clone(), *content).await?;
+                upsert(&tx, &mut heads, author, slug.clone(), *content, plugin).await?;
                 // An authorization's expiry is always the body's (so a draft's can be cleared);
                 // a secret only ever replaces the stored one.
                 if secret.is_some() || key.0 == ObjectKind::Authorization {
@@ -143,7 +160,6 @@ pub async fn propose(
         result
     };
     check.map_err(DraftError::Invalid)?;
-    txn.commit().await.map_err(db)?;
 
     Ok(touched
         .iter()
@@ -161,6 +177,7 @@ async fn upsert<C: Conn>(
     author: Option<Uuid>,
     slug: Slug,
     content: Content,
+    plugin: Option<Uuid>,
 ) -> Result<(), DraftError> {
     let kind = content.kind();
     let value = content.to_value()?;
@@ -174,12 +191,14 @@ async fn upsert<C: Conn>(
     if let Some(p) = head.pending.as_mut() {
         // A version records only its last editor, and four-eyes bars exactly that author: an
         // unchanged re-save must not take authorship, or it would let the real author approve.
-        if !p.deleted && p.content == value {
+        let provenance = plugin.is_none_or(|id| p.plugin == Some(id));
+        if !p.deleted && p.content == value && provenance {
             return Ok(());
         }
         p.content = value;
         p.deleted = false;
         p.author = author;
+        p.plugin = plugin.or(p.plugin);
         if head.op == Op::Keep {
             head.op = Op::Update;
         }
@@ -194,18 +213,22 @@ async fn upsert<C: Conn>(
     if head.live().is_none() {
         taken_by_personal(tx, kind, &slug).await?;
     }
+    // Provenance follows the living object only: a tombstone's plugin does not reach a newcomer.
+    let inherited = head.live().and_then(|l| l.plugin);
     let base = head.approved.clone().unwrap_or_else(|| VersionRecord {
         object_id: Uuid::new_v4(),
         ..new_pending_seed(kind, slug)
     });
-    head.pending = Some(new_pending(
+    let mut pending = new_pending(
         &base,
         value,
         false,
         author,
         String::new(),
         Default::default(),
-    ));
+    );
+    pending.plugin = plugin.or(inherited);
+    head.pending = Some(pending);
     head.op = Op::Insert;
     Ok(())
 }
@@ -226,6 +249,7 @@ fn new_pending_seed(kind: ObjectKind, slug: Slug) -> VersionRecord {
         change_set: None,
         pins: Default::default(),
         has_sealed: false,
+        plugin: None,
         created_at: now,
         updated_at: now,
     }

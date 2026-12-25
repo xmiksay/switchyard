@@ -147,6 +147,11 @@ impl<C: Conn> Stores<C> {
         HookStore::new(self.db.clone(), self.secrets.clone())
     }
 
+    /// Plugins are not versioned; generic so an install and an approval run in one transaction.
+    pub fn plugin(&self) -> PluginStore<C> {
+        PluginStore::new(self.db.clone())
+    }
+
     pub fn schedule(&self) -> ScheduleStore<C> {
         ScheduleStore::new(self.db.clone())
     }

@@ -16,6 +16,10 @@
 //! `versions.expires_at` likewise carries a new token authorization's expiry. An approved
 //! object's secret and expiry live in its row and change at once (T7).
 //!
+//! `versions.source_plugin_id` (Fáze 5) is a version's provenance: outside the hash, inherited by
+//! every later version of the object, copied to the live row on materialization. `SET NULL`, so
+//! history never keeps an uninstalled plugin's row alive.
+//!
 //! `runs` record whether they ran a draft and the version ids they ran on; `state_entries.layer`
 //! is the draft layer of a pending version (design §5): a draft run reads through to the live
 //! state and writes (or tombstones) only in its layer, which dies with the version's decision.
@@ -66,6 +70,7 @@ const UP: &[&str] = &[
         expires_at    timestamptz NULL,
         author_id     uuid        NULL REFERENCES users(id) ON DELETE SET NULL,
         change_set_id uuid        NULL REFERENCES change_sets(id) ON DELETE RESTRICT,
+        source_plugin_id uuid     NULL REFERENCES plugins(id) ON DELETE SET NULL,
         created_at    timestamptz NOT NULL DEFAULT now(),
         updated_at    timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT ck_versions_open CHECK ((status = 'pending') = (change_set_id IS NULL))
@@ -74,6 +79,8 @@ const UP: &[&str] = &[
     "CREATE UNIQUE INDEX ux_versions_approved ON versions (object_id) WHERE status = 'approved'",
     "CREATE UNIQUE INDEX ux_versions_pending_slug ON versions (kind, slug) WHERE status = 'pending'",
     "CREATE INDEX ix_versions_kind_slug ON versions (kind, slug)",
+    "CREATE INDEX ix_versions_plugin ON versions (source_plugin_id)
+        WHERE source_plugin_id IS NOT NULL",
     "COMMENT ON COLUMN versions.sealed IS 'sealed'",
     "CREATE TABLE version_pins (
         version_id     uuid NOT NULL REFERENCES versions(id) ON DELETE CASCADE,

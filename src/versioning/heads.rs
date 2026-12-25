@@ -205,6 +205,7 @@ pub(crate) fn new_pending(
         change_set: None,
         pins,
         has_sealed: false,
+        plugin: base.plugin,
         created_at: now,
         updated_at: now,
     }

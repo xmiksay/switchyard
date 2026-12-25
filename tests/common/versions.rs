@@ -75,6 +75,7 @@ pub fn endpoint(e: &EndpointDef) -> DraftChange {
 
 pub fn authorization(a: &Authorization) -> DraftChange {
     DraftChange::Upsert {
+        plugin: None,
         slug: a.slug.clone(),
         content: Box::new(Content::authorization(a)),
         secret: a.credential.clone(),
@@ -84,6 +85,7 @@ pub fn authorization(a: &Authorization) -> DraftChange {
 
 pub fn external_app(app: &ExternalApp) -> DraftChange {
     DraftChange::Upsert {
+        plugin: None,
         slug: app.slug.clone(),
         content: Box::new(Content::external_app(app)),
         secret: app.client_secret.clone(),

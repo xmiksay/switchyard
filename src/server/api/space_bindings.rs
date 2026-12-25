@@ -208,6 +208,7 @@ pub(crate) async fn put_authorization(
     let content = Content::Authorization(AuthorizationContent::from_model(&model));
     if o.approved.is_none() {
         let change = DraftChange::Upsert {
+            plugin: None,
             slug: slug.clone(),
             content: Box::new(content),
             secret,
@@ -311,6 +312,7 @@ pub(crate) async fn put_external_app(
     let content = Content::ExternalApp(ExternalAppContent::from_model(&app));
     if o.approved.is_none() {
         let change = DraftChange::Upsert {
+            plugin: None,
             slug: slug.clone(),
             content: Box::new(content),
             secret: app.client_secret.clone(),
