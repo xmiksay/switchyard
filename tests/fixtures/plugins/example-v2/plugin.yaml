@@ -1,0 +1,66 @@
+# Version 2 of `example/` (an update): a changed normalize script, `example-old` removed, an extra
+# header kept by the hook. The service, its api_calls and the instance are unchanged.
+plugin: example
+version: 1.1.0
+description: A test plugin over the fixture upstream.
+setup: |
+  Fill the token, approve the drafts, then set the hook's secret and target.
+config:
+  token:
+    kind: token
+    header_name: X-Api-Key
+    value_template: "{token}"
+    instances: [example]
+    description: The upstream's API key
+  base_url:
+    kind: base_url
+    service: example
+    default: https://api.example.com
+hook_presets:
+  example:
+    preset: hmac
+    header: x-hub-signature-256
+    algorithm: sha256
+    encoding: hex
+    prefix: "sha256="
+    delivery_header: x-github-delivery
+    type_header: x-github-event
+hooks:
+  example-events:
+    preset: example
+    headers: [user-agent]
+    description: Events from the upstream
+pack:
+  version: 2
+  services:
+    example:
+      base_url: https://api.example.com
+      origin_allowlist: [https://api.example.com]
+      timeout_ms: 5000
+      max_concurrency: 4
+      max_response_bytes: 1000000
+  api_calls:
+    example-get-item:
+      service: example
+      method: GET
+      path_template: /items/{id}
+      access: read
+      idempotent: true
+      params:
+        - {name: id, location: path, type: string, required: true, position: 0}
+  instances:
+    example: {service: example}
+  scripts:
+    example-normalize:
+      source: |
+        let b = event["body"];
+        #{ "type": event["type"], "id": b["id"], "v": 2 }
+      params:
+        - {name: event, location: local, type: object, required: true, position: 0}
+  endpoints:
+    example:
+      items:
+        - instance: example
+        - script: example-normalize
+      write_ceiling: read
+      instructions: Tools of the example plugin.

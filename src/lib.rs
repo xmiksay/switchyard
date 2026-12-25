@@ -78,6 +78,7 @@ pub mod migration;
 pub mod model;
 pub mod observe;
 pub mod pack;
+pub mod plugin;
 pub mod project;
 pub mod resolve;
 pub mod runtime;
