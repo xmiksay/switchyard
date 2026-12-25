@@ -10,8 +10,11 @@
 //! freshly started fixture — the same accommodation `tests/pack_roundtrip.rs`/`tests/mcp.rs`
 //! make for the same file.
 
+mod command_support;
 mod common;
 mod fixture;
+mod nested_support;
+mod trigger_support;
 
 use std::collections::BTreeSet;
 
@@ -273,4 +276,38 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
     }
 
     db.teardown().await
+}
+
+#[tokio::test]
+async fn script_run_does_not_run_a_command_from_the_cli() -> Result<()> {
+    // `uses-cmd` declares `echo-tok`; only `serve` runs commands (its slots, workdir and limits),
+    // so from the CLI `command()` fails before anything is spawned.
+    let Some(w) = command_support::world().await? else {
+        eprintln!("TEST_DATABASE_URL unset — skipping");
+        return Ok(());
+    };
+    let item = switchyard::model::EndpointItem::Script(slug("uses-cmd"));
+    let plan = switchyard::resolve::build_package_plan(&w.stores, Scope::Space, &item).await?;
+    let pool = std::sync::Arc::new(loopback_pool());
+    let outcome = script::execute(
+        &w.stores,
+        &pool,
+        policy(),
+        &plan,
+        "uses-cmd",
+        json!({"msg": "from cli"}),
+        StateLimits::default(),
+    )
+    .await?;
+
+    let value = outcome.value.expect("the script handles the error");
+    assert_eq!(value["err"]["kind"], json!("spawn_failed"), "{value:?}");
+    assert!(
+        value["err"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("does not run commands")),
+        "{value:?}"
+    );
+    assert!(value["err"].get("exit_code").is_none(), "nothing ran");
+    w.db.teardown().await
 }

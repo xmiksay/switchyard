@@ -145,13 +145,13 @@ impl Executor {
             engine: crate::script::default_engine(),
             minter: Arc::new(Minter::offline()),
             max_duration: DEFAULT_MAX_DURATION,
-            commands: Arc::new(crate::exec::LocalExecutor::new(Default::default())),
+            commands: Arc::new(crate::exec::NoCommands),
             command_cfg: Default::default(),
         }
     }
 
     /// The process's command backend (one per process: it owns the `SY_MAX_COMMANDS` slots) and
-    /// the `SY_COMMAND_*` ceilings.
+    /// the `SY_COMMAND_*` ceilings. Without it a command fails to start ([`crate::exec::NoCommands`]).
     pub fn with_commands(
         mut self,
         commands: Arc<dyn crate::exec::CommandExecutor>,

@@ -91,3 +91,17 @@ pub trait CommandExecutor: Send + Sync {
     /// Stops everything this backend runs (server shutdown).
     async fn shutdown(&self) {}
 }
+
+/// The backend of a process that does not run commands (the CLI): every job fails before
+/// anything starts. Only `serve` owns the `SY_MAX_COMMANDS` slots, the workdir and a
+/// non-dumpable process, so a command never runs anywhere else.
+pub struct NoCommands;
+
+#[async_trait::async_trait]
+impl CommandExecutor for NoCommands {
+    async fn execute(&self, _job: CommandJob, _started: oneshot::Sender<()>) -> ExecOutcome {
+        ExecOutcome::SpawnFailed(
+            "this process does not run commands; run it through the server".to_owned(),
+        )
+    }
+}
