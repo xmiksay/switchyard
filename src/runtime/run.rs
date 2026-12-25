@@ -5,7 +5,7 @@
 //! its instruction budget (as with the script's own wall clock); a child run left behind is ended
 //! with its parent's state. Its own calls still in flight are recorded ([`super::inflight`]).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -27,9 +27,10 @@ use super::credentials::RunCredentials;
 use super::dispatch::{CallName, DispatchContext};
 use super::fanout::ConcurrencyLimits;
 use super::inflight::{self, InFlight, InFlightCall};
-use super::partial::{BatchEntry, run_batch};
+pub use super::link::RunLink;
+use super::partial::run_batch;
 use super::recorder::{self, RunStart};
-use super::registry::{RunEvent, RunEvents};
+use super::registry::RunEvents;
 use super::{Executor, ExecutorError, RunResult, batch_outcome, entry_error_string};
 
 /// Everything a run needs from whoever starts it.
@@ -84,55 +85,6 @@ pub struct Started {
 impl Started {
     pub fn deadline(&self) -> Instant {
         self.deadline
-    }
-}
-
-/// What a running script's host shares with the run it belongs to: the audit sink every call
-/// lands in (kept even if the body is dropped by a cancel), the live event stream, and what a
-/// child run needs.
-pub struct RunLink<'a> {
-    pub run_id: Uuid,
-    pub audit: &'a Mutex<Vec<BatchEntry>>,
-    /// Calls sent whose outcome is not in `audit` yet.
-    pub in_flight: &'a InFlight,
-    pub events: Option<Arc<RunEvents>>,
-    /// What a child run (`endpoint()`) starts from.
-    pub(crate) run: Option<(&'a Executor, &'a RunSpec, &'a Started)>,
-    /// This run already marked its first write.
-    pub(crate) wrote: AtomicBool,
-}
-
-impl RunLink<'_> {
-    /// Before the first dispatch of a `write` api_call (sent or not, its effect is unknown):
-    /// stamps `first_write_at` on this run and every ancestor, and waits for it, so the mark
-    /// survives a crash right after the send. A hook delivery is never retried past it (T7).
-    /// `state_*` writes do not count (Rozhodnutí 3/O4).
-    pub async fn mark_write(&self) {
-        if self.wrote.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let Some((exec, spec, started)) = self.run else {
-            return;
-        };
-        let mut ids = spec
-            .parent
-            .as_ref()
-            .map(|p| p.ancestors.clone())
-            .unwrap_or_default();
-        ids.push(started.id);
-        if let Err(e) = exec.stores.run().mark_write(&ids).await {
-            tracing::error!(error = %e, run_id = %started.id, "marking the first write failed");
-        }
-    }
-
-    /// Publishes `entries` (already re-indexed onto the run's `seq`) as `call` events.
-    pub fn publish_calls(&self, entries: &[BatchEntry]) {
-        let Some(events) = &self.events else {
-            return;
-        };
-        for e in entries {
-            events.publish(RunEvent::call(self.run_id, e));
-        }
     }
 }
 

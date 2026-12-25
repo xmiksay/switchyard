@@ -24,6 +24,7 @@ mod endpoint_aliases;
 mod endpoint_budgets;
 mod endpoint_ids;
 mod external_app;
+mod firing;
 mod grant;
 mod hook;
 mod instance;
@@ -61,6 +62,7 @@ pub use conn::{Conn, TxConn};
 pub use delivery::{DeliveryRecord, DeliveryStatus, DeliveryStore, NewDelivery};
 pub use endpoint::EndpointStore;
 pub use external_app::ExternalAppStore;
+pub use firing::{FiringRecord, FiringStatus, Tick};
 pub use grant::{GrantRecord, GrantStore, NewGrant};
 pub use hook::{HookStore, HookWrite};
 pub use instance::{InstanceRow, InstanceService, InstanceStore};
@@ -75,7 +77,7 @@ pub use run::{
     RunFinish, RunOutcome, RunState, RunStore, RunSummary, RunTargetKind, RunVisibility,
 };
 pub use run_codec::{channel_to_str, outcome_to_str, state_to_str};
-pub use schedule::{FiringRecord, FiringStatus, ScheduleStore, ScheduleWrite, Tick};
+pub use schedule::{ScheduleStore, ScheduleWrite};
 pub use script::{ScriptStore, TaggedScript};
 pub use sealed::{RotateReport, SEALED_COLUMNS, SealedColumn, SealedStore};
 pub use service::ServiceStore;

@@ -30,6 +30,7 @@ pub mod dispatch;
 pub mod error_object;
 pub mod fanout;
 pub mod inflight;
+mod link;
 mod minter;
 pub mod partial;
 pub mod recorder;
