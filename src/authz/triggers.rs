@@ -142,4 +142,42 @@ mod tests {
         let trigger = Principal::space_trigger(Uuid::new_v4());
         assert!(may_start_script(&trigger, &Scope::Space, &s, &Scope::Space));
     }
+
+    #[test]
+    fn a_space_trigger_run_is_read_by_its_reviewers_not_by_approvers() {
+        let gh: Slug = "gh".parse().unwrap();
+        let run = crate::authz::RunRef {
+            scope: &Scope::Space,
+            initiator: None,
+            initiator_token: None,
+            endpoint_slug: None,
+            ancestor_endpoints: &[],
+            trigger: Some((TriggerKind::Hook, &gh)),
+            agent: None,
+        };
+        let claims = |c: &[&str]| {
+            let c: Vec<String> = c.iter().map(|s| (*s).to_owned()).collect();
+            Principal::user(
+                Uuid::new_v4(),
+                Arc::new(Perms::parse(&c)),
+                EndpointGrants::All,
+            )
+        };
+        assert!(crate::authz::can_read_run(
+            &claims(&["member", "hook.gh.review"]),
+            run
+        ));
+        assert!(!crate::authz::can_read_run(
+            &claims(&["member", "schedule.gh.review"]),
+            run
+        ));
+        assert!(!crate::authz::can_read_run(
+            &claims(&["member", "approver"]),
+            run
+        ));
+        assert!(crate::authz::can_read_run(
+            &claims(&["member", "admin"]),
+            run
+        ));
+    }
 }

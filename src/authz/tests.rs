@@ -244,6 +244,7 @@ fn run_visibility() {
         endpoint_slug: Some(&a),
         ancestor_endpoints: &[],
         trigger: None,
+        agent: None,
     };
     let member = principal(me, &["member"]);
     assert!(
@@ -265,6 +266,7 @@ fn run_visibility() {
         endpoint_slug: None,
         ancestor_endpoints: &[],
         trigger: None,
+        agent: None,
     };
     assert!(!can_read_run(&reviewer, no_endpoint));
     let admin = principal(me, &["member", "admin"]);
@@ -277,6 +279,7 @@ fn run_visibility() {
         endpoint_slug: Some(&a),
         ancestor_endpoints: &[],
         trigger: None,
+        agent: None,
     };
     assert!(
         !can_read_run(&reviewer, personal_run),
@@ -291,6 +294,7 @@ fn run_visibility() {
         endpoint_slug: None,
         ancestor_endpoints: &[],
         trigger: None,
+        agent: None,
     };
     assert!(can_read_run(&member, my_run));
 }
@@ -310,6 +314,7 @@ fn run_visibility_flows_up_the_tree() {
         endpoint_slug: Some(&b),
         ancestor_endpoints: &ancestors,
         trigger: None,
+        agent: None,
     };
     let parent = RunRef {
         scope: &Scope::Space,
@@ -318,6 +323,7 @@ fn run_visibility_flows_up_the_tree() {
         endpoint_slug: Some(&a),
         ancestor_endpoints: &[],
         trigger: None,
+        agent: None,
     };
     let review_a = principal(me, &["member", "endpoint.a.review"]);
     let review_b = principal(me, &["member", "endpoint.b.review"]);
@@ -348,39 +354,11 @@ fn a_space_token_calls_only_its_space_endpoints_and_reads_only_its_runs() {
         endpoint_slug: Some(&a),
         ancestor_endpoints: &[],
         trigger: None,
+        agent: None,
     };
     assert!(can_read_run(&p, own(Some(token))));
     assert!(!can_read_run(&p, own(Some(Uuid::new_v4()))));
     assert!(!can_read_run(&p, own(None)));
-}
-
-#[test]
-fn a_space_trigger_run_is_read_by_its_reviewers_not_by_approvers() {
-    use crate::model::TriggerKind;
-    let gh: Slug = "gh".parse().unwrap();
-    let run = RunRef {
-        scope: &Scope::Space,
-        initiator: None,
-        initiator_token: None,
-        endpoint_slug: None,
-        ancestor_endpoints: &[],
-        trigger: Some((TriggerKind::Hook, &gh)),
-    };
-    let claims = |c: &[&str]| {
-        let c: Vec<String> = c.iter().map(|s| (*s).to_owned()).collect();
-        Principal::user(
-            Uuid::new_v4(),
-            Arc::new(Perms::parse(&c)),
-            EndpointGrants::All,
-        )
-    };
-    assert!(can_read_run(&claims(&["member", "hook.gh.review"]), run));
-    assert!(!can_read_run(
-        &claims(&["member", "schedule.gh.review"]),
-        run
-    ));
-    assert!(!can_read_run(&claims(&["member", "approver"]), run));
-    assert!(can_read_run(&claims(&["member", "admin"]), run));
 }
 
 #[test]

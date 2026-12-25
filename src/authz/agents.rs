@@ -105,4 +105,39 @@ mod tests {
             &slug
         ));
     }
+
+    /// `can_read_run` over an agent's tree is `can_read_agent_run`, never the initiator — the
+    /// same rows `store::run::visibility_cond` returns (pinned against it in `store::run_tests`).
+    #[test]
+    fn an_agent_tree_is_read_by_the_agent_rule_not_by_its_initiator() {
+        use crate::authz::{RunRef, can_read_run};
+        let slug: Slug = "rev".parse().unwrap();
+        let (owner, someone) = (Uuid::new_v4(), Uuid::new_v4());
+        let personal = Scope::User(owner);
+        let run = |agent_scope, run_scope| RunRef {
+            scope: run_scope,
+            initiator: Some(someone),
+            initiator_token: None,
+            endpoint_slug: None,
+            ancestor_endpoints: &[],
+            trigger: None,
+            agent: Some((agent_scope, &slug)),
+        };
+        let initiator = user(someone, &["member"]);
+        let reader = user(someone, &["member", "agent.rev.read"]);
+        let space_tree = run(&Scope::Space, &Scope::Space);
+        assert!(
+            !can_read_run(&initiator, space_tree),
+            "starting is not reading"
+        );
+        assert!(can_read_run(&reader, space_tree));
+        // A personal agent's child run on a space endpoint: its owner's, never a claim's.
+        let personal_child = run(&personal, &Scope::Space);
+        assert!(can_read_run(&user(owner, &["member"]), personal_child));
+        assert!(!can_read_run(&reader, personal_child));
+        assert!(can_read_run(
+            &user(Uuid::new_v4(), &["member", "admin"]),
+            personal_child
+        ));
+    }
 }

@@ -142,24 +142,62 @@ async fn a_personal_agents_tree_is_its_owners_and_a_space_agents_its_readers() -
         async move { store.get(&vis, id).await.map(|r| r.is_some()) }
     };
 
+    // Each case asserts the SQL and its pure twin `authz::can_read_run` agree.
+    let pure = |user: uuid::Uuid, claims: &[&str], agent_scope: &Scope, run_scope: &Scope| {
+        let claims: Vec<String> = claims.iter().map(|c| (*c).to_owned()).collect();
+        let who = crate::authz::Principal::user(
+            user,
+            std::sync::Arc::new(crate::authz::Perms::parse(&claims)),
+            crate::authz::EndpointGrants::All,
+        );
+        let slug: crate::model::Slug = "rev".parse().expect("a valid slug");
+        crate::authz::can_read_run(
+            &who,
+            crate::authz::RunRef {
+                scope: run_scope,
+                initiator: Some(owner),
+                initiator_token: None,
+                endpoint_slug: Some(&"cmds".parse().expect("a valid slug")),
+                ancestor_endpoints: &[],
+                trigger: None,
+                agent: Some((agent_scope, &slug)),
+            },
+        )
+    };
+
     // A personal agent calling a space endpoint: the child run is in the space.
-    let (agent, child) = agent_tree(&store, Scope::User(owner), owner, Scope::Space).await?;
-    for id in [agent, child] {
+    let mine = Scope::User(owner);
+    let (agent, child) = agent_tree(&store, mine, owner, Scope::Space).await?;
+    for (id, run_scope) in [(agent, &mine), (child, &Scope::Space)] {
         assert!(
             visible(for_user(owner, &[]), id).await?,
             "the owner reads it"
         );
+        assert!(pure(owner, &["member"], &mine, run_scope));
         assert!(
             !visible(for_user(reader, &["rev"]), id).await?,
             "a claim never reaches a personal agent"
         );
+        assert!(!pure(
+            reader,
+            &["member", "agent.rev.read"],
+            &mine,
+            run_scope
+        ));
     }
 
     // A space agent: its readers read the tree; its initiator alone does not.
     let (agent, child) = agent_tree(&store, Scope::Space, owner, Scope::Space).await?;
     for id in [agent, child] {
         assert!(visible(for_user(reader, &["rev"]), id).await?);
+        assert!(pure(
+            reader,
+            &["member", "agent.rev.read"],
+            &Scope::Space,
+            &Scope::Space
+        ));
         assert!(!visible(for_user(owner, &[]), id).await?);
+        assert!(!pure(owner, &["member"], &Scope::Space, &Scope::Space));
     }
     db.teardown().await
 }

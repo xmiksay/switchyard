@@ -303,18 +303,25 @@ pub struct RunRef<'a> {
     /// The space trigger whose tree the run belongs to (no person started it, Fáze 3): its
     /// `hook.<slug>.review` / `schedule.<slug>.review` holders read it.
     pub trigger: Option<(crate::model::TriggerKind, &'a Slug)>,
+    /// The agent whose run tree the run belongs to, with that agent's scope (`runs.agent_slug`,
+    /// `runs.agent_owner_id`, Fáze 7): [`can_read_agent_run`] decides it, never the initiator.
+    pub agent: Option<(&'a Scope, &'a Slug)>,
 }
 
 /// The initiator, the owner of a personal run, `admin`, and — for a space run made through an
 /// endpoint — the holder of that endpoint's `review` or of any ancestor run's endpoint's (O3:
 /// a child run's log flows up to its parents, never down). A space token reads only the runs it
-/// started.
+/// started. A run of an agent's tree is read by [`can_read_agent_run`]'s holders instead of its
+/// initiator (Fáze 7).
 pub fn can_read_run(caller: &Principal, run: RunRef<'_>) -> bool {
     if caller.is_admin() {
         return true;
     }
-    if caller.user_id().is_some() && run.initiator == caller.user_id() {
-        return true;
+    match run.agent {
+        Some((scope, slug)) if can_read_agent_run(caller, scope, slug) => return true,
+        Some(_) => {}
+        None if caller.user_id().is_some() && run.initiator == caller.user_id() => return true,
+        None => {}
     }
     if let Some(token) = caller.space_token_id() {
         return run.initiator_token == Some(token);
