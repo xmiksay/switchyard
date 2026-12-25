@@ -201,6 +201,15 @@ async fn payload_limits_and_backpressure() -> Result<()> {
         .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(headers["retry-after"], "60");
+    // A re-send of what is already stored is a duplicate even with the queue full.
+    let one = b"one".to_vec();
+    let sig = sign(&one);
+    let (status, body, _) = w
+        .deliver("small", &[("x-hub-signature-256", &sig)], None, one)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "duplicate");
+    assert_eq!(w.deliveries("small").await.len(), 1);
     Ok(())
 }
 
@@ -256,5 +265,64 @@ async fn unknown_disabled_and_blocked_hooks_are_not_found() -> Result<()> {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert!(!list.to_string().contains(SECRET));
+    Ok(())
+}
+
+/// Creating and changing a hook are one transaction each: a failing later step leaves no
+/// disabled hook holding the slug, and no new secret without the rest of the change.
+#[tokio::test]
+async fn a_failed_hook_write_leaves_nothing_behind() -> Result<()> {
+    use sea_orm::ConnectionTrait;
+    let Some(w) = world().await? else {
+        return Ok(());
+    };
+    w.db.conn
+        .execute_unprepared(
+            "CREATE FUNCTION refuse_hook() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'injected'; END $$; \
+             CREATE TRIGGER refuse_hook BEFORE UPDATE ON hooks FOR EACH ROW \
+             WHEN (NEW.enabled OR NEW.description = 'boom') EXECUTE FUNCTION refuse_hook();",
+        )
+        .await?;
+    let body = json!({"slug": "tx", "scope": "space", "script": "echo", "verify": github(),
+                      "secret": SECRET, "enabled": true});
+    let (status, _) = w.create_hook(&w.admin_cookie, body.clone()).await;
+    assert!(status.is_server_error(), "{status}");
+    let (status, _) = w
+        .json(
+            Method::GET,
+            "/api/hooks/tx",
+            None,
+            Some(&w.admin_cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let disabled = json!({"slug": "tx", "scope": "space", "script": "echo", "verify": github()});
+    let (status, view) = w.create_hook(&w.admin_cookie, disabled).await;
+    assert_eq!(status, StatusCode::CREATED, "{view:?}");
+    let change = json!({"script": "echo", "verify": github(), "secret": SECRET,
+                        "description": "boom"});
+    let (status, _) = w
+        .json(
+            Method::PUT,
+            "/api/hooks/tx",
+            None,
+            Some(&w.admin_cookie),
+            Some(change),
+        )
+        .await;
+    assert!(status.is_server_error(), "{status}");
+    let (_, view) = w
+        .json(
+            Method::GET,
+            "/api/hooks/tx",
+            None,
+            Some(&w.admin_cookie),
+            None,
+        )
+        .await;
+    assert_eq!(view["has_secret"], false, "{view:?}");
     Ok(())
 }

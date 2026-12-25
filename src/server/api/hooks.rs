@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -194,7 +195,10 @@ async fn create(
         limits,
         enabled: false,
     };
-    let hooks = state.stores().hook();
+    // One transaction: a failing later step must not leave a disabled hook holding the slug.
+    let stores = state.stores();
+    let txn = stores.db().begin().await.map_err(txn_err)?;
+    let hooks = stores.in_txn(&txn).hook();
     let created = hooks
         .create(&slug, scope, &write, Some(caller.id()))
         .await
@@ -205,6 +209,7 @@ async fn create(
             .await
             .map_err(ApiError::from_store)?;
     }
+    // Enabled only once the secret is there (`ck_hooks_enabled`).
     if body.enabled {
         write.enabled = true;
         hooks
@@ -216,6 +221,7 @@ async fn create(
         .set_problems(created.id, &problems)
         .await
         .map_err(ApiError::from_store)?;
+    txn.commit().await.map_err(txn_err)?;
     let hook = readable(&state, &caller, slug.as_str()).await?;
     Ok((StatusCode::CREATED, Json(view(&state, &hook))))
 }
@@ -248,7 +254,10 @@ async fn update(
             "a hook cannot be enabled without a secret".into(),
         ]));
     }
-    let hooks = state.stores().hook();
+    // One transaction: a new secret never lands without the rest of the change.
+    let stores = state.stores();
+    let txn = stores.db().begin().await.map_err(txn_err)?;
+    let hooks = stores.in_txn(&txn).hook();
     if let Some(secret) = &secret {
         hooks
             .set_secret(hook.id, secret)
@@ -270,8 +279,13 @@ async fn update(
         .set_problems(hook.id, &problems)
         .await
         .map_err(ApiError::from_store)?;
+    txn.commit().await.map_err(txn_err)?;
     let hook = readable(&state, &caller, &slug).await?;
     Ok(Json(view(&state, &hook)))
+}
+
+fn txn_err(e: sea_orm::DbErr) -> ApiError {
+    ApiError::from_store(crate::store::db_err("hooks::txn")(e))
 }
 
 #[derive(Debug, Deserialize)]
