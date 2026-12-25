@@ -48,10 +48,26 @@ pub async fn start(
     round: McpGrantRound,
     login_hint: Option<&str>,
 ) -> Response {
+    let interactive = round.interactive;
+    start_round(state, oidc_cfg, interactive, login_hint, |flow| {
+        flow.mcp_grant = Some(round);
+    })
+    .await
+}
+
+/// Redirects to the login IdP for a grant round (`prompt=none` unless `interactive`): the MCP
+/// grant here, the trigger grant (`trigger_grant`). `mark` says which round the flow is.
+pub(super) async fn start_round(
+    state: &AppState,
+    oidc_cfg: &OidcConfig,
+    interactive: bool,
+    login_hint: Option<&str>,
+    mark: impl FnOnce(&mut FlowState),
+) -> Response {
     let discovery = match oidc::discover(&state.http, &oidc_cfg.issuer).await {
         Ok(d) => d,
         Err(e) => {
-            tracing::error!(error = %e, "mcp grant: discovery failed");
+            tracing::error!(error = %e, "grant round: discovery failed");
             return (
                 axum::http::StatusCode::BAD_GATEWAY,
                 "identity provider unavailable",
@@ -60,14 +76,16 @@ pub async fn start(
         }
     };
     let pkce = oidc::generate_pkce();
-    let prompt = (!round.interactive).then_some("none");
-    let flow = FlowState {
+    let prompt = (!interactive).then_some("none");
+    let mut flow = FlowState {
         state: auth::new_token(),
         verifier: pkce.verifier,
         nonce: auth::new_token(),
         next: "/".to_owned(),
-        mcp_grant: Some(round),
+        mcp_grant: None,
+        trigger_grant: None,
     };
+    mark(&mut flow);
     let url = match oidc::authorize_url(
         &discovery,
         oidc_cfg,
@@ -79,7 +97,7 @@ pub async fn start(
     ) {
         Ok(u) => u,
         Err(e) => {
-            tracing::error!(error = %e, "mcp grant: building the authorize url failed");
+            tracing::error!(error = %e, "grant round: building the authorize url failed");
             return (
                 axum::http::StatusCode::BAD_GATEWAY,
                 "identity provider unavailable",
@@ -197,6 +215,31 @@ async fn complete(
     round: &McpGrantRound,
     req: &ConsentRequest,
 ) -> anyhow::Result<Uuid> {
+    let (refresh_token, access_expires_at) =
+        exchange_for_grant(state, oidc_cfg, code, flow, round.user_id).await?;
+    Ok(state
+        .stores()
+        .grant()
+        .create(NewGrant {
+            user_id: round.user_id,
+            kind: "mcp",
+            oauth_client_id: Some(req.client_id),
+            refresh_token,
+            access_expires_at,
+        })
+        .await?)
+}
+
+/// A grant round's code exchanged: the ID token names `user_id`'s own `(iss, sub)`, the account
+/// may still delegate (not disabled, `member`), its permission snapshot is refreshed — and the
+/// refresh token the grant will hold, with when its access token expires.
+pub(super) async fn exchange_for_grant(
+    state: &AppState,
+    oidc_cfg: &OidcConfig,
+    code: &str,
+    flow: &FlowState,
+    user_id: Uuid,
+) -> anyhow::Result<(crate::secret::Secret, chrono::DateTime<Utc>)> {
     let discovery = oidc::discover(&state.http, &oidc_cfg.issuer).await?;
     let tokens =
         oidc::exchange_code(&state.http, &discovery, oidc_cfg, code, &flow.verifier).await?;
@@ -205,7 +248,7 @@ async fn complete(
     let stores = state.stores();
     let user = stores
         .user()
-        .get_by_id(round.user_id)
+        .get_by_id(user_id)
         .await?
         .context("the approving user is gone")?;
     if user.oidc_issuer.as_deref() != Some(oidc_cfg.issuer.as_str())
@@ -227,19 +270,10 @@ async fn complete(
         .expires_in
         .and_then(|s| i64::try_from(s).ok())
         .unwrap_or(DEFAULT_EXPIRES_IN_SECS);
-    Ok(stores
-        .grant()
-        .create(NewGrant {
-            user_id: user.id,
-            kind: "mcp",
-            oauth_client_id: Some(req.client_id),
-            refresh_token,
-            access_expires_at: Utc::now() + Duration::seconds(expires_in),
-        })
-        .await?)
+    Ok((refresh_token, Utc::now() + Duration::seconds(expires_in)))
 }
 
-async fn user_email(state: &AppState, user_id: Uuid) -> Option<String> {
+pub(super) async fn user_email(state: &AppState, user_id: Uuid) -> Option<String> {
     state
         .stores()
         .user()
@@ -268,7 +302,7 @@ async fn finish_denied(state: &AppState, req: &ConsentRequest) -> Response {
     with_cleared_flow(state, Redirect::to(&target).into_response())
 }
 
-fn with_cleared_flow(state: &AppState, mut response: Response) -> Response {
+pub(super) fn with_cleared_flow(state: &AppState, mut response: Response) -> Response {
     response
         .headers_mut()
         .append(header::SET_COOKIE, clear_flow_cookie(&state.cfg));
