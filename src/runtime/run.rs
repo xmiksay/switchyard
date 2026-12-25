@@ -18,7 +18,6 @@ use crate::authz::Principal;
 use crate::credential::Delegation;
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
-use crate::resolve::plan::ToolTarget;
 use crate::store::{RunCaller, RunChannel, RunOutcome, RunState};
 
 use super::budget::BudgetMeter;
@@ -104,14 +103,15 @@ impl Executor {
             None => tool.budgets,
         };
         let now = Instant::now();
-        let limit = match &tool.target {
-            // A command has its own window (Fáze 4): its queue, its run, the kill's grace —
-            // `SY_RUN_MAX_DURATION` is the scripts' watchdog, not its.
-            ToolTarget::Command(slug) => self.command_window(&spec.plan, slug),
-            _ => budgets
-                .wall_clock
-                .map_or(self.max_duration, |w| w.min(self.max_duration)),
-        };
+        // A command has its own window (Fáze 4), also behind a nested endpoint: its queue, its
+        // run, the kill's grace — `SY_RUN_MAX_DURATION` is the scripts' watchdog, not its.
+        let limit = self
+            .command_window_of(&spec.plan, &tool.target)
+            .unwrap_or_else(|| {
+                budgets
+                    .wall_clock
+                    .map_or(self.max_duration, |w| w.min(self.max_duration))
+            });
         let mut deadline = now + limit;
         if let Some(parent) = &spec.parent {
             deadline = deadline.min(parent.deadline);

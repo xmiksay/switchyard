@@ -79,6 +79,14 @@ non-zero exit means. (The child run itself is `failed`/`error` for a non-zero ex
 | `budget_exceeded` | The calling run's call budget is spent: `command()` takes **one call** of it. |
 | `cancelled` | The run was stopped. |
 
+## Time
+
+A command's own run gets the window `queue_ttl` + `max_duration` + the kill's grace, not
+`SY_RUN_MAX_DURATION` — called directly or through a nested endpoint. Through `command()` it is a
+child of the calling script's run, and **no child outlives its parent**: the script's wall clock
+(its `wall_clock` budget, at most `SY_RUN_MAX_DURATION`) bounds the queue and the process too. A
+long command belongs on an endpoint, not behind a script.
+
 ## Idempotence and retries
 
 **Every command is a write** (Rozhodnutí 4/O3): a command's run marks the first write of its

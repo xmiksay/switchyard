@@ -195,7 +195,8 @@ runner, F9 k8s Job): the `switchyard __exec` shim (rlimits, `no_new_privs`, `exe
 `main` before any runtime), its own process group, cleared env, `{SY_COMMAND_WORKDIR}/{run_id}`,
 TERM → grace → KILL at `max_duration` / on a drop / on shutdown, `SY_MAX_COMMANDS` FIFO with
 `queue_ttl` → `expired`. A run goes `queued → running` (`RunStore::begin_running`) and records
-`runs.exec`; its window is `queue_ttl + max_duration + grace`, not `SY_RUN_MAX_DURATION`. Scripts
+`runs.exec`; its window is `queue_ttl + max_duration + grace`, not `SY_RUN_MAX_DURATION` (also
+behind a nested endpoint; a script's `command()` child stays within the script's run). Scripts
 call `command(slug, args)` through their `commands` manifest (a child run on the command's package
 plan, `PlanKind::Command`). Drafts (O2): an unapproved command runs only for an approver/admin
 author; an editor has `POST /api/commands/{slug}/argv`. `serve` turns itself non-dumpable

@@ -20,6 +20,7 @@ use crate::exec::{CommandJob, ExecOutcome};
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::draft::DraftCommand;
+use crate::resolve::plan::ToolTarget;
 use crate::secret::Secret;
 use crate::store::{RunOutcome, RunState};
 
@@ -43,6 +44,23 @@ impl Executor {
                 c.def.queue_ttl + self.command_max_duration(&c.def) + self.command_cfg.grace + SLACK
             }
             None => self.max_duration,
+        }
+    }
+
+    /// The command window of a tool that ends in a command — directly or through nested
+    /// endpoints — so a nested parent does not cut it at `SY_RUN_MAX_DURATION`; `None` otherwise.
+    pub(super) fn command_window_of(
+        &self,
+        plan: &EndpointPlan,
+        target: &ToolTarget,
+    ) -> Option<Duration> {
+        match target {
+            ToolTarget::Command(slug) => Some(self.command_window(plan, slug)),
+            ToolTarget::Nested { endpoint, tool } => {
+                let inner = plan.nested.get(endpoint)?;
+                self.command_window_of(inner, &inner.tool(tool)?.target)
+            }
+            ToolTarget::Method { .. } | ToolTarget::Script(_) => None,
         }
     }
 
