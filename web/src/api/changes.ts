@@ -26,6 +26,8 @@ export interface ChangeEntry {
   /** Detail only: the approved and the pending content (never a secret). */
   approved?: unknown;
   pending?: unknown;
+  /** The plugin the version came from (Fáze 5). */
+  plugin?: { slug: string; version: string } | null;
 }
 
 export interface ChangeSetView {

@@ -21,5 +21,7 @@ export { meApi } from "./me";
 export { tokensApi } from "./tokens";
 export { changesApi } from "./changes";
 export { hooksApi, schedulesApi } from "./triggers";
+export { pluginsApi } from "./plugins";
+export type * from "./plugins";
 export type * from "./triggers";
 export type * from "./changes";

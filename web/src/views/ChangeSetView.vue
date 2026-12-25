@@ -15,6 +15,7 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { lineDiff, prettyJson } from "@/lib/lineDiff";
 import { objectRoute, runsOnServer, splitEntries, toolsDelta } from "@/lib/changes";
+import { pluginLabel } from "@/lib/plugins";
 import { canApprove, canDiscard } from "@/lib/scope";
 import { primaryButtonClass, ghostButtonClass } from "@/lib/formStyle";
 
@@ -125,6 +126,7 @@ async function decide(decision: Decision): Promise<void> {
       :key="e.version_id"
       :title="`${e.change} · ${e.kind} ${e.slug}`"
     >
+      <StatusPill v-if="pluginLabel(e)" class="mb-2" :label="pluginLabel(e) ?? ''" tone="read" />
       <p v-if="runsOnServer(e.kind)" class="mb-2 text-xs font-medium text-write">
         runs a process on the server — approving it lets this argv execute with the server's network and user
       </p>

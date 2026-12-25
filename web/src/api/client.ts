@@ -12,12 +12,15 @@ export class ApiError extends Error {
   readonly status: number;
   /** Every message the server reported — length 1 except for a 400 validation response. */
   readonly messages: string[];
+  /** The parsed response body, for a refusal that carries structure (a plugin's `409`). */
+  readonly body: unknown;
 
-  constructor(status: number, messages: string[]) {
+  constructor(status: number, messages: string[], body: unknown = null) {
     super(messages[0] ?? `request failed with status ${status}`);
     this.name = "ApiError";
     this.status = status;
     this.messages = messages.length > 0 ? messages : [this.message];
+    this.body = body;
   }
 }
 
@@ -65,7 +68,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
   const payload = await parseBody(res);
   if (!res.ok) {
-    throw new ApiError(res.status, messagesFrom(payload, res.statusText || `HTTP ${res.status}`));
+    throw new ApiError(res.status, messagesFrom(payload, res.statusText || `HTTP ${res.status}`), payload);
   }
   return payload as T;
 }

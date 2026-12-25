@@ -31,6 +31,7 @@ const form = ref<AuthorizationWrite>({
   app: null,
   header_name: "Authorization",
   value_template: "Bearer {token}",
+  placement: "header",
   expires_at: null,
 });
 const credential = ref("");
@@ -65,6 +66,7 @@ function payload(): AuthorizationWrite {
     app: f.kind === "app" ? f.app : null,
     header_name: f.header_name,
     value_template: f.value_template,
+    placement: f.kind === "token" ? (f.placement ?? "header") : "header",
     expires_at: f.expires_at || null,
     credential: f.kind === "token" && credential.value ? credential.value : undefined,
   };
@@ -148,12 +150,26 @@ async function act(action: "revoke" | "remove"): Promise<void> {
           </FormField>
         </div>
       </DetailSection>
-      <DetailSection title="header">
+      <DetailSection title="placement">
         <div class="flex flex-col gap-4">
-          <FormField label="header name" required>
+          <FormField
+            v-if="form.kind === 'token'"
+            label="where the token goes"
+            help="A path prefix (/bot{token}, Telegram) is added only to the URL actually sent: runs, logs and errors never record it."
+          >
+            <select v-model="form.placement" :class="fieldClass + ' max-w-64'">
+              <option value="header">a header</option>
+              <option value="path_prefix">a path prefix</option>
+            </select>
+          </FormField>
+          <FormField v-if="form.kind !== 'token' || form.placement !== 'path_prefix'" label="header name" required>
             <input v-model="form.header_name" :class="fieldClass + ' font-mono'" />
           </FormField>
-          <FormField label="value template" required help="{token} is replaced by the token.">
+          <FormField
+            label="value template"
+            required
+            :help="form.placement === 'path_prefix' && form.kind === 'token' ? 'Starts with /, holds {token} once: /bot{token}.' : '{token} is replaced by the token.'"
+          >
             <input v-model="form.value_template" :class="fieldClass + ' font-mono'" />
           </FormField>
         </div>

@@ -14,6 +14,7 @@ import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import VerifyEditor from "@/components/triggers/VerifyEditor.vue";
+import PresetPicker from "@/components/plugins/PresetPicker.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
 import { defaultVerify, verifyProblems } from "@/lib/triggers";
@@ -120,6 +121,7 @@ async function submit(): Promise<void> {
         </div>
       </DetailSection>
       <DetailSection title="verification">
+        <div class="mb-4"><PresetPicker @pick="(v) => (verify = v)" /></div>
         <VerifyEditor v-model="verify" />
       </DetailSection>
       <DetailSection title="limits">

@@ -17,6 +17,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
       { to: "/scripts", label: "scripts" },
       { to: "/commands", label: "commands" },
       { to: "/endpoints", label: "endpoints" },
+      { to: "/plugins", label: "plugins" },
     ],
   },
   {

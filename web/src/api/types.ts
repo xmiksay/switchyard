@@ -119,6 +119,8 @@ export interface AuthorizationDef {
   app?: string | null;
   header_name: string;
   value_template: string;
+  /** `path_prefix` (token only): the credential goes into the path (`/bot{token}`), never a log. */
+  placement?: "header" | "path_prefix";
   expires_at?: string | null;
 }
 /** A write body: `credential` (a token value) is write-only; absent keeps the stored one. */

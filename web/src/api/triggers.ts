@@ -14,12 +14,20 @@ export interface TimestampSpec {
   signed: string;
 }
 
+/** A verified URL handshake answered with the challenge (Slack's `url_verification`). */
+export interface Challenge {
+  type: string;
+  type_pointer?: string;
+  pointer: string;
+}
+
 interface VerifyCommon {
   delivery_header?: string | null;
   type_header?: string | null;
   type_pointer?: string | null;
   /** Extra headers kept with a delivery (never the signature or token header). */
   headers: string[];
+  challenge?: Challenge | null;
 }
 
 export interface HmacVerify extends VerifyCommon {

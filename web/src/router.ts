@@ -71,6 +71,14 @@ const routes: RouteRecordRaw[] = [
 
   { path: '/mcp-clients', name: 'mcp-clients', component: () => import('@/views/McpClientsView.vue') },
 
+  { path: '/plugins', name: 'plugins', component: () => import('@/views/PluginsView.vue') },
+  {
+    path: '/plugins/:slug',
+    name: 'plugin-detail',
+    component: () => import('@/views/PluginDetailView.vue'),
+    props: true,
+  },
+
   { path: '/changes', name: 'changes', component: () => import('@/views/ChangesView.vue') },
   {
     path: '/changes/:versionId',

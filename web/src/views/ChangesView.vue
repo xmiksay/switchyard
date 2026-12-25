@@ -9,6 +9,7 @@ import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import { splitEntries } from "@/lib/changes";
+import { pluginLabel } from "@/lib/plugins";
 import { formatDateTime } from "@/lib/format";
 
 const sets = ref<ChangeSetView[]>([]);
@@ -45,6 +46,7 @@ onMounted(load);
           <span class="w-24 text-xs text-ink-faint uppercase">{{ e.change }}</span>
           <span class="w-28 text-xs text-ink-faint">{{ e.kind }}</span>
           <span class="font-medium text-ink">{{ e.slug }}</span>
+          <span v-if="pluginLabel(e)" class="text-xs text-read">{{ pluginLabel(e) }}</span>
           <span class="text-xs text-ink-faint">{{ formatDateTime(e.updated_at) }}</span>
         </li>
         <li v-if="splitEntries(set.entries).repinned.length > 0" class="text-xs text-ink-faint">
