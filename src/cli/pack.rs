@@ -73,6 +73,7 @@ pub async fn import(path: &Path, dry_run: bool, user: Option<&str>) -> Result<()
     print_rows("api_calls", &report.api_calls);
     print_rows("instances", &report.instances);
     print_rows("scripts", &report.scripts);
+    print_rows("commands", &report.commands);
     print_rows("endpoints", &report.endpoints);
     Ok(())
 }

@@ -53,6 +53,7 @@ pub(super) async fn import_space(
     let heads_svc = versioning::objects(stores, ObjectKind::Service).await?;
     let heads_inst = versioning::objects(stores, ObjectKind::Instance).await?;
     let heads_script = versioning::objects(stores, ObjectKind::Script).await?;
+    let heads_cmd = versioning::objects(stores, ObjectKind::Command).await?;
     let heads_ep = versioning::objects(stores, ObjectKind::Endpoint).await?;
 
     // Services, with the pack's api_calls merged into their member maps.
@@ -154,6 +155,18 @@ pub(super) async fn import_space(
             &mut report.instances,
             slug,
             Content::Instance(content),
+            head,
+        )?;
+    }
+    // Commands before the scripts and endpoints naming them (Fáze 4).
+    for (slug_str, command) in &pack.commands {
+        let slug = convert::parse_slug(slug_str)?;
+        let head = heads_cmd.get(&slug);
+        push(
+            &mut changes,
+            &mut report.commands,
+            slug,
+            Content::Command(command.clone()),
             head,
         )?;
     }

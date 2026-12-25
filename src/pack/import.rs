@@ -44,7 +44,7 @@
 use uuid::Uuid;
 
 use crate::model::{Instance, Origin, Scope};
-use crate::store::{StoreError, Stores, slug_taken};
+use crate::store::{PERSONAL_COMMANDS_NEED_RUNNER, StoreError, Stores, slug_taken};
 
 use super::Pack;
 use super::convert;
@@ -55,6 +55,9 @@ pub enum ImportError {
     Convert(#[from] super::ConvertError),
     #[error("{0}")]
     Store(String),
+    /// Commands run on the server and exist only in the space (Rozhodnutí 4), in packs too.
+    #[error("{PERSONAL_COMMANDS_NEED_RUNNER}: a personal command needs a runner (roadmap Fáze 6)")]
+    PersonalCommands,
 }
 
 impl From<StoreError> for ImportError {
@@ -79,6 +82,7 @@ pub struct ImportReport {
     pub api_calls: Vec<(String, ImportChange)>,
     pub instances: Vec<(String, ImportChange)>,
     pub scripts: Vec<(String, ImportChange)>,
+    pub commands: Vec<(String, ImportChange)>,
     pub endpoints: Vec<(String, ImportChange)>,
 }
 
@@ -91,6 +95,7 @@ impl ImportReport {
             &self.api_calls,
             &self.instances,
             &self.scripts,
+            &self.commands,
             &self.endpoints,
         ]
         .into_iter()
@@ -114,6 +119,9 @@ pub async fn import(
     scope: Scope,
     author: Option<Uuid>,
 ) -> Result<ImportReport, ImportError> {
+    if !scope.is_space() && super::command::uses_commands(pack) {
+        return Err(ImportError::PersonalCommands);
+    }
     ensure_slugs_free(stores, pack, scope).await?;
     if scope.is_space() {
         return super::import_space::import_space(stores, pack, dry_run, author).await;

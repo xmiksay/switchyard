@@ -90,7 +90,12 @@ pub fn echo_tok() -> CommandDef {
 
 /// The world with commands; `max_concurrent` is `SY_MAX_COMMANDS`.
 pub async fn world_with(max_concurrent: usize) -> Result<Option<World>> {
-    let Some(mut w) = nested_support::world(&[]).await? else {
+    world_env(max_concurrent, &[]).await
+}
+
+/// [`world_with`] over a config overridden by `env` (`nested_support::world`).
+pub async fn world_env(max_concurrent: usize, env: &[(&str, &str)]) -> Result<Option<World>> {
+    let Some(mut w) = nested_support::world(env).await? else {
         return Ok(None);
     };
     let commands = CommandConfig {

@@ -53,6 +53,21 @@ pub struct PackCommand {
     pub max_output_bytes: u32,
 }
 
+/// The pack carries a command or names one (an endpoint item, an alias, a script manifest).
+pub(super) fn uses_commands(pack: &super::Pack) -> bool {
+    use super::{PackAliasTarget, PackEndpointItem};
+    !pack.commands.is_empty()
+        || pack.scripts.values().any(|s| !s.commands.is_empty())
+        || pack.endpoints.values().any(|e| {
+            e.items
+                .iter()
+                .any(|i| matches!(i, PackEndpointItem::Command(_)))
+                || e.aliases
+                    .values()
+                    .any(|a| matches!(a, PackAliasTarget::Command(_)))
+        })
+}
+
 fn default_max_output_bytes() -> u32 {
     65536
 }

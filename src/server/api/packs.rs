@@ -79,6 +79,7 @@ struct ImportReportView {
     api_calls: Vec<ImportRowView>,
     instances: Vec<ImportRowView>,
     scripts: Vec<ImportRowView>,
+    commands: Vec<ImportRowView>,
     endpoints: Vec<ImportRowView>,
 }
 
@@ -103,6 +104,7 @@ fn view_report(dry_run: bool, r: &ImportReport) -> ImportReportView {
         api_calls: view_rows(&r.api_calls),
         instances: view_rows(&r.instances),
         scripts: view_rows(&r.scripts),
+        commands: view_rows(&r.commands),
         endpoints: view_rows(&r.endpoints),
     }
 }
@@ -124,6 +126,11 @@ async fn import_pack(
     let author = caller.principal.user_id();
     let report = crate::pack::import(&state.stores(), &pack, query.dry_run, scope, author)
         .await
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        .map_err(|e| match e {
+            crate::pack::ImportError::PersonalCommands => {
+                ApiError::Unprocessable(vec![e.to_string()])
+            }
+            other => ApiError::BadRequest(other.to_string()),
+        })?;
     Ok(Json(view_report(query.dry_run, &report)))
 }
