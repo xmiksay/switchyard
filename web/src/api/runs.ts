@@ -1,7 +1,7 @@
 // `GET /api/runs` (filtered, paged), `GET /api/runs/{id}` and `POST /api/runs/{id}/cancel` —
 // mirrors `src/server/api/runs.rs`.
 import { api } from "./client";
-import type { RunDetailView, RunFilterParams, RunSummaryView } from "./types_runs";
+import type { RunDetailView, RunFilterParams, RunOutputLine, RunSummaryView } from "./types_runs";
 
 function query(params: RunFilterParams): string {
   const sp = new URLSearchParams();
@@ -18,6 +18,9 @@ export const runsApi = {
   list: (params: RunFilterParams = {}): Promise<RunSummaryView[]> =>
     api.get(`/api/runs${query(params)}`),
   get: (id: string): Promise<RunDetailView> => api.get(`/api/runs/${encodeURIComponent(id)}`),
+  /** A command run's live output after `afterSeq` (Fáze 6). */
+  output: (id: string, afterSeq = 0): Promise<RunOutputLine[]> =>
+    api.get(`/api/runs/${encodeURIComponent(id)}/output?after_seq=${afterSeq}`),
   /** Stops the run's tree (its initiator or an admin). */
   cancel: (id: string): Promise<void> => api.post(`/api/runs/${encodeURIComponent(id)}/cancel`, {}),
 };

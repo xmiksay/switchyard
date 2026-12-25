@@ -1,4 +1,4 @@
-// Commands (roadmap Fáze 4) — mirrors `src/pack/command.rs` and `src/server/api/commands.rs`.
+// Commands (roadmap Fáze 4, Fáze 6) — mirrors `src/pack/command.rs` and `src/server/api/commands.rs`.
 import type { ParamType, ScopeFields } from "./types";
 import type { RunOutcome, RunStatus } from "./types_runs";
 
@@ -9,21 +9,21 @@ export interface PackCommandParam {
   default?: unknown;
   enum_values?: unknown[];
   description?: string;
-  /** A value may start its argv element with `-`. */
-  allow_dash?: boolean;
   /** Every value must match this regular expression in full. */
   pattern?: string;
 }
 
 export interface PackCommand {
   description?: string;
-  /** `argv[0]` a literal absolute path, then literals and `{param}` templates. */
-  argv: string[];
+  /** Shell lines run as one `/bin/sh -e` script; params arrive as environment variables. */
+  script: string[];
   params: PackCommandParam[];
   /** Static environment — not a secret: it is versioned and shown in every diff. */
   env?: Record<string, string>;
   /** Variable -> instance (a `token` or `app` authorization) whose credential it receives. */
   env_from?: Record<string, string>;
+  /** Which runners may run it (mandatory): every label must be on the runner. */
+  runner: { labels: string[] };
   max_duration_ms: number;
   queue_ttl_ms: number;
   max_output_bytes: number;
@@ -33,7 +33,9 @@ export interface CommandView extends PackCommand, ScopeFields {
   slug: string;
 }
 
-export type ArgvPreview = { ok: true; argv: string[] } | { ok: false; error: string; param: string | null };
+export type CommandPreview =
+  | { ok: true; argv: string[]; script: string[]; env: Record<string, string>; runner: { labels: string[] } }
+  | { ok: false; error: string; param: string | null };
 
 export interface CommandOutput {
   exit_code: number | null;

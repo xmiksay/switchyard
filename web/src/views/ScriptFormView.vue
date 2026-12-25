@@ -179,7 +179,7 @@ async function submit(): Promise<void> {
               @change="toggleCommand(c.slug, ($event.target as HTMLInputElement).checked)"
             />
             <span class="font-mono">{{ c.slug }}</span>
-            <span class="font-mono text-xs text-ink-faint">{{ c.argv[0] }}</span>
+            <span class="font-mono text-xs text-ink-faint">{{ c.script[0] }}</span>
           </label>
           <p v-if="commands.items.length === 0" class="text-xs text-ink-faint italic">no commands</p>
         </div>

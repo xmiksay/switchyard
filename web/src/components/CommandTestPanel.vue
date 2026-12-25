@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// A command's argv preview (runs nothing — every reader's) and test run (a real process on the
-// server: an approved command for approver/admin; a draft only for its approver/admin author).
+// A command's preview (the script and the environment the arguments render to; runs nothing —
+// every reader's) and test run (a real process on a runner: an approved space command for
+// approver/admin, a draft only for its approver/admin author, a personal one for its owner).
 import { computed, ref } from "vue";
 import { ApiError, commandsApi } from "@/api";
-import type { ArgvPreview, CommandTestResult, CommandView } from "@/api";
-import { asPackParams } from "@/lib/commandArgv";
+import type { CommandPreview, CommandTestResult, CommandView } from "@/api";
+import { asPackParams } from "@/lib/commandScript";
 import { runTone } from "@/lib/tone";
 import ArgsForm from "@/components/form/ArgsForm.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
@@ -15,7 +16,7 @@ import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 const props = defineProps<{ command: CommandView }>();
 const argsForm = ref<InstanceType<typeof ArgsForm> | null>(null);
 const params = computed(() => asPackParams(props.command.params));
-const preview = ref<ArgvPreview | null>(null);
+const preview = ref<CommandPreview | null>(null);
 const result = ref<CommandTestResult | null>(null);
 const errors = ref<string[]>([]);
 const running = ref(false);
@@ -24,10 +25,10 @@ function args(): Record<string, unknown> {
   return argsForm.value?.args ?? {};
 }
 
-async function showArgv(): Promise<void> {
+async function showPreview(): Promise<void> {
   errors.value = [];
   try {
-    preview.value = await commandsApi.argv(props.command.slug, args());
+    preview.value = await commandsApi.preview(props.command.slug, args());
   } catch (e) {
     errors.value = e instanceof ApiError ? e.messages : ["request failed"];
   }
@@ -50,17 +51,26 @@ async function run(): Promise<void> {
   <div class="flex flex-col gap-4">
     <ArgsForm ref="argsForm" :params="params" />
     <div class="flex items-center gap-3">
-      <button type="button" :class="ghostButtonClass" @click="showArgv">argv preview</button>
+      <button type="button" :class="ghostButtonClass" @click="showPreview">preview</button>
       <button type="button" :class="primaryButtonClass" :disabled="running" @click="run">
-        {{ running ? "running…" : "run on the server" }}
+        {{ running ? "running…" : "run on a runner" }}
       </button>
     </div>
     <ValidationErrors :errors="errors" />
     <div v-if="preview" class="border border-border p-3">
-      <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">argv (nothing ran)</div>
-      <ol v-if="preview.ok" class="flex flex-col gap-0.5 font-mono text-xs text-ink">
-        <li v-for="(a, i) in preview.argv" :key="i"><span class="text-ink-faint">[{{ i }}]</span> {{ JSON.stringify(a) }}</li>
-      </ol>
+      <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">
+        script and environment (nothing ran)
+      </div>
+      <template v-if="preview.ok">
+        <pre class="font-mono text-xs whitespace-pre-wrap text-ink"><template v-for="(line, i) in preview.script" :key="i">$ {{ line }}
+</template></pre>
+        <ul class="mt-2 flex flex-col gap-0.5 font-mono text-xs text-ink-dim">
+          <li v-for="(v, k) in preview.env" :key="k">{{ k }}={{ JSON.stringify(v) }}</li>
+        </ul>
+        <p class="mt-1 text-xs text-ink-faint">
+          runner labels: {{ preview.runner.labels.join(", ") || "any runner of its scope" }}
+        </p>
+      </template>
       <p v-else class="text-xs text-error">{{ preview.error }}</p>
     </div>
     <div v-if="result" class="flex flex-col gap-2 border border-border p-3">

@@ -18,6 +18,7 @@ describe("run tone", () => {
   it("knows which runs may still change", () => {
     expect(runIsLive("running")).toBe(true);
     expect(runIsLive("queued")).toBe(true);
+    expect(runIsLive("dispatched")).toBe(true);
     expect(runIsLive("succeeded")).toBe(false);
     expect(runIsLive("cancelled")).toBe(false);
   });

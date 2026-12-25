@@ -14,6 +14,7 @@ import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import RunChildren from "@/components/RunChildren.vue";
+import RunOutputPanel from "@/components/RunOutputPanel.vue";
 import { runIsLive, runTone } from "@/lib/tone";
 import { formatBytes, formatDateTime, formatMillis } from "@/lib/format";
 
@@ -174,9 +175,11 @@ const showSnapshot = ref(false);
       <JsonViewer v-if="showSnapshot" :value="run.definition_snapshot" />
     </DetailSection>
 
+    <RunOutputPanel :run-id="run.id" :live="live" />
+
     <DetailSection v-if="run.exec" title="process">
       <p class="mb-2 text-xs text-ink-faint">
-        What the command's process did on the server. Its output (masked, cut) is the result below.
+        What the command's process did on its runner. Its output (masked, cut) is the result below.
       </p>
       <JsonViewer :value="run.exec" />
     </DetailSection>

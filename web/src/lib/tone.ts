@@ -23,6 +23,7 @@ export function runTone(status: RunStatus, outcome: RunOutcome | null): Tone {
     case "expired":
       return "denied";
     case "queued":
+    case "dispatched":
     case "running":
       return "neutral";
   }
@@ -30,7 +31,7 @@ export function runTone(status: RunStatus, outcome: RunOutcome | null): Tone {
 
 /** Whether a run in `status` may still change. */
 export function runIsLive(status: RunStatus): boolean {
-  return status === "queued" || status === "running";
+  return status === "queued" || status === "dispatched" || status === "running";
 }
 
 export function runOutcomeTone(outcome: RunOutcome): Tone {

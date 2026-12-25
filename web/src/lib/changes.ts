@@ -40,7 +40,15 @@ export function objectRoute(kind: ChangeEntry["kind"], slug: string): string {
   }
 }
 
-/** Approving this kind lets a program run on the server (Fáze 4) — the approval screen says so. */
-export function runsOnServer(kind: ChangeEntry["kind"]): boolean {
-  return kind === "command";
+/**
+ * Approving a command lets a shell script run on runners (Fáze 6) — the approval screen says so,
+ * naming the labels. `null`: not a command (or a deleted one).
+ */
+export function runnerLabel(e: Pick<ChangeEntry, "kind" | "pending">): string | null {
+  if (e.kind !== "command") return null;
+  const labels = (e.pending as { runner?: { labels?: string[] } } | null | undefined)?.runner?.labels;
+  if (!labels) return null;
+  return labels.length
+    ? `runs a process on a runner with labels ${labels.join(", ")}`
+    : "runs a process on any space runner";
 }

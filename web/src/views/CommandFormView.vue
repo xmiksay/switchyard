@@ -1,14 +1,16 @@
 <script setup lang="ts">
-// New/edit form for a `PackCommand` (Fáze 4). Commands live in the space only: a save is a draft
-// that runs nowhere until it is approved — approving it means letting this program run on the
-// server, so it shows up with a "process on the server" label on the approval screen.
+// New/edit form for a `PackCommand` (Fáze 4, Fáze 6): shell lines run as one `/bin/sh -e` script
+// on a runner the labels select. A space command is a draft until approved (the approval screen
+// names the runner labels); a personal one is saved at once and runs on its owner's runners.
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError } from "@/api";
 import type { PackCommand } from "@/api";
 import { useCommandsStore } from "@/stores/commands";
 import { useInstancesStore } from "@/stores/instances";
-import { argvProblems, asPackParams } from "@/lib/commandArgv";
+import { useSessionStore } from "@/stores/session";
+import type { ScopeKind } from "@/api";
+import { asPackParams, scriptProblems } from "@/lib/commandScript";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -25,9 +27,21 @@ const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
 const store = useCommandsStore();
 const instances = useInstancesStore();
+const session = useSessionStore();
+const roles = session.me?.roles ?? [];
+const scope = ref<ScopeKind>(roles.includes("editor") || roles.includes("admin") ? "space" : "personal");
 
 function blank(): PackCommand {
-  return { argv: ["/usr/bin/"], params: [], env: {}, env_from: {}, max_duration_ms: 30000, queue_ttl_ms: 60000, max_output_bytes: 65536 };
+  return {
+    script: [""],
+    params: [],
+    env: {},
+    env_from: {},
+    runner: { labels: [] },
+    max_duration_ms: 30000,
+    queue_ttl_ms: 60000,
+    max_output_bytes: 65536,
+  };
 }
 
 const slugInput = ref(props.slug ?? "");
@@ -35,9 +49,21 @@ const form = ref<PackCommand>(blank());
 const submitting = ref(false);
 const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
-// env_from takes a space instance with an application credential (`token` or `app`).
-const credentialed = computed(() => instances.items.filter((i) => i.scope === "space" && i.authorization));
-const problems = computed(() => argvProblems(form.value.argv, form.value.params));
+// env_from takes an instance of the command's own scope with an application credential.
+const credentialed = computed(() => instances.items.filter((i) => i.scope === scope.value && i.authorization));
+const problems = computed(() =>
+  scriptProblems(form.value.script, form.value.params, form.value.env ?? {}, form.value.env_from ?? {}, form.value.runner.labels),
+);
+const labelsText = computed({
+  get: () => form.value.runner.labels.join(", "),
+  set: (v: string) =>
+    (form.value.runner = {
+      labels: v
+        .split(",")
+        .map((l) => l.trim())
+        .filter(Boolean),
+    }),
+});
 const env = computed({
   get: () => form.value.env ?? {},
   set: (v: Record<string, string>) => (form.value.env = v),
@@ -58,7 +84,10 @@ onMounted(async () => {
   await instances.fetchList();
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
-    if (existing) form.value = { ...existing };
+    if (existing) {
+      form.value = { ...existing };
+      scope.value = existing.scope;
+    }
     loading.value = false;
   }
 });
@@ -71,7 +100,7 @@ async function submit(): Promise<void> {
   errors.value = [];
   try {
     if (props.mode === "create") {
-      await store.create(slugInput.value, { ...form.value, scope: "space" });
+      await store.create(slugInput.value, { ...form.value, scope: scope.value });
       router.push(`/commands/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value);
@@ -90,7 +119,11 @@ async function submit(): Promise<void> {
   <div v-else>
     <PageHeader
       :title="mode === 'create' ? 'New Command' : `Edit ${props.slug}`"
-      subtitle="command — a space draft; it runs on the server only once approved"
+      :subtitle="
+        scope === 'space'
+          ? 'command — a space draft; it runs on a space runner only once approved'
+          : 'command — personal; it runs on your own runners'
+      "
       :back="{ to: mode === 'create' ? '/commands' : `/commands/${props.slug}`, label: mode === 'create' ? 'commands' : props.slug! }"
     />
 
@@ -103,22 +136,39 @@ async function submit(): Promise<void> {
             <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="dig" />
           </FormField>
           <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
+          <FormField v-if="mode === 'create'" label="scope">
+            <select v-model="scope" class="max-w-48" :class="fieldClass">
+              <option value="space">space (approved, space runners)</option>
+              <option value="personal">personal (your runners)</option>
+            </select>
+          </FormField>
           <FormField label="description">
             <textarea v-model="form.description" rows="2" :class="textareaClass" />
           </FormField>
         </div>
       </DetailSection>
 
-      <DetailSection title="argv (no shell)">
+      <DetailSection title="script">
         <p class="mb-3 text-xs text-ink-dim">
-          The first element is the program's absolute path (no PATH lookup). Every other element is literal text or text
-          with <code>{param}</code> — a value fills only its own element and is never split; a string_array param must be
-          a whole element. An element naming an optional param without a value is left out (<code>--limit={n}</code>).
+          Shell lines, run in order as one <code>/bin/sh -e</code> script (like a CI job): variables and <code>cd</code>
+          carry over, the first failing line ends it with its exit code, each line is echoed to stderr as
+          <code>$ line</code>. Parameters arrive only as environment variables of their name (<code>"$name"</code>) —
+          never as text in the script.
         </p>
-        <StringListEditor v-model="form.argv" mono placeholder="{param} or literal" />
+        <StringListEditor v-model="form.script" mono placeholder="shell line" />
         <ul v-if="problems.length" class="mt-2 flex flex-col gap-0.5 text-xs text-error">
           <li v-for="p in problems" :key="p">{{ p }}</li>
         </ul>
+      </DetailSection>
+
+      <DetailSection title="runner">
+        <FormField label="labels (comma-separated; a runner needs every one)">
+          <input v-model="labelsText" class="max-w-96 font-mono" :class="fieldClass" placeholder="linux, dig" />
+        </FormField>
+        <p class="mt-1 text-xs text-ink-dim">
+          No labels: any runner of the command's scope. With no such runner online the run waits its queue ttl, then
+          expires.
+        </p>
       </DetailSection>
 
       <DetailSection title="parameters">
@@ -131,12 +181,12 @@ async function submit(): Promise<void> {
 
       <DetailSection title="environment">
         <p class="mb-3 text-xs text-ink-dim">
-          The process starts with an empty environment (only PATH, HOME, TMPDIR, LANG). Static values are not secrets —
-          they are versioned and shown in every diff.
+          The process starts with an empty environment (only PATH, HOME, TMPDIR, LANG, SY_RUN_ID, SY_COMMAND and the
+          parameters). Static values are not secrets — they are versioned and shown in every diff.
         </p>
         <KeyValueEditor v-model="env" />
         <p class="mt-4 mb-2 text-xs text-ink-dim">
-          env_from — a variable filled with the raw credential of a space instance (a <code>token</code> or
+          env_from — a variable filled with the raw credential of an instance (a <code>token</code> or
           <code>app</code> authorization); masked as *** in all output. Credentialed instances:
           <span class="font-mono">{{ credentialed.map((i) => i.slug).join(", ") || "none" }}</span>
         </p>

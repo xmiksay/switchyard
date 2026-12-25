@@ -9,6 +9,7 @@ export type RunOutcome = "ok" | "partial" | "error" | "denied" | "budget_exceede
 /** A run's lifecycle (design §4). */
 export type RunStatus =
   | "queued"
+  | "dispatched"
   | "running"
   | "succeeded"
   | "failed"
@@ -128,7 +129,7 @@ export interface RunDetailView extends RunSummaryView {
   trigger_event_id: string | null;
   /** The first `write` dispatch in its tree — a hook delivery is not retried past it. */
   first_write_at: string | null;
-  /** What a command's process did (Fáze 4): argv, exit code, signal, kill reason, byte counts. */
+  /** What a command's process did (Fáze 4, 6): the runner, exit code, signal, kill reason, byte counts. */
   exec: Record<string, unknown> | null;
   calls: RunCallView[];
   /** Child runs this caller may read, oldest first. */
@@ -141,4 +142,11 @@ export interface RunFilterParams {
   outcome?: RunOutcome;
   limit?: number;
   offset?: number;
+}
+
+/** One line of a command run's live output (`GET /api/runs/{id}/output`, Fáze 6), masked. */
+export interface RunOutputLine {
+  seq: number;
+  stream: "stdout" | "stderr";
+  line: string;
 }

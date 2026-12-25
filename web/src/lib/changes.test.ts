@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeEntry } from "@/api";
-import { objectRoute, runsOnServer, splitEntries, toolsDelta } from "./changes";
+import { objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
 
 function entry(slug: string, change: ChangeEntry["change"]): ChangeEntry {
   return {
@@ -38,9 +38,12 @@ describe("objectRoute", () => {
 });
 
 describe("commands on the approval screen", () => {
-  it("are flagged as a process on the server and routed to their page", () => {
-    expect(runsOnServer("command")).toBe(true);
-    expect(runsOnServer("script")).toBe(false);
+  it("are flagged as a process on a runner and routed to their page", () => {
+    expect(runnerLabel({ kind: "command", pending: { runner: { labels: ["linux"] } } })).toBe(
+      "runs a process on a runner with labels linux",
+    );
+    expect(runnerLabel({ kind: "command", pending: { runner: { labels: [] } } })).toBe("runs a process on any space runner");
+    expect(runnerLabel({ kind: "script", pending: {} })).toBeNull();
     expect(objectRoute("command", "dig")).toBe("/commands/dig");
   });
 });

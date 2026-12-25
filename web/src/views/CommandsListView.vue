@@ -19,7 +19,8 @@ onMounted(() => store.fetchList());
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
-  { key: "program", label: "program" },
+  { key: "program", label: "first line" },
+  { key: "runner", label: "runner labels" },
   { key: "env_from", label: "env_from" },
   { key: "limits", label: "max duration", class: "text-right" },
 ];
@@ -30,7 +31,7 @@ function open(row: CommandView): void {
 </script>
 
 <template>
-  <PageHeader title="Commands" subtitle="programs the server runs as tools — argv without a shell, approved in the space">
+  <PageHeader title="Commands" subtitle="shell scripts runners run as tools — parameters only as variables">
     <template #actions>
       <RouterLink to="/commands/new" :class="writeButtonClass">new command</RouterLink>
     </template>
@@ -41,7 +42,7 @@ function open(row: CommandView): void {
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no commands defined"
-    hint="A command runs an absolute-path program with typed arguments, an empty environment and hard limits."
+    hint="A command is a list of shell lines a runner runs with typed parameters as variables, an empty environment and hard limits."
   >
     <RouterLink to="/commands/new" :class="writeButtonClass">new command</RouterLink>
   </EmptyState>
@@ -53,7 +54,10 @@ function open(row: CommandView): void {
       <ScopeBadge :item="row" />
     </template>
     <template #cell-program="{ row }">
-      <span class="font-mono text-xs text-ink-dim">{{ row.argv[0] }}</span>
+      <span class="font-mono text-xs text-ink-dim">{{ row.script[0] }}</span>
+    </template>
+    <template #cell-runner="{ row }">
+      <span class="font-mono text-xs text-ink-dim">{{ row.runner.labels.join(", ") || "any" }}</span>
     </template>
     <template #cell-env_from="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ Object.keys(row.env_from ?? {}).join(", ") || "—" }}</span>

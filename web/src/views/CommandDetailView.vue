@@ -5,7 +5,7 @@ import { ApiError } from "@/api";
 import { canWrite } from "@/lib/scope";
 import { useSessionStore } from "@/stores/session";
 import { useCommandsStore } from "@/stores/commands";
-import { asPackParams } from "@/lib/commandArgv";
+import { asPackParams } from "@/lib/commandScript";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
@@ -50,10 +50,10 @@ async function remove(): Promise<void> {
   <LoadingState v-if="store.detailLoading && !command" label="loading command" />
   <ErrorState v-else-if="store.detailError" :message="store.detailError" @retry="load" />
   <div v-else-if="command">
-    <PageHeader :title="command.slug" subtitle="command — runs a process on the server" :back="{ to: '/commands', label: 'commands' }">
+    <PageHeader :title="command.slug" subtitle="command — a shell script run on a runner" :back="{ to: '/commands', label: 'commands' }">
       <template #actions>
         <button type="button" :class="primaryButtonClass" @click="testing = !testing">
-          {{ testing ? "hide test" : "argv / test" }}
+          {{ testing ? "hide test" : "preview / test" }}
         </button>
         <template v-if="canWrite(session.me, command)">
           <RouterLink :to="`/commands/${command.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
@@ -65,17 +65,19 @@ async function remove(): Promise<void> {
 
     <ValidationErrors :errors="deleteErrors" />
 
-    <DetailSection v-if="testing" title="argv preview and test run">
+    <DetailSection v-if="testing" title="preview and test run">
       <CommandTestPanel :command="command" />
     </DetailSection>
 
     <DetailSection title="declared">
       <dl>
         <FieldRow v-if="command.description" label="description">{{ command.description }}</FieldRow>
-        <FieldRow label="argv">
-          <ol class="flex flex-col gap-0.5 font-mono text-xs text-ink">
-            <li v-for="(a, i) in command.argv" :key="i"><span class="text-ink-faint">[{{ i }}]</span> {{ a }}</li>
-          </ol>
+        <FieldRow label="script">
+          <pre class="font-mono text-xs whitespace-pre-wrap text-ink"><template v-for="(line, i) in command.script" :key="i"><span class="text-ink-faint">$ </span>{{ line }}
+</template></pre>
+        </FieldRow>
+        <FieldRow label="runner">
+          <span class="font-mono text-xs">{{ command.runner.labels.length ? command.runner.labels.join(", ") : "any runner of its scope" }}</span>
         </FieldRow>
         <FieldRow label="env">
           <span class="font-mono text-xs">{{ Object.entries(command.env ?? {}).map(([k, v]) => `${k}=${v}`).join(" ") || "—" }}</span>

@@ -184,6 +184,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/health', name: 'health', component: () => import('@/views/HealthView.vue') },
 
   { path: '/tokens', name: 'tokens', component: () => import('@/views/TokensListView.vue') },
+  { path: '/runners', name: 'runners', component: () => import('@/views/RunnersView.vue') },
 
   { path: '/hooks', name: 'hooks', component: () => import('@/views/HooksListView.vue') },
   {
