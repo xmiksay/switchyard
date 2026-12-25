@@ -44,8 +44,8 @@ pub struct HookWrite {
 
 #[derive(Clone)]
 pub struct HookStore<C = DatabaseConnection> {
-    db: C,
-    secrets: Arc<dyn SecretBackend>,
+    pub(super) db: C,
+    pub(super) secrets: Arc<dyn SecretBackend>,
 }
 
 impl<C: Conn> HookStore<C> {

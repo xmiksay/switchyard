@@ -52,6 +52,7 @@ mod stores;
 mod tag;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod trigger_save;
 mod user;
 mod version;
 

@@ -189,13 +189,10 @@ async fn create(
     let scope = triggers::create_scope(&caller, body.scope)?;
     let slug = triggers::parse_slug(body.slug.as_deref().unwrap_or_default())?;
     let (write, problems) = write_of(&state, &caller, &scope, None, &body).await?;
-    let schedules = state.stores().schedule();
-    let created = schedules
-        .create(&slug, scope, &write, Some(caller.id()))
-        .await
-        .map_err(ApiError::from_store)?;
-    schedules
-        .set_problems(created.id, &problems)
+    state
+        .stores()
+        .schedule()
+        .create_with(&slug, scope, &write, &problems, Some(caller.id()))
         .await
         .map_err(ApiError::from_store)?;
     state.triggers.schedules.notify_one();
@@ -211,13 +208,10 @@ async fn update(
 ) -> Result<Json<ScheduleView>, ApiError> {
     let s = managed(&state, &caller, &slug).await?;
     let (write, problems) = write_of(&state, &caller, &s.scope, Some(s.id), &body).await?;
-    let schedules = state.stores().schedule();
-    schedules
-        .update(s.id, &write)
-        .await
-        .map_err(ApiError::from_store)?;
-    schedules
-        .set_problems(s.id, &problems)
+    state
+        .stores()
+        .schedule()
+        .update_with(s.id, &write, &problems)
         .await
         .map_err(ApiError::from_store)?;
     state.triggers.schedules.notify_one();

@@ -8,7 +8,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -188,40 +187,26 @@ async fn create(
             "a hook cannot be enabled without a secret".into(),
         ]));
     }
-    let mut write = HookWrite {
+    let write = HookWrite {
         description: body.description.clone(),
         script: target.map(|t| t.script),
         verify,
         limits,
-        enabled: false,
+        enabled: body.enabled,
     };
-    // One transaction: a failing later step must not leave a disabled hook holding the slug.
-    let stores = state.stores();
-    let txn = stores.db().begin().await.map_err(txn_err)?;
-    let hooks = stores.in_txn(&txn).hook();
-    let created = hooks
-        .create(&slug, scope, &write, Some(caller.id()))
+    state
+        .stores()
+        .hook()
+        .create_with(
+            &slug,
+            scope,
+            &write,
+            secret.as_ref(),
+            &problems,
+            Some(caller.id()),
+        )
         .await
         .map_err(ApiError::from_store)?;
-    if let Some(secret) = &secret {
-        hooks
-            .set_secret(created.id, secret)
-            .await
-            .map_err(ApiError::from_store)?;
-    }
-    // Enabled only once the secret is there (`ck_hooks_enabled`).
-    if body.enabled {
-        write.enabled = true;
-        hooks
-            .update(created.id, &write)
-            .await
-            .map_err(ApiError::from_store)?;
-    }
-    hooks
-        .set_problems(created.id, &problems)
-        .await
-        .map_err(ApiError::from_store)?;
-    txn.commit().await.map_err(txn_err)?;
     let hook = readable(&state, &caller, slug.as_str()).await?;
     Ok((StatusCode::CREATED, Json(view(&state, &hook))))
 }
@@ -254,16 +239,6 @@ async fn update(
             "a hook cannot be enabled without a secret".into(),
         ]));
     }
-    // One transaction: a new secret never lands without the rest of the change.
-    let stores = state.stores();
-    let txn = stores.db().begin().await.map_err(txn_err)?;
-    let hooks = stores.in_txn(&txn).hook();
-    if let Some(secret) = &secret {
-        hooks
-            .set_secret(hook.id, secret)
-            .await
-            .map_err(ApiError::from_store)?;
-    }
     let write = HookWrite {
         description: body.description.clone(),
         script: target.map(|t| t.script),
@@ -271,21 +246,14 @@ async fn update(
         limits,
         enabled: body.enabled,
     };
-    hooks
-        .update(hook.id, &write)
+    state
+        .stores()
+        .hook()
+        .update_with(hook.id, &write, secret.as_ref(), &problems)
         .await
         .map_err(ApiError::from_store)?;
-    hooks
-        .set_problems(hook.id, &problems)
-        .await
-        .map_err(ApiError::from_store)?;
-    txn.commit().await.map_err(txn_err)?;
     let hook = readable(&state, &caller, &slug).await?;
     Ok(Json(view(&state, &hook)))
-}
-
-fn txn_err(e: sea_orm::DbErr) -> ApiError {
-    ApiError::from_store(crate::store::db_err("hooks::txn")(e))
 }
 
 #[derive(Debug, Deserialize)]
