@@ -16,6 +16,7 @@
 pub mod approve;
 pub mod content;
 pub mod draft;
+mod draft_persist;
 pub mod graph;
 pub mod hash;
 mod heads;

@@ -15,17 +15,17 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::authz::scope_rules::Reference;
-use crate::entity::{authorizations, external_apps};
-use crate::model::{Authorization, AuthorizationKind, DelegatedFlow, Scope, Slug};
-use crate::secret::{Aad, Sealed, Secret, SecretBackend};
+use crate::entity::authorizations;
+use crate::model::{Authorization, AuthorizationKind, Scope, Slug};
+use crate::secret::{Aad, Secret, SecretBackend};
 
+use super::authorization_row::to_stored;
 use super::conn::{Conn, Writes};
 use super::{
-    ExternalAppStore, StoreError, check_reference, db_err, in_scope, in_use_err, parse_slug,
-    slug_taken,
+    ExternalAppStore, StoreError, check_reference, db_err, in_scope, in_use_err, slug_taken,
 };
 
-fn aad(id: Uuid) -> Aad<'static> {
+pub(super) fn aad(id: Uuid) -> Aad<'static> {
     Aad {
         table: "authorizations",
         column: "credential",
@@ -76,9 +76,11 @@ impl<C: Conn> AuthorizationStore<C> {
         slug: &Slug,
     ) -> Result<Option<Authorization>, StoreError> {
         match self.row_by_slug(slug).await? {
-            Some(row) if Scope::from_owner(row.owner_id) == scope => {
-                Ok(Some(self.to_stored(row).await?.authorization))
-            }
+            Some(row) if Scope::from_owner(row.owner_id) == scope => Ok(Some(
+                to_stored(&self.db, self.secrets.as_ref(), row)
+                    .await?
+                    .authorization,
+            )),
             _ => Ok(None),
         }
     }
@@ -92,7 +94,11 @@ impl<C: Conn> AuthorizationStore<C> {
             .map_err(db_err("authorization::list"))?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
-            out.push(self.to_stored(row).await?.authorization);
+            out.push(
+                to_stored(&self.db, self.secrets.as_ref(), row)
+                    .await?
+                    .authorization,
+            );
         }
         Ok(out)
     }
@@ -107,7 +113,7 @@ impl<C: Conn> AuthorizationStore<C> {
             .await
             .map_err(db_err("authorization::get_by_id"))?;
         match row {
-            Some(row) => Ok(Some(self.to_stored(row).await?)),
+            Some(row) => Ok(Some(to_stored(&self.db, self.secrets.as_ref(), row).await?)),
             None => Ok(None),
         }
     }
@@ -290,17 +296,8 @@ impl<C: Conn> AuthorizationStore<C> {
                 ("app", Some("client_credentials"), Some(app_id))
             }
         };
-        if !auth.placement.is_header() {
-            if !matches!(auth.kind, AuthorizationKind::Token) {
-                return Err(StoreError::Conflict(
-                    "only a token authorization may place its credential in the path".into(),
-                ));
-            }
-            if let Some(problem) =
-                crate::model::CredentialPlacement::path_template_problem(&auth.value_template)
-            {
-                return Err(StoreError::Conflict(problem.into()));
-            }
+        if let Some(problem) = auth.placement.check(&auth.kind, &auth.value_template) {
+            return Err(StoreError::Conflict(problem.into()));
         }
         if auth.credential.is_some() && !matches!(auth.kind, AuthorizationKind::Token) {
             return Err(StoreError::Conflict(
@@ -341,76 +338,5 @@ impl<C: Conn> AuthorizationStore<C> {
         serde_json::to_value(sealed)
             .map(Some)
             .map_err(|e| StoreError::Internal(format!("encoding a sealed credential: {e}")))
-    }
-
-    async fn to_stored(
-        &self,
-        row: authorizations::Model,
-    ) -> Result<StoredAuthorization, StoreError> {
-        let kind = match (row.kind.as_str(), row.flow.as_deref()) {
-            ("delegated", Some("obo")) => AuthorizationKind::Delegated(DelegatedFlow::Obo),
-            ("delegated", Some("token_exchange")) => {
-                AuthorizationKind::Delegated(DelegatedFlow::TokenExchange)
-            }
-            ("token", None) => AuthorizationKind::Token,
-            ("app", Some("client_credentials")) => {
-                let app_id = row.external_app_id.ok_or_else(|| {
-                    StoreError::Malformed("authorizations: app without an external app".into())
-                })?;
-                let app = external_apps::Entity::find_by_id(app_id)
-                    .one(&self.db)
-                    .await
-                    .map_err(db_err("authorization::to_stored"))?
-                    .ok_or_else(|| StoreError::Malformed("authorizations: dangling app".into()))?;
-                AuthorizationKind::App {
-                    app: parse_slug(&app.slug)?,
-                }
-            }
-            (kind, flow) => {
-                return Err(StoreError::Malformed(format!(
-                    "authorizations: unsupported kind/flow {kind:?}/{flow:?}"
-                )));
-            }
-        };
-        let credential = match row.credential {
-            None => None,
-            Some(value) => {
-                let sealed: Sealed = serde_json::from_value(value).map_err(|e| {
-                    StoreError::Malformed(format!("authorizations.credential: {e}"))
-                })?;
-                Some(
-                    self.secrets
-                        .open(&aad(row.id), &sealed)
-                        .await
-                        .map_err(|e| {
-                            StoreError::Malformed(format!("authorizations.credential: {e}"))
-                        })?,
-                )
-            }
-        };
-        Ok(StoredAuthorization {
-            id: row.id,
-            app_id: row.external_app_id,
-            authorization: Authorization {
-                scope: Scope::from_owner(row.owner_id),
-                slug: parse_slug(&row.slug)?,
-                kind,
-                credential,
-                header_name: row.header_name,
-                value_template: row.value_template,
-                placement: crate::model::CredentialPlacement::parse(&row.placement).ok_or_else(
-                    || {
-                        StoreError::Malformed(format!(
-                            "authorizations.placement {:?}",
-                            row.placement
-                        ))
-                    },
-                )?,
-                expires_at: row.expires_at.map(|t| t.with_timezone(&Utc)),
-                revoked_at: row
-                    .revoked_at
-                    .map(|t: sea_orm::prelude::DateTimeWithTimeZone| DateTime::<Utc>::from(t)),
-            },
-        })
     }
 }

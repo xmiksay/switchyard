@@ -127,6 +127,18 @@ impl CredentialPlacement {
         *self == CredentialPlacement::Header
     }
 
+    /// Why an authorization of `kind` cannot carry its credential here with `template`: a path
+    /// prefix is for `token` authorizations only and needs a valid prefix template.
+    pub fn check(self, kind: &AuthorizationKind, template: &str) -> Option<&'static str> {
+        if self.is_header() {
+            return None;
+        }
+        if !matches!(kind, AuthorizationKind::Token) {
+            return Some("only a token authorization may place its credential in the path");
+        }
+        Self::path_template_problem(template)
+    }
+
     /// Why `template` cannot be a path prefix: it starts with `/`, holds `{token}` exactly once
     /// and nothing that would end the path (`?`, `#`).
     pub fn path_template_problem(template: &str) -> Option<&'static str> {
@@ -232,6 +244,27 @@ mod tests {
             expires_at,
             revoked_at: revoked.then(Utc::now),
         }
+    }
+
+    #[test]
+    fn a_path_prefix_is_for_token_authorizations_only() {
+        let app = AuthorizationKind::Delegated(DelegatedFlow::Obo);
+        assert_eq!(CredentialPlacement::Header.check(&app, "x"), None);
+        assert!(
+            CredentialPlacement::PathPrefix
+                .check(&app, "/bot{token}")
+                .is_some()
+        );
+        let token = AuthorizationKind::Token;
+        assert_eq!(
+            CredentialPlacement::PathPrefix.check(&token, "/bot{token}"),
+            None
+        );
+        assert!(
+            CredentialPlacement::PathPrefix
+                .check(&token, "bot")
+                .is_some()
+        );
     }
 
     #[test]

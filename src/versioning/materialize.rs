@@ -54,7 +54,7 @@ pub async fn materialize<C: Conn>(
             slug: first
                 .map(|v| v.slug.as_str().to_owned())
                 .unwrap_or_default(),
-            message: super::draft::cycle_message(&cycle),
+            message: super::draft_persist::cycle_message(&cycle),
         }
     })?;
     let ordered: Vec<&VersionRecord> = order

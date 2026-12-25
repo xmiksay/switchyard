@@ -17,6 +17,7 @@ mod api_call;
 mod api_call_params;
 mod api_call_projection;
 mod authorization;
+mod authorization_row;
 mod command;
 mod conn;
 mod delivery;
