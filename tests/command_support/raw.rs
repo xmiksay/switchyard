@@ -1,8 +1,13 @@
 //! A hand-driven protocol client (roadmap Fáze 6) for the negative cases: it speaks frames
 //! exactly as told, so a test can take a lease and stop heartbeating, send another runner's
 //! lease, or connect twice. Plus the world of those tests: command `held` on endpoint `raws`.
+//!
+//! It pings every 200 ms in the background: the server closes a connection silent for a lease TTL
+//! (1 s here), and a slow test step under load must not end it. A ping is no frame — leases are
+//! still renewed only by a `heartbeat` the test sends.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -24,7 +29,15 @@ type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub struct Raw {
-    ws: Ws,
+    sink: Arc<tokio::sync::Mutex<futures::stream::SplitSink<Ws, Message>>>,
+    stream: futures::stream::SplitStream<Ws>,
+    pinger: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Raw {
+    fn drop(&mut self) {
+        self.pinger.abort();
+    }
 }
 
 /// The HTTP status of a refused upgrade, or `None` when it upgraded.
@@ -56,7 +69,28 @@ impl Raw {
         protocol: u32,
     ) -> Result<(Self, ServerFrame)> {
         let ws = connect_ws(addr, token).await.context("connecting")?;
-        let mut raw = Raw { ws };
+        let (sink, stream) = ws.split();
+        let sink = Arc::new(tokio::sync::Mutex::new(sink));
+        let pings = Arc::clone(&sink);
+        let pinger = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if pings
+                    .lock()
+                    .await
+                    .send(Message::Ping(Vec::new().into()))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let mut raw = Raw {
+            sink,
+            stream,
+            pinger,
+        };
         raw.send(&RunnerFrame::Hello {
             protocol,
             runner_version: "test".into(),
@@ -70,7 +104,9 @@ impl Raw {
     }
 
     pub async fn send(&mut self, frame: &RunnerFrame) -> Result<()> {
-        self.ws
+        self.sink
+            .lock()
+            .await
             .send(Message::Text(serde_json::to_string(frame)?.into()))
             .await?;
         Ok(())
@@ -79,7 +115,7 @@ impl Raw {
     /// The next frame (5 s at most); an error when the server closed.
     pub async fn recv(&mut self) -> Result<ServerFrame> {
         loop {
-            let msg = tokio::time::timeout(Duration::from_secs(5), self.ws.next())
+            let msg = tokio::time::timeout(Duration::from_secs(5), self.stream.next())
                 .await
                 .context("no frame within 5 s")?;
             match msg {
