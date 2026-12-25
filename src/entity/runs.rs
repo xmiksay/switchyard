@@ -76,6 +76,10 @@ pub struct Model {
     pub versions: Json,
     /// The draft state layer (a pending version id) a draft run wrote to.
     pub state_layer: Option<Uuid>,
+    /// What a command's process did (Fáze 4): argv, exit code, signal, kill reason, byte counts.
+    /// Never a secret — credentials reach the process only through its environment.
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub exec: Option<Json>,
     pub created_at: DateTimeWithTimeZone,
 }
 

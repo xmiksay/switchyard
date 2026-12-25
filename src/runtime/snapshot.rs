@@ -76,6 +76,21 @@ pub fn build_snapshot(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
             "budgets": budgets_json(&tool.budgets),
             "endpoint_digest": plan.nested.get(endpoint).map(|p| p.digest.clone()),
         }),
+        // The command's definition and its `env_from` instances' shape — never a credential.
+        ToolTarget::Command(slug) => {
+            let command = plan.commands.get(slug);
+            json!({
+                "kind": "command",
+                "target_slug": slug.as_str(),
+                "budgets": budgets_json(&tool.budgets),
+                "command": command.map(|c| crate::pack::convert::command_to_pack(&c.def)),
+                "env_from": command.map(|c| c
+                    .env_from
+                    .iter()
+                    .map(|(var, i)| (var.clone(), instance_json(i)))
+                    .collect::<BTreeMap<_, _>>()),
+            })
+        }
     }
 }
 
@@ -334,6 +349,7 @@ mod tests {
             budgets: Budgets::default(),
             description: None,
             endpoints: Default::default(),
+            commands: Default::default(),
         };
         let plan = EndpointPlan::for_tests(
             "ep",

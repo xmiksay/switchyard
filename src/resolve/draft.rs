@@ -23,6 +23,9 @@ pub enum DraftRefusal {
     /// Its authorization (or that authorization's external app) has never been approved: a
     /// pending authorization is never minted.
     UnapprovedAuthorization,
+    /// A command (or an `env_from` instance of it) is not approved: only an approver or admin
+    /// author may run it before approval (Rozhodnutí 4/O2).
+    UnapprovedCommand,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +50,20 @@ pub enum DraftEndpoint {
     Unapproved,
 }
 
+/// What a draft may do with a command (Fáze 4, Rozhodnutí 4/O2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftCommand {
+    /// Approved and unchanged (with every `env_from` instance): run as its author could run it
+    /// in production (B1) — `callable: false` is `draft_call_denied`.
+    Approved { callable: bool },
+    /// The command or an `env_from` instance is part of the change set: the author is an
+    /// approver/admin (O2), who could approve it anyway.
+    Unapproved,
+    /// Not runnable by this author: an unapproved command needs an approver/admin author (O2),
+    /// and a never-approved authorization is never used.
+    Refused(DraftRefusal),
+}
+
 /// The draft half of a plan.
 #[derive(Debug, Clone)]
 pub struct DraftPlanInfo {
@@ -54,6 +71,7 @@ pub struct DraftPlanInfo {
     pub layer: Uuid,
     pub instances: BTreeMap<Slug, DraftInstance>,
     pub endpoints: BTreeMap<Slug, DraftEndpoint>,
+    pub commands: BTreeMap<Slug, DraftCommand>,
 }
 
 /// `"<kind>:<slug>"` -> the version id each space object of `plan` was materialized from — the
@@ -85,6 +103,16 @@ pub async fn plan_versions<C: Conn>(
     }
     for slug in plan.scripts.keys() {
         add(ObjectKind::Script, slug).await?;
+    }
+    for (slug, command) in &plan.commands {
+        add(ObjectKind::Command, slug).await?;
+        for instance in command.env_from.values() {
+            add(ObjectKind::Instance, &instance.slug).await?;
+            add(ObjectKind::Service, &instance.service.slug).await?;
+            if let Some(a) = instance.auth.authorization() {
+                add(ObjectKind::Authorization, a).await?;
+            }
+        }
     }
     Ok(out)
 }

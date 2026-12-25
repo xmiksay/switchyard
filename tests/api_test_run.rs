@@ -268,6 +268,7 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
                 budgets: Budgets::default(),
                 description: None,
                 endpoints: Default::default(),
+                commands: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )
@@ -346,6 +347,7 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
                 budgets: Budgets::default(),
                 description: None,
                 endpoints: Default::default(),
+                commands: Default::default(),
             },
             &BTreeSet::from([tag.clone()]),
         )

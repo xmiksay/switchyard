@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::model::{ObjectKey, ObjectKind, Scope, Slug, VersionRecord};
 use crate::store::{Conn, StoreError, Stores, Writes};
 
-use super::content::{Content, ContentError, endpoint_to_model, script_to_model};
+use super::content::{Content, ContentError, command_to_model, endpoint_to_model, script_to_model};
 
 /// A version that cannot be written, naming it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
@@ -167,6 +167,15 @@ async fn upsert<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Er
                 store.create(&instance).await?;
             }
         }
+        Content::Command(c) => {
+            let command = command_to_model(slug, &c)?;
+            let store = s.command();
+            if exists("command", slug, store.scope_of(slug).await?)? {
+                store.update(&command).await?;
+            } else {
+                store.create(&command).await?;
+            }
+        }
         Content::Script(c) => {
             let (script, tags) = script_to_model(slug, &c)?;
             let store = s.script();
@@ -200,6 +209,7 @@ async fn remove<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Er
         }
         ObjectKind::Service => s.service().delete(space, slug).await?,
         ObjectKind::Instance => s.instance().delete(space, slug).await?,
+        ObjectKind::Command => s.command().delete(space, slug).await?,
         ObjectKind::Script => s.script().delete(space, slug).await?,
         ObjectKind::Endpoint => s.endpoint().delete(space, slug).await?,
     }

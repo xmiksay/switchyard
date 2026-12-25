@@ -23,8 +23,10 @@
 //! onto one run-wide, monotonic `run_calls.seq` before the entries reach [`recorder::record`],
 //! since a script run can make more than one batch's worth of calls.
 
+pub(crate) mod body;
 pub mod budget;
 pub(crate) mod child;
+mod command;
 pub mod credentials;
 pub mod dispatch;
 pub mod error_object;
@@ -36,6 +38,7 @@ pub mod partial;
 pub mod recorder;
 pub mod registry;
 pub mod run;
+pub(crate) mod script_command;
 pub mod snapshot;
 
 use std::sync::Arc;
@@ -86,6 +89,8 @@ pub struct RunResult {
     pub calls: Vec<BatchEntry>,
     /// What the run's meter counted — a child charges it to its `endpoint()` caller.
     pub usage: budget::Usage,
+    /// What a command's process did (`runs.exec`, Fáze 4).
+    pub exec: Option<Value>,
 }
 
 impl RunResult {
@@ -124,6 +129,9 @@ pub struct Executor {
     engine: Arc<dyn ScriptEngine>,
     minter: Arc<Minter>,
     max_duration: Duration,
+    /// Where commands' processes run (Fáze 4) and the operator's ceilings over them.
+    commands: Arc<dyn crate::exec::CommandExecutor>,
+    command_cfg: crate::exec::CommandConfig,
 }
 
 impl Executor {
@@ -137,7 +145,21 @@ impl Executor {
             engine: crate::script::default_engine(),
             minter: Arc::new(Minter::offline()),
             max_duration: DEFAULT_MAX_DURATION,
+            commands: Arc::new(crate::exec::LocalExecutor::new(Default::default())),
+            command_cfg: Default::default(),
         }
+    }
+
+    /// The process's command backend (one per process: it owns the `SY_MAX_COMMANDS` slots) and
+    /// the `SY_COMMAND_*` ceilings.
+    pub fn with_commands(
+        mut self,
+        commands: Arc<dyn crate::exec::CommandExecutor>,
+        cfg: crate::exec::CommandConfig,
+    ) -> Self {
+        self.commands = commands;
+        self.command_cfg = cfg;
+        self
     }
 
     /// The process's minter (token cache, token endpoints, caller tokens); without one, only

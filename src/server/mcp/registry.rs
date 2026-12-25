@@ -73,6 +73,11 @@ pub(crate) fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
             .get(endpoint)
             .and_then(|n| n.tool(inner).map(|t| describe(n, t)))
             .unwrap_or_else(|| tool.name.clone()),
+        ToolTarget::Command(slug) => plan
+            .commands
+            .get(slug)
+            .and_then(|c| c.def.description.clone())
+            .unwrap_or_else(|| format!("command: {} (runs a program on the server)", tool.name)),
     }
 }
 
@@ -239,6 +244,7 @@ mod tests {
             budgets: crate::model::Budgets::default(),
             description: None,
             endpoints: Default::default(),
+            commands: Default::default(),
         };
         plan.scripts.insert(script.slug.clone(), script);
         let tool = planned_tool("compose", ToolTarget::Script("compose".parse().unwrap()));

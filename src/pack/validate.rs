@@ -12,6 +12,7 @@
 //! scripts, endpoints — the shapes that reference the former) to keep both under the workspace's
 //! 400-line cap.
 
+mod command;
 mod items;
 
 #[cfg(test)]
@@ -37,6 +38,8 @@ pub enum ValidationError {
     Instance { slug: String, message: String },
     #[error("scripts.{slug}: {message}")]
     Script { slug: String, message: String },
+    #[error("commands.{slug}: {message}")]
+    Command { slug: String, message: String },
     #[error("endpoints.{slug}: {message}")]
     Endpoint { slug: String, message: String },
     #[error("tags: {0}")]
@@ -68,6 +71,10 @@ pub fn validate(pack: &Pack) -> Result<(), Vec<ValidationError>> {
     for (slug, instance) in &pack.instances {
         check_slug(&mut errors, "instances", slug);
         items::validate_instance(&mut errors, pack, slug, instance);
+    }
+    for (slug, command) in &pack.commands {
+        check_slug(&mut errors, "commands", slug);
+        command::validate_command(&mut errors, pack, slug, command);
     }
     for (slug, script) in &pack.scripts {
         check_slug(&mut errors, "scripts", slug);
@@ -197,7 +204,7 @@ pub(crate) fn definition_order(pack: &Pack) -> Result<Vec<String>, Vec<String>> 
             match item {
                 super::PackEndpointItem::Endpoint(e) => out.insert(ep(e)),
                 super::PackEndpointItem::Script(s) => out.insert(sc(s)),
-                super::PackEndpointItem::Instance(_) => false,
+                super::PackEndpointItem::Instance(_) | super::PackEndpointItem::Command(_) => false,
             };
         }
     }
@@ -247,6 +254,7 @@ mod tests {
             api_calls: BTreeMap::new(),
             instances: BTreeMap::new(),
             scripts: BTreeMap::new(),
+            commands: BTreeMap::new(),
             endpoints: BTreeMap::new(),
             tags: BTreeSet::new(),
         }

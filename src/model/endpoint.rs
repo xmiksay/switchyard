@@ -17,6 +17,8 @@ pub enum EndpointItem {
     Instance(Slug),
     Script(Slug),
     Endpoint(Slug),
+    /// A command (Fáze 4): itself, as one tool — never under a `read` write ceiling.
+    Command(Slug),
 }
 
 /// What an alias renames: one method of an instance, a script, or one tool of a nested endpoint
@@ -26,6 +28,7 @@ pub enum AliasTarget {
     Method { instance: Slug, method: Slug },
     Script(Slug),
     EndpointTool { endpoint: Slug, tool: String },
+    Command(Slug),
 }
 
 #[derive(Debug, Clone, PartialEq)]

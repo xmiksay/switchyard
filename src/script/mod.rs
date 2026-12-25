@@ -18,6 +18,7 @@
 //! Compilation happens once per run; a resolve-level cache of compiled units does not exist yet.
 
 pub mod bindings;
+mod bindings_runs;
 pub mod bridge;
 pub mod dates;
 pub mod engine;

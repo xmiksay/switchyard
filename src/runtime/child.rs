@@ -120,6 +120,7 @@ impl Executor {
                 value: r.value,
                 error: r.error,
                 failure: r.failure,
+                ..Body::default()
             },
             Err(e) => Body::error(RunOutcome::Error, e.to_string()),
         }

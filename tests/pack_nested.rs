@@ -37,6 +37,7 @@ fn nesting_pack() -> Pack {
         api_calls: BTreeMap::new(),
         instances: BTreeMap::new(),
         scripts: BTreeMap::new(),
+        commands: BTreeMap::new(),
         endpoints: BTreeMap::from([
             (
                 "alpha".to_owned(),

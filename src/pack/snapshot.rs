@@ -35,6 +35,13 @@ pub async fn build_full_pack<C: Conn>(
     let instances = stores.instance().list(scope).await?;
     let tagged_scripts = stores.script().list_all(scope).await?;
     let endpoints = stores.endpoint().list_all(scope).await?;
+    let commands = stores
+        .command()
+        .list_all(scope)
+        .await?
+        .iter()
+        .map(|c| (c.slug.as_str().to_owned(), convert::command_to_pack(c)))
+        .collect();
 
     let mut api_calls = BTreeMap::new();
     let mut tags: BTreeSet<String> = BTreeSet::new();
@@ -100,6 +107,7 @@ pub async fn build_full_pack<C: Conn>(
         api_calls,
         instances: instances_map,
         scripts,
+        commands,
         endpoints: endpoints_map,
         tags,
     };
@@ -119,6 +127,9 @@ pub fn strip_broken(pack: &mut Pack, broken: &BTreeSet<String>) {
     }
     for s in pack.scripts.values_mut() {
         s.instances.retain(|i| !broken.contains(i));
+    }
+    for c in pack.commands.values_mut() {
+        c.env_from.retain(|_, i| !broken.contains(i));
     }
 }
 

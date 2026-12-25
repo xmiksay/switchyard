@@ -2,7 +2,8 @@
 //! the background retention sweep (`server::retention`), the runs supervisor
 //! (`server::runs_supervisor`: leftover runs `interrupted`, cancels swept) and the trigger loops
 //! (`server::triggers`: deliveries and firings recovered, the hook dispatcher, the scheduler),
-//! binds, and serves until ctrl-c.
+//! binds, and serves until ctrl-c. Before anything runs it turns the process non-dumpable and
+//! clears the commands' working directories (Fáze 4); on shutdown it kills every live command.
 //!
 //! Refuses to start with no login at all: OIDC (`SY_OIDC_*`, production) or the dev/test
 //! password form (`SY_PASSWORD_LOGIN=true`).
@@ -20,6 +21,11 @@ use crate::server::{AppState, build_router, retention, runs_supervisor, triggers
 
 pub async fn run() -> Result<()> {
     let cfg = Config::from_env()?;
+    // T6 (roadmap Fáze 4): a command runs as this server's uid; non-dumpable, the server's
+    // `/proc/<pid>/{environ,mem}` (SY_SECRET_KEYS, DATABASE_URL) is root's and no process of the
+    // same uid can ptrace it. Not inherited across a command's execve.
+    #[cfg(target_os = "linux")]
+    nix::sys::prctl::set_dumpable(false).context("making the server non-dumpable")?;
     cfg.log_summary();
     if cfg.oidc.is_none() && !cfg.password_login {
         bail!(
@@ -46,11 +52,16 @@ pub async fn run() -> Result<()> {
     let retention_task = retention::spawn(conn.clone(), cfg.clone());
     let runs = crate::store::RunStore::new(conn);
     runs_supervisor::interrupt_leftovers(&runs).await;
+    // Whatever a previous process left of its commands' working directories goes now.
+    crate::exec::LocalExecutor::new(cfg.commands.clone())
+        .clean_workdir()
+        .with_context(|| format!("cleaning {}", cfg.commands.workdir.display()))?;
     triggers::recover(&state.stores()).await;
     let supervisor_task = runs_supervisor::spawn(runs, state.runs.clone());
     let dispatcher_task = triggers::dispatcher::spawn(state.clone());
     let scheduler_task = triggers::scheduler::spawn(state.clone());
 
+    let commands = state.commands.clone();
     let router = build_router(state);
     let listener = TcpListener::bind(cfg.bind_addr())
         .await
@@ -83,6 +94,8 @@ pub async fn run() -> Result<()> {
     supervisor_task.abort();
     dispatcher_task.abort();
     scheduler_task.abort();
+    // No command outlives the server.
+    commands.shutdown().await;
 
     Ok(())
 }

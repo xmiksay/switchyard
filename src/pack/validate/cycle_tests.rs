@@ -26,6 +26,7 @@ fn script(endpoints: &[&str]) -> PackScript {
         params: Vec::new(),
         instances: BTreeSet::new(),
         endpoints: endpoints.iter().map(|e| (*e).to_owned()).collect(),
+        commands: BTreeSet::new(),
         budgets: Default::default(),
         description: None,
         tags: BTreeSet::new(),

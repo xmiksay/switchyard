@@ -198,6 +198,7 @@ async fn shared_budget_world(w: &World, maxes: &[u32]) -> Result<()> {
         }],
         instances: BTreeSet::from([slug("svc-inst")]),
         endpoints: BTreeSet::new(),
+        commands: BTreeSet::new(),
         budgets: Budgets::default(),
         description: None,
     };

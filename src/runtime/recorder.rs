@@ -69,6 +69,10 @@ pub fn new_run(run: RunStart<'_>) -> NewRun {
         review_lineage: run.review_lineage,
         deadline_at: run.deadline_at,
         trigger_event_id: run.trigger_event_id,
+        queued: matches!(
+            run.tool.target,
+            crate::resolve::plan::ToolTarget::Command(_)
+        ),
     }
 }
 
@@ -100,6 +104,7 @@ pub fn run_finish(
         pages_fetched: meter.pages_fetched(),
         budget_snapshot: Some(snapshot_json(meter)),
         timings: elapsed.map(|d| json!({"elapsed_ms": d.as_millis() as u64})),
+        exec: None,
     };
     (finish, entries.iter().filter_map(new_run_call).collect())
 }
@@ -155,6 +160,7 @@ fn target_of(tool: &PlannedTool) -> (RunTargetKind, Slug) {
         crate::resolve::plan::ToolTarget::Nested { endpoint, .. } => {
             (RunTargetKind::Endpoint, endpoint.clone())
         }
+        crate::resolve::plan::ToolTarget::Command(slug) => (RunTargetKind::Command, slug.clone()),
     }
 }
 

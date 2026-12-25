@@ -1,5 +1,6 @@
 //! The script host API (design §5): `api` / `api_many` / `api_try`, `endpoint` (a whole endpoint's
-//! tool as a child run, roadmap 2d), `event` (the trigger's delivery or firing, Fáze 3 — the one
+//! tool as a child run, roadmap 2d) and `command` (a command as a child run, Fáze 4) — both in
+//! [`super::bindings_runs`] — `event` (the trigger's delivery or firing, Fáze 3 — the one
 //! synchronous binding, reaching nothing outside the VM) and `state_get` / `state_set` / `state_delete` /
 //! `state_compare` / `state_cas`. These are the only script-callable
 //! functions that reach anything outside the VM, and even they do not do so directly: each
@@ -24,7 +25,7 @@ use rune::{ContextError, Module, Value};
 use serde_json::Value as Json;
 use tokio::sync::{mpsc, oneshot};
 
-use super::bridge::{BindingCall, BridgeReply, EndpointCall, HostCall};
+use super::bridge::{BindingCall, BridgeReply, HostCall};
 use super::dates::Span;
 use super::marshal;
 use super::state::{StateCall, StateOp, WriteOpts};
@@ -36,6 +37,7 @@ pub const BINDING_NAMES: &[&str] = &[
     "api",
     "api_many",
     "api_try",
+    "command",
     "endpoint",
     "event",
     "state_cas",
@@ -55,10 +57,10 @@ pub struct Host {
     pub event: Option<Arc<Json>>,
 }
 
-type Reply = VmResult<Result<Value, Value>>;
+pub(super) type Reply = VmResult<Result<Value, Value>>;
 
 impl Host {
-    async fn round_trip(
+    pub(super) async fn round_trip(
         &self,
         make: impl FnOnce(oneshot::Sender<BridgeReply>) -> HostCall,
     ) -> VmResult<BridgeReply> {
@@ -120,15 +122,15 @@ fn to_rune(json: &Json) -> VmResult<Value> {
     }
 }
 
-fn ok(json: &Json) -> Reply {
+pub(super) fn ok(json: &Json) -> Reply {
     VmResult::Ok(Ok(rune::vm_try!(to_rune(json))))
 }
 
-fn err(json: &Json) -> Reply {
+pub(super) fn err(json: &Json) -> Reply {
     VmResult::Ok(Err(rune::vm_try!(to_rune(json))))
 }
 
-fn to_json(what: &str, value: &Value) -> Result<Json, Json> {
+pub(super) fn to_json(what: &str, value: &Value) -> Result<Json, Json> {
     marshal::to_json(value).map_err(|e| refusal("invalid_argument", &format!("{what}: {e}")))
 }
 
@@ -266,37 +268,7 @@ pub fn register(module: &mut Module, host: Host) -> Result<(), ContextError> {
         )
         .build()?;
 
-    let h = host.clone();
-    module
-        .function(
-            "endpoint",
-            move |name: String, tool: String, args: Value| {
-                let h = h.clone();
-                let args = to_json("endpoint", &args);
-                async move {
-                    let args = match args {
-                        Ok(Json::Null) => Json::Object(Default::default()),
-                        Ok(a) => a,
-                        Err(e) => return err(&e),
-                    };
-                    let reply = rune::vm_try!(
-                        h.round_trip(|reply| HostCall::Endpoint(EndpointCall {
-                            endpoint: name,
-                            tool,
-                            args,
-                            reply,
-                        }))
-                        .await
-                    );
-                    match reply {
-                        BridgeReply::Value(v) => ok(&v),
-                        BridgeReply::Refused(e) => err(&e),
-                        _ => VmResult::panic("unexpected reply from the script host bridge"),
-                    }
-                }
-            },
-        )
-        .build()?;
+    super::bindings_runs::register(module, &host)?;
 
     let h = host.clone();
     module

@@ -50,6 +50,9 @@ pub struct AppState {
     pub runs: Arc<RunRegistry>,
     /// Wakes the hook dispatcher and the scheduler (Fáze 3).
     pub triggers: Arc<super::triggers::TriggerSignals>,
+    /// Where commands' processes run (Fáze 4): one per process, it owns the `SY_MAX_COMMANDS`
+    /// slots and every live process group.
+    pub commands: Arc<dyn crate::exec::CommandExecutor>,
 }
 
 impl AppState {
@@ -65,6 +68,8 @@ impl AppState {
             .build()
             .unwrap_or_default();
         let tokens = Arc::new(TokenCache::new());
+        let commands: Arc<dyn crate::exec::CommandExecutor> =
+            Arc::new(crate::exec::LocalExecutor::new(cfg.commands.clone()));
         let login = cfg.oidc.as_ref().map(|o| LoginApp {
             issuer: o.issuer.clone(),
             client_id: o.client_id.clone(),
@@ -116,6 +121,7 @@ impl AppState {
             idp_tokens,
             runs: Arc::new(RunRegistry::new()),
             triggers: Arc::default(),
+            commands,
         })
     }
 
@@ -125,7 +131,8 @@ impl AppState {
             Executor::new(self.stores(), self.upstream.clone(), self.ssrf_policy())
                 .with_state_limits(self.cfg.state)
                 .with_minter(self.minter.clone())
-                .with_max_duration(self.cfg.run_max_duration),
+                .with_max_duration(self.cfg.run_max_duration)
+                .with_commands(self.commands.clone(), self.cfg.commands.clone()),
         )
     }
 

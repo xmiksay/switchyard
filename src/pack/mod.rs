@@ -37,6 +37,7 @@
 //! manifest, and an alias names `{method: {instance, method}}`, `{script: y}` or
 //! `{endpoint_tool: {endpoint, tool}}`.
 
+mod command;
 pub(crate) mod convert;
 pub mod export;
 pub mod import;
@@ -50,6 +51,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use command::{PackCommand, PackCommandParam};
 pub use convert::ConvertError;
 pub use export::{ExportError, export_endpoint};
 pub use import::{ImportChange, ImportError, ImportReport, import};
@@ -77,6 +79,9 @@ pub struct Pack {
     pub instances: BTreeMap<String, PackInstance>,
     #[serde(default)]
     pub scripts: BTreeMap<String, PackScript>,
+    /// Commands (Fáze 4): space only.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commands: BTreeMap<String, PackCommand>,
     #[serde(default)]
     pub endpoints: BTreeMap<String, PackEndpoint>,
     /// The full tag vocabulary used by [`Self::api_calls`] and [`Self::scripts`] in this pack —
@@ -244,6 +249,9 @@ pub struct PackScript {
     /// The endpoints its `endpoint(name, tool, ..)` may name (roadmap 2d).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub endpoints: BTreeSet<String>,
+    /// The commands its `command(slug, args)` may run (Fáze 4).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub commands: BTreeSet<String>,
     /// Pack-format-1 keys, accepted only to be refused by [`validate`].
     #[serde(default, flatten, skip_serializing)]
     pub v1: V1ScriptKeys,
@@ -262,6 +270,7 @@ pub enum PackEndpointItem {
     Instance(String),
     Script(String),
     Endpoint(String),
+    Command(String),
 }
 
 /// What an alias renames: `{method: {instance, method}}`, `{script: y}` or
@@ -272,6 +281,7 @@ pub enum PackAliasTarget {
     Method { instance: String, method: String },
     Script(String),
     EndpointTool { endpoint: String, tool: String },
+    Command(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -79,6 +79,7 @@ pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript 
         params: s.params.iter().map(param_to_pack).collect(),
         instances: s.instances.iter().map(|i| i.as_str().to_owned()).collect(),
         endpoints: s.endpoints.iter().map(|e| e.as_str().to_owned()).collect(),
+        commands: s.commands.iter().map(|c| c.as_str().to_owned()).collect(),
         budgets: budgets_to_pack(&s.budgets),
         description: s.description.clone(),
         tags: tags.iter().map(|t| t.0.as_str().to_owned()).collect(),
@@ -101,6 +102,11 @@ pub(crate) fn script_from_pack(
         .iter()
         .map(|e| parse_slug(e))
         .collect::<Result<BTreeSet<_>, ConvertError>>()?;
+    let commands = s
+        .commands
+        .iter()
+        .map(|c| parse_slug(c))
+        .collect::<Result<BTreeSet<_>, ConvertError>>()?;
     Ok(ScriptDef {
         scope,
         slug,
@@ -114,6 +120,7 @@ pub(crate) fn script_from_pack(
         budgets: budgets_from_pack(&s.budgets),
         description: s.description.clone(),
         endpoints,
+        commands,
     })
 }
 
@@ -152,6 +159,7 @@ fn item_to_pack(i: &EndpointItem) -> PackEndpointItem {
         EndpointItem::Instance(s) => PackEndpointItem::Instance(s.as_str().to_owned()),
         EndpointItem::Script(s) => PackEndpointItem::Script(s.as_str().to_owned()),
         EndpointItem::Endpoint(s) => PackEndpointItem::Endpoint(s.as_str().to_owned()),
+        EndpointItem::Command(s) => PackEndpointItem::Command(s.as_str().to_owned()),
     }
 }
 
@@ -160,6 +168,7 @@ fn item_from_pack(i: &PackEndpointItem) -> Result<EndpointItem, ConvertError> {
         PackEndpointItem::Instance(s) => EndpointItem::Instance(parse_slug(s)?),
         PackEndpointItem::Script(s) => EndpointItem::Script(parse_slug(s)?),
         PackEndpointItem::Endpoint(s) => EndpointItem::Endpoint(parse_slug(s)?),
+        PackEndpointItem::Command(s) => EndpointItem::Command(parse_slug(s)?),
     })
 }
 
@@ -174,6 +183,7 @@ fn alias_to_pack(t: &AliasTarget) -> PackAliasTarget {
             endpoint: endpoint.as_str().to_owned(),
             tool: tool.clone(),
         },
+        AliasTarget::Command(s) => PackAliasTarget::Command(s.as_str().to_owned()),
     }
 }
 
@@ -188,6 +198,7 @@ fn alias_from_pack(t: &PackAliasTarget) -> Result<AliasTarget, ConvertError> {
             endpoint: parse_slug(endpoint)?,
             tool: tool.clone(),
         },
+        PackAliasTarget::Command(s) => AliasTarget::Command(parse_slug(s)?),
     })
 }
 

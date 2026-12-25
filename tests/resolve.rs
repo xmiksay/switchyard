@@ -92,6 +92,7 @@ fn script(owner_id: uuid::Uuid, name: &str, instances: &[&Slug], budgets: Budget
         budgets,
         description: None,
         endpoints: Default::default(),
+        commands: Default::default(),
     }
 }
 

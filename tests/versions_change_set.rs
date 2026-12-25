@@ -66,6 +66,7 @@ fn script(name: &str, instance: &Slug) -> ScriptDef {
         budgets: Budgets::default(),
         description: None,
         endpoints: Default::default(),
+        commands: Default::default(),
     }
 }
 

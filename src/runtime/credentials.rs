@@ -116,6 +116,35 @@ impl RunCredentials {
         }
     }
 
+    /// The raw credential of `instance` for a command's `env_from` (Fáze 4): a `token`
+    /// authorization's stored value or an `app` authorization's minted access token. Anything
+    /// else has no credential a process could be given — `resolve` already refused it; this is
+    /// the backstop.
+    pub async fn raw_for(&self, instance: &PlannedInstance) -> Result<Secret, DelegationError> {
+        match &instance.auth {
+            PlannedAuth::Token { id, .. } => {
+                let stored = self.authorization(*id).await?;
+                stored.authorization.credential.clone().ok_or_else(|| {
+                    DelegationError::AuthorizationMissingCredential {
+                        authorization: stored.authorization.slug.as_str().to_owned(),
+                    }
+                })
+            }
+            PlannedAuth::App {
+                id, app, scopes, ..
+            } => {
+                let stored = self.authorization(*id).await?;
+                self.app_token(*id, &stored, app.as_str(), scopes).await
+            }
+            PlannedAuth::None | PlannedAuth::Delegated { .. } => Err(DelegationError::Transient {
+                message: format!(
+                    "instance {:?} has no application credential for a process",
+                    instance.slug.as_str()
+                ),
+            }),
+        }
+    }
+
     /// The header for a call through `instance`, `None` for a `none` authorization.
     pub async fn header_for(
         &self,

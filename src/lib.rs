@@ -67,10 +67,12 @@
 
 pub mod authz;
 pub mod cli;
+pub mod command;
 pub mod config;
 pub mod credential;
 pub mod db;
 pub mod entity;
+pub mod exec;
 pub mod http;
 pub mod migration;
 pub mod model;

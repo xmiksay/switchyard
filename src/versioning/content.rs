@@ -11,12 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{
-    ApiCall, Authorization, AuthorizationKind, ClientAuth, DelegatedFlow, EndpointDef, ExternalApp,
-    Instance, ObjectKey, ObjectKind, Scope, ScriptDef, Service, Slug, Tag,
+    ApiCall, Authorization, EndpointDef, ExternalApp, Instance, ObjectKey, ObjectKind, ScriptDef,
+    Service, Slug, Tag,
 };
 use crate::pack::convert::{self, ConvertError};
 use crate::pack::{
-    PackAliasTarget, PackApiCall, PackEndpoint, PackEndpointItem, PackScript, PackService,
+    PackAliasTarget, PackApiCall, PackCommand, PackEndpoint, PackEndpointItem, PackScript,
+    PackService,
 };
 
 /// A service's api_calls with their tags, as the stores take them.
@@ -71,6 +72,7 @@ pub enum Content {
     ExternalApp(ExternalAppContent),
     Authorization(AuthorizationContent),
     Instance(InstanceContent),
+    Command(PackCommand),
     Script(PackScript),
     Endpoint(PackEndpoint),
 }
@@ -97,6 +99,7 @@ impl Content {
             Content::ExternalApp(_) => ObjectKind::ExternalApp,
             Content::Authorization(_) => ObjectKind::Authorization,
             Content::Instance(_) => ObjectKind::Instance,
+            Content::Command(_) => ObjectKind::Command,
             Content::Script(_) => ObjectKind::Script,
             Content::Endpoint(_) => ObjectKind::Endpoint,
         }
@@ -114,6 +117,7 @@ impl Content {
             ObjectKind::ExternalApp => Content::ExternalApp(de(kind, value)?),
             ObjectKind::Authorization => Content::Authorization(de(kind, value)?),
             ObjectKind::Instance => Content::Instance(de(kind, value)?),
+            ObjectKind::Command => Content::Command(de(kind, value)?),
             ObjectKind::Script => Content::Script(de(kind, value)?),
             ObjectKind::Endpoint => Content::Endpoint(de(kind, value)?),
         })
@@ -127,6 +131,7 @@ impl Content {
             Content::ExternalApp(c) => serde_json::to_value(c),
             Content::Authorization(c) => serde_json::to_value(c),
             Content::Instance(c) => serde_json::to_value(c),
+            Content::Command(c) => serde_json::to_value(c),
             Content::Script(c) => serde_json::to_value(c),
             Content::Endpoint(c) => serde_json::to_value(c),
         };
@@ -154,6 +159,11 @@ impl Content {
                     add(ObjectKind::Authorization, a);
                 }
             }
+            Content::Command(c) => {
+                c.env_from
+                    .values()
+                    .for_each(|i| add(ObjectKind::Instance, i));
+            }
             Content::Script(s) => {
                 s.instances
                     .iter()
@@ -161,6 +171,7 @@ impl Content {
                 s.endpoints
                     .iter()
                     .for_each(|e| add(ObjectKind::Endpoint, e));
+                s.commands.iter().for_each(|c| add(ObjectKind::Command, c));
             }
             Content::Endpoint(e) => {
                 for item in &e.items {
@@ -168,6 +179,7 @@ impl Content {
                         PackEndpointItem::Instance(i) => add(ObjectKind::Instance, i),
                         PackEndpointItem::Script(s) => add(ObjectKind::Script, s),
                         PackEndpointItem::Endpoint(e) => add(ObjectKind::Endpoint, e),
+                        PackEndpointItem::Command(c) => add(ObjectKind::Command, c),
                     }
                 }
                 for target in e.aliases.values() {
@@ -179,6 +191,7 @@ impl Content {
                         PackAliasTarget::EndpointTool { endpoint, .. } => {
                             add(ObjectKind::Endpoint, endpoint)
                         }
+                        PackAliasTarget::Command(c) => add(ObjectKind::Command, c),
                     }
                 }
             }
@@ -213,6 +226,10 @@ impl Content {
     pub fn endpoint(e: &EndpointDef) -> Self {
         Content::Endpoint(convert::endpoint_to_pack(e))
     }
+
+    pub fn command(c: &crate::model::CommandDef) -> Self {
+        Content::Command(convert::command_to_pack(c))
+    }
 }
 
 /// The references of a stored content value; malformed content references nothing.
@@ -222,165 +239,8 @@ pub fn refs_of(kind: ObjectKind, value: &Value) -> BTreeSet<ObjectKey> {
         .unwrap_or_default()
 }
 
-impl ServiceContent {
-    pub fn to_models(&self, slug: &Slug) -> Result<(Service, TaggedCalls), ContentError> {
-        let service = convert::service_from_pack(Scope::Space, slug.clone(), &self.service)?;
-        let mut calls = Vec::with_capacity(self.api_calls.len());
-        for (call_slug, call) in &self.api_calls {
-            let api_call = convert::api_call_from_pack(
-                Scope::Space,
-                convert::parse_slug(call_slug)?,
-                slug.clone(),
-                call,
-            )?;
-            calls.push((api_call, convert::tags_from_pack(&call.tags)?));
-        }
-        Ok((service, calls))
-    }
-
-    pub fn from_models(service: &Service, calls: &[(ApiCall, BTreeSet<Tag>)]) -> Self {
-        Self {
-            service: convert::service_to_pack(service),
-            api_calls: calls
-                .iter()
-                .map(|(c, tags)| {
-                    (
-                        c.slug.as_str().to_owned(),
-                        convert::api_call_to_pack(c, tags),
-                    )
-                })
-                .collect(),
-        }
-    }
-}
-
-impl ExternalAppContent {
-    pub fn to_model(&self, slug: &Slug) -> Result<ExternalApp, ContentError> {
-        Ok(ExternalApp {
-            scope: Scope::Space,
-            slug: slug.clone(),
-            issuer: convert::parse_url(&self.issuer)?,
-            client_id: self.client_id.clone(),
-            client_auth: match self.client_auth.as_str() {
-                "secret" => ClientAuth::Secret,
-                "federated" => ClientAuth::Federated,
-                other => {
-                    return Err(shape(
-                        ObjectKind::ExternalApp,
-                        format!("client_auth {other:?}"),
-                    ));
-                }
-            },
-            client_secret: None,
-        })
-    }
-
-    pub fn from_model(app: &ExternalApp) -> Self {
-        Self {
-            issuer: app.issuer.as_str().trim_end_matches('/').to_owned(),
-            client_id: app.client_id.clone(),
-            client_auth: app.client_auth.as_str().to_owned(),
-        }
-    }
-}
-
-impl AuthorizationContent {
-    /// The model without credential, expiry or revocation (those are not versioned, T7).
-    pub fn to_model(&self, slug: &Slug) -> Result<Authorization, ContentError> {
-        let bad = |m: String| shape(ObjectKind::Authorization, m);
-        let kind = match (self.kind.as_str(), self.flow.as_deref()) {
-            ("delegated", Some("obo")) => AuthorizationKind::Delegated(DelegatedFlow::Obo),
-            ("delegated", Some("token_exchange")) => {
-                AuthorizationKind::Delegated(DelegatedFlow::TokenExchange)
-            }
-            ("app", None | Some("client_credentials")) => AuthorizationKind::App {
-                app: convert::parse_slug(
-                    self.app
-                        .as_deref()
-                        .ok_or_else(|| bad("an app authorization names its app".into()))?,
-                )?,
-            },
-            ("token", None) => AuthorizationKind::Token,
-            (k, f) => return Err(bad(format!("unsupported kind/flow {k:?}/{f:?}"))),
-        };
-        Ok(Authorization {
-            scope: Scope::Space,
-            slug: slug.clone(),
-            kind,
-            credential: None,
-            header_name: self.header_name.clone(),
-            value_template: self.value_template.clone(),
-            expires_at: None,
-            revoked_at: None,
-        })
-    }
-
-    pub fn from_model(a: &Authorization) -> Self {
-        let (kind, flow, app) = match &a.kind {
-            AuthorizationKind::Delegated(f) => ("delegated", Some(f.as_str()), None),
-            AuthorizationKind::App { app } => (
-                "app",
-                Some("client_credentials"),
-                Some(app.as_str().to_owned()),
-            ),
-            AuthorizationKind::Token => ("token", None, None),
-        };
-        Self {
-            kind: kind.to_owned(),
-            flow: flow.map(str::to_owned),
-            app,
-            header_name: a.header_name.clone(),
-            value_template: a.value_template.clone(),
-        }
-    }
-
-    /// `app` and `token` act as an application, not as the caller (approvals.md).
-    pub fn is_application(&self) -> bool {
-        self.kind != "delegated"
-    }
-}
-
-impl InstanceContent {
-    pub fn to_model(&self, slug: &Slug) -> Result<Instance, ContentError> {
-        Ok(Instance {
-            scope: Scope::Space,
-            slug: slug.clone(),
-            service_slug: Some(convert::parse_slug(&self.service)?),
-            authorization: self
-                .authorization
-                .as_deref()
-                .map(convert::parse_slug)
-                .transpose()?,
-            scopes: self.scopes.clone(),
-            audience: self.audience.clone(),
-            bound_origin: convert::parse_origin(&self.bound_origin)?,
-        })
-    }
-
-    pub fn from_model(i: &Instance) -> Option<Self> {
-        Some(Self {
-            service: i.service_slug.as_ref()?.as_str().to_owned(),
-            authorization: i.authorization.as_ref().map(|a| a.as_str().to_owned()),
-            scopes: i.scopes.clone(),
-            audience: i.audience.clone(),
-            bound_origin: i.bound_origin.to_string(),
-        })
-    }
-}
-
-pub fn script_to_model(
-    slug: &Slug,
-    s: &PackScript,
-) -> Result<(ScriptDef, BTreeSet<Tag>), ContentError> {
-    Ok((
-        convert::script_from_pack(Scope::Space, slug.clone(), s)?,
-        convert::tags_from_pack(&s.tags)?,
-    ))
-}
-
-pub fn endpoint_to_model(slug: &Slug, e: &PackEndpoint) -> Result<EndpointDef, ContentError> {
-    Ok(convert::endpoint_from_pack(Scope::Space, slug.clone(), e)?)
-}
+mod models;
+pub use models::{command_to_model, endpoint_to_model, script_to_model};
 
 #[cfg(test)]
 #[path = "content_tests.rs"]

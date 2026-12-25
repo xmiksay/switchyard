@@ -1,0 +1,84 @@
+//! `CommandDef` <-> [`PackCommand`] (Fáze 4).
+
+use std::time::Duration;
+
+use crate::model::{CommandDef, CommandParam, Param, ParamLocation, Scope, Slug};
+use crate::pack::{PackCommand, PackCommandParam};
+
+use super::{ConvertError, param_type_from_str, param_type_to_str, parse_slug};
+
+pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
+    PackCommand {
+        description: c.description.clone(),
+        argv: c.argv.clone(),
+        params: c
+            .params
+            .iter()
+            .map(|p| PackCommandParam {
+                name: p.param.name.clone(),
+                ty: param_type_to_str(p.param.ty).to_owned(),
+                required: p.param.required,
+                default: p.param.default.clone(),
+                enum_values: p.param.enum_values.clone(),
+                description: p.param.description.clone(),
+                allow_dash: p.allow_dash,
+                pattern: p.pattern.clone(),
+            })
+            .collect(),
+        env: c.env.clone(),
+        env_from: c
+            .env_from
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().to_owned()))
+            .collect(),
+        max_duration_ms: c.max_duration.as_millis() as u64,
+        queue_ttl_ms: c.queue_ttl.as_millis() as u64,
+        max_output_bytes: c.max_output_bytes,
+    }
+}
+
+pub(crate) fn command_from_pack(
+    scope: Scope,
+    slug: Slug,
+    c: &PackCommand,
+) -> Result<CommandDef, ConvertError> {
+    let params = c
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            Ok(CommandParam {
+                param: Param {
+                    name: p.name.clone(),
+                    location: ParamLocation::Local,
+                    ty: param_type_from_str(&p.ty)?,
+                    required: p.required,
+                    default: p.default.clone(),
+                    fixed: None,
+                    enum_values: p.enum_values.clone(),
+                    description: p.description.clone(),
+                    position: i as i32,
+                },
+                allow_dash: p.allow_dash,
+                pattern: p.pattern.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, ConvertError>>()?;
+    let env_from = c
+        .env_from
+        .iter()
+        .map(|(k, v)| Ok((k.clone(), parse_slug(v)?)))
+        .collect::<Result<_, ConvertError>>()?;
+    Ok(CommandDef {
+        scope,
+        slug,
+        description: c.description.clone(),
+        argv: c.argv.clone(),
+        params,
+        env: c.env.clone(),
+        env_from,
+        max_duration: Duration::from_millis(c.max_duration_ms),
+        queue_ttl: Duration::from_millis(c.queue_ttl_ms),
+        max_output_bytes: c.max_output_bytes,
+    })
+}

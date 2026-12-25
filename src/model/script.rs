@@ -23,6 +23,8 @@ pub struct ScriptDef {
     /// The endpoints its `endpoint()` may name (roadmap 2d): the space ones from a personal
     /// script too, checked on its owner's `call` each time.
     pub endpoints: BTreeSet<Slug>,
+    /// The commands its `command()` may run (Fáze 4): space commands, from a space script only.
+    pub commands: BTreeSet<Slug>,
     /// A script's own budget opinion. Never used standalone — always folded with its endpoint's
     /// via `Budgets::fold` (I6), so it can only narrow, never widen, what the endpoint allows.
     pub budgets: Budgets,

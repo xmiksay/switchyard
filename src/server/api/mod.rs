@@ -26,6 +26,7 @@ pub(crate) mod authorizations;
 mod changes;
 pub(crate) mod convert;
 pub(crate) mod convert_items;
+mod draft_command;
 mod draft_run;
 pub(crate) mod drafts;
 pub(crate) mod dto;

@@ -129,6 +129,10 @@ impl<C: Conn> Stores<C> {
         ScriptStore::new(self.db.clone(), self.instance()).with_writes(self.w)
     }
 
+    pub fn command(&self) -> CommandStore<C> {
+        CommandStore::new(self.db.clone(), self.instance()).with_writes(self.w)
+    }
+
     pub fn tag(&self) -> TagStore<C> {
         TagStore::new(self.db.clone())
     }

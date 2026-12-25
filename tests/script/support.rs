@@ -117,6 +117,7 @@ pub fn script_def(source: &str) -> ScriptDef {
         budgets: Budgets::default(),
         description: None,
         endpoints: Default::default(),
+        commands: Default::default(),
     }
 }
 

@@ -10,6 +10,7 @@
 //! failure fails the whole plan: a half-valid endpoint must never serve.
 
 mod cache;
+pub mod command;
 mod compile;
 mod digest;
 pub mod draft;
@@ -20,7 +21,7 @@ pub mod plan;
 mod tools;
 
 pub use cache::PlanCache;
-pub use package::build_script_plan;
+pub use package::{build_package_plan, build_script_plan};
 pub use plan::{EndpointPlan, PlanKind};
 
 use crate::model::Scope;
@@ -125,6 +126,17 @@ pub enum ResolveError {
 
     #[error("endpoint {endpoint:?}: {message}")]
     NestedScope { endpoint: String, message: String },
+
+    #[error("command {command:?} does not exist")]
+    CommandNotFound { command: String },
+
+    #[error("command {command:?}: {message}")]
+    Command { command: String, message: String },
+
+    #[error(
+        "endpoint {endpoint:?} lists command {command:?}, which is a write; it needs write_ceiling write"
+    )]
+    CommandAboveCeiling { endpoint: String, command: String },
 }
 
 /// Loads endpoint `slug`'s definitions, validates every static invariant, and returns the
@@ -190,6 +202,7 @@ async fn plan_def<C: Conn>(
     let mut scripts: BTreeMap<Slug, ScriptDef> = BTreeMap::new();
     let mut nested: BTreeMap<Slug, Arc<EndpointPlan>> = BTreeMap::new();
     let mut exposed_nested: BTreeSet<Slug> = BTreeSet::new();
+    let mut commands = BTreeMap::new();
     for item in &endpoint.items {
         match item {
             EndpointItem::Instance(instance) => {
@@ -220,6 +233,17 @@ async fn plan_def<C: Conn>(
                     nested_plan(stores, &endpoint.slug, endpoint.scope, child, visiting).await?;
                 nested.insert(child.clone(), Arc::new(plan));
                 exposed_nested.insert(child.clone());
+            }
+            EndpointItem::Command(slug) => {
+                // Every command is a write (Rozhodnutí 4/O3).
+                if endpoint.write_ceiling != crate::model::Access::Write {
+                    return Err(ResolveError::CommandAboveCeiling {
+                        endpoint: endpoint.slug.as_str().to_owned(),
+                        command: slug.as_str().to_owned(),
+                    });
+                }
+                let planned = command::plan_command(stores, endpoint.scope, slug).await?;
+                commands.insert(slug.clone(), planned);
             }
         }
     }
@@ -261,6 +285,8 @@ async fn plan_def<C: Conn>(
         script_endpoints.insert(slug.clone(), script.endpoints.clone());
     }
 
+    let (command_plans, script_commands) = command::script_commands(stores, &scripts).await?;
+
     let origins = origins::reachable_origins(instances.values().flat_map(|i| i.methods.values()))?;
     let tools = tools::build_tools(
         &endpoint,
@@ -269,6 +295,7 @@ async fn plan_def<C: Conn>(
         &scripts,
         &nested,
         &exposed_nested,
+        &commands,
     )?;
     let digest = digest::compute(
         &endpoint,
@@ -277,6 +304,7 @@ async fn plan_def<C: Conn>(
         &scripts,
         &tools,
         &nested,
+        (&commands, &command_plans),
     );
 
     let mut plan = EndpointPlan {
@@ -297,6 +325,9 @@ async fn plan_def<C: Conn>(
         draft: None,
         nested,
         script_endpoints,
+        commands,
+        command_plans,
+        script_commands,
     };
     plan.versions = draft::plan_versions(stores, &plan)
         .await

@@ -27,6 +27,10 @@ pub fn compute(
     scripts: &BTreeMap<Slug, ScriptDef>,
     tools: &[PlannedTool],
     nested: &BTreeMap<Slug, std::sync::Arc<super::EndpointPlan>>,
+    (commands, command_plans): (
+        &BTreeMap<Slug, super::command::PlannedCommand>,
+        &BTreeMap<Slug, std::sync::Arc<super::EndpointPlan>>,
+    ),
 ) -> String {
     let mut snapshot = json!({
         "endpoint": endpoint.slug.as_str(),
@@ -54,9 +58,49 @@ pub fn compute(
             .collect::<serde_json::Map<_, _>>()
             .into();
     }
-    let canonical = serde_json::to_vec(&snapshot)
+    // Likewise only plans with commands (Fáze 4) carry these keys.
+    if !commands.is_empty() {
+        snapshot["commands"] = commands_json(commands);
+    }
+    if !command_plans.is_empty() {
+        snapshot["command_plans"] = command_plans
+            .iter()
+            .map(|(slug, p)| (slug.as_str().to_owned(), json!(p.digest)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    finish(&snapshot)
+}
+
+/// A command package's digest (`resolve::command::command_package`).
+pub fn compute_package(commands: &BTreeMap<Slug, super::command::PlannedCommand>) -> String {
+    finish(&json!({"package": "command", "commands": commands_json(commands)}))
+}
+
+fn finish(snapshot: &Value) -> String {
+    let canonical = serde_json::to_vec(snapshot)
         .expect("snapshot is built entirely from json! over already-valid model values");
     sha256_hex(&canonical)
+}
+
+/// A command's definition plus the shape of each `env_from` instance (never a secret).
+fn commands_json(commands: &BTreeMap<Slug, super::command::PlannedCommand>) -> Value {
+    commands
+        .iter()
+        .map(|(slug, c)| {
+            let def = crate::pack::convert::command_to_pack(&c.def);
+            let env_from: BTreeMap<_, _> = c
+                .env_from
+                .iter()
+                .map(|(var, i)| (var.clone(), instance_json(i)))
+                .collect();
+            (
+                slug.as_str().to_owned(),
+                json!({"def": serde_json::to_value(def).unwrap_or(Value::Null), "env_from": env_from}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 fn access_str(a: Access) -> &'static str {
@@ -213,6 +257,7 @@ fn tool_json(t: &PlannedTool) -> Value {
         }
         ToolTarget::Script(slug) => format!("script:{}", slug.as_str()),
         ToolTarget::Nested { endpoint, tool } => format!("endpoint:{}.{tool}", endpoint.as_str()),
+        ToolTarget::Command(slug) => format!("command:{}", slug.as_str()),
     };
     json!({
         "target": target,

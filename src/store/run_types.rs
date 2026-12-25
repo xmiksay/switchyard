@@ -16,6 +16,8 @@ pub enum RunTargetKind {
     Script,
     /// A nested endpoint's tool: the run hands the call to a child run on that endpoint.
     Endpoint,
+    /// A command (Fáze 4): a process on the server.
+    Command,
 }
 
 /// Mirrors `server::identity::CallerKind` one-for-one (`impl From<CallerKind> for
@@ -143,6 +145,8 @@ pub struct NewRun {
     pub deadline_at: DateTime<Utc>,
     /// The hook delivery or schedule firing it serves (Fáze 3).
     pub trigger_event_id: Option<Uuid>,
+    /// A command's run starts `queued` until its process gets a slot (Fáze 4).
+    pub queued: bool,
 }
 
 /// How a run ended: everything written when it reaches a terminal state.
@@ -157,6 +161,8 @@ pub struct RunFinish {
     pub pages_fetched: u32,
     pub budget_snapshot: Option<Value>,
     pub timings: Option<Value>,
+    /// What a command's process did (`runs.exec`, Fáze 4) — never a secret.
+    pub exec: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -227,6 +233,8 @@ pub struct RunDetail {
     pub cancel_requested_at: Option<DateTime<Utc>>,
     pub trigger_event_id: Option<Uuid>,
     pub first_write_at: Option<DateTime<Utc>>,
+    /// What a command's process did (Fáze 4); `None` for every other run.
+    pub exec: Option<Value>,
 }
 
 #[derive(Debug, Clone)]

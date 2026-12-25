@@ -50,6 +50,20 @@ impl<C: Conn> EndpointStore<C> {
         &self.db
     }
 
+    pub(super) fn commands(&self) -> super::CommandStore<C> {
+        super::CommandStore::new(self.db.clone(), self.instances.clone())
+    }
+
+    pub(super) async fn command_id(&self, scope: Scope, slug: &Slug) -> Result<Uuid, StoreError> {
+        let commands = self.commands();
+        let target = check_reference(
+            Reference::SameScope("endpoint", "command"),
+            scope,
+            commands.scope_of(slug).await?,
+        )?;
+        commands.id_by_slug(target, slug).await
+    }
+
     pub(super) fn scripts(&self) -> ScriptStore<C> {
         ScriptStore::new(self.db.clone(), self.instances.clone())
     }
@@ -189,15 +203,19 @@ impl<C: Conn> EndpointStore<C> {
                     row.instance_id,
                     row.script_id,
                     row.nested_endpoint_id,
+                    row.command_id,
                 ) {
-                    ("instance", Some(id), None, None) => {
+                    ("instance", Some(id), None, None, None) => {
                         EndpointItem::Instance(self.instances.slug_by_id(id).await?)
                     }
-                    ("script", None, Some(id), None) => {
+                    ("script", None, Some(id), None, None) => {
                         EndpointItem::Script(self.scripts().slug_by_id(id).await?)
                     }
-                    ("endpoint", None, None, Some(id)) => {
+                    ("endpoint", None, None, Some(id), None) => {
                         EndpointItem::Endpoint(self.endpoint_slug_by_id(id).await?)
+                    }
+                    ("command", None, None, None, Some(id)) => {
+                        EndpointItem::Command(self.commands().slug_by_id(id).await?)
                     }
                     (kind, ..) => {
                         return Err(StoreError::Malformed(format!(
@@ -248,6 +266,7 @@ impl<C: Conn> EndpointStore<C> {
                     "endpoint item {item:?} is listed twice"
                 )));
             }
+            let mut command_id = None;
             let (kind, instance_id, script_id, nested) = match item {
                 EndpointItem::Instance(slug) => (
                     "instance",
@@ -261,6 +280,10 @@ impl<C: Conn> EndpointStore<C> {
                     Some(self.script_id(scope, slug).await?),
                     None,
                 ),
+                EndpointItem::Command(slug) => {
+                    command_id = Some(self.command_id(scope, slug).await?);
+                    ("command", None, None, None)
+                }
                 EndpointItem::Endpoint(slug) => {
                     let id = self.nested_id(conn, scope, slug).await?;
                     if id == endpoint_id {
@@ -280,6 +303,7 @@ impl<C: Conn> EndpointStore<C> {
                 instance_id: Set(instance_id),
                 script_id: Set(script_id),
                 nested_endpoint_id: Set(nested),
+                command_id: Set(command_id),
             }
             .insert(conn)
             .await

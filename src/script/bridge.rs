@@ -34,6 +34,14 @@ pub enum HostCall {
     Api(BindingCall),
     State(StateCall),
     Endpoint(EndpointCall),
+    Command(CommandCall),
+}
+
+/// One `command(slug, args)` crossing the bridge (Fáze 4).
+pub struct CommandCall {
+    pub command: String,
+    pub args: Value,
+    pub reply: oneshot::Sender<BridgeReply>,
 }
 
 /// One `endpoint(name, tool, args)` crossing the bridge (roadmap 2d).
@@ -119,6 +127,28 @@ pub async fn service(
                 };
                 let _ = call.reply.send(reply);
             }
+            HostCall::Command(call) => {
+                let reply = match host.link {
+                    Some(link) => match crate::runtime::script_command::script_command(
+                        link,
+                        host.plan,
+                        host.meter,
+                        caller_script,
+                        &call.command,
+                        call.args,
+                    )
+                    .await
+                    {
+                        Ok(value) => BridgeReply::Value(value),
+                        Err(error) => BridgeReply::Refused(error),
+                    },
+                    None => BridgeReply::Refused(error_object::refusal(
+                        "unsupported",
+                        "command() is only available inside a run",
+                    )),
+                };
+                let _ = call.reply.send(reply);
+            }
         }
     }
 }
@@ -159,7 +189,7 @@ async fn service_one(
         // Fail closed (T7): an unmarked write could be repeated by a delivery retry.
         return BridgeReply::Refused(error_object::refusal(
             "write_not_recorded",
-            crate::runtime::run::WRITE_NOT_MARKED,
+            crate::runtime::body::WRITE_NOT_MARKED,
         ));
     }
     let marked = host

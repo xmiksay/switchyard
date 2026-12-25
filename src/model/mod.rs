@@ -7,6 +7,7 @@
 mod api_call;
 mod authorization;
 mod budget;
+mod command;
 mod endpoint;
 pub mod graph;
 mod origin;
@@ -27,6 +28,7 @@ pub use authorization::{
     Instance, LOGIN_APP,
 };
 pub use budget::Budgets;
+pub use command::{CommandDef, CommandParam, limits as command_limits};
 pub use endpoint::{AliasTarget, EndpointDef, EndpointItem};
 pub use origin::{Origin, OriginError};
 pub use param::{

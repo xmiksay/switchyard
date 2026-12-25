@@ -54,6 +54,7 @@ pub fn script(
         params: Vec::new(),
         instances: instances.iter().map(|s| slug(s)).collect::<BTreeSet<_>>(),
         endpoints: endpoints.iter().map(|s| slug(s)).collect::<BTreeSet<_>>(),
+        commands: BTreeSet::new(),
         budgets: Budgets::default(),
         description: None,
     }

@@ -3721,6 +3721,7 @@ dependencies = [
  "jsonptr",
  "jsonwebtoken",
  "mime_guess",
+ "nix",
  "percent-encoding",
  "proptest",
  "rand 0.9.5",

@@ -20,6 +20,7 @@ pub(super) fn build_tools(
     scripts: &BTreeMap<Slug, ScriptDef>,
     nested: &BTreeMap<Slug, Arc<EndpointPlan>>,
     exposed_nested: &BTreeSet<Slug>,
+    commands: &BTreeMap<Slug, super::command::PlannedCommand>,
 ) -> Result<Vec<PlannedTool>, ResolveError> {
     let aliases = &endpoint.aliases;
     let endpoint_budgets = &endpoint.budgets;
@@ -65,6 +66,13 @@ pub(super) fn build_tools(
             budgets: Budgets::fold(*endpoint_budgets, script.budgets),
             gate: Default::default(),
         });
+    }
+
+    for (slug, command) in commands {
+        let target = ToolTarget::Command(slug.clone());
+        let name = name_for(&alias_by_target, &target, slug.as_str(), &mut used_aliases);
+        claim_name(&mut seen_names, &name)?;
+        tools.push(super::command::tool_of(name, command, *endpoint_budgets));
     }
 
     for child_slug in exposed_nested {
@@ -144,6 +152,7 @@ fn reverse_aliases(
                 method: method.clone(),
             },
             AliasTarget::Script(slug) => ToolTarget::Script(slug.clone()),
+            AliasTarget::Command(slug) => ToolTarget::Command(slug.clone()),
             AliasTarget::EndpointTool { endpoint, tool } => ToolTarget::Nested {
                 endpoint: endpoint.clone(),
                 tool: tool.clone(),

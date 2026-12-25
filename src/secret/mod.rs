@@ -78,6 +78,13 @@ impl Secret {
         self.0.as_str()
     }
 
+    /// A raw credential handed to a command's process through its environment, and the bytes
+    /// its output is masked against (roadmap Fáze 4, the I4 exception of design §12) — only
+    /// `exec` and `command::output` read it, and neither ever formats it.
+    pub(crate) fn expose_for_process(&self) -> &str {
+        self.0.as_str()
+    }
+
     /// A hook's shared secret as the HMAC key or the token to compare against (Fáze 3) — only
     /// `trigger::verify` reads it, and nothing it computes leaves the server.
     pub(crate) fn expose_for_signature(&self) -> &[u8] {

@@ -63,6 +63,7 @@ pub(crate) fn target_kind_str(k: crate::store::RunTargetKind) -> &'static str {
         crate::store::RunTargetKind::ApiCall => "api_call",
         crate::store::RunTargetKind::Script => "script",
         crate::store::RunTargetKind::Endpoint => "endpoint",
+        crate::store::RunTargetKind::Command => "command",
     }
 }
 

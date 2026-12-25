@@ -211,6 +211,7 @@ fn a_draft_refuses_unapproved_and_out_of_reach_instances() {
             layer: uuid::Uuid::nil(),
             instances: BTreeMap::from([(crm.clone(), d)]),
             endpoints: BTreeMap::new(),
+            commands: BTreeMap::new(),
         });
         (
             resolve(&plan, None, &tool("call-a")).map(|_| ()),

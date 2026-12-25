@@ -183,6 +183,7 @@ pub fn endpoint_script(scope: Scope, name: &str, target: &str) -> ScriptDef {
         params: vec![param("tool", ParamLocation::Local, true)],
         instances: BTreeSet::new(),
         endpoints: BTreeSet::from([slug(target)]),
+        commands: BTreeSet::new(),
         budgets: Budgets::default(),
         description: None,
     }

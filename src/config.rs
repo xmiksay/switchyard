@@ -86,6 +86,8 @@ pub struct Config {
     /// `SY_FEDERATED_TOKEN_FILE` (default `AZURE_FEDERATED_TOKEN_FILE`): the projected workload
     /// identity token a `federated` external app authenticates with.
     pub federated_token_file: Option<std::path::PathBuf>,
+    /// `SY_MAX_COMMANDS` and `SY_COMMAND_*` (roadmap Fáze 4).
+    pub commands: crate::exec::CommandConfig,
 }
 
 impl Config {
@@ -148,6 +150,7 @@ impl Config {
             federated_token_file: get("SY_FEDERATED_TOKEN_FILE")
                 .or_else(|| get("AZURE_FEDERATED_TOKEN_FILE"))
                 .map(std::path::PathBuf::from),
+            commands: crate::exec::CommandConfig::from_lookup(&get)?,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -189,6 +192,7 @@ impl Config {
             state: StateLimits::default(),
             keyring: Keyring::for_tests(),
             federated_token_file: None,
+            commands: Default::default(),
         }
     }
 
@@ -211,6 +215,8 @@ impl Config {
             run_max_duration_s = self.run_max_duration.as_secs(),
             api_max_wait_s = self.api_max_wait.as_secs(),
             allow_loopback_upstream = self.allow_loopback_upstream,
+            max_commands = self.commands.max_concurrent,
+            command_workdir = %self.commands.workdir.display(),
             "configuration"
         );
         if self.allow_loopback_upstream {

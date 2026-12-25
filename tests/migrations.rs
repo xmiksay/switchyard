@@ -50,6 +50,10 @@ const EXPECTED_TABLES: &[&str] = &[
     "run_calls",
     "service_token_endpoints",
     "state_entries",
+    "commands",
+    "command_params",
+    "command_env_from",
+    "script_commands",
 ];
 
 #[tokio::test]

@@ -13,6 +13,7 @@ fn validation_reports_multiple_independent_failures_at_once() {
         api_calls: BTreeMap::new(),
         instances: BTreeMap::new(),
         scripts: BTreeMap::new(),
+        commands: BTreeMap::new(),
         endpoints: BTreeMap::from([(
             "ep-bad".to_owned(),
             switchyard::pack::PackEndpoint {

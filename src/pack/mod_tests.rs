@@ -19,6 +19,7 @@ fn minimal_pack() -> Pack {
         api_calls: BTreeMap::new(),
         instances: BTreeMap::new(),
         scripts: BTreeMap::new(),
+        commands: BTreeMap::new(),
         endpoints: BTreeMap::new(),
         tags: BTreeSet::new(),
     }

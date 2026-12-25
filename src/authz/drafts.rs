@@ -98,6 +98,20 @@ pub fn may_run_unapproved_application(caller: &Principal) -> bool {
     caller.perms.has(Role::Approver) || caller.perms.has(Role::Admin)
 }
 
+/// Who may run a command that is not approved — a draft of it, or of a script calling it, or one
+/// whose `env_from` instance is changed — before approval (Rozhodnutí 4/O2): the draft's author,
+/// and only when they are an `approver` or `admin`, who could approve it anyway. An `editor` gets
+/// the argv preview only.
+pub fn may_run_unapproved_command(caller: &Principal) -> bool {
+    caller.perms.has(Role::Approver) || caller.perms.has(Role::Admin)
+}
+
+/// Who may test-run an approved command directly (`POST /api/commands/{slug}/test`): it runs a
+/// process on the server, so the roles that approve commands.
+pub fn may_test_command(caller: &Principal) -> bool {
+    caller.is_cli() || caller.perms.has(Role::Approver) || caller.perms.has(Role::Admin)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

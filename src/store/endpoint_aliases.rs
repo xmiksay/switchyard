@@ -36,6 +36,14 @@ impl<C: Conn> EndpointStore<C> {
                 r.script_id,
                 r.nested_endpoint_id,
             ) {
+                ("command", None, None, None, None) => match r.command_id {
+                    Some(id) => AliasTarget::Command(self.commands().slug_by_id(id).await?),
+                    None => {
+                        return Err(StoreError::Malformed(
+                            "endpoint_aliases: a command alias without command_id".into(),
+                        ));
+                    }
+                },
                 ("method", Some(instance), Some(api_call), None, None) => AliasTarget::Method {
                     instance: self.instances.slug_by_id(instance).await?,
                     method: api_calls.slug_by_id(api_call).await?,
@@ -80,6 +88,7 @@ impl<C: Conn> EndpointStore<C> {
                 script_id: Set(None),
                 nested_endpoint_id: Set(None),
                 tool: Set(None),
+                command_id: Set(None),
                 target_kind: Set(String::new()),
             };
             match target {
@@ -114,6 +123,10 @@ impl<C: Conn> EndpointStore<C> {
                 AliasTarget::Script(slug) => {
                     row.target_kind = Set("script".to_owned());
                     row.script_id = Set(Some(self.script_id(scope, slug).await?));
+                }
+                AliasTarget::Command(slug) => {
+                    row.target_kind = Set("command".to_owned());
+                    row.command_id = Set(Some(self.command_id(scope, slug).await?));
                 }
                 AliasTarget::EndpointTool { endpoint, tool } => {
                     row.target_kind = Set("endpoint_tool".to_owned());

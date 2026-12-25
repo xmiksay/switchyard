@@ -226,6 +226,7 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
         budgets: Default::default(),
         description: None,
         endpoints: Default::default(),
+        commands: Default::default(),
     };
     stores
         .script()

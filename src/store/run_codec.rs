@@ -28,6 +28,7 @@ codec!(RunTargetKind, "runs.target_kind", target_kind_to_str, str_to_target_kind
     ApiCall => "api_call",
     Script => "script",
     Endpoint => "endpoint",
+    Command => "command",
 ]);
 
 codec!(RunCallerKind, "runs.caller_kind", caller_kind_to_str, str_to_caller_kind, [
@@ -120,6 +121,7 @@ impl super::run_types::NewRun {
             review_lineage: Vec::new(),
             deadline_at: chrono::Utc::now(),
             trigger_event_id: None,
+            queued: false,
         }
     }
 }
@@ -138,6 +140,7 @@ impl super::run_types::RunFinish {
             pages_fetched: 0,
             budget_snapshot: None,
             timings: None,
+            exec: None,
         }
     }
 }

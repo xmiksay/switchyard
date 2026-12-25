@@ -169,6 +169,14 @@ pub(super) fn validate_script(
             });
         }
     }
+    for command in &script.commands {
+        if !pack.commands.contains_key(command) {
+            errors.push(ValidationError::Script {
+                slug: slug.to_owned(),
+                message: format!("commands names {command:?}, which is not in this pack"),
+            });
+        }
+    }
     for p in &script.params {
         if p.location != crate::pack::PackParamLocation::Local {
             errors.push(ValidationError::Script {
@@ -203,6 +211,16 @@ pub(super) fn validate_endpoint(
             // A nested endpoint outside the pack is a space one a personal endpoint reaches; it
             // has to exist where the pack is imported, which the import checks.
             PackEndpointItem::Endpoint(s) => s == slug,
+            PackEndpointItem::Command(c) => {
+                // Every command is a write (Rozhodnutí 4/O3): a read endpoint never lists one.
+                if endpoint.write_ceiling == "read" {
+                    errors.push(ValidationError::Endpoint {
+                        slug: slug.to_owned(),
+                        message: format!("command {c:?} is a write; it needs write_ceiling: write"),
+                    });
+                }
+                !pack.commands.contains_key(c)
+            }
         };
         if missing {
             errors.push(ValidationError::Endpoint {
@@ -230,6 +248,9 @@ pub(super) fn validate_endpoint(
                     .is_some_and(|c| Some(&c.service) == service)
             }
             PackAliasTarget::Script(s) => !pack.scripts.contains_key(s),
+            PackAliasTarget::Command(c) => !endpoint
+                .items
+                .contains(&PackEndpointItem::Command(c.clone())),
             PackAliasTarget::EndpointTool { endpoint: e, .. } => !endpoint
                 .items
                 .contains(&PackEndpointItem::Endpoint(e.clone())),

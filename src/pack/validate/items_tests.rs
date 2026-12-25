@@ -40,6 +40,7 @@ fn reports_every_failure_at_once() {
             params: Vec::new(),
             instances: BTreeSet::from(["no-such-instance".to_owned()]),
             endpoints: BTreeSet::new(),
+            commands: BTreeSet::new(),
             budgets: Default::default(),
             description: None,
             tags: BTreeSet::new(),

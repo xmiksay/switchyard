@@ -107,6 +107,25 @@ impl RunStore {
             .collect()
     }
 
+    /// A queued run's process got its slot (Fáze 4): `running`, with the deadline its process now
+    /// has. A run no longer `queued` (cancelled meanwhile) is left as it is.
+    pub async fn begin_running(
+        &self,
+        id: Uuid,
+        deadline_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), StoreError> {
+        self.db
+            .execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "UPDATE runs SET status = 'running', deadline_at = $2 \
+                 WHERE id = $1 AND status = 'queued'",
+                [id.into(), deadline_at.into()],
+            ))
+            .await
+            .map_err(db_err("run::begin_running"))?;
+        Ok(())
+    }
+
     /// At server start nothing is running any more: every run left `queued`/`running` by the
     /// previous process ends `interrupted` (one replica, roadmap §1).
     pub async fn interrupt_running(&self) -> Result<u64, StoreError> {

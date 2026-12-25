@@ -140,7 +140,7 @@ fn mark_draft(
     plan: &mut EndpointPlan,
     caller: &Caller,
     changes: &BTreeMap<ObjectKey, ChangeKind>,
-    containing: &[(Slug, Access, BTreeSet<Slug>)],
+    containing: &[Container],
     layer: Uuid,
 ) {
     let mut instances = BTreeMap::new();
@@ -172,14 +172,43 @@ fn mark_draft(
             layer,
         );
     }
+    let mut commands = BTreeMap::new();
+    for (slug, command) in &plan.commands {
+        let decision = super::draft_command::classify(caller, changes, containing, slug, command);
+        commands.insert(slug.clone(), decision);
+    }
+    for package in plan.command_plans.values_mut() {
+        mark_draft(
+            std::sync::Arc::make_mut(package),
+            caller,
+            changes,
+            containing,
+            layer,
+        );
+    }
     plan.draft = Some(DraftPlanInfo {
         layer,
         instances,
         endpoints,
+        commands,
     });
 }
 
-fn differs(changes: &BTreeMap<ObjectKey, ChangeKind>, kind: ObjectKind, slug: &Slug) -> bool {
+/// An approved space endpoint as a draft sees it: what it exposes, under which ceiling.
+pub(crate) struct Container {
+    pub endpoint: Slug,
+    pub ceiling: Access,
+    /// The instances it exposes as tools.
+    pub instances: BTreeSet<Slug>,
+    /// The commands it exposes as tools (Fáze 4).
+    pub commands: BTreeSet<Slug>,
+}
+
+pub(crate) fn differs(
+    changes: &BTreeMap<ObjectKey, ChangeKind>,
+    kind: ObjectKind,
+    slug: &Slug,
+) -> bool {
     matches!(
         changes.get(&(kind, slug.clone())),
         Some(ChangeKind::Created | ChangeKind::Modified | ChangeKind::Deleted)
@@ -189,7 +218,7 @@ fn differs(changes: &BTreeMap<ObjectKey, ChangeKind>, kind: ObjectKind, slug: &S
 fn classify(
     caller: &Caller,
     changes: &BTreeMap<ObjectKey, ChangeKind>,
-    containing: &[(Slug, Access, BTreeSet<Slug>)],
+    containing: &[Container],
     slug: &Slug,
     planned: &crate::resolve::plan::PlannedInstance,
 ) -> DraftInstance {
@@ -225,8 +254,8 @@ fn classify(
     }
     let listed: Vec<(Slug, Access)> = containing
         .iter()
-        .filter(|(_, _, instances)| instances.contains(slug))
-        .map(|(ep, ceiling, _)| (ep.clone(), *ceiling))
+        .filter(|c| c.instances.contains(slug))
+        .map(|c| (c.endpoint.clone(), c.ceiling))
         .collect();
     DraftInstance::Approved {
         max_access: authz::draft_call(p, &listed),
@@ -238,9 +267,7 @@ fn classify(
 /// Not `plan.instances`: that also holds instances reachable only through a listed script's
 /// manifest (definer rights, design §9). Through production the caller runs only that script's
 /// fixed logic, so counting them would let a draft call such an instance directly (B1).
-async fn approved_containers(
-    state: &AppState,
-) -> Result<Vec<(Slug, Access, BTreeSet<Slug>)>, ApiError> {
+async fn approved_containers(state: &AppState) -> Result<Vec<Container>, ApiError> {
     let stores = state.stores();
     let mut out = Vec::new();
     for ep in stores
@@ -255,17 +282,19 @@ async fn approved_containers(
             .get_or_build(&stores, Scope::Space, &ep.slug)
             .await
         {
-            out.push((
-                ep.slug.clone(),
-                plan.write_ceiling,
-                plan.tools
+            out.push(Container {
+                endpoint: ep.slug.clone(),
+                ceiling: plan.write_ceiling,
+                instances: plan
+                    .tools
                     .iter()
                     .filter_map(|t| match &t.target {
                         ToolTarget::Method { instance, .. } => Some(instance.clone()),
-                        ToolTarget::Script(_) | ToolTarget::Nested { .. } => None,
+                        _ => None,
                     })
                     .collect(),
-            ));
+                commands: plan.commands.keys().cloned().collect(),
+            });
         }
     }
     Ok(out)

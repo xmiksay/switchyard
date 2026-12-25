@@ -23,7 +23,7 @@ mod triggers;
 
 pub use drafts::{
     Approver, can_approve, can_discard, can_run_draft, can_write_credentials, draft_call,
-    may_run_unapproved_application,
+    may_run_unapproved_application, may_run_unapproved_command, may_test_command,
 };
 pub use perms::{Perms, Role};
 pub use triggers::{can_manage_trigger, can_read_trigger, may_start_script};

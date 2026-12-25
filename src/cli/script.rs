@@ -58,6 +58,9 @@ pub async fn execute(
         ToolTarget::Nested { endpoint, .. } => {
             bail!("{name:?} is a tool of nested endpoint {endpoint:?}; run it there")
         }
+        ToolTarget::Command(slug) => {
+            bail!("{name:?} is command {slug:?}, not a script; the CLI does not run commands")
+        }
     };
     let script = plan.scripts.get(script_slug).ok_or_else(|| {
         anyhow!("internal: {script_slug} resolved as a tool but is absent from plan.scripts")

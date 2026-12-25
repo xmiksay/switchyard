@@ -45,6 +45,7 @@ pub async fn export_endpoint(
     let mut instance_slugs: BTreeSet<Slug> = BTreeSet::new();
     let mut tags: BTreeSet<String> = BTreeSet::new();
     let mut endpoints = BTreeMap::new();
+    let mut command_slugs: BTreeSet<Slug> = BTreeSet::new();
     let mut queue = vec![slug.clone()];
     while let Some(next) = queue.pop() {
         if endpoints.contains_key(next.as_str()) {
@@ -63,6 +64,9 @@ pub async fn export_endpoint(
                     instance_slugs.insert(i.clone());
                 }
                 EndpointItem::Endpoint(e) => reached.push(e.clone()),
+                EndpointItem::Command(c) => {
+                    command_slugs.insert(c.clone());
+                }
                 EndpointItem::Script(s) => {
                     let tagged = stores
                         .script()
@@ -75,6 +79,7 @@ pub async fn export_endpoint(
                         })?;
                     instance_slugs.extend(tagged.script.instances.iter().cloned());
                     reached.extend(tagged.script.endpoints.iter().cloned());
+                    command_slugs.extend(tagged.script.commands.iter().cloned());
                     let packed = convert::script_to_pack(&tagged.script, &tagged.tags);
                     tags.extend(packed.tags.iter().cloned());
                     scripts.insert(s.as_str().to_owned(), packed);
@@ -90,6 +95,21 @@ pub async fn export_endpoint(
             endpoint.slug.as_str().to_owned(),
             convert::endpoint_to_pack(&endpoint),
         );
+    }
+
+    let mut commands = BTreeMap::new();
+    for c in &command_slugs {
+        let def = stores
+            .command()
+            .get(scope, c)
+            .await
+            .map_err(store_err)?
+            .ok_or_else(|| ExportError::Missing {
+                kind: "command",
+                slug: c.as_str().to_owned(),
+            })?;
+        instance_slugs.extend(def.env_from.values().cloned());
+        commands.insert(c.as_str().to_owned(), convert::command_to_pack(&def));
     }
 
     let mut instances = BTreeMap::new();
@@ -151,6 +171,7 @@ pub async fn export_endpoint(
         api_calls,
         instances,
         scripts,
+        commands,
         endpoints,
         tags,
     })

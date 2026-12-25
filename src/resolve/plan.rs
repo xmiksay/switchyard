@@ -121,6 +121,8 @@ pub enum ToolTarget {
         endpoint: Slug,
         tool: String,
     },
+    /// A command (Fáze 4) — [`EndpointPlan::commands`].
+    Command(Slug),
 }
 
 /// One row of `tools/list`: the name the agent sees, its generated `inputSchema`, what it
@@ -149,6 +151,9 @@ pub enum PlanKind {
     /// ceiling (the approved manifest is definer rights). What a hook or schedule runs; `slug`
     /// is the script's.
     Script,
+    /// One approved command as a package of its own (Fáze 4): what a script's `command()` and a
+    /// command's test run run on; `slug` is the command's.
+    Command,
 }
 
 /// The compiled, immutable plan for one endpoint. See [`super::build_plan`] for how this gets
@@ -205,6 +210,16 @@ pub struct EndpointPlan {
 
     /// script slug -> the endpoints its `endpoint()` may name (I1, extended).
     pub script_endpoints: BTreeMap<Slug, BTreeSet<Slug>>,
+
+    /// The commands this plan's tools run (Fáze 4), keyed by slug.
+    pub commands: BTreeMap<Slug, super::command::PlannedCommand>,
+
+    /// Every command its scripts' `commands` manifests name, each planned as a package
+    /// (`PlanKind::Command`) that `command()` runs as a child run.
+    pub command_plans: BTreeMap<Slug, std::sync::Arc<EndpointPlan>>,
+
+    /// script slug -> the commands its `command()` may name (I1, extended).
+    pub script_commands: BTreeMap<Slug, BTreeSet<Slug>>,
 }
 
 impl EndpointPlan {
@@ -336,6 +351,9 @@ impl EndpointPlan {
             draft: None,
             nested: BTreeMap::new(),
             script_endpoints: BTreeMap::new(),
+            commands: BTreeMap::new(),
+            command_plans: BTreeMap::new(),
+            script_commands: BTreeMap::new(),
         }
     }
 }

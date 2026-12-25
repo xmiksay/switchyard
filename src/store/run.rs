@@ -65,7 +65,12 @@ impl RunStore {
             definition_digest: Set(run.definition_digest.clone()),
             input_redacted: Set(run.input_redacted.clone()),
             output_redacted: Set(None),
-            status: Set(state_to_str(RunState::Running).to_owned()),
+            status: Set(state_to_str(if run.queued {
+                RunState::Queued
+            } else {
+                RunState::Running
+            })
+            .to_owned()),
             outcome: Set(None),
             parent_run_id: Set(run.parent_run_id),
             channel: Set(channel_to_str(run.channel).to_owned()),
@@ -107,7 +112,7 @@ impl RunStore {
             DatabaseBackend::Postgres,
             "UPDATE runs SET status = $2, outcome = $3, output_redacted = $4, errors = $5, \
              calls_made = $6, bytes_in = $7, pages_fetched = $8, budget_snapshot = $9, \
-             timings = $10, finished_at = now() \
+             timings = $10, exec = $11, finished_at = now() \
              WHERE id = $1 AND status IN ('queued', 'running')",
             [
                 id.into(),
@@ -120,6 +125,7 @@ impl RunStore {
                 (finish.pages_fetched as i32).into(),
                 finish.budget_snapshot.clone().into(),
                 finish.timings.clone().into(),
+                finish.exec.clone().into(),
             ],
         ))
         .await

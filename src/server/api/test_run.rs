@@ -101,7 +101,7 @@ pub fn find_tool<'a>(
     plan.tools.iter().find(|t| match &t.target {
         ToolTarget::Method { method, .. } => !want_script && method == target_slug,
         ToolTarget::Script(s) => want_script && s == target_slug,
-        ToolTarget::Nested { .. } => false,
+        ToolTarget::Nested { .. } | ToolTarget::Command(_) => false,
     })
 }
 

@@ -101,6 +101,7 @@ impl<C: Conn> VersionStore<C> {
             ObjectKind::Authorization => "authorizations",
             ObjectKind::Service => "services",
             ObjectKind::Instance => "instances",
+            ObjectKind::Command => "commands",
             ObjectKind::Script => "scripts",
             ObjectKind::Endpoint => "endpoints",
         };
