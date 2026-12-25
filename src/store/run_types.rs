@@ -313,6 +313,9 @@ pub enum RunVisibility {
         /// Space triggers whose runs this user reviews (`hook.<slug>.review`,
         /// `schedule.<slug>.review`, Fáze 3), as `(caller_kind, slug)`.
         trigger_reviews: Vec<(String, String)>,
+        /// Agents whose runs (and everything under them) this user reads (`agent.<slug>.read`,
+        /// Fáze 7). An agent run is never visible to its initiator for that alone.
+        agent_reads: Vec<String>,
     },
     /// A space token: only the runs it started.
     Token(Uuid),

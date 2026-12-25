@@ -16,6 +16,7 @@
 //! The account gate (`member`, `disabled_at`, snapshot TTL) is not here: it runs before a
 //! [`Principal`] exists at all (`server::principal::load_principal`).
 
+mod agents;
 pub mod drafts;
 mod perms;
 mod plugins;
@@ -23,6 +24,7 @@ mod runners;
 pub mod scope_rules;
 mod triggers;
 
+pub use agents::{can_read_agent_run, can_start_agent};
 pub use drafts::{
     Approver, can_approve, can_discard, can_run_draft, can_write_credentials, draft_call,
     may_run_unapproved_application, may_run_unapproved_command, may_test_command,

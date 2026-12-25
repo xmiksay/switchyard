@@ -25,7 +25,7 @@ const DEFAULT_WAIT: Duration = Duration::from_secs(30);
 #[derive(Debug, Deserialize)]
 pub(super) struct CallQuery {
     /// Seconds to wait for the run before answering `202`.
-    wait: Option<u64>,
+    pub(super) wait: Option<u64>,
 }
 
 pub(super) async fn call(
@@ -67,7 +67,7 @@ pub(super) async fn call(
         parent: None,
         trigger: None,
     };
-    let mut handle = match state.runs.launch(state.executor(), spec).await {
+    let handle = match state.runs.launch(state.executor(), spec).await {
         Ok(h) => h,
         Err(crate::runtime::ExecutorError::ToolNotFound { .. }) => return super::not_found(),
         Err(e) => {
@@ -75,7 +75,16 @@ pub(super) async fn call(
             return super::internal();
         }
     };
-    let wait = wait_for(q.wait, state.cfg.api_max_wait);
+    answer(&state, handle, q.wait).await
+}
+
+/// `200` with the result if the run ends within `wait`, else `202` + `Location`.
+pub(super) async fn answer(
+    state: &AppState,
+    mut handle: crate::runtime::registry::RunHandle,
+    wait: Option<u64>,
+) -> Response {
+    let wait = wait_for(wait, state.cfg.api_max_wait);
     match handle.wait(Some(wait)).await {
         Some(result) => (StatusCode::OK, Json(result_view(&result))).into_response(),
         None => {
@@ -102,7 +111,7 @@ fn wait_for(requested: Option<u64>, max: Duration) -> Duration {
 }
 
 /// An empty body is `{}`; anything else must be a JSON object.
-fn parse_args(body: &[u8]) -> Result<Value, String> {
+pub(super) fn parse_args(body: &[u8]) -> Result<Value, String> {
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(json!({}));
     }

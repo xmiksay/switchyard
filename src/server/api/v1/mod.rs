@@ -15,6 +15,7 @@
 //! answer the same `404 {"error": "not_found"}`. A finished run is a `200` whatever its outcome
 //! (T12) — `4xx` only before a run exists.
 
+mod agents;
 mod call;
 mod openapi;
 mod runs;
@@ -51,6 +52,7 @@ pub fn router() -> Router<AppState> {
             "/v1/{endpoint}/openapi.json",
             get(openapi::document).fallback(fallback),
         )
+        .route("/v1/agents/{agent}", post(agents::start).fallback(fallback))
         .route("/v1/{endpoint}/{tool}", post(call::call).fallback(fallback))
         .route("/v1", any(fallback))
         .route("/v1/", any(fallback))

@@ -289,6 +289,12 @@ pub fn run_visibility(caller: &Caller) -> RunVisibility {
                 review_slugs,
                 endpoints,
                 trigger_reviews,
+                agent_reads: p
+                    .perms
+                    .readable_agents()
+                    .iter()
+                    .map(|s| s.as_str().to_owned())
+                    .collect(),
             }
         }
     }

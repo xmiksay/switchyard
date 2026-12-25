@@ -106,6 +106,11 @@ impl Perms {
         &self.endpoint_review
     }
 
+    /// `agent.<slug>.read` (Fáze 7): the agents whose runs this user reads.
+    pub fn readable_agents(&self) -> &BTreeSet<Slug> {
+        &self.agent_read
+    }
+
     /// `script.<slug>.call` (Fáze 3): a personal trigger may start this approved space script.
     pub fn script_call(&self, slug: &Slug) -> bool {
         self.script_call.contains(slug)

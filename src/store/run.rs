@@ -301,10 +301,23 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
             review_slugs,
             endpoints,
             trigger_reviews,
+            agent_reads,
         } => {
+            // Fáze 7: starting an agent does not let one read its run — `read` always does.
+            let not_agent = Expr::cust("runs.agent_slug IS NULL");
             let mut any = Condition::any()
                 .add(runs::Column::OwnerId.eq(*user_id))
-                .add(runs::Column::InitiatorUserId.eq(*user_id));
+                .add(
+                    Condition::all()
+                        .add(runs::Column::InitiatorUserId.eq(*user_id))
+                        .add(not_agent),
+                );
+            if !agent_reads.is_empty() {
+                any = any.add(Expr::cust_with_values(
+                    "runs.agent_slug = ANY($1)",
+                    [agent_reads.clone()],
+                ));
+            }
             if !review_slugs.is_empty() {
                 any = any.add(
                     Condition::all()

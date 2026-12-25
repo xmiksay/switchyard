@@ -28,6 +28,7 @@ fn review_visibility_reaches_the_lineage_with_one_bound_value_per_slug() {
         review_slugs: vec!["a".to_owned(), "b".to_owned()],
         endpoints: None,
         trigger_reviews: Vec::new(),
+        agent_reads: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -47,6 +48,7 @@ fn an_endpoint_restriction_narrows_every_run_the_user_sees() {
         review_slugs: Vec::new(),
         endpoints: Some(vec!["a".to_owned()]),
         trigger_reviews: Vec::new(),
+        agent_reads: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -68,6 +70,7 @@ fn a_trigger_review_reaches_only_runs_no_person_started() {
         review_slugs: Vec::new(),
         endpoints: None,
         trigger_reviews: vec![("hook".to_owned(), "gh".to_owned())],
+        agent_reads: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
