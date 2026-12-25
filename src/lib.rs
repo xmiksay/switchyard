@@ -82,5 +82,6 @@ pub mod script;
 pub mod secret;
 pub mod server;
 pub mod store;
+pub mod trigger;
 pub mod version;
 pub mod versioning;

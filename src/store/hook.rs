@@ -200,6 +200,32 @@ impl<C: Conn> HookStore<C> {
         Ok(())
     }
 
+    /// A trigger owner's claims and whether they hold a trigger grant — what an approval's
+    /// re-check needs about them, read in its own transaction.
+    pub async fn owner_context(&self, user_id: Uuid) -> Result<(Vec<String>, bool), StoreError> {
+        let row = self
+            .db
+            .query_one(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Postgres,
+                "SELECT u.permissions, EXISTS (SELECT 1 FROM grants g \
+                 WHERE g.user_id = u.id AND g.kind = 'trigger') AS has_grant \
+                 FROM users u WHERE u.id = $1",
+                [user_id.into()],
+            ))
+            .await
+            .map_err(db_err("hook::owner_context"))?;
+        let Some(row) = row else {
+            return Ok((Vec::new(), false));
+        };
+        let perms: Value = row
+            .try_get("", "permissions")
+            .map_err(db_err("hook::owner_context"))?;
+        let has_grant: bool = row
+            .try_get("", "has_grant")
+            .map_err(db_err("hook::owner_context"))?;
+        Ok((super::json_string_array(&perms, "permissions")?, has_grant))
+    }
+
     async fn row(&self, id: Uuid) -> Result<hooks::Model, StoreError> {
         hooks::Entity::find_by_id(id)
             .one(&self.db)

@@ -197,6 +197,12 @@ async fn decide(
         super::check(&tx, &versions)
             .await
             .map_err(DecideError::Invalid)?;
+        // Rozhodnutí 3/O2: a trigger the new space breaks does not block the approval; it is
+        // marked (its `problems`) and refused on every fire until a check clears it.
+        let broken = crate::trigger::recheck_all(&tx).await?;
+        if broken > 0 {
+            tracing::warn!(broken, "approval: triggers whose target no longer checks");
+        }
         for e in &set.entries {
             if let Some(a) = heads
                 .0
