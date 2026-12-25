@@ -18,9 +18,12 @@ echo "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR" >&2
 echo "files: $(find .claude -type f 2>/dev/null | sort | tr '\n' ' ')" >&2
 echo "mcp.json: $(cat .mcp.json 2>/dev/null)" >&2
 real=$(printf '%s' "$prompt" | sed -n 's/.*real_home:\([^ ]*\).*/\1/p')
+# Exact matches, not a prefix: the run's own home may legitimately sit below the host's home
+# (CI's workdir is under /home/runner), but must never be it or reach its ~/.claude.
+real=${real%/}
 if [ -n "$real" ]; then
-  case "$HOME" in "$real"*) echo LEAK >&2 ;; esac
-  case "$CLAUDE_CONFIG_DIR" in "$real"*) echo LEAK >&2 ;; esac
+  case "${HOME%/}" in "$real") echo LEAK >&2 ;; esac
+  case "${CLAUDE_CONFIG_DIR%/}" in "$real" | "$real/.claude" | "$real/.claude/"*) echo LEAK >&2 ;; esac
 fi
 case "$*" in *"--setting-sources project"*) ;; *) echo LEAK-settings >&2 ;; esac
 mcp=$(printf '%s' "$prompt" | sed -n 's/.*mcp:\([^ ]*\).*/\1/p')
