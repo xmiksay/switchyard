@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::authz::{EndpointGrants, Perms, Principal, may_start_script};
 use crate::model::{Scope, TriggerKind, TriggerTarget};
-use crate::resolve::{EndpointPlan, build_script_plan};
+use crate::resolve::{EndpointPlan, ResolveError, build_script_plan};
 use crate::store::{Conn, StoreError, Stores};
 
 /// Who a trigger acts as for the check, and whether its runs carry a trigger grant.
@@ -17,6 +17,16 @@ use crate::store::{Conn, StoreError, Stores};
 pub struct Acting {
     pub who: Principal,
     pub delegation: bool,
+}
+
+/// Why a trigger's check did not produce a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unchecked {
+    /// The trigger may not fire as things stand.
+    Problems(Vec<String>),
+    /// Reading the definitions failed — says nothing about the trigger, so it is never stored
+    /// as a problem at fire time (and its text never reaches a reader of the trigger).
+    Store(String),
 }
 
 /// Every problem of a trigger of `kind` in `scope` targeting `target`.
@@ -28,10 +38,11 @@ pub async fn problems<C: Conn>(
     args: &Value,
     acting: &Acting,
 ) -> Vec<String> {
-    checked_plan(stores, kind, scope, target, args, acting)
-        .await
-        .err()
-        .unwrap_or_default()
+    match checked_plan(stores, kind, scope, target, args, acting).await {
+        Ok(_) => Vec::new(),
+        Err(Unchecked::Problems(problems)) => problems,
+        Err(Unchecked::Store(e)) => vec![e],
+    }
 }
 
 /// The target's package plan, if the trigger checks; else its problems.
@@ -42,30 +53,33 @@ pub async fn checked_plan<C: Conn>(
     target: Option<&TriggerTarget>,
     args: &Value,
     acting: &Acting,
-) -> Result<EndpointPlan, Vec<String>> {
+) -> Result<EndpointPlan, Unchecked> {
     let Some(target) = target else {
-        return Err(vec!["no script is set, or it was deleted".to_owned()]);
+        return Err(Unchecked::Problems(vec![
+            "no script is set, or it was deleted".to_owned(),
+        ]));
     };
     if !may_start_script(&acting.who, scope, &target.script, &target.scope) {
-        return Err(vec![format!(
+        return Err(Unchecked::Problems(vec![format!(
             "the owner may not start space script {:?} (it takes script.{}.call)",
             target.script.as_str(),
             target.script.as_str()
-        )]);
+        )]));
     }
     let plan = build_script_plan(stores, target.scope, &target.script)
         .await
         .map_err(|e| {
-            vec![format!(
-                "script {:?} does not plan: {e}",
-                target.script.as_str()
-            )]
+            let msg = format!("script {:?} does not plan: {e}", target.script.as_str());
+            match e {
+                ResolveError::Store(_) => Unchecked::Store(msg),
+                _ => Unchecked::Problems(vec![msg]),
+            }
         })?;
     let problems = super::check::check(&plan, kind, args, acting.delegation);
     if problems.is_empty() {
         Ok(plan)
     } else {
-        Err(problems)
+        Err(Unchecked::Problems(problems))
     }
 }
 

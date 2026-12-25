@@ -251,5 +251,36 @@ async fn a_personal_schedule_delegates_through_its_owners_trigger_grant() -> Res
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(d.fixture.seen().len(), before + 1);
+    let (_, shown) = call(
+        &d.router,
+        &alice,
+        Method::GET,
+        "/api/schedules/nightly",
+        None,
+    )
+    .await;
+    assert_eq!(shown["broken"], true, "{shown:?}");
+
+    // Granted again, the next fire runs without re-saving the schedule, and it reads clean.
+    grant_round(&d, &alice).await;
+    let (status, fired) = call(
+        &d.router,
+        &alice,
+        Method::POST,
+        "/api/schedules/nightly/run",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{fired:?}");
+    let (_, shown) = call(
+        &d.router,
+        &alice,
+        Method::GET,
+        "/api/schedules/nightly",
+        None,
+    )
+    .await;
+    assert_eq!(shown["broken"], false, "{shown:?}");
+    assert_eq!(shown["problems"], json!([]), "{shown:?}");
     Ok(())
 }

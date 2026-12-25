@@ -189,8 +189,11 @@ Cílený návrh Fáze 3 (hooky a cron) nad kódem 2d; rozhodnutí uživatele maj
 - **O2 — schválení, které trigger rozbije, projde.** `versioning::approve` po materializaci
   v téže transakci přepočítá všechny triggery (`trigger::recheck_all`) a uloží jejich
   `problems` (UI „broken“). Trigger se tiše nevypíná: každé spuštění s problémem skončí
-  `refused` s důvodem, run nevznikne a delegovaná instance se nikdy nepoužije. Problém zmizí
-  při další kontrole (uložení triggeru nebo další schválení), pokud už neplatí. Smazání
+  `refused` s důvodem, run nevznikne a delegovaná instance se nikdy nepoužije. Každé spuštění
+  kontroluje znovu naživo (uložené `problems` jen zobrazuje a přepíše výsledkem), takže problém
+  zmizí při další kontrole (uložení triggeru, další schválení nebo spuštění), pokud už neplatí —
+  např. po novém trigger grantu. Chyba čtení definic při spuštění se neukládá (interní chyba,
+  doručení hooku se zkusí znovu). Smazání
   cílového skriptu trigger odpojí (`script_id` NULL), je pak broken.
 - **O3 — přehrání (S7):** uložené doručení přehraje jen ten, kdo ho smí číst (`admin`,
   `hook.<slug>.review`, vlastník osobního hooku), a navíc platí pravidla draft běhu (draft
