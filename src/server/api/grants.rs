@@ -3,12 +3,13 @@
 //! (Fáze 3: their personal hooks and schedules may act as them), and revoking one. Revoking
 //! deletes the grant (its sealed refresh token with it), which cascades its OAuth codes and
 //! tokens away, and forgets every token minted from it. Never another user's grant: a foreign id
-//! is "not found". `GET /api/grants/trigger/start` begins the trigger grant's OIDC round
-//! (`server::trigger_grant`).
+//! is "not found". `POST /api/grants/trigger/start` begins the trigger grant's OIDC round
+//! (`server::trigger_grant`) and answers `{"url": ...}`, the authorize URL the SPA navigates to.
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::routing::{delete, get};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use super::{ApiError, Caller};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/grants", get(list))
-        .route("/grants/trigger/start", get(start_trigger))
+        .route("/grants/trigger/start", post(start_trigger))
         .route("/grants/{id}", delete(revoke))
 }
 
@@ -98,10 +99,20 @@ async fn revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Starts the trigger grant's OIDC round for the signed-in user (a browser navigation).
+#[derive(Debug, Serialize)]
+struct StartView {
+    url: String,
+}
+
+/// Starts the trigger grant's OIDC round for the signed-in user. A POST with a JSON body, never a
+/// navigation: the session cookie is `SameSite=Lax`, so a cross-site page could otherwise start a
+/// silent (`prompt=none`) round as its visitor and hand them a grant they never asked for. A
+/// cross-site form POST carries no Lax cookie, and the `Json` extractor refuses the content types
+/// a simple (preflight-free) cross-site fetch can send.
 async fn start_trigger(
     State(state): State<AppState>,
     caller: Caller,
+    Json(_): Json<serde::de::IgnoredAny>,
 ) -> Result<axum::response::Response, ApiError> {
     let Some(oidc_cfg) = state.cfg.oidc.clone() else {
         return Err(ApiError::BadRequest(
@@ -124,5 +135,23 @@ async fn start_trigger(
         user_id: caller.id(),
         interactive: false,
     };
-    Ok(crate::server::trigger_grant::start(&state, &oidc_cfg, round, user.email.as_deref()).await)
+    let round =
+        crate::server::trigger_grant::start(&state, &oidc_cfg, round, user.email.as_deref()).await;
+    if !round.status().is_redirection() {
+        return Ok(round);
+    }
+    // Keep the flow cookie; hand the authorize URL to the SPA instead of redirecting the fetch.
+    let headers = round.headers();
+    let url = headers
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or(ApiError::Internal)?
+        .to_owned();
+    let mut response = Json(StartView { url }).into_response();
+    if let Some(cookie) = headers.get(header::SET_COOKIE) {
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, cookie.clone());
+    }
+    Ok(response)
 }

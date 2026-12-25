@@ -3,7 +3,7 @@
 // hooks and schedules may act as you (the trigger grant, Fáze 3). Revoking either ends it at once.
 import { onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { ApiError, TRIGGER_GRANT_START, grantsApi } from "@/api";
+import { ApiError, grantsApi } from "@/api";
 import type { GrantView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -46,8 +46,13 @@ async function revoke(id: string): Promise<void> {
 }
 
 /** The grant round is a browser navigation through the identity provider and back. */
-function allowTriggers(): void {
-  location.href = TRIGGER_GRANT_START;
+async function allowTriggers(): Promise<void> {
+  try {
+    const { url } = await grantsApi.startTrigger();
+    location.href = url;
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : "request failed";
+  }
 }
 
 onMounted(load);

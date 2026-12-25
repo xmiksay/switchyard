@@ -273,8 +273,9 @@ na širší identitu aplikace.
   - Odvolání: vypnutí v UI, `user disable`, zrušení v IdP. Vše smaže grant i jeho cache.
   - Run zaznamená, že jel na trigger grantu (`runs.delegation = trigger`), ne na interaktivní
     delegaci.
-  - **Implementace (F3):** vlastní OIDC kolo jako MCP grant (`GET /api/grants/trigger/start`,
-    `prompt=none`, pak interaktivně), nejvýš jeden na uživatele (nové kolo starý nahradí),
+  - **Implementace (F3):** vlastní OIDC kolo jako MCP grant (`POST /api/grants/trigger/start`
+    s JSON tělem vrací authorize URL — ne navigace, aby kolo nešlo vyvolat cross-site přes
+    `SameSite=Lax` cookie; `prompt=none`, pak interaktivně), nejvýš jeden na uživatele (nové kolo starý nahradí),
     `GET /api/grants?kind=trigger`, odvolání `DELETE /api/grants/{id}` (UI „Delegace“).
 - Druhá cesta pro dlouhé a neinteraktivní běhy jsou **nedelegované autorizace** (`oauth`,
   `token`, `app`) a systémové tokeny.

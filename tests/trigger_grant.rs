@@ -23,12 +23,31 @@ use serde_json::json;
 use delegation_support::{D, call, created, setup};
 use flow::login_as;
 
+/// `POST /api/grants/trigger/start` as the SPA's fetch sends it, with `content_type`.
+async fn start(
+    d: &D,
+    cookie: &str,
+    content_type: &str,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/grants/trigger/start")
+        .header(axum::http::header::COOKIE, cookie)
+        .header(axum::http::header::CONTENT_TYPE, content_type)
+        .body(axum::body::Body::from("{}"))
+        .expect("valid request");
+    wire::send(&d.router, req).await
+}
+
 /// Runs the trigger grant round for `cookie`; where the browser ends up.
 async fn grant_round(d: &D, cookie: &str) -> String {
-    let (status, headers, _) =
-        wire::get(&d.router, "/api/grants/trigger/start", Some(cookie)).await;
-    assert!(status.is_redirection(), "{status}");
-    let mut next = wire::location(&headers);
+    let (status, headers, body) = start(d, cookie, "application/json").await;
+    assert_eq!(status, StatusCode::OK);
+    let started: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    let mut next = started["url"]
+        .as_str()
+        .expect("an authorize url")
+        .to_owned();
     let mut flow = flow::set_cookie_value(&headers, flow::FLOW_COOKIE);
     while next.starts_with(&d.idp.base_url) {
         let response = reqwest::Client::builder()
@@ -57,6 +76,37 @@ async fn grant_round(d: &D, cookie: &str) -> String {
         flow = flow::set_cookie_value(&headers, flow::FLOW_COOKIE).or(flow);
     }
     next
+}
+
+/// A cross-site page can navigate (GET) or post a form with the visitor's Lax cookie; neither
+/// starts the round, so neither can hand them a grant.
+#[tokio::test]
+async fn a_forgeable_request_does_not_start_the_trigger_grant_round() -> Result<()> {
+    let Some(d) = setup().await? else {
+        return Ok(());
+    };
+    let alice = login_as(&d.router, &d.idp, "alice", &["member", "admin"])
+        .await
+        .expect("login");
+    let (status, headers, _) =
+        wire::get(&d.router, "/api/grants/trigger/start", Some(&alice)).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(headers.get(axum::http::header::SET_COOKIE).is_none());
+    for simple in ["application/x-www-form-urlencoded", "text/plain"] {
+        let (status, headers, _) = start(&d, &alice, simple).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{simple}");
+        assert!(headers.get(axum::http::header::SET_COOKIE).is_none());
+    }
+    let (_, grants) = call(
+        &d.router,
+        &alice,
+        Method::GET,
+        "/api/grants?kind=trigger",
+        None,
+    )
+    .await;
+    assert_eq!(grants.as_array().map(Vec::len), Some(0), "{grants:?}");
+    Ok(())
 }
 
 #[tokio::test]

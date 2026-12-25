@@ -8,7 +8,7 @@ export { servicesApi } from "./services";
 export { instancesApi } from "./instances";
 export { authorizationsApi } from "./authorizations";
 export { externalAppsApi } from "./externalApps";
-export { grantsApi, TRIGGER_GRANT_START } from "./grants";
+export { grantsApi } from "./grants";
 export { apiCallsApi } from "./apiCalls";
 export { scriptsApi } from "./scripts";
 export { endpointsApi } from "./endpoints";
