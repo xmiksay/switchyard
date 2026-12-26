@@ -2,7 +2,7 @@
 // (no per-slug detail, tags have no detail view) is all this needs.
 import { ref } from "vue";
 import { defineStore } from "pinia";
-import { ApiError, tagsApi } from "@/api";
+import { errorMessage, tagsApi } from "@/api";
 
 export const useTagsStore = defineStore("tags", () => {
   const items = ref<string[]>([]);
@@ -18,7 +18,7 @@ export const useTagsStore = defineStore("tags", () => {
       items.value = await tagsApi.list();
       loaded.value = true;
     } catch (e) {
-      error.value = e instanceof ApiError ? e.message : "request failed";
+      error.value = errorMessage(e);
     } finally {
       loading.value = false;
     }

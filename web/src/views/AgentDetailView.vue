@@ -4,7 +4,7 @@
 // session agent (Fáze 8) lists its sessions and starts new ones; its test opens a session.
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, agentsApi } from "@/api";
+import { errorMessages, ApiError, agentsApi } from "@/api";
 import type { AgentPreview, AgentTestResult } from "@/api";
 import { canWrite } from "@/lib/scope";
 import { formatCost } from "@/lib/agents";
@@ -65,7 +65,7 @@ async function remove(apply = false): Promise<void> {
     await store.remove(props.slug, { apply });
     router.push("/agents");
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   }
 }
 </script>

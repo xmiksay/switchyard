@@ -4,7 +4,7 @@
 // arguments (checked against the script's parameters on save, 422).
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, schedulesApi } from "@/api";
+import { errorMessages, ApiError, schedulesApi } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -46,7 +46,7 @@ onMounted(async () => {
       enabled.value = s.enabled;
       errors.value = s.problems;
     } catch (e) {
-      errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+      errors.value = errorMessages(e);
     }
     loading.value = false;
   }
@@ -95,7 +95,7 @@ async function submit(): Promise<void> {
     else if (props.slug) await schedulesApi.update(props.slug, body);
     router.push(`/schedules/${props.slug ?? slugInput.value}`);
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

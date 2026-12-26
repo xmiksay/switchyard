@@ -4,7 +4,7 @@
 // delegated instance, needs arguments, …) is refused with every problem (422).
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, hooksApi } from "@/api";
+import { errorMessages, hooksApi } from "@/api";
 import type { HookLimits, Verify } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import PageHeader from "@/components/PageHeader.vue";
@@ -47,7 +47,7 @@ onMounted(async () => {
       hasSecret.value = h.has_secret;
       errors.value = h.problems;
     } catch (e) {
-      errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+      errors.value = errorMessages(e);
     }
     loading.value = false;
   }
@@ -75,7 +75,7 @@ async function submit(): Promise<void> {
     else if (props.slug) await hooksApi.update(props.slug, body);
     router.push(`/hooks/${props.slug ?? slugInput.value}`);
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

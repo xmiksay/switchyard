@@ -3,7 +3,7 @@
 // Stop), the flat chat of all its runs, and the message box. While it is not ended, the session
 // and its current run's transcript are polled once a second.
 import { computed, onUnmounted, ref, watch } from "vue";
-import { ApiError, agentSessionsApi, runsApi } from "@/api";
+import { errorMessages, agentSessionsApi, runsApi } from "@/api";
 import type { ChatItem, SessionView } from "@/api";
 import { parseChatLines, readAllPages } from "@/lib/chat";
 import PageHeader from "@/components/PageHeader.vue";
@@ -93,7 +93,7 @@ async function send(text: string): Promise<void> {
     startPolling();
     await refresh();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     sending.value = false;
   }
@@ -105,7 +105,7 @@ async function stop(): Promise<void> {
     await agentSessionsApi.stop(props.slug, props.id);
     await refresh();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     stopping.value = false;
   }

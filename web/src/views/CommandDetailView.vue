@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import { canWrite } from "@/lib/scope";
 import { useSessionStore } from "@/stores/session";
 import { useCommandsStore } from "@/stores/commands";
@@ -39,7 +39,7 @@ async function remove(apply = false): Promise<void> {
     await store.remove(props.slug, { apply });
     router.push("/commands");
   } catch (e) {
-    deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    deleteErrors.value = errorMessages(e);
   } finally {
     deleting.value = false;
   }

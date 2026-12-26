@@ -4,7 +4,7 @@
 // the thin instantiations.
 import { computed, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
-import { ApiError } from "@/api";
+import { errorMessage } from "@/api";
 import type { Creatable, WriteOpts } from "@/api";
 
 export interface SlugResourceApi<T> {
@@ -21,7 +21,7 @@ export interface WritableResourceApi<T, D> extends SlugResourceApi<T> {
 }
 
 function messageOf(e: unknown): string {
-  return e instanceof ApiError ? e.message : "request failed";
+  return errorMessage(e);
 }
 
 /**

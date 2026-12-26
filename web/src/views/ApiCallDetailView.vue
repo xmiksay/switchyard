@@ -24,7 +24,7 @@ import StatusPill from "@/components/StatusPill.vue";
 import TagChips from "@/components/TagChips.vue";
 import { accessTone } from "@/lib/tone";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 
 const session = useSessionStore();
 
@@ -55,7 +55,7 @@ async function remove(apply = false): Promise<void> {
     await store.remove(props.slug, { apply });
     router.push("/api-calls");
   } catch (e) {
-    deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    deleteErrors.value = errorMessages(e);
   } finally {
     deleting.value = false;
   }

@@ -5,7 +5,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import type { AuthorizationWrite, ScopeKind } from "@/api";
 import { authorizationsApi } from "@/api";
 import { useAuthorizationsStore } from "@/stores/authorizations";
@@ -86,7 +86,7 @@ async function submit(apply = false): Promise<void> {
     else if (props.slug) await store.update(props.slug, payload(), { apply });
     router.push("/authorizations");
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }
@@ -101,7 +101,7 @@ async function act(action: "revoke" | "remove"): Promise<void> {
     await store.fetchList(true);
     router.push("/authorizations");
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   }
 }
 </script>

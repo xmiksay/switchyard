@@ -3,7 +3,7 @@
 // outage; an overlapping firing is skipped.
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, schedulesApi } from "@/api";
+import { errorMessage, schedulesApi } from "@/api";
 import type { ScheduleView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -26,7 +26,7 @@ async function load(): Promise<void> {
   try {
     schedules.value = await schedulesApi.list();
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   } finally {
     loading.value = false;
   }

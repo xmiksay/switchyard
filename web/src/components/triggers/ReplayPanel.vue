@@ -4,7 +4,7 @@
 // delivery is offered only to whoever may read it; anyone may paste a payload. The delivery
 // itself never changes.
 import { ref } from "vue";
-import { ApiError, hooksApi } from "@/api";
+import { errorMessages, ApiError, hooksApi } from "@/api";
 import type { DeliveryView, ScriptTestResult } from "@/api";
 import { runTone } from "@/lib/tone";
 import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
@@ -45,7 +45,7 @@ async function replay(): Promise<void> {
         : { delivery: source.value };
     result.value = await hooksApi.replay(props.hook, { ...request, include_raw: true });
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     running.value = false;
   }

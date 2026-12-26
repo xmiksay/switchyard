@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runIsLive, runTone } from "./tone";
+import { httpStatusTone, runIsLive, runTone } from "./tone";
 
 describe("run tone", () => {
   it("follows the outcome once there is one", () => {
@@ -21,5 +21,14 @@ describe("run tone", () => {
     expect(runIsLive("dispatched")).toBe(true);
     expect(runIsLive("succeeded")).toBe(false);
     expect(runIsLive("cancelled")).toBe(false);
+  });
+});
+
+describe("http status tone", () => {
+  it("splits at 400 and keeps a missing status neutral", () => {
+    expect(httpStatusTone(200)).toBe("ok");
+    expect(httpStatusTone(399)).toBe("ok");
+    expect(httpStatusTone(404)).toBe("error");
+    expect(httpStatusTone(null)).toBe("neutral");
   });
 });

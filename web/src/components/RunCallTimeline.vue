@@ -6,6 +6,7 @@
 import { ref } from "vue";
 import type { RunCallView } from "@/api";
 import { formatBytes } from "@/lib/format";
+import { httpStatusTone } from "@/lib/tone";
 import JsonViewer from "./JsonViewer.vue";
 import StatusPill from "./StatusPill.vue";
 
@@ -17,11 +18,6 @@ function toggle(seq: number): void {
   if (next.has(seq)) next.delete(seq);
   else next.add(seq);
   expanded.value = next;
-}
-
-function statusTone(code: number | null): "ok" | "error" | "neutral" {
-  if (code === null) return "neutral";
-  return code < 400 ? "ok" : "error";
 }
 </script>
 
@@ -39,7 +35,7 @@ function statusTone(code: number | null): "ok" | "error" | "neutral" {
         <span class="shrink-0 text-xs text-ink-faint">via {{ call.service_slug }}</span>
         <StatusPill
           :label="call.status_code !== null ? String(call.status_code) : 'no response'"
-          :tone="statusTone(call.status_code)"
+          :tone="httpStatusTone(call.status_code)"
         />
         <span class="text-xs text-ink-dim">{{ formatBytes(call.response_bytes) }}</span>
         <span v-if="call.response_truncated" class="text-xs text-budget">truncated</span>

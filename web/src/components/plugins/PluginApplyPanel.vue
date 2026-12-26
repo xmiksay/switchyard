@@ -3,7 +3,7 @@
 // field keeps the stored value, which this screen never had), a preview (dry run) listing every
 // change or collision, and only then the apply of exactly that input.
 import { computed, ref, watch } from "vue";
-import { ApiError, pluginsApi, type PluginApplyReport, type PluginConflict, type PluginDetail } from "@/api";
+import { errorMessages, pluginsApi, type PluginApplyReport, type PluginConflict, type PluginDetail } from "@/api";
 import DetailSection from "@/components/DetailSection.vue";
 import FormField from "@/components/form/FormField.vue";
 import StatusPill from "@/components/StatusPill.vue";
@@ -44,7 +44,7 @@ async function run(dryRun: boolean): Promise<void> {
   } catch (e) {
     const conflicts = conflictsOf(e);
     if (dryRun) preview.value = { key: at, report: null, conflicts };
-    errors.value = conflicts.length > 0 ? [] : e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = conflicts.length > 0 ? [] : errorMessages(e);
   } finally {
     busy.value = false;
   }

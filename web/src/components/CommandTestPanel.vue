@@ -3,7 +3,7 @@
 // every reader's) and test run (a real process on a runner: an approved space command for
 // approver/admin, a draft only for its approver/admin author, a personal one for its owner).
 import { computed, ref } from "vue";
-import { ApiError, commandsApi } from "@/api";
+import { errorMessages, commandsApi } from "@/api";
 import type { CommandPreview, CommandTestResult, CommandView } from "@/api";
 import { asPackParams } from "@/lib/commandScript";
 import { runTone } from "@/lib/tone";
@@ -30,7 +30,7 @@ async function showPreview(): Promise<void> {
   try {
     preview.value = await commandsApi.preview(props.command.slug, args());
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   }
 }
 
@@ -40,7 +40,7 @@ async function run(): Promise<void> {
   try {
     result.value = await commandsApi.test(props.command.slug, args());
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     running.value = false;
   }

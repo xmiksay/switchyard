@@ -2,7 +2,7 @@
 // Open change sets (roadmap 2c): every pending version, grouped into the sets an approver decides
 // as a whole. Every member sees the drafts.
 import { onMounted, ref } from "vue";
-import { changesApi, ApiError, type ChangeSetView } from "@/api";
+import { errorMessage, changesApi, type ChangeSetView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -22,7 +22,7 @@ async function load(): Promise<void> {
   try {
     sets.value = await changesApi.list();
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   } finally {
     loading.value = false;
   }

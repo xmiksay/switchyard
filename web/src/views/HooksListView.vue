@@ -3,7 +3,7 @@
 // admin's; everyone reads them.
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, hooksApi } from "@/api";
+import { errorMessage, hooksApi } from "@/api";
 import type { HookView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -25,7 +25,7 @@ async function load(): Promise<void> {
   try {
     hooks.value = await hooksApi.list();
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   } finally {
     loading.value = false;
   }

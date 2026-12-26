@@ -3,7 +3,7 @@
 // list of space endpoints, always an expiry, never the control plane. A CI job or a hook outside
 // switchyard calls `/api/v1` or `/mcp/{slug}` with one. Revoking one stops it at once.
 import { computed, onMounted, ref } from "vue";
-import { ApiError, tokensApi } from "@/api";
+import { errorMessages, tokensApi } from "@/api";
 import type { TokenCreateResponse, TokenView } from "@/api";
 import { useEndpointsStore } from "@/stores/endpoints";
 import StatusPill from "@/components/StatusPill.vue";
@@ -28,7 +28,7 @@ async function load(): Promise<void> {
   try {
     tokens.value = await tokensApi.list("space");
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   }
 }
 onMounted(() => {
@@ -56,7 +56,7 @@ async function mint(): Promise<void> {
     chosen.value = [];
     await load();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     busy.value = false;
   }
@@ -67,7 +67,7 @@ async function revoke(id: string): Promise<void> {
     await tokensApi.revoke(id);
     await load();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   }
 }
 </script>

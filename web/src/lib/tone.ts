@@ -8,6 +8,12 @@ export function accessTone(access: Access): Tone {
   return access === "write" ? "write" : "read";
 }
 
+/** An upstream HTTP status: below 400 is fine, no response is neutral. */
+export function httpStatusTone(code: number | null): Tone {
+  if (code === null) return "neutral";
+  return code < 400 ? "ok" : "error";
+}
+
 /** A run's tone: its outcome once it has one, else its lifecycle state. */
 export function runTone(status: RunStatus, outcome: RunOutcome | null): Tone {
   if (outcome) return runOutcomeTone(outcome);

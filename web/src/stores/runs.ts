@@ -3,13 +3,13 @@
 // trail is exactly the case a full-list cache doesn't scale to.
 import { reactive, ref } from "vue";
 import { defineStore } from "pinia";
-import { ApiError, runsApi } from "@/api";
+import { errorMessage, runsApi } from "@/api";
 import type { RunDetailView, RunFilterParams, RunStatus, RunSummaryView } from "@/api";
 
 const PAGE_SIZE = 50;
 
 function messageOf(e: unknown): string {
-  return e instanceof ApiError ? e.message : "request failed";
+  return errorMessage(e);
 }
 
 export const useRunsStore = defineStore("runs", () => {

@@ -3,7 +3,7 @@
 // production attempt with the hook's identity) and the replay panel.
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, hooksApi } from "@/api";
+import { errorMessages, errorMessage, hooksApi } from "@/api";
 import type { DeliveryView, HookView } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import PageHeader from "@/components/PageHeader.vue";
@@ -37,7 +37,7 @@ async function load(): Promise<void> {
   try {
     hook.value = await hooksApi.get(props.slug);
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
     return;
   }
   // Deliveries are the hook's reviewers' (admin, hook.<slug>.review, the owner): absent otherwise.
@@ -51,7 +51,7 @@ async function redeliver(id: string): Promise<void> {
     await hooksApi.redeliver(props.slug, id);
     await load();
   } catch (e) {
-    actionErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    actionErrors.value = errorMessages(e);
   }
 }
 
@@ -60,7 +60,7 @@ async function remove(): Promise<void> {
     await hooksApi.remove(props.slug);
     router.push("/hooks");
   } catch (e) {
-    actionErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    actionErrors.value = errorMessages(e);
   }
 }
 

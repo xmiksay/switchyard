@@ -3,7 +3,7 @@
 // path → text). A space skill is a draft until approved.
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import type { ScopeKind, SkillSpec } from "@/api";
 import { useSkillsStore } from "@/stores/agents";
 import { useSessionStore } from "@/stores/session";
@@ -60,7 +60,7 @@ async function submit(apply = false): Promise<void> {
     else if (props.slug) await store.update(props.slug, form.value, { apply });
     router.push("/skills");
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

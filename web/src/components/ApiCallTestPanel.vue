@@ -4,7 +4,7 @@
 // renders a run's own `error`/non-ok status as a crash — only a request that couldn't even be
 // attempted (no endpoint exposes this call, a network failure) gets the error-banner treatment.
 import { computed, ref } from "vue";
-import { apiCallsApi, ApiError } from "@/api";
+import { errorMessages, apiCallsApi } from "@/api";
 import type { ApiCallTestResult, ApiCallView } from "@/api";
 import type { ToolExposure } from "@/composables/useToolExposure";
 import { runTone } from "@/lib/tone";
@@ -34,7 +34,7 @@ async function run(): Promise<void> {
   try {
     result.value = await apiCallsApi.test(props.apiCall.slug, endpointSlug.value, argsForm.value.args, includeRaw.value);
   } catch (e) {
-    requestErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    requestErrors.value = errorMessages(e);
   } finally {
     running.value = false;
   }

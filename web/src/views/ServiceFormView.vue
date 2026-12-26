@@ -3,7 +3,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import type { PackService } from "@/api";
 import { useServicesStore } from "@/stores/services";
 import PageHeader from "@/components/PageHeader.vue";
@@ -84,7 +84,7 @@ async function submit(apply = false): Promise<void> {
       router.push(`/services/${props.slug}`);
     }
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

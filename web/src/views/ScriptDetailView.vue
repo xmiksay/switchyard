@@ -20,7 +20,7 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScriptTestPanel from "@/components/ScriptTestPanel.vue";
 import TagChips from "@/components/TagChips.vue";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 
 const session = useSessionStore();
 
@@ -51,7 +51,7 @@ async function remove(apply = false): Promise<void> {
     await store.remove(props.slug, { apply });
     router.push("/scripts");
   } catch (e) {
-    deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    deleteErrors.value = errorMessages(e);
   } finally {
     deleting.value = false;
   }

@@ -4,7 +4,7 @@
 // it changes in the space is a draft approved in Changes; hooks change at once.
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, pluginsApi, type PluginApplyReport, type PluginDetail } from "@/api";
+import { errorMessages, errorMessage, pluginsApi, type PluginApplyReport, type PluginDetail } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -36,7 +36,7 @@ async function load(): Promise<void> {
   try {
     plugin.value = await pluginsApi.get(props.slug);
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   } finally {
     loading.value = false;
   }
@@ -62,7 +62,7 @@ async function uninstall(): Promise<void> {
     notice.value = `${report.objects.length} tombstone(s) proposed — the plugin goes once they are approved.`;
     await load();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     removing.value = false;
   }

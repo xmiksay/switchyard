@@ -3,11 +3,11 @@
 // plaintext is deliberately not part of this store's state — see `create` below.
 import { ref } from "vue";
 import { defineStore } from "pinia";
-import { ApiError, tokensApi } from "@/api";
+import { errorMessage, tokensApi } from "@/api";
 import type { TokenCreateRequest, TokenCreateResponse, TokenView } from "@/api";
 
 function messageOf(e: unknown): string {
-  return e instanceof ApiError ? e.message : "request failed";
+  return errorMessage(e);
 }
 
 export const useTokensStore = defineStore("tokens", () => {

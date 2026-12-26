@@ -3,7 +3,7 @@
 // API). Each arrives disabled, without a target and without a secret: copy its URL into the
 // sender, set or generate the secret, pick the approved space script that handles it, enable it.
 import { computed, onMounted, ref } from "vue";
-import { ApiError, hooksApi, type PluginHookView } from "@/api";
+import { errorMessages, hooksApi, type PluginHookView } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import StatusPill from "@/components/StatusPill.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
@@ -37,7 +37,7 @@ async function save(h: PluginHookView, change: { script?: string | null; enabled
     secrets.value[h.slug] = "";
     emit("changed");
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   }
 }
 </script>

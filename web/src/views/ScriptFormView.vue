@@ -4,7 +4,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import type { PackScript } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import { useInstancesStore } from "@/stores/instances";
@@ -103,7 +103,7 @@ async function submit(apply = false): Promise<void> {
       router.push(`/scripts/${props.slug}`);
     }
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

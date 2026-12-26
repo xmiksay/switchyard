@@ -4,7 +4,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
-import { ApiError, endpointsApi } from "@/api";
+import { errorMessages, endpointsApi } from "@/api";
 import type { PackEndpoint } from "@/api";
 import { useEndpointsStore } from "@/stores/endpoints";
 import { useApiCallsStore } from "@/stores/apiCalls";
@@ -124,7 +124,7 @@ async function submit(apply = false): Promise<void> {
       router.push(`/endpoints/${props.slug}`);
     }
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

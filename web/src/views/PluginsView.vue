@@ -2,7 +2,7 @@
 // Plugins (roadmap Fáze 5): the built-in catalog joined with what is installed. Every member
 // reads; installing, updating and uninstalling are an admin's (on the plugin's page).
 import { onMounted, ref } from "vue";
-import { ApiError, pluginsApi, type PluginSummary } from "@/api";
+import { errorMessage, pluginsApi, type PluginSummary } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -20,7 +20,7 @@ async function load(): Promise<void> {
   try {
     plugins.value = await pluginsApi.list();
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   } finally {
     loading.value = false;
   }

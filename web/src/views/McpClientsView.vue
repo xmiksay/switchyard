@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Delegation: the MCP clients you consented to (an MCP grant, 2b). Revoking one ends it at once.
 import { onMounted, ref } from "vue";
-import { ApiError, grantsApi } from "@/api";
+import { errorMessage, grantsApi } from "@/api";
 import type { GrantView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -22,7 +22,7 @@ async function load(): Promise<void> {
   try {
     grants.value = await grantsApi.listMcp();
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   } finally {
     loading.value = false;
   }
@@ -33,7 +33,7 @@ async function revoke(id: string): Promise<void> {
     await grantsApi.revoke(id);
     await load();
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   }
 }
 

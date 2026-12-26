@@ -5,7 +5,7 @@
 // what it may reach (endpoints, tools, runner labels).
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import type { AgentSpec, ScopeKind, SetupStep, SubagentSpec } from "@/api";
 import { useAgentsStore } from "@/stores/agents";
 import { useSessionStore } from "@/stores/session";
@@ -111,7 +111,7 @@ async function submit(apply = false): Promise<void> {
     else await store.update(slug, form.value, { apply });
     router.push(`/agents/${slug}`);
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

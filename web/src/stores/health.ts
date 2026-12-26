@@ -1,6 +1,6 @@
 import { ref } from "vue";
 import { defineStore } from "pinia";
-import { ApiError, healthApi } from "@/api";
+import { errorMessage, healthApi } from "@/api";
 import type { HealthView } from "@/api";
 
 export const useHealthStore = defineStore("health", () => {
@@ -14,7 +14,7 @@ export const useHealthStore = defineStore("health", () => {
     try {
       data.value = await healthApi.get();
     } catch (e) {
-      error.value = e instanceof ApiError ? e.message : "request failed";
+      error.value = errorMessage(e);
     } finally {
       loading.value = false;
     }

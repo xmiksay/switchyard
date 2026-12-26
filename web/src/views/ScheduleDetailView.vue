@@ -3,7 +3,7 @@
 // refused / manual) and "run now" (a manual firing, under the same overlap rule).
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, schedulesApi } from "@/api";
+import { errorMessages, errorMessage, schedulesApi } from "@/api";
 import type { FiringView, ScheduleView } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import PageHeader from "@/components/PageHeader.vue";
@@ -35,7 +35,7 @@ async function load(): Promise<void> {
   try {
     schedule.value = await schedulesApi.get(props.slug);
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
     return;
   }
   firings.value = await schedulesApi.firings(props.slug).catch(() => null);
@@ -48,7 +48,7 @@ async function runNow(): Promise<void> {
     const { run_id } = await schedulesApi.runNow(props.slug);
     router.push(`/runs/${run_id}`);
   } catch (e) {
-    actionErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    actionErrors.value = errorMessages(e);
     await load();
   }
 }
@@ -58,7 +58,7 @@ async function remove(): Promise<void> {
     await schedulesApi.remove(props.slug);
     router.push("/schedules");
   } catch (e) {
-    actionErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    actionErrors.value = errorMessages(e);
   }
 }
 

@@ -24,6 +24,16 @@ export class ApiError extends Error {
   }
 }
 
+/** Every message of a failed request: the server's, or a generic one for anything else. */
+export function errorMessages(e: unknown): string[] {
+  return e instanceof ApiError ? e.messages : ["request failed"];
+}
+
+/** The first message of a failed request (see [`errorMessages`]). */
+export function errorMessage(e: unknown): string {
+  return e instanceof ApiError ? e.message : "request failed";
+}
+
 function loginRedirect(): never {
   const next = encodeURIComponent(location.pathname + location.search);
   location.href = `/login?next=${next}`;

@@ -16,7 +16,7 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { ghostButtonClass } from "@/lib/formStyle";
 import { formatBytes } from "@/lib/format";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 
 const session = useSessionStore();
 
@@ -51,7 +51,7 @@ async function remove(apply = false): Promise<void> {
     // The server rejects a delete a script/api_call still references with a clean validation
     // error (`validate_write`'s "removing an entity ... catches a now-dangling reference" side
     // effect) — surface that message, not a generic failure.
-    deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    deleteErrors.value = errorMessages(e);
   } finally {
     deleting.value = false;
   }

@@ -6,6 +6,7 @@
 import { ref } from "vue";
 import type { ScriptCallView } from "@/api";
 import { formatBytes } from "@/lib/format";
+import { httpStatusTone } from "@/lib/tone";
 import JsonViewer from "@/components/JsonViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
 
@@ -23,11 +24,6 @@ function toggle(seq: number): void {
 function hasResponse(call: ScriptCallView): boolean {
   return call.status_code !== null;
 }
-
-function statusTone(code: number | null): "ok" | "error" | "neutral" {
-  if (code === null) return "neutral";
-  return code < 400 ? "ok" : "error";
-}
 </script>
 
 <template>
@@ -42,7 +38,7 @@ function statusTone(code: number | null): "ok" | "error" | "neutral" {
         <span class="w-8 shrink-0 text-xs text-ink-faint">#{{ call.seq }}</span>
         <span class="shrink-0 font-medium text-ink">{{ call.api_call_slug }}</span>
         <span class="shrink-0 text-xs text-ink-faint">via {{ call.service_slug }}</span>
-        <StatusPill :label="call.status_code !== null ? String(call.status_code) : 'no response'" :tone="statusTone(call.status_code)" />
+        <StatusPill :label="call.status_code !== null ? String(call.status_code) : 'no response'" :tone="httpStatusTone(call.status_code)" />
         <span class="text-xs text-ink-dim">{{ formatBytes(call.response_bytes) }}</span>
         <span v-if="hasResponse(call)" class="ml-auto shrink-0 text-xs text-ink-faint">{{ expanded.has(call.seq) ? "hide" : "show" }} body</span>
       </button>

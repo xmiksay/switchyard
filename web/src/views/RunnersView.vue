@@ -4,7 +4,7 @@
 // daemon; revoking or deleting a runner ends its connection and interrupts what it runs. The k8s
 // pool (Fáze 9) is listed too: the environment configures it; revoking it stops it until deleted.
 import { computed, onMounted, ref } from "vue";
-import { ApiError, runnersApi } from "@/api";
+import { errorMessages, runnersApi } from "@/api";
 import type { RunnerRegistered, RunnerView, ScopeKind } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import PageHeader from "@/components/PageHeader.vue";
@@ -34,7 +34,7 @@ async function load(): Promise<void> {
   try {
     runners.value = await runnersApi.list();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     loading.value = false;
   }
@@ -58,7 +58,7 @@ async function register(): Promise<void> {
     labels.value = "";
     await load();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   }
 }
 
@@ -69,7 +69,7 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
     await (what === "revoke" ? runnersApi.revoke(r.id) : runnersApi.remove(r.id));
     await load();
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     busy.value = null;
   }

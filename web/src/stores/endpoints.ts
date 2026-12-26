@@ -2,7 +2,7 @@
 // (`GET /api/endpoints/{slug}/plan`) is a separate, per-slug cached fetch, not part of `EndpointView`.
 import { ref } from "vue";
 import { defineStore } from "pinia";
-import { ApiError, endpointsApi } from "@/api";
+import { errorMessage, endpointsApi } from "@/api";
 import type { PlanView } from "@/api";
 import { createResourceStore } from "./createResourceStore";
 
@@ -20,7 +20,7 @@ export const useEndpointPlanStore = defineStore("endpointPlan", () => {
     try {
       plans.value[slug] = await endpointsApi.plan(slug);
     } catch (e) {
-      error.value = e instanceof ApiError ? e.message : "request failed";
+      error.value = errorMessage(e);
     } finally {
       loading.value = false;
     }

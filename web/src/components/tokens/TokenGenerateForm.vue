@@ -3,7 +3,7 @@
 // full `TokenCreateResponse` up to the parent view via `created` and resets, so the one-time
 // reveal lives in exactly one place (TokenRevealPanel), not duplicated here.
 import { computed, onMounted, ref } from "vue";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import type { TokenCreateResponse } from "@/api";
 import { useTokensStore } from "@/stores/tokens";
 import { useEndpointsStore } from "@/stores/endpoints";
@@ -60,7 +60,7 @@ async function submit(): Promise<void> {
     reset();
     emit("created", created);
   } catch (e) {
-    errors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    errors.value = errorMessages(e);
   } finally {
     submitting.value = false;
   }

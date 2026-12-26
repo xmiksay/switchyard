@@ -16,7 +16,7 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { accessTone } from "@/lib/tone";
 import { ghostButtonClass } from "@/lib/formStyle";
-import { ApiError } from "@/api";
+import { errorMessages } from "@/api";
 import type { PackAliasTarget } from "@/api";
 
 const session = useSessionStore();
@@ -42,7 +42,7 @@ async function remove(apply = false): Promise<void> {
     await store.remove(props.slug, { apply });
     router.push("/endpoints");
   } catch (e) {
-    deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    deleteErrors.value = errorMessages(e);
   } finally {
     deleting.value = false;
   }

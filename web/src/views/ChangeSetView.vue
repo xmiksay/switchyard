@@ -4,7 +4,7 @@
 // screen showed — a set that moved meanwhile is refused (409) and reloaded.
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { changesApi, ApiError, type ChangeEntry, type ChangeSetDetail, type Decision } from "@/api";
+import { errorMessages, errorMessage, changesApi, ApiError, type ChangeEntry, type ChangeSetDetail, type Decision } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -36,7 +36,7 @@ async function load(): Promise<void> {
   try {
     detail.value = await changesApi.get(props.versionId);
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : "request failed";
+    error.value = errorMessage(e);
   } finally {
     loading.value = false;
   }
@@ -61,7 +61,7 @@ async function decide(decision: Decision): Promise<void> {
     await changesApi.decide(props.versionId, decision, detail.value.set_hash);
     router.push("/changes");
   } catch (e) {
-    decisionErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    decisionErrors.value = errorMessages(e);
     if (e instanceof ApiError && e.status === 409) await load();
   } finally {
     deciding.value = false;

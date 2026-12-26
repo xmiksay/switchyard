@@ -3,7 +3,7 @@
 // panel, but a script's own outcome is a returned value or a structured `ScriptFailure`, not a
 // raw/projected pair, so this renders that shape instead of forcing ApiCallTestPanel's layout.
 import { computed, ref } from "vue";
-import { ApiError, scriptsApi } from "@/api";
+import { errorMessages, scriptsApi } from "@/api";
 import type { ScriptTestResult, ScriptView } from "@/api";
 import type { ToolExposure } from "@/composables/useToolExposure";
 import { runTone } from "@/lib/tone";
@@ -35,7 +35,7 @@ async function run(): Promise<void> {
   try {
     result.value = await scriptsApi.test(props.script.slug, endpointSlug.value, argsForm.value.args, includeRaw.value);
   } catch (e) {
-    requestErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
+    requestErrors.value = errorMessages(e);
   } finally {
     running.value = false;
   }
