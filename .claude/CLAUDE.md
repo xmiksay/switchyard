@@ -353,6 +353,10 @@ deployment-specific lives here.
   router on a loopback port (lease TTL 1 s) and runs the **real** daemon as a task (shim
   `CARGO_BIN_EXE_switchyard`); `command_support::raw` drives the protocol by hand; tests call
   `server::runners::supervisor::sweep` inline.
+- **Every route has a row in `tests/it/route_table.rs`** (method, path, and why it is public if
+  it is): `route_authz` checks the table equals the `.route("…")` paths under `src/server` and
+  walks it as an anonymous caller (`401`, `WWW-Authenticate` on bearer surfaces), a service token
+  on `/api` (`401`) and a member on another member's objects (`404`).
 - **A `lease` frame carries credentials:** never log a `ServerFrame` (`kind()` is loggable).
 - **F3 tests share `tests/it/trigger_support`** (the 2d world plus endpoint `w` and scripts `echo`,
   `read-fail`, `write-fail`, `child-write-fail`, `slow`, `needs-n`); `dispatcher::drain` and

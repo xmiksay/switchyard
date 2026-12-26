@@ -104,6 +104,8 @@ mod resolve;
 mod resolve_scope;
 mod retention;
 mod retention_mcp_grant;
+mod route_authz;
+mod route_table;
 mod run_audit_calls;
 mod run_audit_detail;
 mod run_endpoint_grants;

@@ -17,7 +17,7 @@ use switchyard::model::{Access, ApiCall, EndpointDef, Origin, Pagination, Scope,
 use switchyard::store::Stores;
 use uuid::Uuid;
 
-use api_support::{admin, anonymous, bearer, setup};
+use api_support::{admin, setup};
 
 fn slug(s: &str) -> switchyard::model::Slug {
     s.parse().expect("valid slug")
@@ -98,25 +98,6 @@ async fn me_reports_the_calling_session() -> Result<()> {
     assert_eq!(body["kind"], json!("session"));
     // No `is_admin` flag any more: the caller's roles and permissions (2a authz) replace it.
     assert!(body.get("is_admin").is_none());
-
-    h.db.teardown().await
-}
-
-#[tokio::test]
-async fn no_route_in_this_module_accepts_a_bearer_token_or_no_credential() -> Result<()> {
-    let h = setup().await?;
-
-    for path in ["/api/health", "/api/me", "/api/services", "/api/tags"] {
-        let (status, _) = anonymous(&h, Method::GET, path).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "anonymous GET {path}");
-
-        let (status, _) = bearer(&h, Method::GET, path, &h.mcp_token, None).await;
-        assert_eq!(
-            status,
-            StatusCode::UNAUTHORIZED,
-            "a service token GET {path} must never construct a Caller"
-        );
-    }
 
     h.db.teardown().await
 }

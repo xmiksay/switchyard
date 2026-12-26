@@ -1,0 +1,302 @@
+//! The whole route table walked as callers that must get nothing (Fáze H): an anonymous request,
+//! a service token on the session-only `/api`, and a member reaching another member's personal
+//! objects. The table (`route_table`) is checked against the routes `src/server` declares, so a
+//! new route without a row fails here first.
+//!
+//! Limits, by design: methods come from the table (the parity check compares paths), and the
+//! foreign walk sends no body, so it covers `GET`, `DELETE` and the body-less `POST` actions.
+
+use crate::api_support;
+use crate::route_table::{ROUTES, Route};
+
+use std::collections::BTreeSet;
+
+use anyhow::{Context, Result};
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use serde_json::json;
+use tower::ServiceExt;
+
+use api_support::{Harness, as_cookie, setup};
+use switchyard::model::{Scope, Slug};
+
+/// Every `.route("…")` path under `src/server`, `/api`-prefixed where `server::api` nests it.
+fn declared() -> Result<BTreeSet<String>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/server");
+    let re = regex::Regex::new(r#"\.route\(\s*"([^"]+)""#)?;
+    let mut out = BTreeSet::new();
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).with_context(|| format!("{}", dir.display()))? {
+            let path = entry?.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let api = path.starts_with(root.join("api"));
+            for c in re.captures_iter(&std::fs::read_to_string(&path)?) {
+                let p = &c[1];
+                out.insert(if api {
+                    format!("/api{p}")
+                } else {
+                    p.to_owned()
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn the_table_lists_every_declared_route() -> Result<()> {
+    let table: BTreeSet<String> = ROUTES.iter().map(|r| r.path.to_owned()).collect();
+    let declared = declared()?;
+    let missing: Vec<_> = declared.difference(&table).collect();
+    let stale: Vec<_> = table.difference(&declared).collect();
+    assert!(missing.is_empty(), "routes without a row: {missing:?}");
+    assert!(stale.is_empty(), "rows without a route: {stale:?}");
+    Ok(())
+}
+
+/// `path` with every `{param}` filled in: ids as a fresh uuid, the rest as `x`.
+fn concrete(path: &str) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    path.split('/')
+        .map(|seg| match seg {
+            "{id}" | "{version_id}" => id.clone(),
+            "{*rest}" | "{*path}" => "x/y".to_owned(),
+            s if s.starts_with('{') => "x".to_owned(),
+            s => s.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn method(r: &Route) -> Method {
+    match r.method {
+        "ANY" => Method::GET,
+        m => m.parse().unwrap_or(Method::GET),
+    }
+}
+
+fn bearer_only(path: &str) -> bool {
+    path == "/mcp" || path.starts_with("/mcp/") || path.starts_with("/api/v1")
+}
+
+async fn send(
+    h: &Harness,
+    method: Method,
+    path: &str,
+    auth: Option<(&str, &str)>,
+) -> Result<(StatusCode, bool)> {
+    let mut req = Request::builder().method(method).uri(path);
+    if let Some((name, value)) = auth {
+        req = req.header(name, value);
+    }
+    let resp = h.router.clone().oneshot(req.body(Body::empty())?).await?;
+    Ok((
+        resp.status(),
+        resp.headers().contains_key(header::WWW_AUTHENTICATE),
+    ))
+}
+
+#[tokio::test]
+async fn no_route_takes_an_anonymous_caller() -> Result<()> {
+    let h = setup().await?;
+    for r in ROUTES.iter().filter(|r| r.public.is_none()) {
+        let path = concrete(r.path);
+        let (status, challenge) = send(&h, method(r), &path, None).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{} {path}", r.method);
+        if bearer_only(r.path) {
+            assert!(challenge, "{} {path}: no WWW-Authenticate", r.method);
+        }
+    }
+    h.db.teardown().await
+}
+
+#[tokio::test]
+async fn no_session_route_takes_a_service_token() -> Result<()> {
+    let h = setup().await?;
+    let bearer = format!("Bearer {}", h.mcp_token);
+    for r in ROUTES
+        .iter()
+        .filter(|r| r.public.is_none() && r.path.starts_with("/api") && !bearer_only(r.path))
+    {
+        let path = concrete(r.path);
+        let (status, _) = send(&h, method(r), &path, Some(("authorization", &bearer))).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{} {path}", r.method);
+    }
+    h.db.teardown().await
+}
+
+/// A's personal objects, by the route prefix that addresses them.
+struct Mine {
+    owner: uuid::Uuid,
+    cookie: String,
+    ids: Vec<(&'static str, String)>,
+}
+
+async fn created(h: &Harness, cookie: &str, path: &str, body: serde_json::Value) -> Result<()> {
+    let (status, resp) = as_cookie(h, cookie, Method::POST, path, Some(body)).await;
+    anyhow::ensure!(status == StatusCode::CREATED, "{path}: {status} {resp:?}");
+    Ok(())
+}
+
+async fn alices(h: &Harness) -> Result<Mine> {
+    let (owner, cookie) = h.cookie_for(&["member", "editor"]).await?;
+    let base = "http://127.0.0.1:9";
+    created(
+        h,
+        &cookie,
+        "/api/services",
+        json!({"slug": "a-svc", "base_url": base,
+        "origin_allowlist": [base], "timeout_ms": 5000, "max_concurrency": 4,
+        "max_response_bytes": 100000}),
+    )
+    .await?;
+    created(
+        h,
+        &cookie,
+        "/api/api_calls",
+        json!({"slug": "a-call", "service": "a-svc",
+        "method": "GET", "path_template": "/x", "access": "read"}),
+    )
+    .await?;
+    created(
+        h,
+        &cookie,
+        "/api/scripts",
+        json!({"slug": "a-script", "source": "1"}),
+    )
+    .await?;
+    created(
+        h,
+        &cookie,
+        "/api/endpoints",
+        json!({"slug": "a-ep", "items": [{"script": "a-script"}]}),
+    )
+    .await?;
+    created(
+        h,
+        &cookie,
+        "/api/instances",
+        json!({"slug": "a-inst", "service": "a-svc"}),
+    )
+    .await?;
+    created(
+        h,
+        &cookie,
+        "/api/authorizations",
+        json!({"slug": "a-auth", "kind": "token",
+        "credential": "t"}),
+    )
+    .await?;
+    let scope = Scope::User(owner);
+    let slug = |s: &str| -> Result<Slug> { s.parse().context("slug") };
+    let mut cmd = crate::command_support::command("a-cmd", &["true"], Vec::new());
+    cmd.scope = scope;
+    h.stores.command().create(&cmd).await.context("command")?;
+    let skill = switchyard::agent::SkillDef {
+        scope,
+        slug: slug("a-skill")?,
+        spec: crate::agent_support::skill(),
+    };
+    h.stores.skill().put(&skill, true).await.context("skill")?;
+    let mut spec = crate::agent_support::reviewer();
+    spec.endpoints.clear();
+    spec.skills.clear();
+    spec.allowed_tools = vec!["Read".into()];
+    let agent = switchyard::agent::AgentDef {
+        scope,
+        slug: slug("a-agent")?,
+        spec,
+    };
+    h.stores.agent().put(&agent, true).await.context("agent")?;
+    let (runner, _) = h
+        .stores
+        .runner()
+        .create(
+            "a-runner",
+            scope,
+            &BTreeSet::new(),
+            Some(owner),
+            std::time::Duration::from_secs(60),
+        )
+        .await?;
+    let token = h
+        .stores
+        .service_token()
+        .mint(owner, "a".into(), None, BTreeSet::new(), false)
+        .await?;
+    let (status, ran) = as_cookie(
+        h,
+        &cookie,
+        Method::POST,
+        "/api/scripts/a-script/test",
+        Some(json!({"args": {}, "endpoint": "a-ep"})),
+    )
+    .await;
+    anyhow::ensure!(status == StatusCode::OK, "test run: {status} {ran:?}");
+    let run = ran["run_id"].as_str().context("run_id")?.to_owned();
+    Ok(Mine {
+        owner,
+        cookie,
+        ids: vec![
+            ("/api/services/", "a-svc".into()),
+            ("/api/api_calls/", "a-call".into()),
+            ("/api/scripts/", "a-script".into()),
+            ("/api/endpoints/", "a-ep".into()),
+            ("/api/instances/", "a-inst".into()),
+            ("/api/authorizations/", "a-auth".into()),
+            ("/api/commands/", "a-cmd".into()),
+            ("/api/skills/", "a-skill".into()),
+            ("/api/agents/", "a-agent".into()),
+            ("/api/runners/", runner.id.to_string()),
+            ("/api/tokens/", token.record.id.to_string()),
+            ("/api/runs/", run),
+        ],
+    })
+}
+
+#[tokio::test]
+async fn a_member_never_reaches_another_members_objects() -> Result<()> {
+    let h = setup().await?;
+    let a = alices(&h).await?;
+    let (_, bob) = h.cookie_for(&["member"]).await?;
+    let mut walked = 0;
+    for r in ROUTES.iter().filter(|r| r.public.is_none()) {
+        let Some((prefix, id)) = a.ids.iter().find(|(p, _)| r.path.starts_with(p)) else {
+            continue;
+        };
+        let body_less = matches!(r.method, "GET" | "DELETE")
+            || r.path.ends_with("/revoke")
+            || r.path.ends_with("/cancel");
+        if !body_less {
+            continue;
+        }
+        let rest = &r.path[prefix.len()..];
+        let tail = rest
+            .split_once('/')
+            .map(|(_, t)| format!("/{t}"))
+            .unwrap_or_default();
+        let path = format!("{prefix}{id}{tail}");
+        let (status, _) = as_cookie(&h, &bob, method(r), &path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{} {path}", r.method);
+        walked += 1;
+    }
+    assert!(walked >= 27, "walked only {walked} routes");
+    // Everything is still there for its owner.
+    let (status, _) = as_cookie(&h, &a.cookie, Method::GET, "/api/scripts/a-script", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        h.stores
+            .command()
+            .get(Scope::User(a.owner), &"a-cmd".parse()?)
+            .await?
+            .is_some()
+    );
+    h.db.teardown().await
+}
