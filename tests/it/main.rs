@@ -64,6 +64,7 @@ mod hooks_dedupe;
 mod hooks_dispatch;
 mod hooks_intake;
 mod hooks_replay;
+mod hooks_seen_bodies;
 mod http_status;
 mod http_upstream_pagination;
 mod http_upstream_timeouts;

@@ -348,7 +348,8 @@ Přijato po review:
 - **Odebrání role v IdP** se projeví při příští obnově grantu nebo po `SY_PERMS_TTL`. Okamžité
   zablokování řeší `user disable` (B4).
 - **Hypotetické nálezy B6–B8** (`/proc` serveru, replay bez timestampu, hádání
-  `state_compare`) se neřeší. *B6 je od F4 zavřený `PR_SET_DUMPABLE=0`.*
+  `state_compare`) se neřeší. *B6 je od F4 zavřený `PR_SET_DUMPABLE=0`, B7 od Fáze H
+  (otisky těl v `hook_seen_bodies` přežijí retenci doručení).*
 
 Otevřené nálezy z review (medium/low), k zapracování v příslušné fázi:
 

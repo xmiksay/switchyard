@@ -103,6 +103,7 @@ impl<C: Conn> HookStore<C> {
         to_model(&self.db, self.row(id).await?).await
     }
 
+    /// Seals and stores the hook's secret and forgets its kept body fingerprints.
     pub async fn set_secret(&self, id: Uuid, secret: &Secret) -> Result<(), StoreError> {
         let sealed = self
             .secrets
@@ -120,6 +121,15 @@ impl<C: Conn> HookStore<C> {
         .update(&self.db)
         .await
         .map_err(db_err("hook::set_secret"))?;
+        // Old signatures no longer pass, so the body fingerprints kept past retention go.
+        self.db
+            .execute(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Postgres,
+                "DELETE FROM hook_seen_bodies WHERE hook_id = $1",
+                [id.into()],
+            ))
+            .await
+            .map_err(db_err("hook::set_secret"))?;
         Ok(())
     }
 

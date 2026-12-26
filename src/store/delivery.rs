@@ -6,8 +6,8 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QueryResult, QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QueryResult, QuerySelect, Statement,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -106,24 +106,34 @@ impl DeliveryStore {
     }
 
     /// Whether the hook already has delivery `delivery_id` — or, when `body_sha256` is set, a
-    /// delivery with that body — whatever its status.
+    /// delivery with that body, or had one before retention purged it (`hook_seen_bodies`) —
+    /// whatever its status.
     pub async fn exists(
         &self,
         hook_id: Uuid,
         delivery_id: &str,
         body_sha256: Option<&str>,
     ) -> Result<bool, StoreError> {
-        let mut same = Condition::any().add(hook_deliveries::Column::DeliveryId.eq(delivery_id));
-        if let Some(h) = body_sha256 {
-            same = same.add(hook_deliveries::Column::BodySha256.eq(h));
-        }
-        let n = hook_deliveries::Entity::find()
-            .filter(hook_deliveries::Column::HookId.eq(hook_id))
-            .filter(same)
-            .count(&self.db)
+        let row = self
+            .db
+            .query_one(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT EXISTS (SELECT 1 FROM hook_deliveries WHERE hook_id = $1 \
+                     AND (delivery_id = $2 OR body_sha256 = $3)) \
+                 OR EXISTS (SELECT 1 FROM hook_seen_bodies WHERE hook_id = $1 \
+                     AND body_sha256 = $3) AS seen",
+                [
+                    hook_id.into(),
+                    delivery_id.into(),
+                    body_sha256.map(str::to_owned).into(),
+                ],
+            ))
             .await
             .map_err(db_err("delivery::exists"))?;
-        Ok(n > 0)
+        row.map(|r| r.try_get::<bool>("", "seen"))
+            .transpose()
+            .map(|seen| seen.unwrap_or(false))
+            .map_err(db_err("delivery::exists"))
     }
 
     /// How many of the hook's deliveries wait for a run.
@@ -276,15 +286,33 @@ impl DeliveryStore {
         Ok(rows.into_iter().map(to_model).collect())
     }
 
-    /// Deletes finished deliveries received before `before` (the dedupe window ends with them).
+    /// Deletes finished deliveries received before `before`, keeping each one's body
+    /// fingerprint in `hook_seen_bodies` (in the same statement), so the body-dedupe outlives it.
     pub async fn purge(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
-        let res = hook_deliveries::Entity::delete_many()
-            .filter(hook_deliveries::Column::ReceivedAt.lt(before))
-            .filter(hook_deliveries::Column::Status.is_in(["succeeded", "failed", "refused"]))
-            .exec(&self.db)
+        let row = self
+            .db
+            .query_one(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "WITH gone AS (
+                     DELETE FROM hook_deliveries
+                     WHERE received_at < $1 AND status IN ('succeeded', 'failed', 'refused')
+                     RETURNING hook_id, body_sha256, received_at
+                 ), kept AS (
+                     INSERT INTO hook_seen_bodies (hook_id, body_sha256, first_seen)
+                     SELECT hook_id, body_sha256, min(received_at)::date FROM gone
+                     WHERE body_sha256 IS NOT NULL GROUP BY 1, 2
+                     ON CONFLICT DO NOTHING
+                 )
+                 SELECT count(*) AS n FROM gone",
+                [before.into()],
+            ))
             .await
             .map_err(db_err("delivery::purge"))?;
-        Ok(res.rows_affected)
+        let n = row
+            .map(|r| r.try_get::<i64>("", "n"))
+            .transpose()
+            .map_err(db_err("delivery::purge"))?;
+        Ok(n.unwrap_or(0).max(0) as u64)
     }
 
     async fn exec(

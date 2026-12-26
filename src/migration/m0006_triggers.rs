@@ -16,7 +16,9 @@
 //! the dedupe, and for a hook whose signature covers no timestamp also the partial
 //! `UNIQUE (hook_id, body_sha256)` (Rozhodnutí 3/O5: its id header is unsigned, so a captured
 //! body re-sent under a new id is the same delivery). Both are unique keys, so the intake's
-//! `ON CONFLICT DO NOTHING` is race-free. **Firings** record every due time of a schedule once (`UNIQUE (schedule_id,
+//! `ON CONFLICT DO NOTHING` is race-free. A finished delivery's body fingerprint outlives the
+//! delivery's retention in `hook_seen_bodies` (hook, sha256, first day seen), so an old captured
+//! body stays a duplicate; rotating the hook's secret clears them (old signatures no longer pass). **Firings** record every due time of a schedule once (`UNIQUE (schedule_id,
 //! scheduled_for)`): `started` / `manual` with their run, `skipped` (overlap), `missed` (the
 //! server was down), `refused` (a broken trigger, a gate that did not pass).
 
@@ -80,6 +82,12 @@ const UP: &[&str] = &[
     "CREATE INDEX ix_hook_deliveries_due ON hook_deliveries (next_attempt_at)
         WHERE status = 'pending'",
     "CREATE INDEX ix_hook_deliveries_received ON hook_deliveries (hook_id, received_at)",
+    "CREATE TABLE hook_seen_bodies (
+        hook_id     uuid NOT NULL REFERENCES hooks(id) ON DELETE CASCADE,
+        body_sha256 text NOT NULL,
+        first_seen  date NOT NULL,
+        PRIMARY KEY (hook_id, body_sha256)
+    )",
     "CREATE TABLE schedules (
         id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
         slug             text        NOT NULL,
@@ -121,6 +129,7 @@ const DOWN: &[&str] = &[
     "DROP INDEX ux_grants_trigger",
     "DROP TABLE schedule_firings",
     "DROP TABLE schedules",
+    "DROP TABLE hook_seen_bodies",
     "DROP TABLE hook_deliveries",
     "DROP TABLE hooks",
 ];

@@ -85,8 +85,8 @@ pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
 }
 
 /// Deletes finished hook deliveries and schedule firings older than `days` (`0`: keep). A
-/// delivery's dedupe ends with it; an `hmac` preset with a timestamp still refuses an old replay
-/// (its window is at most an hour, and a retention is at least a day).
+/// delivery's id dedupe ends with it, its body fingerprint does not (`hook_seen_bodies`, kept by
+/// `DeliveryStore::purge`); an `hmac` preset with a timestamp refuses an old replay by its window.
 pub async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
     if days == 0 {
         return;
