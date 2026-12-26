@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatItem } from "@/api";
-import { formatSpan, groupChat, msUntil, parseChatLines } from "./chat";
+import { formatSpan, groupChat, msUntil, parseChatLines, readAllPages } from "./chat";
 
 const author = { kind: "user", user_id: "u1" };
 
@@ -79,5 +79,18 @@ describe("chat lib", () => {
     expect(formatSpan(65_000)).toBe("1m 05s");
     expect(formatSpan(4200)).toBe("4s");
     expect(formatSpan(null)).toBe("—");
+  });
+
+  it("assembles a run longer than one page", async () => {
+    const run = Array.from({ length: 7 }, (_, i) => ({ seq: i + 1, line: `l${i + 1}` }));
+    const calls: number[] = [];
+    const page = async (after: number, limit: number) => {
+      calls.push(after);
+      return run.filter((l) => l.seq > after).slice(0, limit);
+    };
+    const all = await readAllPages(page, 0, 3);
+    expect(all.map((l) => l.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(calls).toEqual([0, 3, 6]);
+    expect(await readAllPages(page, 7, 3)).toEqual([]);
   });
 });

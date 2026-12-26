@@ -5,7 +5,7 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { ApiError, agentSessionsApi, runsApi } from "@/api";
 import type { ChatItem, SessionView } from "@/api";
-import { parseChatLines } from "@/lib/chat";
+import { parseChatLines, readAllPages } from "@/lib/chat";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -17,6 +17,7 @@ import SessionHeader from "@/components/chat/SessionHeader.vue";
 
 const props = defineProps<{ slug: string; id: string }>();
 const STREAMS = ["chat", "input"];
+const PAGE = 1000;
 const session = ref<SessionView | null>(null);
 const loadError = ref<string | null>(null);
 const errors = ref<string[]>([]);
@@ -31,7 +32,8 @@ const items = computed(() => (session.value?.runs ?? []).flatMap((r) => lines.va
 
 async function readRun(run: string): Promise<void> {
   const known = lines.value[run] ?? { seq: 0, items: [] };
-  const more = await runsApi.output(run, known.seq, STREAMS);
+  // A long run spans several pages; read them all, not just the first.
+  const more = await readAllPages((after, limit) => runsApi.output(run, after, STREAMS, limit), known.seq, PAGE);
   if (!more.length && lines.value[run]) return;
   lines.value = {
     ...lines.value,

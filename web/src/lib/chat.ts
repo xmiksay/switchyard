@@ -202,3 +202,20 @@ export function formatSpan(ms: number | null): string {
   const m = Math.floor(s / 60);
   return m > 0 ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }
+
+/** Reads every page of a run's output after `afterSeq`: `page` fetches at most `limit` lines
+ * after a seq, and a page shorter than `limit` is the last one. */
+export async function readAllPages<L extends { seq: number }>(
+  page: (afterSeq: number, limit: number) => Promise<L[]>,
+  afterSeq: number,
+  limit: number,
+): Promise<L[]> {
+  const all: L[] = [];
+  let seq = afterSeq;
+  for (;;) {
+    const more = await page(seq, limit);
+    all.push(...more);
+    if (more.length < limit) return all;
+    seq = more[more.length - 1].seq;
+  }
+}
