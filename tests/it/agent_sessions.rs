@@ -133,6 +133,12 @@ async fn stop_mid_turn_then_continue_on_a_new_run() -> Result<()> {
         stderr.contains("message 1: go on scenario:turn"),
         "{stderr}"
     );
+    let (session_cost, by_message) = costs(&w, &id).await?;
+    assert!(session_cost > 0.0, "the continuation's turn cost something");
+    assert!(
+        (session_cost - by_message).abs() < 1e-9,
+        "the stopped message keeps no turn: {session_cost} vs {by_message}"
+    );
     let _ = std::fs::remove_file(pidfile);
     w.db.teardown().await
 }
@@ -152,6 +158,11 @@ async fn a_crash_mid_turn_keeps_the_partial_chat_and_continues() -> Result<()> {
     let (status, sent) = session::send(&w, &w.admin_cookie, &id, "again scenario:turn").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{sent:?}");
     session::wait(&w, &id, session::turns(1)).await?;
+    let (session_cost, by_message) = costs(&w, &id).await?;
+    assert!(
+        (session_cost - by_message).abs() < 1e-9,
+        "the crashed message keeps no turn: {session_cost} vs {by_message}"
+    );
     w.db.teardown().await
 }
 
@@ -173,6 +184,24 @@ async fn a_server_restart_interrupts_and_the_session_continues() -> Result<()> {
     let v = session::wait(&w, &id, session::turns(2)).await?;
     assert_eq!(v["runs"].as_array().map(Vec::len), Some(2));
     w.db.teardown().await
+}
+
+/// The session's cost and the sum of its messages' costs (each turn charged once).
+async fn costs(w: &crate::nested_support::World, session: &str) -> Result<(f64, f64)> {
+    use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+    let row =
+        w.db.conn
+            .query_one(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT s.cost_usd::float8 AS session, \
+                   (SELECT COALESCE(SUM(m.cost_usd), 0)::float8 FROM agent_messages m \
+                     WHERE m.session_id = s.id) AS messages \
+                 FROM agent_sessions s WHERE s.id = $1",
+                [session.parse::<uuid::Uuid>()?.into()],
+            ))
+            .await?
+            .context("session")?;
+    Ok((row.try_get("", "session")?, row.try_get("", "messages")?))
 }
 
 async fn token_hash(w: &crate::nested_support::World, run: &str) -> Result<Option<String>> {

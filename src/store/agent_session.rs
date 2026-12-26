@@ -360,6 +360,15 @@ impl AgentSessionStore {
             .ok_or(StoreError::NotFound)?
             .try_get::<i32>("", "turn")
             .map_err(db_err(ctx))?;
+        // A message whose turn never ended (Stop, a crash, a run's end) gives the number up,
+        // or this turn's cost would be charged to its author too.
+        txn.execute(stmt(
+            "UPDATE agent_messages SET answered_turn = NULL \
+             WHERE session_id = $1 AND answered_turn >= $2",
+            vec![session_id.into(), turn.into()],
+        ))
+        .await
+        .map_err(db_err(ctx))?;
         txn.execute(stmt(
             "UPDATE agent_messages SET delivered_at = now(), run_id = $2, answered_turn = $3 \
              WHERE id = $1",
