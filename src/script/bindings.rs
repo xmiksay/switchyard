@@ -259,6 +259,9 @@ pub fn register(module: &mut Module, host: Host) -> Result<(), ContextError> {
                 });
                 async move {
                     let batch = match batch {
+                        // Nothing to call (a filtered list came out empty): nothing sent, no
+                        // write marked.
+                        Ok(b) if b.is_empty() => return ok(&Json::Array(Vec::new())),
                         Ok(b) => b,
                         Err(e) => return err(&e),
                     };

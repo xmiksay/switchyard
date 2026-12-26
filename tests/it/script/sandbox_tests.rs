@@ -92,3 +92,15 @@ async fn a_calls_own_timeout_stays_catchable() {
         .expect("the script handles its own slow call");
     assert_eq!(value, serde_json::json!("send"));
 }
+
+#[tokio::test]
+async fn api_many_of_nothing_is_an_empty_list() {
+    let f = Fixture::start().await;
+    let script_slug = slug("demo-script");
+    let plan = plan_with_script(&f, &script_slug);
+    let source = r#"api_many("items", "item", []).await?"#;
+    let value = run(&plan, Budgets::default(), &script_slug, &script_def(source))
+        .await
+        .expect("an empty batch is no error");
+    assert_eq!(value, serde_json::json!([]));
+}
