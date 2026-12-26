@@ -52,13 +52,25 @@ pub(crate) fn charge(budget: &mut usize, len: usize) -> bool {
     }
 }
 
+/// What a line costs the stream's budget: the bytes of the text handed on (invalid UTF-8 already
+/// replaced, as the server receives it), plus the `…` a line past [`MAX_LINE_BYTES`] gains when it
+/// is cut. Never less than what the server charges for the same line, so a runner within its
+/// limit is never cut by the server.
+fn charged_len(line: &str) -> usize {
+    if line.len() > MAX_LINE_BYTES {
+        line.len() + '…'.len_utf8()
+    } else {
+        line.len()
+    }
+}
+
 impl Tap {
     async fn send(&mut self, raw: &[u8]) {
         let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-        if !charge(&mut self.budget, raw.len()) {
+        let line = String::from_utf8_lossy(&raw[..raw.len().min(self.keep + 1)]).into_owned();
+        if !charge(&mut self.budget, charged_len(&line)) {
             return;
         }
-        let line = String::from_utf8_lossy(&raw[..raw.len().min(self.keep + 1)]).into_owned();
         let line = OutputLine {
             stream: self.stream,
             line,
@@ -209,5 +221,40 @@ mod tests {
         assert!(!shown.contains("SECRE"), "a prefix of the secret leaked");
         assert!(shown.starts_with(&"x".repeat(4090)));
         assert!(shown.ends_with("***…"), "{}", &shown[4080..]);
+    }
+
+    #[tokio::test]
+    async fn the_server_counts_what_the_runner_counted() {
+        // Invalid UTF-8 grows threefold as U+FFFD; a long line gains its `…` when cut.
+        let mut data = Vec::new();
+        for i in 0..40 {
+            let len = if i % 4 == 0 { MAX_LINE_BYTES + 50 } else { 700 };
+            data.extend(std::iter::repeat_n(0xFFu8, len));
+            data.push(b'\n');
+        }
+        let budget = 30_000;
+        let (tx, mut rx) = mpsc::channel(64);
+        let tap = Tap {
+            tx,
+            stream: Stream::Stdout,
+            budget,
+            keep: MAX_LINE_BYTES,
+            lossless: false,
+        };
+        reader(Some(std::io::Cursor::new(data)), 10, Some(tap))
+            .collect(Duration::from_secs(5))
+            .await;
+        let mut server = crate::runtime::Received::new(budget);
+        let mut sent = 0;
+        while let Ok(l) = rx.try_recv() {
+            // What the daemon puts on the wire (`runner::daemon::jobs`).
+            let wire = crate::command::output::mask_line(&l.line, MAX_LINE_BYTES, &[] as &[&str]);
+            let stored = server.take("stdout", &wire, &[]);
+            assert_eq!(stored.as_deref(), Some(wire.as_str()));
+            sent += 1;
+        }
+        assert!(sent > 3, "the runner sent only {sent} lines");
+        assert!(sent < 40, "the runner never reached its budget");
+        assert!(!server.truncated);
     }
 }

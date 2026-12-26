@@ -64,6 +64,8 @@ use budget::BudgetAxis;
 use credentials::Minter;
 use partial::{BatchEntry, BatchStatus};
 
+#[cfg(test)]
+pub(crate) use command_output::Received;
 pub use registry::{RunEvent, RunEvents, RunHandle, RunRegistry};
 pub use run::{ParentRun, RunLink, RunSpec, TriggerEvent};
 

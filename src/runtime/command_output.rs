@@ -34,9 +34,7 @@ pub(crate) async fn consume(
 ) -> bool {
     let mut seq: u32 = 0;
     let mut batch: Vec<(u32, &'static str, String)> = Vec::new();
-    // Per stream: bytes left, `None` once it was cut.
-    let mut left: BTreeMap<&'static str, Option<usize>> = BTreeMap::new();
-    let mut truncated = false;
+    let mut received = Received::new(budget);
     loop {
         let next = if batch.is_empty() {
             rx.recv().await.map(Some)
@@ -49,16 +47,8 @@ pub(crate) async fn consume(
         let closed = next.is_none();
         if let Some(Some(l)) = next {
             let stream = l.stream.as_str();
-            let slot = left.entry(stream).or_insert(Some(budget));
-            let Some(bytes) = slot.as_mut() else {
+            let Some(line) = received.take(stream, &l.line, &secrets) else {
                 continue;
-            };
-            let line = if charge(bytes, l.line.len()) {
-                mask_line(&l.line, MAX_RECEIVED_LINE_BYTES, &secrets)
-            } else {
-                *slot = None;
-                truncated = true;
-                format!("… output truncated by the server after {budget} bytes")
             };
             seq += 1;
             if let Some(ev) = &events {
@@ -85,7 +75,47 @@ pub(crate) async fn consume(
             batch.clear();
         }
         if closed {
-            return truncated;
+            return received.truncated;
         }
+    }
+}
+
+/// The server's per-stream budget over the lines a backend hands on.
+pub(crate) struct Received {
+    budget: usize,
+    /// Per stream: bytes left, `None` once it was cut.
+    left: BTreeMap<&'static str, Option<usize>>,
+    /// A stream hit `budget` and was cut.
+    pub(crate) truncated: bool,
+}
+
+impl Received {
+    pub(crate) fn new(budget: usize) -> Self {
+        Self {
+            budget,
+            left: BTreeMap::new(),
+            truncated: false,
+        }
+    }
+
+    /// The line to store for `line` on `stream`: masked and cut, the truncation marker when it
+    /// does not fit, `None` once the stream was cut.
+    pub(crate) fn take(
+        &mut self,
+        stream: &'static str,
+        line: &str,
+        secrets: &[Vec<u8>],
+    ) -> Option<String> {
+        let slot = self.left.entry(stream).or_insert(Some(self.budget));
+        let bytes = slot.as_mut()?;
+        if charge(bytes, line.len()) {
+            return Some(mask_line(line, MAX_RECEIVED_LINE_BYTES, secrets));
+        }
+        *slot = None;
+        self.truncated = true;
+        Some(format!(
+            "… output truncated by the server after {} bytes",
+            self.budget
+        ))
     }
 }
