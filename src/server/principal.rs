@@ -33,7 +33,11 @@ pub fn gate(
     }
     if user.oidc_issuer.is_some() {
         let fresh = user.permissions_updated_at.is_some_and(|at| {
-            chrono::Duration::from_std(perms_ttl).is_ok_and(|ttl| at + ttl > Utc::now())
+            // A TTL past chrono's last date never expires (and must not panic).
+            chrono::Duration::from_std(perms_ttl).is_ok_and(|ttl| {
+                at.checked_add_signed(ttl)
+                    .is_none_or(|end| end > Utc::now())
+            })
         });
         if !fresh {
             return None;
