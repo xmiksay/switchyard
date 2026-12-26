@@ -192,13 +192,19 @@ async fn continue_run(
     if plan.digest != session.definition_digest {
         return Err(SendError::DefinitionChanged);
     }
-    let planned = plan.agents.get(&slug).ok_or(SendError::DefinitionChanged)?;
-    exec.agent_limits(planned, from.author.user_id, None)
+    let planned = plan
+        .agents
+        .get(&slug)
+        .cloned()
+        .ok_or(SendError::DefinitionChanged)?;
+    let limits = |kind: &'static str, message: String| match kind {
+        "internal" => SendError::Internal(message),
+        kind => SendError::Limit(kind, message),
+    };
+    let author = from.author.user_id;
+    exec.agent_limits(&planned, author, None)
         .await
-        .map_err(|(kind, message)| match kind {
-            "internal" => SendError::Internal(message),
-            kind => SendError::Limit(kind, message),
-        })?;
+        .map_err(|(kind, message)| limits(kind, message))?;
     let spec = RunSpec {
         plan: Arc::new(plan),
         tool: slug.as_str().to_owned(),
@@ -215,6 +221,12 @@ async fn continue_run(
         .await
         .map_err(|e| SendError::Internal(e.to_string()))?;
     let run_id = started.id;
+    // Again now its row exists, like a first run's start: racing continuations count each
+    // other, so a race refuses rather than overruns `max_concurrent` or a budget.
+    if let Err((kind, message)) = exec.agent_limits(&planned, author, Some(run_id)).await {
+        fail_unlaunched(&exec, &started, &message).await;
+        return Err(limits(kind, message));
+    }
     // Not attached, the run would open a session of its own (as a first run, under the
     // message's author) and the message would never reach this one: it ends here, failed, and
     // the caller undoes the claim.
@@ -225,7 +237,8 @@ async fn continue_run(
         .await
     {
         tracing::error!(error = %e, session = %session.id, "attaching a continuation failed");
-        fail_unlaunched(&exec, &started).await;
+        let why = "the continuation could not join its session";
+        fail_unlaunched(&exec, &started, why).await;
         return Err(SendError::Internal(format!(
             "internal: the continuation could not join its session: {e}"
         )));
@@ -235,9 +248,8 @@ async fn continue_run(
 }
 
 /// Ends a started run that will never be launched: `failed`, outcome `error`.
-async fn fail_unlaunched(exec: &Executor, started: &super::run::Started) {
-    let extra =
-        json!({"kind": "internal", "message": "the continuation could not join its session"});
+async fn fail_unlaunched(exec: &Executor, started: &super::run::Started, why: &str) {
+    let extra = json!({"kind": "internal", "message": why});
     let (finish, _) = super::recorder::run_finish(
         RunState::Failed,
         Some(crate::store::RunOutcome::Error),
