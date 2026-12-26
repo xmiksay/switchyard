@@ -171,3 +171,24 @@ async fn an_api_path_miss_returns_404_not_the_spa_shell() -> Result<()> {
 
     h.db.teardown().await
 }
+
+/// Every notification is acknowledged with `202` and no body, on both planes; `ping` answers an
+/// empty result.
+#[tokio::test]
+async fn notifications_are_acknowledged_and_ping_answers() -> Result<()> {
+    let h = setup().await?;
+    for path in ["/mcp/demo", "/mcp"] {
+        for note in [
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}),
+        ] {
+            let (status, _, body) =
+                post_raw(&h.router, Some(&h.token), path, note.to_string().as_bytes()).await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{path} {note}");
+            assert!(body.is_null(), "{body}");
+        }
+        let pong = rpc(&h.router, &h.token, path, req(7, "ping", None)).await;
+        assert_eq!(pong["result"], json!({}), "{path} {pong}");
+    }
+    h.db.teardown().await
+}

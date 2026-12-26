@@ -113,10 +113,8 @@ async fn handle(
         Err(resp) => return (StatusCode::OK, Json(resp)).into_response(),
     };
 
-    // A notification (no reply expected) per the MCP HTTP transport: acknowledge with 202 and
-    // an empty body rather than a JSON-RPC envelope.
-    if req.method == "notifications/initialized" {
-        return StatusCode::ACCEPTED.into_response();
+    if let Some(early) = transport_only(&req) {
+        return early;
     }
 
     let resp = dispatch_method(&state, &endpoint_slug, &credential.caller, req).await;
@@ -124,7 +122,7 @@ async fn handle(
 }
 
 /// Bare `POST /mcp` — the control plane. Authentication and JSON-RPC framing mirror [`handle`]
-/// exactly (same [`authenticate_bearer`](crate::server::auth::authenticate_bearer), same [`parse_request`], same `notifications/initialized`
+/// exactly (same [`authenticate_bearer`](crate::server::auth::authenticate_bearer), same [`parse_request`], same [`transport_only`]
 /// short-circuit); what differs is that there is no endpoint slug to resolve, only the
 /// [`resolve_control_plane`] capability check [`control::dispatch_method`] runs internally for
 /// its three real methods, the same way [`resolve_plan`] runs internally on the data plane.
@@ -143,12 +141,25 @@ async fn handle_control_plane(
         Err(resp) => return (StatusCode::OK, Json(resp)).into_response(),
     };
 
-    if req.method == "notifications/initialized" {
-        return StatusCode::ACCEPTED.into_response();
+    if let Some(early) = transport_only(&req) {
+        return early;
     }
 
     let resp = control::dispatch_method(&state, &credential, req).await;
     (StatusCode::OK, Json(resp)).into_response()
+}
+
+/// What both planes answer the same, before any capability check: a notification (no `id`, or
+/// any `notifications/*`) gets `202` and no body — JSON-RPC never replies to one, and the MCP
+/// HTTP transport says `202` — and `ping` an empty result.
+fn transport_only(req: &JsonRpcRequest) -> Option<Response> {
+    if req.id.is_none() || req.method.starts_with("notifications/") {
+        return Some(StatusCode::ACCEPTED.into_response());
+    }
+    (req.method == "ping").then(|| {
+        let pong = JsonRpcResponse::success(req.id.clone(), serde_json::json!({}));
+        (StatusCode::OK, Json(pong)).into_response()
+    })
 }
 
 async fn dispatch_method(
@@ -208,12 +219,11 @@ fn resolve_control_plane(
     if credential.control_plane {
         return Ok(());
     }
-    // `CONTROL_PLANE_PSEUDO_SLUG` is a hardcoded, syntactically valid `Slug` literal — parsing it
-    // can never fail, so this is provably unreachable rather than a real error path.
-    let slug: Slug = CONTROL_PLANE_PSEUDO_SLUG
-        .parse()
-        .expect("\"mcp\" is a valid slug literal");
-    Err(build_endpoint_not_found(id, &slug))
+    Err(JsonRpcResponse::error(
+        id.clone(),
+        -32001,
+        format!("endpoint {CONTROL_PLANE_PSEUDO_SLUG:?} does not exist"),
+    ))
 }
 
 /// Parses `endpoint_slug`, finds its scope, asks `authz::check(.., Verb::Call)` and resolves the
