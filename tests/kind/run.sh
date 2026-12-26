@@ -22,7 +22,11 @@ test -n "${TEST_DATABASE_URL:-}" || { echo "TEST_DATABASE_URL is required" >&2; 
 if ! kind get clusters | grep -qx "$CLUSTER"; then
   kind create cluster --name "$CLUSTER" --wait 120s
 fi
-cleanup() { [ "${KEEP:-}" = 1 ] || kind delete cluster --name "$CLUSTER"; }
+WORK=""
+cleanup() {
+  [ -n "$WORK" ] && rm -rf "$WORK"
+  [ "${KEEP:-}" = 1 ] || kind delete cluster --name "$CLUSTER"
+}
 trap cleanup EXIT
 CTX="kind-$CLUSTER"
 
