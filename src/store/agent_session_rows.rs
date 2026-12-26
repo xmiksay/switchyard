@@ -91,8 +91,9 @@ pub(super) fn message(r: &QueryResult) -> Result<AgentMessage, StoreError> {
 
 /// Ends every session whose current run ended (`$1`: only that run's). Why: the body's reason
 /// if it gave one, else the run's state. It may continue — for `workspace_ttl` — when the CLI
-/// named its session and a runner holds the workspace, unless it is a draft's or never got a
-/// working process (`setup_failed`, `runner_not_logged_in`, `session_gone`).
+/// named its session and a runner holds the workspace, unless it is a draft's, never got a
+/// working process (`setup_failed`, `runner_not_logged_in`, `session_gone`) or ran on the k8s pool
+/// (Rozhodnutí 9: the workspace went with the pod).
 const SETTLE: &str = "UPDATE agent_sessions s SET \
        phase = 'ended', \
        ended_by = COALESCE(s.ended_by, CASE r.status \
@@ -104,6 +105,8 @@ const SETTLE: &str = "UPDATE agent_sessions s SET \
        idle_deadline_at = NULL, \
        resumable_until = CASE WHEN NOT s.draft AND s.cli_session_id IS NOT NULL \
            AND COALESCE(r.runner_id, s.runner_id) IS NOT NULL \
+           AND NOT EXISTS (SELECT 1 FROM runners k \
+                 WHERE k.id = COALESCE(r.runner_id, s.runner_id) AND k.kind = 'k8s') \
            AND COALESCE(s.ended_by, r.exec->>'error_kind', '') \
                NOT IN ('setup_failed', 'runner_not_logged_in', 'session_gone') \
          THEN now() + s.workspace_ttl_ms * interval '1 millisecond' END, \

@@ -40,6 +40,8 @@ pub struct FakeK8s {
     pub tokens: Mutex<Vec<String>>,
     /// Every Secret created.
     pub secrets: Mutex<Vec<Value>>,
+    /// Every Job created.
+    pub created: Mutex<Vec<Value>>,
 }
 
 impl FakeK8s {
@@ -51,6 +53,7 @@ impl FakeK8s {
             calls: Mutex::default(),
             tokens: Mutex::default(),
             secrets: Mutex::default(),
+            created: Mutex::default(),
         }
     }
 
@@ -134,6 +137,7 @@ impl K8sApi for FakeK8s {
             pod: None,
         };
         self.jobs.lock().unwrap().insert(name.clone(), fake);
+        self.created.lock().unwrap().push(job.clone());
         Ok(JobRef {
             name,
             uid: Uuid::new_v4().to_string(),
