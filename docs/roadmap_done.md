@@ -375,7 +375,7 @@ spotřebovaný prvním `hello`), ServiceAccount a RBAC, úklid Jobů.
   přelabelovat (`422`); revoke ho zastaví (runy `interrupted`, Joby smazané) do jeho smazání,
   `DELETE` ho zastaví a příští start ho založí znovu.
 - **Job token:** `sy_job_…`, 32 B, jen v paměti serveru (sha256), jen pro jeden lease, platí do
-  `SY_K8S_START_TIMEOUT` a spotřebuje ho první `hello`. Job session přijímá rámce jen k tomu
+  `SY_K8S_START_TIMEOUT_SECS` a spotřebuje ho první `hello`. Job session přijímá rámce jen k tomu
   leasu (`unknown_lease`), `token_refresh` je `bad_frame`. Do podu jde přes Secret
   s `ownerReference` na Job.
 - **Úklid:** Job se maže po každém konci runu (úspěch, Stop, chyba startu, smrt podu, revoke);
