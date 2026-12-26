@@ -3,8 +3,9 @@
 //! objects. The table (`route_table`) is checked against the routes `src/server` declares, so a
 //! new route without a row fails here first.
 //!
-//! Limits, by design: methods come from the table (the parity check compares paths), and the
-//! foreign walk sends no body, so it covers `GET`, `DELETE` and the body-less `POST` actions.
+//! The parity check compares `(method, path)` pairs, and the built router must answer `405` to
+//! every method a path's rows do not list, so a method added to an existing path fails too.
+//! Limit, by design: the foreign walk sends no body, so it covers `GET`, `DELETE` and the body-less `POST` actions.
 
 use crate::api_support;
 use crate::route_table::{ROUTES, Route};
@@ -20,10 +21,36 @@ use tower::ServiceExt;
 use api_support::{Harness, as_cookie, setup};
 use switchyard::model::{Scope, Slug};
 
-/// Every `.route("…")` path under `src/server`, `/api`-prefixed where `server::api` nests it.
-fn declared() -> Result<BTreeSet<String>> {
+/// The argument list of every `.route(…)` call in `src`, parentheses balanced.
+fn route_calls(src: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = src;
+    while let Some(at) = rest.find(".route(") {
+        let args = &rest[at + ".route(".len()..];
+        let mut depth = 1;
+        let end = args
+            .char_indices()
+            .find(|&(_, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+            .map_or(args.len(), |(i, _)| i);
+        out.push(&args[..end]);
+        rest = &args[end..];
+    }
+    out
+}
+
+/// Every `(method, path)` that a `.route("…", get(..).post(..))` under `src/server` declares,
+/// `/api`-prefixed where `server::api` nests it; `any(..)` is `ANY`.
+fn declared() -> Result<BTreeSet<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/server");
-    let re = regex::Regex::new(r#"\.route\(\s*"([^"]+)""#)?;
+    let path_re = regex::Regex::new(r#"^\s*"([^"]+)""#)?;
+    let method_re = regex::Regex::new(r"\b(get|post|put|patch|delete|any)\(")?;
     let mut out = BTreeSet::new();
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
@@ -37,13 +64,25 @@ fn declared() -> Result<BTreeSet<String>> {
                 continue;
             }
             let api = path.starts_with(root.join("api"));
-            for c in re.captures_iter(&std::fs::read_to_string(&path)?) {
-                let p = &c[1];
-                out.insert(if api {
-                    format!("/api{p}")
+            let text = std::fs::read_to_string(&path)?;
+            for call in route_calls(&text) {
+                // `.route(` of something that is not a router (`Hub::route`) has no literal path.
+                let Some(c) = path_re.captures(call) else {
+                    continue;
+                };
+                let p = if api {
+                    format!("/api{}", &c[1])
                 } else {
-                    p.to_owned()
-                });
+                    c[1].to_owned()
+                };
+                let methods: Vec<_> = method_re
+                    .captures_iter(&call[c[0].len()..])
+                    .map(|m| m[1].to_uppercase())
+                    .collect();
+                anyhow::ensure!(!methods.is_empty(), "{p}: no method found");
+                for m in methods {
+                    out.insert((m, p.clone()));
+                }
             }
         }
     }
@@ -52,13 +91,49 @@ fn declared() -> Result<BTreeSet<String>> {
 
 #[test]
 fn the_table_lists_every_declared_route() -> Result<()> {
-    let table: BTreeSet<String> = ROUTES.iter().map(|r| r.path.to_owned()).collect();
+    let table: BTreeSet<(String, String)> = ROUTES
+        .iter()
+        .map(|r| (r.method.to_owned(), r.path.to_owned()))
+        .collect();
     let declared = declared()?;
     let missing: Vec<_> = declared.difference(&table).collect();
     let stale: Vec<_> = table.difference(&declared).collect();
     assert!(missing.is_empty(), "routes without a row: {missing:?}");
     assert!(stale.is_empty(), "rows without a route: {stale:?}");
     Ok(())
+}
+
+/// The same on the built router, whatever the code looks like: every method a path's rows do not
+/// list answers `405`. A path answering `ANY` is left out, and so is `/api/v1`, whose routes
+/// answer every other method with its uniform `not_found` (`api::v1::router`).
+#[tokio::test]
+async fn no_path_answers_a_method_without_a_row() -> Result<()> {
+    let h = setup().await?;
+    let mut listed: std::collections::BTreeMap<&str, BTreeSet<&str>> = Default::default();
+    for r in ROUTES {
+        listed.entry(r.path).or_default().insert(r.method);
+    }
+    let mut checked = 0;
+    for (path, methods) in listed
+        .iter()
+        .filter(|(p, m)| !m.contains("ANY") && !p.starts_with("/api/v1/"))
+    {
+        let uri = concrete(path);
+        for m in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+            if methods.contains(m) {
+                continue;
+            }
+            let (status, _) = send(&h, m.parse()?, &uri, None).await?;
+            assert_eq!(
+                status,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{m} {path}: a method without a row in route_table"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "checked only {checked} methods");
+    h.db.teardown().await
 }
 
 /// `path` with every `{param}` filled in: ids as a fresh uuid, the rest as `x`.
