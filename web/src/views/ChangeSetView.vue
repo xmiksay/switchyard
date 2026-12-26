@@ -128,7 +128,7 @@ async function decide(decision: Decision): Promise<void> {
     >
       <StatusPill v-if="pluginLabel(e)" class="mb-2" :label="pluginLabel(e) ?? ''" tone="read" />
       <p v-if="runnerLabel(e)" class="mb-2 text-xs font-medium text-write">
-        {{ runnerLabel(e) }} — approving it lets this script run there with the runner's network and user
+        {{ runnerLabel(e) }} — approving it lets this {{ e.kind }} run there with the runner's network and user
       </p>
       <RouterLink v-if="e.change !== 'deleted'" :to="objectRoute(e.kind, e.slug)" class="text-xs text-read hover:underline">
         open {{ e.kind }}

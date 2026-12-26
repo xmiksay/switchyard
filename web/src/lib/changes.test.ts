@@ -46,7 +46,13 @@ describe("commands on the approval screen", () => {
     expect(runnerLabel({ kind: "command", pending: { runner: { labels: [], image: "busybox:1.36" } } })).toBe(
       "runs a process in a k8s Job of image busybox:1.36",
     );
+    expect(runnerLabel({ kind: "agent", pending: { runner: { labels: [], image: "agents:1" } } })).toBe(
+      "runs an agent in a k8s Job of image agents:1",
+    );
+    expect(runnerLabel({ kind: "agent", pending: { runner: { labels: ["linux"] } } })).toBeNull();
     expect(runnerLabel({ kind: "script", pending: {} })).toBeNull();
+    expect(objectRoute("agent", "triage")).toBe("/agents/triage");
+    expect(objectRoute("skill", "sql")).toBe("/skills/sql/edit");
     expect(objectRoute("command", "dig")).toBe("/commands/dig");
   });
 });

@@ -37,17 +37,23 @@ export function objectRoute(kind: ChangeEntry["kind"], slug: string): string {
       return `/external-apps/${s}/edit`;
     case "command":
       return `/commands/${s}`;
+    case "skill":
+      return `/skills/${s}/edit`;
+    case "agent":
+      return `/agents/${s}`;
   }
 }
 
 /**
  * Approving a command lets a shell script run on runners (Fáze 6) — the approval screen says so,
  * naming the labels, or the image of its k8s Job (Fáze 9: approving it is consenting to the image).
- * `null`: not a command (or a deleted one).
+ * An agent says so only for its k8s image: its runner labels are no new consent.
+ * `null`: neither (or a deleted one).
  */
 export function runnerLabel(e: Pick<ChangeEntry, "kind" | "pending">): string | null {
-  if (e.kind !== "command") return null;
+  if (e.kind !== "command" && e.kind !== "agent") return null;
   const runner = (e.pending as { runner?: { labels?: string[]; image?: string } } | null | undefined)?.runner;
+  if (e.kind === "agent") return runner?.image ? `runs an agent in a k8s Job of image ${runner.image}` : null;
   if (runner?.image) return `runs a process in a k8s Job of image ${runner.image}`;
   const labels = runner?.labels;
   if (!labels) return null;

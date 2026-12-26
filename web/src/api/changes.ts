@@ -8,7 +8,9 @@ export type ObjectKind =
   | "authorization"
   | "service"
   | "instance"
+  | "skill"
   | "command"
+  | "agent"
   | "script"
   | "endpoint";
 export type ChangeKind = "created" | "modified" | "deleted" | "repinned";
