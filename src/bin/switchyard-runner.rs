@@ -1,4 +1,5 @@
-//! `switchyard-runner` — the runner daemon (roadmap Fáze 6). Everything of substance lives in
+//! `switchyard-runner` — the runner daemon (roadmap Fáze 6), a k8s Job's one-shot runner (`job`)
+//! and its init container's `install` (Fáze 9). Everything of substance lives in
 //! `switchyard::runner::daemon` so tests can run it as a task.
 //!
 //! `switchyard-runner __exec …` (a command's shim, `exec::shim`) is handled before anything
@@ -31,11 +32,39 @@ enum Command {
         #[arg(long)]
         token_file: Option<PathBuf>,
     },
+    /// Run the one lease of a k8s Job (Fáze 9): `SY_RUNNER_SERVER`, `SY_RUNNER_JOB_TOKEN`.
+    Job,
     /// Copy this binary into DIR as `switchyard-runner` (a k8s Job's init container, Fáze 9).
     Install {
         /// The directory (a volume the job's container mounts).
         dir: PathBuf,
     },
+}
+
+/// `switchyard-runner job`: one lease, then exit (non-zero unless its `finish` went out).
+async fn job() -> std::process::ExitCode {
+    // The job's own code runs as this uid: it must not read this process's memory or env.
+    #[cfg(target_os = "linux")]
+    if let Err(err) = nix::sys::prctl::set_dumpable(false) {
+        tracing::error!("making the runner non-dumpable: {err}");
+        return std::process::ExitCode::FAILURE;
+    }
+    let cfg = match switchyard::runner::daemon::job_mode::JobConfig::from_lookup(|k| {
+        std::env::var(k).ok()
+    }) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            tracing::error!("{err:#}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    match switchyard::runner::daemon::job_mode::run(cfg, shutdown()).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!("{err:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 async fn shutdown() {
@@ -77,6 +106,7 @@ fn main() -> std::process::ExitCode {
         let cli = Cli::parse();
         let (server, token_file) = match cli.command {
             Command::Daemon { server, token_file } => (server, token_file),
+            Command::Job => return job().await,
             Command::Install { dir } => {
                 return match switchyard::runner::install::install(&dir) {
                     Ok(path) => {

@@ -15,6 +15,8 @@
 //! (Rozhodnutí 6/O4): run it as a dedicated user that owns nothing else, the token file `0600`.
 
 pub mod config;
+pub mod conn;
+pub mod job_mode;
 pub mod jobs;
 pub mod queue;
 pub mod token_file;
@@ -27,14 +29,11 @@ use futures::{SinkExt, StreamExt};
 use rand::Rng;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::exec::{JobExecutor, LocalExecutor};
 
-use super::protocol::{
-    ErrorCode, JobResult, PROTOCOL, RunnerFrame, ServerFrame, max_message_bytes,
-};
+use super::protocol::{ErrorCode, JobResult, PROTOCOL, RunnerFrame, ServerFrame};
+use conn::{hostname, parse, send_or_keep};
 
 pub use config::DaemonConfig;
 
@@ -141,12 +140,6 @@ async fn sweep_sessions(workdir: std::path::PathBuf, config_dir: Option<std::pat
     }
 }
 
-fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|h| h.trim().to_owned())
-        .unwrap_or_else(|_| "unknown".to_owned())
-}
-
 async fn session(d: &Daemon, backoff: &mut Duration) -> End {
     match connected(d, backoff).await {
         Ok(end) => end,
@@ -156,20 +149,7 @@ async fn session(d: &Daemon, backoff: &mut Duration) -> End {
 
 async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
     let token = token_file::read(&d.cfg.token_file)?;
-    let mut request = d.cfg.connect_url.as_str().into_client_request()?;
-    request.headers_mut().insert(
-        http::header::AUTHORIZATION,
-        format!("Bearer {token}")
-            .parse()
-            .context("the token is not a header value")?,
-    );
-    let max = max_message_bytes(d.cfg.exec.max_output_bytes as u64) as usize;
-    let ws_cfg = WebSocketConfig::default()
-        .max_message_size(Some(max))
-        .max_frame_size(Some(max));
-    let (ws, _) = tokio_tungstenite::connect_async_with_config(request, Some(ws_cfg), false)
-        .await
-        .context("connecting to the server")?;
+    let ws = conn::dial(&d.cfg.connect_url, &token, d.cfg.exec.max_output_bytes).await?;
     let (mut sink, mut stream) = ws.split();
     let send = |frame: &RunnerFrame| serde_json::to_string(frame).map(|t| Message::Text(t.into()));
     sink.send(send(&RunnerFrame::Hello {
@@ -266,93 +246,11 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
     }
 }
 
-/// Sends a frame taken off the queue; if the socket broke, keeps it in `pending` for the next
-/// connection (a lost `finish` would end its run `interrupted` instead of with its result).
-async fn send_or_keep<S>(
-    sink: &mut S,
-    pending: &mut Option<RunnerFrame>,
-    frame: RunnerFrame,
-) -> Result<()>
-where
-    S: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
-{
-    let text = serde_json::to_string(&frame)?;
-    if let Err(e) = sink.send(Message::Text(text.into())).await {
-        *pending = Some(frame);
-        return Err(e.into());
-    }
-    Ok(())
-}
-
 fn refused(code: ErrorCode, message: String) -> End {
     match code {
         ErrorCode::Revoked | ErrorCode::ProtocolUnsupported => {
             End::Fatal(format!("{code:?}: {message}"))
         }
         _ => End::Retry(anyhow::anyhow!("{code:?}: {message}")),
-    }
-}
-
-/// A frame off the socket: `None` for one to skip (ping, pong), an error when it closed.
-fn parse(
-    msg: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
-) -> Result<Option<ServerFrame>> {
-    match msg {
-        None => bail!("the server closed the connection"),
-        Some(Err(e)) => Err(e.into()),
-        Some(Ok(Message::Text(text))) => Ok(Some(
-            serde_json::from_str(&text).context("a frame the runner does not understand")?,
-        )),
-        Some(Ok(Message::Close(_))) => bail!("the server closed the connection"),
-        Some(Ok(_)) => Ok(None),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::pin::Pin;
-    use std::task::{Context as TaskContext, Poll};
-
-    use tokio_tungstenite::tungstenite::Error as WsError;
-
-    use super::*;
-
-    /// A socket that just broke.
-    struct Broken;
-
-    impl futures::Sink<Message> for Broken {
-        type Error = WsError;
-        fn poll_ready(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Result<(), WsError>> {
-            Poll::Ready(Err(WsError::ConnectionClosed))
-        }
-        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), WsError> {
-            Err(WsError::ConnectionClosed)
-        }
-        fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Result<(), WsError>> {
-            Poll::Ready(Ok(()))
-        }
-        fn poll_close(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Result<(), WsError>> {
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    #[tokio::test]
-    async fn a_frame_whose_send_broke_is_kept_for_the_next_connection() {
-        let lease = uuid::Uuid::new_v4();
-        let frame = RunnerFrame::Started { lease };
-        let mut pending = None;
-        assert!(
-            send_or_keep(&mut Broken, &mut pending, frame)
-                .await
-                .is_err()
-        );
-        assert!(matches!(pending, Some(RunnerFrame::Started { lease: l }) if l == lease));
-
-        let (mut ok, _rx) = futures::channel::mpsc::unbounded::<Message>();
-        let mut pending = None;
-        let frame = RunnerFrame::Started { lease };
-        let mut sink = (&mut ok).sink_map_err(|_| WsError::ConnectionClosed);
-        assert!(send_or_keep(&mut sink, &mut pending, frame).await.is_ok());
-        assert!(pending.is_none());
     }
 }

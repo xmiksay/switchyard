@@ -83,6 +83,33 @@ pub fn http_base(server: &str) -> Result<url::Url> {
         .with_context(|| format!("SY_RUNNER_SERVER {server:?} is not a URL"))
 }
 
+/// The agent CLI's settings (`SY_RUNNER_CLAUDE`, `SY_RUNNER_CLAUDE_CONFIG_DIR`, the passed-through
+/// Claude credential) for a server at `server` — the daemon's and a k8s job's alike.
+pub fn claude_config(
+    get: &impl Fn(&str) -> Option<String>,
+    server: url::Url,
+) -> Result<ClaudeConfig> {
+    let program = get("SY_RUNNER_CLAUDE").unwrap_or_else(|| "/usr/local/bin/claude".into());
+    let program = PathBuf::from(&program);
+    if !program.is_absolute() {
+        bail!("SY_RUNNER_CLAUDE must be an absolute path");
+    }
+    let config_dir = get("SY_RUNNER_CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    if config_dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+        bail!("SY_RUNNER_CLAUDE_CONFIG_DIR must be an absolute path");
+    }
+    let passthrough = claude_code_passthrough()
+        .iter()
+        .filter_map(|k| get(k).map(|v| ((*k).to_owned(), v)))
+        .collect();
+    Ok(ClaudeConfig {
+        program,
+        server,
+        config_dir,
+        passthrough,
+    })
+}
+
 fn default_token_file(get: &impl Fn(&str) -> Option<String>) -> Result<PathBuf> {
     let base = match get("XDG_CONFIG_HOME") {
         Some(dir) => PathBuf::from(dir),
@@ -109,29 +136,11 @@ impl DaemonConfig {
             Some(p) => p,
             None => default_token_file(&get)?,
         };
-        let program = get("SY_RUNNER_CLAUDE").unwrap_or_else(|| "/usr/local/bin/claude".into());
-        let program = PathBuf::from(&program);
-        if !program.is_absolute() {
-            bail!("SY_RUNNER_CLAUDE must be an absolute path");
-        }
-        let config_dir = get("SY_RUNNER_CLAUDE_CONFIG_DIR").map(PathBuf::from);
-        if config_dir.as_ref().is_some_and(|d| !d.is_absolute()) {
-            bail!("SY_RUNNER_CLAUDE_CONFIG_DIR must be an absolute path");
-        }
-        let passthrough = claude_code_passthrough()
-            .iter()
-            .filter_map(|k| get(k).map(|v| ((*k).to_owned(), v)))
-            .collect();
         Ok(Self {
             connect_url: connect_url(&server)?,
             token_file,
             exec: CommandConfig::from_lookup(&get)?,
-            claude: ClaudeConfig {
-                program,
-                server: http_base(&server)?,
-                config_dir,
-                passthrough,
-            },
+            claude: claude_config(&get, http_base(&server)?)?,
         })
     }
 }
