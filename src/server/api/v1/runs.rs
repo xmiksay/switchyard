@@ -105,8 +105,17 @@ pub(super) async fn events(
         Ok(c) => c,
         Err(r) => return r.into_response(),
     };
+    events_of(&state, &caller, id).await
+}
+
+/// The SSE stream of run `id` as `caller` may see it (a session's current run's too, Fáze 8).
+pub(super) async fn events_of(
+    state: &AppState,
+    caller: &crate::server::identity::Caller,
+    id: Uuid,
+) -> Response {
     let runs = state.stores().run();
-    let visibility = run_visibility(&caller);
+    let visibility = run_visibility(caller);
     let detail = match runs.get(&visibility, id).await {
         Ok(Some((detail, _))) => detail,
         Ok(None) => return super::not_found(),

@@ -9,7 +9,8 @@
 # A session (`--input-format stream-json`, Fáze 8) reads its messages from stdin, one JSON line
 # each, and answers each with a recorded turn (`session_turn.jsonl`, the turn's number and the
 # process's cumulative cost filled in) — or, by `scenario:<name>` in the message, `crash_mid_turn`
-# (half a turn, then exit 1) or `slow` (30 s first). It ends at EOF (the runner's idle timeout).
+# (half a turn, then exit 1) or `slow` (30 s first); `pidfile:<path>` writes its pid there. It
+# ends at EOF (the runner's idle timeout).
 # `--resume <id>` needs the marker the first run left in the workspace, else it fails like the
 # real CLI, and reports `resumed:<id>` on stderr.
 dir=$(dirname "$0")
@@ -66,6 +67,8 @@ if [ "$input_format" = "stream-json" ]; then
     total=$(printf '0.%02d' "$n")
     scenario=$(printf '%s' "$line" | sed -n 's/.*scenario:\([a-z_]*\).*/\1/p')
     echo "message $n: $(printf '%s' "$line" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')" >&2
+    pidfile=$(printf '%s' "$line" | sed -n 's/.*pidfile:\([^ "]*\).*/\1/p')
+    [ -z "$pidfile" ] || echo "$$" > "$pidfile"
     case "$scenario" in
       crash_mid_turn)
         sed -n "1s/@N@/$n/gp" "$dir/session_turn.jsonl"

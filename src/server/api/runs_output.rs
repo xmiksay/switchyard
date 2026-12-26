@@ -1,7 +1,8 @@
-//! `GET /api/runs/{id}/output?after_seq=&limit=` (roadmap Fáze 6): a command run's live output
-//! as stored in `run_events` — masked lines, oldest first — for whoever may read the run. The
-//! SPA polls it while the run is open; `/api/v1/runs/{id}/events` streams the same lines as
-//! `output` events.
+//! `GET /api/runs/{id}/output?after_seq=&limit=&stream=` (roadmap Fáze 6): a command run's live
+//! output as stored in `run_events` — masked lines, oldest first — for whoever may read the run.
+//! The SPA polls it while the run is open; `/api/v1/runs/{id}/events` streams the same lines as
+//! `output` events. `stream` (Fáze 8) keeps only the listed streams (`chat,input`: an agent
+//! run's transcript).
 
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
@@ -22,6 +23,8 @@ struct OutputQuery {
     #[serde(default)]
     after_seq: i64,
     limit: Option<u64>,
+    /// Comma-separated stream names; none: every stream.
+    stream: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,7 +47,14 @@ async fn output(
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("run {id} not found")))?;
     let lines = runs
-        .events(id, q.after_seq, q.limit.unwrap_or(1000).min(5000))
+        .events_of(
+            id,
+            q.after_seq,
+            q.limit.unwrap_or(1000).min(5000),
+            q.stream
+                .as_deref()
+                .map(|s| s.split(',').map(str::to_owned).collect()),
+        )
         .await
         .map_err(ApiError::from_store)?;
     Ok(Json(

@@ -150,13 +150,30 @@ impl RunStore {
         after_seq: i64,
         limit: u64,
     ) -> Result<Vec<(u32, String, String)>, StoreError> {
+        self.events_of(run_id, after_seq, limit, None).await
+    }
+
+    /// [`Self::events`] of only the `streams` listed (`None`: all).
+    pub async fn events_of(
+        &self,
+        run_id: Uuid,
+        after_seq: i64,
+        limit: u64,
+        streams: Option<Vec<String>>,
+    ) -> Result<Vec<(u32, String, String)>, StoreError> {
         let rows = self
             .db
             .query_all(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT seq, stream, line FROM run_events WHERE run_id = $1 AND seq > $2 \
+                   AND ($4::text[] IS NULL OR stream = ANY($4)) \
                  ORDER BY seq LIMIT $3",
-                [run_id.into(), after_seq.into(), (limit as i64).into()],
+                [
+                    run_id.into(),
+                    after_seq.into(),
+                    (limit as i64).into(),
+                    streams.into(),
+                ],
             ))
             .await
             .map_err(db_err("run::events"))?;

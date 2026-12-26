@@ -1,7 +1,10 @@
 //! The Fáze 7 agent world: the command world (`command_support`: a served router and the real
 //! runner daemon, whose `SY_RUNNER_CLAUDE` is the fake `tests/fixtures/fake_claude/claude`) plus
 //! the space skill `review-pr` and the space agent `reviewer` (label `test`, endpoint `cmds`,
-//! output `{verdict}`, the prompt template choosing the fake CLI's scenario from `vars.scenario`).
+//! output `{verdict}`, the prompt template choosing the fake CLI's scenario from `vars.scenario`)
+//! and the space session agent `chatty` (Fáze 8: idle timeout 2 s; [`session`]).
+
+pub mod session;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
@@ -60,6 +63,7 @@ pub async fn world() -> Result<World> {
         vec![
             versions::skill("review-pr", &skill()),
             versions::agent("reviewer", &reviewer()),
+            versions::agent("chatty", &session::chatty()),
         ],
     )
     .await?;

@@ -4,8 +4,8 @@
 //!   --max-budget-usd … --json-schema … --mcp-config .mcp.json --strict-mcp-config
 //!   --setting-sources project --permission-mode … [--allowedTools …] [--disallowedTools …]`;
 //!   the prompt is an argument, stdin `/dev/null`. A session (Fáze 8) has `-p --input-format
-//!   stream-json` instead of the prompt (every message comes on stdin), no `--json-schema`, and
-//!   `--resume <id>` when it continues.
+//!   stream-json` instead of the prompt (every message comes on stdin), no `--json-schema`,
+//!   `--session-id <session id>` in its first run and `--resume <id>` when it continues.
 //! - **env:** the runner's minimal base (`HOME` = the run's own `home/`), the job's `SY_*`, no
 //!   autoupdater or nonessential traffic, `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` or
 //!   `home/.claude` — so the host's `~/.claude` is never read — and an allowlist of the
@@ -90,8 +90,13 @@ impl ClaudeCode {
         if job.session.is_none() {
             a.extend(["--json-schema".into(), job.output_schema.to_string()]);
         }
-        if let Some(id) = job.session.as_ref().and_then(|s| s.resume.as_ref()) {
-            a.extend(["--resume".into(), id.clone()]);
+        // A session's first run names the CLI's session after it, so a continuation finds it
+        // even when no turn ended; a continuation resumes it.
+        if let Some(s) = &job.session {
+            match &s.resume {
+                Some(id) => a.extend(["--resume".into(), id.clone()]),
+                None => a.extend(["--session-id".into(), s.session_id.to_string()]),
+            }
         }
         a.extend([
             "--mcp-config".into(),
@@ -257,7 +262,16 @@ mod tests {
             .argv
             .join(" ");
         assert!(argv.contains("-p --input-format stream-json --output-format stream-json"));
-        assert!(argv.contains("--resume sess-1"));
+        assert!(argv.contains("--resume sess-1") && !argv.contains("--session-id"));
+        if let Some(s) = session.session.as_mut() {
+            s.resume = None;
+        }
+        let first = rt
+            .prepare(&session, &ws, BTreeMap::new())
+            .unwrap()
+            .argv
+            .join(" ");
+        assert!(first.contains("--session-id") && !first.contains("--resume"));
         assert!(!argv.contains("--json-schema") && !argv.contains("do it"));
         let line: serde_json::Value = serde_json::from_str(&rt.input_line("hi")).unwrap();
         assert_eq!(

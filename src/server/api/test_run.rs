@@ -124,6 +124,21 @@ impl TestOptions {
 
 /// Runs `tool` of `plan` as a test run and waits for its end. `trigger` is a replayed hook
 /// delivery (Fáze 3): the script's `event()`.
+/// A test run's spec (`channel = test`).
+pub(crate) fn spec(caller: &Caller, plan: Arc<EndpointPlan>, tool: &str, args: Value) -> RunSpec {
+    RunSpec {
+        plan,
+        tool: tool.to_owned(),
+        args,
+        who: caller.principal.clone(),
+        caller: caller.run_caller(),
+        delegation: caller.delegation.clone(),
+        channel: RunChannel::Test,
+        parent: None,
+        trigger: None,
+    }
+}
+
 pub(crate) async fn run_test(
     state: &AppState,
     caller: &Caller,
@@ -133,15 +148,8 @@ pub(crate) async fn run_test(
     trigger: Option<TriggerEvent>,
 ) -> Result<RunResult, ApiError> {
     let spec = RunSpec {
-        plan,
-        tool: tool.to_owned(),
-        args,
-        who: caller.principal.clone(),
-        caller: caller.run_caller(),
-        delegation: caller.delegation.clone(),
-        channel: RunChannel::Test,
-        parent: None,
         trigger,
+        ..spec(caller, plan, tool, args)
     };
     let mut handle = state
         .runs

@@ -66,15 +66,16 @@ impl AgentSessionStore {
     }
 
     /// The session of first run `run_id`, its opening message (delivered to that run as turn 1)
-    /// and `runs.session_id`.
+    /// and `runs.session_id`. Its CLI session is named after it (`--session-id`), so it can be
+    /// resumed even when its first run never finished a turn.
     pub async fn create(&self, new: &NewSession) -> Result<(), StoreError> {
         let ctx = "agent_session::create";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         txn.execute(stmt(
             "INSERT INTO agent_sessions (id, scope_kind, owner_id, agent_slug, definition_digest, \
                draft, started_by, started_by_script, current_run_id, phase, idle_timeout_ms, \
-               workspace_ttl_ms) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $1, 'starting', $9, $10)",
+               workspace_ttl_ms, cli_session_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $1, 'starting', $9, $10, $1::text)",
             vec![
                 new.id.into(),
                 new.scope.kind().as_db().into(),

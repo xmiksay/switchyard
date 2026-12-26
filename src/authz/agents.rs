@@ -1,4 +1,4 @@
-//! Who may start an agent and read its runs (roadmap Fáze 7, Rozhodnutí 7). A space agent: `admin`,
+//! Who may start an agent, read its runs and write into its sessions (roadmap Fáze 7, 8). A space agent: `admin`,
 //! `approver` or `agent.<slug>.call` start it (a script's manifest too, definer rights — not
 //! here); its runs, and everything under them, are read by `admin`, `agent.<slug>.read` and nobody
 //! else for having started it. A personal agent is its owner's. Tokens and triggers without a
@@ -35,6 +35,23 @@ pub fn can_read_agent_run(caller: &Principal, scope: &Scope, slug: &Slug) -> boo
                 || matches!(scope, Scope::User(owner) if *owner == me)
                 || (scope.is_space() && caller.perms.agent_read(slug))
         }
+    }
+}
+
+/// Sending a message into a session, continuing it, stopping it (Fáze 8): a space agent's
+/// sessions take `admin` or `agent.<slug>.write` — the one who started it too, nobody else for
+/// having started it; a personal agent's are its owner's (an `admin` reads them, never writes).
+/// Writing is not reading: the chat needs both. Tokens restricted to some endpoints, space
+/// tokens, triggers and run tokens: never.
+pub fn can_write_agent_session(caller: &Principal, scope: &Scope, slug: &Slug) -> bool {
+    match caller.subject {
+        Subject::Cli => true,
+        Subject::SpaceToken(_) | Subject::SpaceTrigger(_) | Subject::RunToken(_) => false,
+        Subject::User(_) if !matches!(caller.endpoint_grants, EndpointGrants::All) => false,
+        Subject::User(me) => match scope {
+            Scope::Space => caller.perms.has(Role::Admin) || caller.perms.agent_write(slug),
+            Scope::User(owner) => *owner == me,
+        },
     }
 }
 
@@ -139,5 +156,52 @@ mod tests {
             &user(Uuid::new_v4(), &["member", "admin"]),
             personal_child
         ));
+    }
+
+    #[test]
+    fn writing_into_a_session_is_its_own_claim() {
+        let slug: Slug = "chat".parse().unwrap();
+        let (me, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let space = Scope::Space;
+        let cases: [(&[&str], bool); 6] = [
+            (&["member", "agent.chat.write"], true),
+            (&["member", "admin"], true),
+            (&["member", "agent.chat.call", "agent.chat.read"], false),
+            (&["member", "approver"], false),
+            (&["member", "agent.other.write"], false),
+            (&["member"], false),
+        ];
+        for (claims, want) in cases {
+            assert_eq!(
+                can_write_agent_session(&user(me, claims), &space, &slug),
+                want,
+                "{claims:?}"
+            );
+        }
+        let writer = user(me, &["member", "agent.chat.write"]);
+        assert!(
+            !can_read_agent_run(&writer, &space, &slug),
+            "writing is not reading"
+        );
+        assert!(can_write_agent_session(
+            &user(me, &["member"]),
+            &Scope::User(me),
+            &slug
+        ));
+        assert!(
+            !can_write_agent_session(&user(me, &["member", "admin"]), &Scope::User(other), &slug),
+            "an admin reads a personal session, never writes"
+        );
+        assert!(!can_write_agent_session(
+            &writer,
+            &Scope::User(other),
+            &slug
+        ));
+        let mut restricted = user(me, &["member", "admin"]);
+        restricted.endpoint_grants =
+            EndpointGrants::Only(std::iter::once("x".parse().unwrap()).collect());
+        assert!(!can_write_agent_session(&restricted, &space, &slug));
+        let token = Principal::space_token(Uuid::new_v4(), Default::default());
+        assert!(!can_write_agent_session(&token, &space, &slug));
     }
 }

@@ -1,4 +1,4 @@
-//! A message into a session (roadmap Fáze 8, Rozhodnutí 8/Q3, Q4) — the one path for the UI, the
+//! A message into a session (roadmap Fáze 8, Rozhodnutí 8/Q3, 8/Q4) — the one path for the UI, the
 //! HTTP API and a script's `agent_send`. A live session queues it (at most ten undelivered:
 //! `session_busy`) and nudges its run, which delivers it after the current turn. An ended one
 //! continues: a **new run** over a **new resolve** of the agent — refused
