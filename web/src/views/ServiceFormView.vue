@@ -46,7 +46,10 @@ const loading = ref(props.mode === "edit");
 onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
-    if (existing) form.value = { ...existing };
+    if (existing) {
+      form.value = { ...existing };
+      scope.value = existing.scope;
+    }
     loading.value = false;
   }
 });

@@ -12,6 +12,7 @@ import { useServicesStore } from "@/stores/services";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
+import ErrorState from "@/components/ErrorState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import KeyValueEditor from "@/components/form/KeyValueEditor.vue";
@@ -67,6 +68,7 @@ onMounted(async () => {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
       form.value = { ...existing };
+      scope.value = existing.scope;
       if (existing.body_template !== undefined) {
         bodyTemplateText.value = JSON.stringify(existing.body_template, null, 2);
       }
@@ -154,6 +156,12 @@ async function submit(apply = false): Promise<void> {
 
 <template>
   <LoadingState v-if="loading" label="loading api call" />
+  <!-- A failed load must never leave a blank form under an existing slug to save over it. -->
+  <ErrorState
+    v-else-if="props.mode === 'edit' && store.detailError"
+    :message="store.detailError"
+    @retry="() => $router.go(0)"
+  />
   <div v-else>
     <PageHeader
       :title="mode === 'create' ? 'New Api Call' : `Edit ${props.slug}`"

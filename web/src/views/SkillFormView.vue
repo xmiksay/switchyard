@@ -12,6 +12,7 @@ import { slugError } from "@/lib/slug";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
+import ErrorState from "@/components/ErrorState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
@@ -69,6 +70,12 @@ async function submit(apply = false): Promise<void> {
 
 <template>
   <LoadingState v-if="loading" label="loading skill" />
+  <!-- A failed load must never leave a blank form under an existing slug to save over it. -->
+  <ErrorState
+    v-else-if="props.mode === 'edit' && store.detailError"
+    :message="store.detailError"
+    @retry="() => $router.go(0)"
+  />
   <div v-else>
     <PageHeader :title="mode === 'create' ? 'New Skill' : `Edit ${props.slug}`" subtitle="skill — SKILL.md and its files" :back="{ to: '/skills', label: 'skills' }" />
     <ValidationErrors :errors="errors" />
