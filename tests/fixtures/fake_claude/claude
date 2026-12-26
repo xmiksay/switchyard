@@ -10,7 +10,8 @@
 # each, and answers each with a recorded turn (`session_turn.jsonl`, the turn's number and the
 # process's cumulative cost filled in) — or, by `scenario:<name>` in the message, `crash_mid_turn`
 # (half a turn, then exit 1) or `slow` (30 s first); `pidfile:<path>` writes its pid there. It
-# ends at EOF (the runner's idle timeout).
+# ends at EOF (the runner's idle timeout). `mcpjson:<endpoint>/<tool>/<base64 JSON>` in a message
+# calls that tool with those arguments (Fáze 10); every message dumps the env to env-dump.txt.
 # `--resume <id>` needs the marker the first run left in the workspace, else it fails like the
 # real CLI, and reports `resumed:<id>` on stderr.
 dir=$(dirname "$0")
@@ -67,6 +68,23 @@ if [ "$input_format" = "stream-json" ]; then
     total=$(printf '0.%02d' "$n")
     scenario=$(printf '%s' "$line" | sed -n 's/.*scenario:\([a-z_]*\).*/\1/p')
     echo "message $n: $(printf '%s' "$line" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')" >&2
+    # Fáze 10: `mcpjson:<endpoint>/<tool>/<base64 JSON arguments>` in a message calls that tool;
+    # the process's environment goes to env-dump.txt (a test looks for leaked credentials).
+    env > env-dump.txt
+    call=$(printf '%s' "$line" | sed -n 's/.*mcpjson:\([^ "\\<]*\).*/\1/p')
+    if [ -n "$call" ]; then
+      endpoint=${call%%/*}
+      rest=${call#*/}
+      tool=${rest%%/*}
+      args=$(printf '%s' "${rest#*/}" | base64 -d)
+      url=$(sed -n "s|.*\"sy-$endpoint\":{[^}]*\"url\":\"\([^\"]*\)\".*|\1|p" .mcp.json)
+      [ -n "$url" ] || url=$(sed -n 's|.*"url":"\([^"]*\)".*|\1|p' .mcp.json)
+      curl -s -X POST "$url" -H "Authorization: Bearer $SY_RUN_TOKEN" \
+        -H 'Content-Type: application/json' \
+        -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$args}}" \
+        > mcp-reply.json 2>&1
+      echo "mcp-reply: $(cat mcp-reply.json)" >&2
+    fi
     pidfile=$(printf '%s' "$line" | sed -n 's/.*pidfile:\([^ "]*\).*/\1/p')
     [ -z "$pidfile" ] || echo "$$" > "$pidfile"
     case "$scenario" in

@@ -100,3 +100,4 @@ pub async fn handled(w: &TWorld, hook: &str, id: &str) -> Result<Value> {
     let run = w.run(d.run_id.context("a run")?).await;
     run.output_redacted.context("a value")
 }
+pub mod gitlab;

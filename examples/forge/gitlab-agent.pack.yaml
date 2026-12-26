@@ -118,21 +118,22 @@ scripts:
       let mentioned = note.contains(`@${BOT}`);
       let assigned = has(e.newly_assigned, BOT);
       let labeled = has(e.newly_labeled, TRIGGER_LABEL);
-      if !(mentioned || assigned || labeled) { return ignored; }
+      // Not `!(a || b)`: in Rune 0.14 that writes the result into `a`.
+      if !mentioned && !assigned && !labeled { return ignored; }
 
       let text = if mentioned { note } else { match e.title { () => "", t => t } };
       if text.len() > MAX_TEXT {
           text = "(the text is too long to forward; read it with the notes tools)";
       }
 
-      let known = state_get("forge", key).await?;
+      let known = state_get("forge", key.clone()).await?;
       if !absent(known) {
           let id = known.value;
-          match agent_send(id, text).await {
+          match agent_send(id.clone(), text.clone()).await {
               Ok(_) => return #{ "action": "sent", "session_id": id },
               Err(err) => {
                   let kind = err["kind"];
-                  if !(kind == "not_found" || kind == "session_not_resumable" || kind == "session_definition_changed") {
+                  if kind != "not_found" && kind != "session_not_resumable" && kind != "session_definition_changed" {
                       return Err(err);
                   }
               }
@@ -145,5 +146,5 @@ scripts:
           "reply_tool": if e.is_merge_request { "gitlab-create-mr-note" } else { "gitlab-create-issue-note" },
       };
       let id = agent(AGENT, #{ "prompt": text, "vars": vars }).await?;
-      state_set("forge", key, id, #{ "ttl": 604800 }).await?;
+      state_set("forge", key, id.clone(), #{ "ttl": 604800 }).await?;
       #{ "action": "started", "session_id": id }

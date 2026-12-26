@@ -84,6 +84,10 @@ by the script at all; it ends the run with its line and column.
 - A closure whose block body has statements returns `()` (Rune 0.14): `|a| { let x = a; x }` is
   `()`. Use an expression closure (`|o, k| match o { .. }`) or a `fn` item
   (`fn names(list) { let out = []; …; out }`), which the plugin normalizers do.
+- `!(a || b)` with a variable `a` writes the result into `a` (Rune 0.14): after
+  `if !(mentioned || assigned) { … }` `mentioned` may be `true`. Write `!a && !b`.
+- A string passed to a host function (`state_set(ns, key, …)`, `agent_send(id, …)`) is moved;
+  using it afterwards fails `Cannot take`. Pass `key.clone()` when you need it again.
 
 ## Calling APIs: `api`, `api_many`, `api_try`
 
