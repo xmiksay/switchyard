@@ -41,8 +41,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/switchyard /usr/local/bin/switchyard
-# The runner daemon (Fáze 6): `docker run --entrypoint switchyard-runner … daemon`. A slimmer
-# runner-only image comes with Fáze 9.
+# The runner daemon (Fáze 6): `docker run --entrypoint switchyard-runner … daemon`. The static
+# runner-only image a k8s Job installs from is Dockerfile.runner (Fáze 9).
 COPY --from=build /usr/local/bin/switchyard-runner /usr/local/bin/switchyard-runner
 # Numeric UID so a runAsNonRoot pod policy can verify it without an /etc/passwd lookup.
 USER 10001:10001

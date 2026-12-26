@@ -21,7 +21,7 @@ NOUI := SKIP_UI_BUILD=1
 
 .DEFAULT_GOAL := help
 .PHONY: help deps ui build run runner dev check fmt lint test test-unit test-int test-ui \
-        coverage test-db-clean db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image clean
+        coverage test-db-clean db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image image-runner clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
@@ -139,6 +139,13 @@ image: ## Build the container image as switchyard:dev
 	  --build-arg RUST_VERSION=$$(sed -n 's/^channel = "\(.*\)"$$/\1/p' rust-toolchain.toml) \
 	  --build-arg GIT_COMMIT=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown) \
 	  -t switchyard:dev .
+
+# The static runner image a k8s Job's init container copies the binary from (Fáze 9).
+image-runner: ## Build the static runner image as switchyard-runner:dev
+	docker build -f Dockerfile.runner \
+	  --build-arg RUST_VERSION=$$(sed -n 's/^channel = "\(.*\)"$$/\1/p' rust-toolchain.toml) \
+	  --build-arg GIT_COMMIT=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown) \
+	  -t switchyard-runner:dev .
 
 clean: ## Remove build artifacts
 	cargo clean

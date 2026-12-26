@@ -12,4 +12,5 @@ docs
 tests
 *.md
 Dockerfile
+Dockerfile.runner
 .dockerignore

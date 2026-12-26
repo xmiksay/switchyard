@@ -1,7 +1,7 @@
 name: Release
 
-# A SemVer tag vX.Y.Z publishes ghcr.io/<owner>/switchyard:X.Y.Z — and nothing else: no `latest`,
-# no sha tags. Argo CD Image Updater on F13 follows the plain X.Y.Z tags.
+# A SemVer tag vX.Y.Z publishes ghcr.io/<owner>/switchyard:X.Y.Z and the static runner image
+# ghcr.io/<owner>/switchyard-runner:X.Y.Z (Fáze 9) — and nothing else: no `latest`, no sha tags. Argo CD Image Updater on F13 follows the plain X.Y.Z tags.
 on:
   push:
     tags: ["v*.*.*"]
@@ -66,3 +66,25 @@ jobs:
             GIT_COMMIT=${{ steps.meta-version.outputs.commit }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # The static runner a k8s Job's init container installs (Fáze 9); the server's default
+      # SY_K8S_RUNNER_IMAGE names this tag, so protocol versions match.
+      - id: meta-runner
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/switchyard-runner
+          flavor: latest=false
+          tags: type=semver,pattern={{version}}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.runner
+          push: true
+          tags: ${{ steps.meta-runner.outputs.tags }}
+          labels: ${{ steps.meta-runner.outputs.labels }}
+          build-args: |
+            RUST_VERSION=${{ steps.meta-version.outputs.rust }}
+            GIT_COMMIT=${{ steps.meta-version.outputs.commit }}
+          cache-from: type=gha,scope=runner
+          cache-to: type=gha,mode=max,scope=runner

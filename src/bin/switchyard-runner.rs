@@ -31,6 +31,11 @@ enum Command {
         #[arg(long)]
         token_file: Option<PathBuf>,
     },
+    /// Copy this binary into DIR as `switchyard-runner` (a k8s Job's init container, Fáze 9).
+    Install {
+        /// The directory (a volume the job's container mounts).
+        dir: PathBuf,
+    },
 }
 
 async fn shutdown() {
@@ -70,7 +75,21 @@ fn main() -> std::process::ExitCode {
     runtime.block_on(async {
         switchyard::observe::init_tracing();
         let cli = Cli::parse();
-        let Command::Daemon { server, token_file } = cli.command;
+        let (server, token_file) = match cli.command {
+            Command::Daemon { server, token_file } => (server, token_file),
+            Command::Install { dir } => {
+                return match switchyard::runner::install::install(&dir) {
+                    Ok(path) => {
+                        tracing::info!(path = %path.display(), "switchyard-runner installed");
+                        std::process::ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        tracing::error!("{err:#}");
+                        std::process::ExitCode::FAILURE
+                    }
+                };
+            }
+        };
         let cfg = match switchyard::runner::daemon::DaemonConfig::from_lookup(
             |k| std::env::var(k).ok(),
             server,

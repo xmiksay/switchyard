@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+#
+# The runner-only image (roadmap Fáze 9): one static `switchyard-runner` (musl) on `scratch`. A
+# k8s Job runs it as its init container — `switchyard-runner install /sy/bin` copies the binary
+# into a shared emptyDir — and the job's own image (the definition's `runner.image`) then runs
+# `/sy/bin/switchyard-runner job`. Static, so it runs in any image (busybox, distroless, alpine).
+#
+# Build through `make image-runner` (local) or .github/workflows/release.yml (tags). No SPA: the
+# runner serves nothing, `build.rs` writes its placeholder.
+
+ARG RUST_VERSION=1.99.0
+
+FROM rust:${RUST_VERSION}-bookworm AS build
+ARG GIT_COMMIT=unknown
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends musl-tools \
+ && rm -rf /var/lib/apt/lists/* \
+ && rustup target add x86_64-unknown-linux-musl
+ENV SKIP_UI_BUILD=1 \
+    CARGO_BUILD_JOBS=4 \
+    CC_x86_64_unknown_linux_musl=musl-gcc \
+    SY_COMMIT=${GIT_COMMIT}
+WORKDIR /src
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY src/ src/
+COPY plugins/ plugins/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked --target x86_64-unknown-linux-musl --bin switchyard-runner \
+ && cp target/x86_64-unknown-linux-musl/release/switchyard-runner /switchyard-runner
+
+FROM scratch
+COPY --from=build /switchyard-runner /switchyard-runner
+USER 10001:10001
+ENTRYPOINT ["/switchyard-runner"]
+CMD ["--help"]
