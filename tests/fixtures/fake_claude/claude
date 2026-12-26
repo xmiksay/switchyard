@@ -20,7 +20,7 @@ prev=""
 input_format=""
 resume=""
 for a in "$@"; do
-  if [ "$prev" = "-p" ]; then prompt="$a"; fi
+  if [ "$prev" = "--" ]; then prompt="$a"; fi
   if [ "$prev" = "--input-format" ]; then input_format="$a"; fi
   if [ "$prev" = "--resume" ]; then resume="$a"; fi
   prev="$a"

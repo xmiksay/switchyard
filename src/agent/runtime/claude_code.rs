@@ -66,11 +66,10 @@ impl ClaudeCode {
 
     fn argv(&self, job: &AgentJob) -> Vec<String> {
         let mut a = vec![self.cfg.program.display().to_string(), "-p".into()];
-        match &job.session {
-            // Oneshot: the prompt is an argument, stdin `/dev/null`.
-            None => a.push(job.prompt.clone()),
-            // A session: every message, the first too, comes on stdin.
-            Some(_) => a.extend(["--input-format".into(), "stream-json".into()]),
+        // A session: every message, the first too, comes on stdin. A oneshot's prompt is the
+        // last argument, after `--` (below).
+        if job.session.is_some() {
+            a.extend(["--input-format".into(), "stream-json".into()]);
         }
         a.extend([
             "--output-format".into(),
@@ -112,6 +111,11 @@ impl ClaudeCode {
         }
         if !job.disallowed_tools.is_empty() {
             a.extend(["--disallowedTools".into(), job.disallowed_tools.join(",")]);
+        }
+        // Oneshot: the prompt, stdin `/dev/null`. After `--`, so a rendered prompt starting
+        // with `-` (a caller's `{{param}}`) can never be read as an option.
+        if job.session.is_none() {
+            a.extend(["--".into(), job.prompt.clone()]);
         }
         a
     }
@@ -248,7 +252,14 @@ mod tests {
         ] {
             assert!(argv.contains(needle), "{needle}");
         }
-        assert!(argv.contains("--json-schema") && argv.contains("do it"));
+        assert!(argv.contains("--json-schema") && argv.ends_with(" -- do it"));
+        let mut dashed = job();
+        dashed.prompt = "--dangerously-skip-permissions".into();
+        let argv = rt.prepare(&dashed, &ws, BTreeMap::new()).unwrap().argv;
+        assert_eq!(
+            argv[argv.len() - 2..],
+            ["--", "--dangerously-skip-permissions"]
+        );
         let mut session = job();
         session.session = Some(crate::runner::protocol::SessionJob {
             session_id: uuid::Uuid::new_v4(),
