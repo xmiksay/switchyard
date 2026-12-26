@@ -227,7 +227,7 @@ impl JobExecutor for RunnerExecutor {
                 }
                 LeaseMsg::Event { stream, line } => {
                     if let Some(lines) = &job.lines {
-                        let _ = lines.try_send(OutputLine { stream, line });
+                        forward(lines, OutputLine { stream, line }).await;
                     }
                 }
                 LeaseMsg::Turn(report) => {
@@ -256,5 +256,45 @@ impl JobExecutor for RunnerExecutor {
 
     async fn shutdown(&self) {
         self.hub.cancel_all();
+    }
+}
+
+/// Hands one output line to the run's writer. The chat (and its input) is the session's record:
+/// it waits for the writer, as the daemon's own send does; raw output may drop under a burst.
+async fn forward(lines: &tokio::sync::mpsc::Sender<OutputLine>, out: OutputLine) {
+    if matches!(out.stream, super::Stream::Chat | super::Stream::Input) {
+        let _ = lines.send(out).await;
+    } else {
+        let _ = lines.try_send(out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::Stream;
+
+    fn line(stream: Stream, text: &str) -> OutputLine {
+        OutputLine {
+            stream,
+            line: text.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_waits_for_the_writer_and_raw_output_drops() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        forward(&tx, line(Stream::Stdout, "a")).await;
+        forward(&tx, line(Stream::Stderr, "dropped")).await;
+        let chat = tokio::spawn(async move {
+            forward(&tx, line(Stream::Chat, "c")).await;
+            forward(&tx, line(Stream::Input, "i")).await;
+        });
+        let mut got = Vec::new();
+        while let Some(l) = rx.recv().await {
+            got.push(l.line);
+        }
+        assert!(chat.await.is_ok());
+        assert_eq!(got, ["a", "c", "i"]);
     }
 }
