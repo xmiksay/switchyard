@@ -5,7 +5,7 @@
 //! |---|---|---|
 //! | `GET` | `/api/agents/{slug}/sessions` | the agent's sessions, newest first (`agent.<slug>.read`) |
 //! | `POST` | `/api/agents/{slug}/sessions` | starts one: `{prompt?, skill?, vars?}` → `{session_id, run_id}` |
-//! | `GET` | `/api/agents/{slug}/sessions/{id}` | the session (`read`) |
+//! | `GET` | `/api/agents/{slug}/sessions/{id}` | the session (`read` or `write`) |
 //! | `POST` | `/api/agents/{slug}/sessions/{id}/messages` | `{text}` (`write`) |
 //! | `POST` | `/api/agents/{slug}/sessions/{id}/stop` | Stop (`write`) |
 //!

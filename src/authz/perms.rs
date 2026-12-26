@@ -109,6 +109,12 @@ impl Perms {
         &self.agent_read
     }
 
+    /// `agent.<slug>.write` (Fáze 8): the agents whose sessions (and their own runs) this user
+    /// writes into, and so reads.
+    pub fn writable_agents(&self) -> &BTreeSet<Slug> {
+        &self.agent_write
+    }
+
     /// `hook.<slug>.review` / `schedule.<slug>.review` (Fáze 3): reads a space trigger's runs
     /// and deliveries or firings.
     pub fn trigger_review(&self, kind: crate::model::TriggerKind, slug: &Slug) -> bool {

@@ -24,7 +24,9 @@ mod runners;
 pub mod scope_rules;
 mod triggers;
 
-pub use agents::{can_read_agent_run, can_start_agent, can_write_agent_session};
+pub use agents::{
+    can_read_agent_run, can_read_agent_session, can_start_agent, can_write_agent_session,
+};
 pub use drafts::{
     Approver, can_apply, can_approve, can_discard, can_run_draft, can_write_credentials,
     can_write_external_app, draft_call, may_run_unapproved_application, may_run_unapproved_command,
@@ -307,19 +309,24 @@ pub struct RunRef<'a> {
     /// The agent whose run tree the run belongs to, with that agent's scope (`runs.agent_slug`,
     /// `runs.agent_owner_id`, Fáze 7): [`can_read_agent_run`] decides it, never the initiator.
     pub agent: Option<(&'a Scope, &'a Slug)>,
+    /// One of a session's own runs (`runs.session_id`, Fáze 8): its writers read it too.
+    pub session: bool,
 }
 
 /// The initiator, the owner of a personal run, `admin`, and — for a space run made through an
 /// endpoint — the holder of that endpoint's `review` or of any ancestor run's endpoint's (R2d/O3:
 /// a child run's log flows up to its parents, never down). A space token reads only the runs it
 /// started. A run of an agent's tree is read by [`can_read_agent_run`]'s holders instead of its
-/// initiator (Fáze 7).
+/// initiator (Fáze 7), a session's own run also by [`can_write_agent_session`]'s (Fáze 8).
 pub fn can_read_run(caller: &Principal, run: RunRef<'_>) -> bool {
     if caller.is_admin() {
         return true;
     }
     match run.agent {
         Some((scope, slug)) if can_read_agent_run(caller, scope, slug) => return true,
+        Some((scope, slug)) if run.session && can_write_agent_session(caller, scope, slug) => {
+            return true;
+        }
         Some(_) => {}
         None if caller.user_id().is_some() && run.initiator == caller.user_id() => return true,
         None => {}

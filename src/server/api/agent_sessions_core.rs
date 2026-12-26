@@ -4,8 +4,8 @@
 //! - [`start_agent`]: an agent's run (`authz::can_start_agent`, args, plan, start-time limits),
 //!   every refusal before a run exists; for a session agent [`await_session`] waits until the
 //!   run wrote its session (or ended without one — refused arguments).
-//! - [`find`]: a session of an agent the caller may read (`can_read_agent_run`) or write
-//!   (`can_write_agent_session`) — anything else is "not found", like a missing one.
+//! - [`find`]: a session of an agent the caller may read (`can_read_agent_session`: the agent's
+//!   readers and the session's writers) — anything else is "not found", like a missing one.
 //! - [`view`]: its state, runs and messages (a message's text cut to 4 KiB).
 //! - [`send_as`] and [`stop`].
 
@@ -153,9 +153,9 @@ pub(crate) async fn find(
         return Ok(None);
     }
     let p = &caller.principal;
-    let can_read = crate::authz::can_read_agent_run(p, &session.scope, &slug);
+    let can_read = crate::authz::can_read_agent_session(p, &session.scope, &slug);
     let can_write = crate::authz::can_write_agent_session(p, &session.scope, &slug);
-    Ok((can_read || can_write).then_some(Found {
+    Ok(can_read.then_some(Found {
         session,
         can_read,
         can_write,

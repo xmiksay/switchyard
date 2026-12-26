@@ -29,6 +29,7 @@ fn review_visibility_reaches_the_lineage_with_one_bound_value_per_slug() {
         endpoints: None,
         trigger_reviews: Vec::new(),
         agent_reads: Vec::new(),
+        agent_writes: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -49,6 +50,7 @@ fn an_endpoint_restriction_narrows_every_run_the_user_sees() {
         endpoints: Some(vec!["a".to_owned()]),
         trigger_reviews: Vec::new(),
         agent_reads: Vec::new(),
+        agent_writes: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -71,6 +73,7 @@ fn a_trigger_review_reaches_only_runs_no_person_started() {
         endpoints: None,
         trigger_reviews: vec![("hook".to_owned(), "gh".to_owned())],
         agent_reads: Vec::new(),
+        agent_writes: Vec::new(),
     };
     let sql = runs::Entity::find()
         .filter(visibility_cond(&vis))
@@ -91,6 +94,7 @@ fn for_user(user_id: uuid::Uuid, agent_reads: &[&str]) -> RunVisibility {
         endpoints: None,
         trigger_reviews: Vec::new(),
         agent_reads: agent_reads.iter().map(|s| (*s).to_owned()).collect(),
+        agent_writes: Vec::new(),
     }
 }
 
@@ -143,7 +147,11 @@ async fn a_personal_agents_tree_is_its_owners_and_a_space_agents_its_readers() -
     };
 
     // Each case asserts the SQL and its pure twin `authz::can_read_run` agree.
-    let pure = |user: uuid::Uuid, claims: &[&str], agent_scope: &Scope, run_scope: &Scope| {
+    let pure_run = |user: uuid::Uuid,
+                    claims: &[&str],
+                    agent_scope: &Scope,
+                    run_scope: &Scope,
+                    session: bool| {
         let claims: Vec<String> = claims.iter().map(|c| (*c).to_owned()).collect();
         let who = crate::authz::Principal::user(
             user,
@@ -161,8 +169,12 @@ async fn a_personal_agents_tree_is_its_owners_and_a_space_agents_its_readers() -
                 ancestor_endpoints: &[],
                 trigger: None,
                 agent: Some((agent_scope, &slug)),
+                session,
             },
         )
+    };
+    let pure = |user, claims: &[&str], agent_scope: &Scope, run_scope: &Scope| {
+        pure_run(user, claims, agent_scope, run_scope, false)
     };
 
     // A personal agent calling a space endpoint: the child run is in the space.
@@ -199,5 +211,49 @@ async fn a_personal_agents_tree_is_its_owners_and_a_space_agents_its_readers() -
         assert!(!visible(for_user(owner, &[]), id).await?);
         assert!(!pure(owner, &["member"], &Scope::Space, &Scope::Space));
     }
+
+    // A space agent's session (Fáze 8): its writers read the session's own run, not the child.
+    let (agent, child) = agent_tree(&store, Scope::Space, owner, Scope::Space).await?;
+    crate::store::AgentSessionStore::new(db.db.clone())
+        .create(&crate::model::NewSession {
+            id: agent,
+            scope: Scope::Space,
+            agent_slug: "rev".into(),
+            definition_digest: "d".into(),
+            draft: false,
+            started_by: Some(owner),
+            started_by_script: None,
+            idle_timeout_ms: 1000,
+            workspace_ttl_ms: 1000,
+            prompt: "hi".into(),
+            author: crate::model::MessageAuthor::user(Some(owner)),
+        })
+        .await?;
+    let writer = |writes: &[&str]| RunVisibility::For {
+        user_id: reader,
+        review_slugs: Vec::new(),
+        endpoints: None,
+        trigger_reviews: Vec::new(),
+        agent_reads: Vec::new(),
+        agent_writes: writes.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let write_claim = ["member", "agent.rev.write"];
+    assert!(visible(writer(&["rev"]), agent).await?);
+    assert!(pure_run(
+        reader,
+        &write_claim,
+        &Scope::Space,
+        &Scope::Space,
+        true
+    ));
+    assert!(!visible(writer(&["rev"]), child).await?);
+    assert!(!pure_run(
+        reader,
+        &write_claim,
+        &Scope::Space,
+        &Scope::Space,
+        false
+    ));
+    assert!(!visible(writer(&["other"]), agent).await?);
     db.teardown().await
 }

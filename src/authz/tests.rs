@@ -266,6 +266,7 @@ fn run_visibility() {
         ancestor_endpoints: &[],
         trigger: None,
         agent: None,
+        session: false,
     };
     let member = principal(me, &["member"]);
     assert!(
@@ -288,6 +289,7 @@ fn run_visibility() {
         ancestor_endpoints: &[],
         trigger: None,
         agent: None,
+        session: false,
     };
     assert!(!can_read_run(&reviewer, no_endpoint));
     let admin = principal(me, &["member", "admin"]);
@@ -301,6 +303,7 @@ fn run_visibility() {
         ancestor_endpoints: &[],
         trigger: None,
         agent: None,
+        session: false,
     };
     assert!(
         !can_read_run(&reviewer, personal_run),
@@ -316,6 +319,7 @@ fn run_visibility() {
         ancestor_endpoints: &[],
         trigger: None,
         agent: None,
+        session: false,
     };
     assert!(can_read_run(&member, my_run));
 }
@@ -336,6 +340,7 @@ fn run_visibility_flows_up_the_tree() {
         ancestor_endpoints: &ancestors,
         trigger: None,
         agent: None,
+        session: false,
     };
     let parent = RunRef {
         scope: &Scope::Space,
@@ -345,6 +350,7 @@ fn run_visibility_flows_up_the_tree() {
         ancestor_endpoints: &[],
         trigger: None,
         agent: None,
+        session: false,
     };
     let review_a = principal(me, &["member", "endpoint.a.review"]);
     let review_b = principal(me, &["member", "endpoint.b.review"]);
@@ -376,6 +382,7 @@ fn a_space_token_calls_only_its_space_endpoints_and_reads_only_its_runs() {
         ancestor_endpoints: &[],
         trigger: None,
         agent: None,
+        session: false,
     };
     assert!(can_read_run(&p, own(Some(token))));
     assert!(!can_read_run(&p, own(Some(Uuid::new_v4()))));

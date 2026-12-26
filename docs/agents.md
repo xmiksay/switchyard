@@ -127,7 +127,9 @@ odkud zpráva přišla.
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
 - Do session píše a pokračuje v ní ten, kdo má `agent.<slug>.write` (nebo `admin`), číst ji
-  smí `agent.<slug>.read` a `admin`. Obojí platí **i pro iniciátora**. Agent jede jen na
+  smí `agent.<slug>.read`, `admin` a také držitel `write` — session, do které smí psát (stav,
+  zprávy, přepis jejích runů), ne seznam session ani ostatní runy agenta. Obojí platí **i pro
+  iniciátora**. Do session draftu (test run čekající verze) píše jen ten, kdo ji spustil. Agent jede jen na
   systémových právech, takže zápis do session nikdy nejedná za konkrétního uživatele.
   Každá zpráva nese autora a cena turnu se počítá autorovi zprávy, která ho otevřela.
   Surové eventy (`agent`) i chat (`chat`, `input`) mizí s runem a ukončené session se
@@ -182,7 +184,7 @@ běhu se zapíše do `.mcp.json` runu.
 | Akce | HTTP | Rune | Právo |
 |---|---|---|---|
 | spustit | `POST /api/v1/agents/{agent}` (session: `202` s id session, volitelně `wait` do prvního `waiting_input`) | `agent(name, args)` | `agent.<slug>.call` |
-| stav, přepis | `GET /api/v1/agents/{agent}/sessions/{id}` | `agent_status(id)` | `agent.<slug>.read` |
+| stav, přepis | `GET /api/v1/agents/{agent}/sessions/{id}` | `agent_status(id)` | `agent.<slug>.read` nebo `.write` |
 | komunikovat | `POST /api/v1/agents/{agent}/sessions/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
 | zastavit | `POST /api/v1/agents/{agent}/sessions/{id}/stop` | — | `agent.<slug>.write` |
 

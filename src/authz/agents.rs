@@ -41,8 +41,8 @@ pub fn can_read_agent_run(caller: &Principal, scope: &Scope, slug: &Slug) -> boo
 /// Sending a message into a session, continuing it, stopping it (Fáze 8): a space agent's
 /// sessions take `admin` or `agent.<slug>.write` — the one who started it too, nobody else for
 /// having started it; a personal agent's are its owner's (an `admin` reads them, never writes).
-/// Writing is not reading: the chat needs both. Tokens restricted to some endpoints, space
-/// tokens, triggers and run tokens: never.
+/// Tokens restricted to some endpoints, space tokens, triggers and run tokens: never. Writing
+/// implies reading the session ([`can_read_agent_session`]), not the agent's other runs.
 pub fn can_write_agent_session(caller: &Principal, scope: &Scope, slug: &Slug) -> bool {
     match caller.subject {
         Subject::Cli => true,
@@ -53,6 +53,13 @@ pub fn can_write_agent_session(caller: &Principal, scope: &Scope, slug: &Slug) -
             Scope::User(owner) => *owner == me,
         },
     }
+}
+
+/// Reading a session — its state, messages and its own runs' transcript (Fáze 8, Rozhodnutí 8):
+/// whoever reads the agent's runs or may write into the session; a chat one can write into but
+/// not see would be blind.
+pub fn can_read_agent_session(caller: &Principal, scope: &Scope, slug: &Slug) -> bool {
+    can_read_agent_run(caller, scope, slug) || can_write_agent_session(caller, scope, slug)
 }
 
 #[cfg(test)]
@@ -139,6 +146,7 @@ mod tests {
             ancestor_endpoints: &[],
             trigger: None,
             agent: Some((agent_scope, &slug)),
+            session: false,
         };
         let initiator = user(someone, &["member"]);
         let reader = user(someone, &["member", "agent.rev.read"]);
@@ -155,6 +163,64 @@ mod tests {
         assert!(can_read_run(
             &user(Uuid::new_v4(), &["member", "admin"]),
             personal_child
+        ));
+    }
+
+    #[test]
+    fn a_session_is_read_by_its_readers_and_its_writers() {
+        let slug: Slug = "chat".parse().unwrap();
+        let (me, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let space = Scope::Space;
+        let cases: [(&[&str], bool); 7] = [
+            (&["member", "agent.chat.read"], true),
+            (&["member", "agent.chat.write"], true),
+            (&["member", "admin"], true),
+            (&["member", "agent.chat.call"], false),
+            (&["member", "approver"], false),
+            (&["member", "agent.other.write"], false),
+            (&["member"], false),
+        ];
+        for (claims, want) in cases {
+            assert_eq!(
+                can_read_agent_session(&user(me, claims), &space, &slug),
+                want,
+                "{claims:?}"
+            );
+        }
+        let writer = user(me, &["member", "agent.chat.write"]);
+        assert!(!can_read_agent_session(&writer, &Scope::User(other), &slug));
+        assert!(can_read_agent_session(
+            &user(me, &["member"]),
+            &Scope::User(me),
+            &slug
+        ));
+        assert!(
+            can_read_agent_session(&user(me, &["member", "admin"]), &Scope::User(other), &slug),
+            "an admin reads a personal session"
+        );
+        let mut restricted = writer.clone();
+        restricted.endpoint_grants =
+            EndpointGrants::Only(std::iter::once("x".parse().unwrap()).collect());
+        assert!(!can_read_agent_session(&restricted, &space, &slug));
+
+        // The session's own runs, not the rest of the agent's tree.
+        use crate::authz::{RunRef, can_read_run};
+        let run = |session| RunRef {
+            scope: &space,
+            initiator: Some(other),
+            initiator_token: None,
+            endpoint_slug: None,
+            ancestor_endpoints: &[],
+            trigger: None,
+            agent: Some((&space, &slug)),
+            session,
+        };
+        assert!(can_read_run(&writer, run(true)));
+        assert!(!can_read_run(&writer, run(false)));
+        assert!(!can_read_run(&restricted, run(true)));
+        assert!(!can_read_run(
+            &user(me, &["member", "agent.other.write"]),
+            run(true)
         ));
     }
 
@@ -181,7 +247,7 @@ mod tests {
         let writer = user(me, &["member", "agent.chat.write"]);
         assert!(
             !can_read_agent_run(&writer, &space, &slug),
-            "writing is not reading"
+            "writing does not read the agent's other runs"
         );
         assert!(can_write_agent_session(
             &user(me, &["member"]),

@@ -89,6 +89,7 @@ mod tests {
             ancestor_endpoints: &[],
             trigger: Some((TriggerKind::Hook, &gh)),
             agent: None,
+            session: false,
         };
         let claims = |c: &[&str]| {
             let c: Vec<String> = c.iter().map(|s| (*s).to_owned()).collect();

@@ -307,6 +307,7 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
             endpoints,
             trigger_reviews,
             agent_reads,
+            agent_writes,
         } => {
             // Fáze 7: starting an agent does not let one read its run — `read` always does.
             let not_agent = Expr::cust("runs.agent_slug IS NULL");
@@ -326,6 +327,13 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
                 any = any.add(Expr::cust_with_values(
                     "(runs.agent_slug = ANY($1) AND runs.agent_owner_id IS NULL)",
                     [agent_reads.clone()],
+                ));
+            }
+            if !agent_writes.is_empty() {
+                any = any.add(Expr::cust_with_values(
+                    "(runs.agent_slug = ANY($1) AND runs.agent_owner_id IS NULL \
+                      AND runs.session_id IS NOT NULL)",
+                    [agent_writes.clone()],
                 ));
             }
             if !review_slugs.is_empty() {

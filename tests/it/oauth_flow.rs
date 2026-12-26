@@ -307,6 +307,7 @@ async fn an_issued_access_token_authenticates_on_mcp() -> Result<()> {
                 endpoints: None,
                 trigger_reviews: Vec::new(),
                 agent_reads: Vec::new(),
+                agent_writes: Vec::new(),
             },
             &"demo".parse().unwrap(),
             10,

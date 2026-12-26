@@ -316,6 +316,9 @@ pub enum RunVisibility {
         /// Agents whose runs (and everything under them) this user reads (`agent.<slug>.read`,
         /// Fáze 7). An agent run is never visible to its initiator for that alone.
         agent_reads: Vec<String>,
+        /// Agents into whose sessions this user writes (`agent.<slug>.write`, Fáze 8): the
+        /// sessions' own runs (`runs.session_id`), nothing else of the agent's tree.
+        agent_writes: Vec<String>,
     },
     /// A space token: only the runs it started.
     Token(Uuid),

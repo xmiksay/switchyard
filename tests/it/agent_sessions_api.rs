@@ -1,8 +1,8 @@
 //! The session API (roadmap Fáze 8): `POST /api/v1/agents/{agent}` starts a session (`202` +
-//! `Location`, or `200` with it after its first turn within `wait`), its routes answer `404`
-//! without the right — `read` shows it, `write` sends and stops, neither implies the other —, a
-//! message is at most 32 KiB (`413`), ten wait at most (`429 session_busy`), the SSE stream is its
-//! current run's, and the SPA's transcript is `/api/runs/{id}/output?stream=chat,input`.
+//! `Location`, or `200` with it after its first turn within `wait`), a message is at most 32 KiB
+//! (`413`), ten wait at most (`429 session_busy`), the SSE stream is its current run's, and the
+//! SPA's transcript is `/api/runs/{id}/output?stream=chat,input`. Who may do what:
+//! `agent_sessions_rights`.
 
 use crate::agent_support::{self, session};
 
@@ -129,87 +129,6 @@ async fn the_bearer_api_starts_reads_and_writes_a_session() -> Result<()> {
     w.state
         .runs
         .cancel(other["run_id"].as_str().unwrap_or("").parse()?);
-    w.db.teardown().await
-}
-
-#[tokio::test]
-async fn read_and_write_are_separate_rights() -> Result<()> {
-    let w = agent_support::world().await?;
-    let id = session::start(&w, &w.admin_cookie, "turn", "").await?;
-    session::wait(&w, &id, session::turns(1)).await?;
-    let (_, nobody) = w.cookie(&["member", "agent.chatty.call"]).await?;
-    let (_, reader) = w.cookie(&["member", "agent.chatty.read"]).await?;
-    let (_, writer) = w.cookie(&["member", "agent.chatty.write"]).await?;
-    let (_, other) = w.cookie(&["member", "agent.reviewer.write"]).await?;
-
-    assert_eq!(
-        session::get(&w, &nobody, &id).await.0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        session::send(&w, &nobody, &id, "x").await.0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        session::stop(&w, &nobody, &id).await.0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        session::send(&w, &other, &id, "x").await.0,
-        StatusCode::NOT_FOUND
-    );
-    let (status, v) = session::get(&w, &reader, &id).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(v["can_write"], json!(false));
-    assert_eq!(
-        session::send(&w, &reader, &id, "x").await.0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        session::get(&w, &writer, &id).await.0,
-        StatusCode::NOT_FOUND
-    );
-    let list = |cookie: String| {
-        let w = &w;
-        async move {
-            w.json(
-                Method::GET,
-                "/api/agents/chatty/sessions",
-                None,
-                Some(&cookie),
-                None,
-            )
-            .await
-            .0
-        }
-    };
-    assert_eq!(list(reader.clone()).await, StatusCode::OK);
-    assert_eq!(list(writer.clone()).await, StatusCode::NOT_FOUND);
-    // A bearer of a restricted token writes nothing.
-    let (_, restricted) = w.restricted_token(&["member", "admin"], &["cmds"]).await?;
-    let (status, _) = w
-        .json(
-            Method::POST,
-            &format!("/api/v1/agents/chatty/sessions/{id}/messages"),
-            Some(&restricted),
-            None,
-            Some(json!({"text": "x"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    // Writing without reading works: too big, then fine.
-    let big = "x".repeat(32 * 1024 + 1);
-    let (status, body) = session::send(&w, &writer, &id, &big).await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body:?}");
-    let (status, body) = session::send(&w, &writer, &id, "fine").await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{body:?}");
-    session::wait(&w, &id, session::turns(2)).await?;
-    assert_eq!(
-        session::stop(&w, &writer, &id).await.0,
-        StatusCode::ACCEPTED
-    );
-    session::wait(&w, &id, session::ended).await?;
     w.db.teardown().await
 }
 

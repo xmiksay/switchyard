@@ -297,6 +297,12 @@ pub fn run_visibility(caller: &Caller) -> RunVisibility {
                     .iter()
                     .map(|s| s.as_str().to_owned())
                     .collect(),
+                agent_writes: p
+                    .perms
+                    .writable_agents()
+                    .iter()
+                    .map(|s| s.as_str().to_owned())
+                    .collect(),
             }
         }
     }

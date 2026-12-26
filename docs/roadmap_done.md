@@ -302,7 +302,7 @@ skupina procesů mrtvá, pokračování je nový run s novým run tokenem, `--re
 workspace; pád uprostřed turnu → `failed agent_failed`, částečný chat uložený, pokračování
 funguje; restart serveru → `interrupted` a pokračování funguje; změněná definice → `409`,
 ztracený workspace → `session_gone`, pokračování jen na runneru s workspace; `404` bez práv,
-`read` bez `write` a naopak, `413`, `429 session_busy`, SSE; `agent_send` jen ze skriptu, který
+`read` bez `write` (a `write` čte jen svou session), `413`, `429 session_busy`, SSE; `agent_send` jen ze skriptu, který
 session spustil (`not_found` jinak, `draft_call_denied` z draftu); runner v2 →
 `protocol_unsupported`; Vue testy sbalování podle `parent_tool_use_id` (`web/src/lib/chat.test.ts`).
 
@@ -321,6 +321,14 @@ session spustil (`not_found` jinak, `draft_call_denied` z draftu); runner v2 →
   zpráva, která ho otevřela.
 - **Rozpočet (Q5):** `max_budget_usd` platí na každý run zvlášť, celkovou útratu hlídají denní
   limity agenta a uživatele.
+- **`write` zahrnuje čtení session (po review):** držitel `agent.<slug>.write` čte session, do
+  které smí psát — stav, zprávy a přepis jejích vlastních runů (`runs.session_id`; cookie i
+  `/api/v1`, výstup runu), takže mu stránka session v SPA funguje. Seznam session agenta ani jeho
+  ostatní runy (ani podřízené runy volání nástrojů) mu `write` neotevře; ty dál chtějí `read`
+  (`authz::can_read_agent_session`, `RunRef::session`, `RunVisibility::For::agent_writes`).
+- **Draft session (po review):** do živé session draftu (test run čekající verze) smí psát jen
+  ten, kdo ji spustil (`started_by`); komukoli jinému, i `admin`, odpoví stejné `404` jako
+  neexistující session.
 - **Odchylky od návrhu:** `waiting_input` není hodnota `runs.status`, ale fáze session
   (`agent_sessions.phase`; navenek `status: "waiting_input"`). Id session = id jejího prvního
   runu. Zprávy jdou do procesu přes `Job.input` (rámec `input` protokolu v3), konce turnů zpět
