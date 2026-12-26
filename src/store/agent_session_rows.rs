@@ -210,7 +210,8 @@ impl AgentSessionStore {
         Ok(ids)
     }
 
-    /// Deletes ended sessions (and their messages) untouched for `days` (`0`: keep).
+    /// Deletes ended sessions (and their messages) untouched for `days` (`0`: keep), unless one
+    /// may still continue: its workspace outlives a retention shorter than `workspace_ttl`.
     pub async fn purge(&self, days: u32) -> Result<u64, StoreError> {
         if days == 0 {
             return Ok(0);
@@ -220,7 +221,8 @@ impl AgentSessionStore {
             .execute(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "DELETE FROM agent_sessions WHERE phase = 'ended' \
-                   AND updated_at < now() - $1 * interval '1 day'",
+                   AND updated_at < now() - $1 * interval '1 day' \
+                   AND (resumable_until IS NULL OR resumable_until < now())",
                 vec![i64::from(days).into()],
             ))
             .await

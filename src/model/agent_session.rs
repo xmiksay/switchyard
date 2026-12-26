@@ -153,6 +153,8 @@ pub enum Posted {
         message: Uuid,
         seq: i32,
         ended_by: Option<String>,
+        /// Its window before the claim, which a refused continuation puts back as it was.
+        resumable_until: Option<DateTime<Utc>>,
     },
     /// Too many undelivered messages.
     Busy,

@@ -211,7 +211,7 @@ impl AgentSessionStore {
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         let row = txn
             .query_one(stmt(
-                "SELECT phase, ended_by, draft, \
+                "SELECT phase, ended_by, draft, resumable_until AS until, \
                         (resumable_until IS NOT NULL AND resumable_until > now()) AS resumable, \
                         (SELECT count(*) FROM agent_messages m \
                           WHERE m.session_id = s.id AND m.delivered_at IS NULL) AS queued, \
@@ -226,6 +226,10 @@ impl AgentSessionStore {
         let get = |c: &str| row.try_get::<Option<String>>("", c).map_err(db_err(ctx));
         let phase = get("phase")?.unwrap_or_default();
         let ended_by = get("ended_by")?;
+        let resumable_until = row
+            .try_get::<Option<chrono::DateTime<chrono::FixedOffset>>>("", "until")
+            .map_err(db_err(ctx))?
+            .map(|t| t.with_timezone(&chrono::Utc));
         let draft: bool = row.try_get("", "draft").map_err(db_err(ctx))?;
         let resumable: bool = row.try_get("", "resumable").map_err(db_err(ctx))?;
         let queued: i64 = row.try_get("", "queued").map_err(db_err(ctx))?;
@@ -261,18 +265,22 @@ impl AgentSessionStore {
                 message,
                 seq,
                 ended_by,
+                resumable_until,
             }
         } else {
             Posted::Queued { message, seq }
         })
     }
 
-    /// A continuation that did not start: the message goes and the session is ended again.
+    /// A continuation that did not start: the message goes and the session is ended again, with
+    /// the window it had (`resumable_until` from [`Posted::Continue`]) — the workspace's own
+    /// expiry did not move, so a refusal must not stretch it.
     pub async fn undo_continue(
         &self,
         session_id: Uuid,
         message: Uuid,
         ended_by: Option<String>,
+        resumable_until: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<(), StoreError> {
         let ctx = "agent_session::undo_continue";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
@@ -284,9 +292,9 @@ impl AgentSessionStore {
         .map_err(db_err(ctx))?;
         txn.execute(stmt(
             "UPDATE agent_sessions SET phase = 'ended', ended_by = $2, updated_at = now(), \
-               resumable_until = now() + workspace_ttl_ms * interval '1 millisecond' \
+               resumable_until = $3 \
              WHERE id = $1 AND phase = 'starting'",
-            vec![session_id.into(), ended_by.into()],
+            vec![session_id.into(), ended_by.into(), resumable_until.into()],
         ))
         .await
         .map_err(db_err(ctx))?;

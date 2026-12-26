@@ -19,7 +19,9 @@ async fn a_changed_definition_refuses_the_continuation() -> Result<()> {
     let id = session::start(&w, &w.admin_cookie, "turn", "").await?;
     session::wait(&w, &id, session::turns(1)).await?;
     session::stop(&w, &w.admin_cookie, &id).await;
-    session::wait(&w, &id, session::ended).await?;
+    let ended = session::wait(&w, &id, session::ended).await?;
+    let until = ended["resumable_until"].clone();
+    assert!(until.is_string(), "{ended:#}");
     let mut changed = session::chatty();
     changed.description = Some("Chats differently".into());
     versions::put(
@@ -34,6 +36,8 @@ async fn a_changed_definition_refuses_the_continuation() -> Result<()> {
     let (_, v) = session::get(&w, &w.admin_cookie, &id).await;
     assert_eq!(v["phase"], json!("ended"), "{v:#}");
     assert_eq!(v["messages"].as_array().map(Vec::len), Some(1), "not kept");
+    // The workspace's expiry did not move, so neither does the window a refusal puts back.
+    assert_eq!(v["resumable_until"], until, "{v:#}");
     w.db.teardown().await
 }
 

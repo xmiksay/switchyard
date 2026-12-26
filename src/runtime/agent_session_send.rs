@@ -131,6 +131,7 @@ pub async fn send(
             message,
             seq,
             ended_by,
+            resumable_until,
         } => match continue_run(exec.clone(), session, from).await {
             Ok(run_id) => Ok(Sent {
                 message_id: message,
@@ -139,7 +140,10 @@ pub async fn send(
                 continued: true,
             }),
             Err(e) => {
-                if let Err(undo) = sessions.undo_continue(session.id, message, ended_by).await {
+                if let Err(undo) = sessions
+                    .undo_continue(session.id, message, ended_by, resumable_until)
+                    .await
+                {
                     tracing::error!(error = %undo, session = %session.id, "undoing a continuation failed");
                 }
                 Err(e)
@@ -193,8 +197,9 @@ async fn continue_run(
         .await
         .map_err(|e| SendError::Internal(e.to_string()))?;
     let run_id = started.id;
-    // Not attached, the run would start a session of its own without arguments: it fails at
-    // once (its params) rather than linger as a zombie row.
+    // Not attached, the run would open a session of its own (as a first run, under the
+    // message's author) and the message would never reach this one: it ends here, failed, and
+    // the caller undoes the claim.
     if let Err(e) = exec
         .stores()
         .agent_session()
@@ -202,7 +207,29 @@ async fn continue_run(
         .await
     {
         tracing::error!(error = %e, session = %session.id, "attaching a continuation failed");
+        fail_unlaunched(&exec, &started).await;
+        return Err(SendError::Internal(format!(
+            "internal: the continuation could not join its session: {e}"
+        )));
     }
     runs.launch_started(exec, spec, started);
     Ok(run_id)
+}
+
+/// Ends a started run that will never be launched: `failed`, outcome `error`.
+async fn fail_unlaunched(exec: &Executor, started: &super::run::Started) {
+    let extra =
+        json!({"kind": "internal", "message": "the continuation could not join its session"});
+    let (finish, _) = super::recorder::run_finish(
+        RunState::Failed,
+        Some(crate::store::RunOutcome::Error),
+        None,
+        &[],
+        &started.meter,
+        None,
+        Some(extra),
+    );
+    if let Err(e) = exec.stores().run().finish(started.id, &finish, &[]).await {
+        tracing::error!(error = %e, run_id = %started.id, "failing an unlaunched continuation failed");
+    }
 }

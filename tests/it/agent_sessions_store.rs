@@ -151,8 +151,12 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         vec![run.into()],
     )
     .await?;
+    let window = sessions.get(run).await?.expect("session").resumable_until;
     let Posted::Continue {
-        message, ended_by, ..
+        message,
+        ended_by,
+        resumable_until,
+        ..
     } = sessions
         .post(run, &MessageAuthor::user(Some(bob)), "again")
         .await?
@@ -160,15 +164,31 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         panic!("continue")
     };
     assert_eq!(ended_by.as_deref(), Some("idle"));
+    assert_eq!(resumable_until, window);
     assert!(matches!(
         sessions
             .post(run, &MessageAuthor::user(Some(alice)), "too")
             .await?,
         Posted::Queued { .. }
     ));
-    sessions.undo_continue(run, message, ended_by).await?;
+    sessions
+        .undo_continue(run, message, ended_by, resumable_until)
+        .await?;
     let s = sessions.get(run).await?.expect("session");
     assert_eq!(s.phase, SessionPhase::Ended);
+    assert_eq!(
+        s.resumable_until, window,
+        "the window is put back as it was"
+    );
+
+    // Retention never takes a session that may still continue.
+    exec(
+        &db,
+        "UPDATE agent_sessions SET updated_at = now() - interval '3 days' WHERE id = $1",
+        vec![run.into()],
+    )
+    .await?;
+    assert_eq!(sessions.purge(1).await?, 0, "still resumable");
 
     // Past its workspace's lifetime it does not continue.
     exec(
@@ -185,7 +205,13 @@ async fn a_session_from_start_to_purge() -> Result<()> {
     );
 
     // Retention: an ended session untouched past the window goes with its messages.
-    assert_eq!(sessions.purge(1).await?, 0);
+    exec(
+        &db,
+        "UPDATE agent_sessions SET updated_at = now() WHERE id = $1",
+        vec![run.into()],
+    )
+    .await?;
+    assert_eq!(sessions.purge(1).await?, 0, "touched recently");
     exec(
         &db,
         "UPDATE agent_sessions SET updated_at = now() - interval '3 days' WHERE id = $1",
