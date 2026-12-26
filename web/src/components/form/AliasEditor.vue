@@ -78,7 +78,13 @@ function removeAt(i: number): void {
 <template>
   <div class="flex flex-col gap-1.5">
     <div v-for="(row, i) in rows" :key="i" class="flex items-center gap-2">
-      <input v-model="row.alias" placeholder="exposed tool name" :class="monoFieldClass + ' max-w-48'" @blur="commit" />
+      <input
+        v-model="row.alias"
+        placeholder="exposed tool name"
+        :class="monoFieldClass + ' max-w-48'"
+        @blur="commit"
+        @keydown.enter="commit"
+      />
       <span class="text-ink-faint">&rarr;</span>
       <select v-model="row.key" :class="fieldClass" @change="commit">
         <option v-for="o in options" :key="o.key" :value="o.key">{{ o.label }}</option>

@@ -12,10 +12,20 @@ import BudgetsSummary from "@/components/BudgetsSummary.vue";
 import JsonViewer from "@/components/JsonViewer.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
+import type { ToolView } from "@/api";
 import StatusPill from "@/components/StatusPill.vue";
 import { accessTone } from "@/lib/tone";
 
 const props = defineProps<{ slug: string }>();
+
+/** Where each kind of tool target is defined. */
+const TARGET_PATHS: Record<ToolView["target_kind"], string> = {
+  method: "/api-calls",
+  script: "/scripts",
+  endpoint: "/endpoints",
+  command: "/commands",
+  agent: "/agents",
+};
 const store = useEndpointPlanStore();
 const plan = computed(() => store.plans[props.slug] ?? null);
 
@@ -76,7 +86,7 @@ onMounted(load);
             <span class="font-mono text-sm text-ink">{{ tool.name }}</span>
             <StatusPill :label="tool.target_kind" tone="neutral" />
             <RouterLink
-              :to="tool.target_kind === 'method' ? `/api-calls/${tool.target_slug}` : `/scripts/${tool.target_slug}`"
+              :to="`${TARGET_PATHS[tool.target_kind]}/${tool.target_slug}`"
               class="text-xs text-read hover:underline"
             >
               {{ tool.instance ? `${tool.instance} · ${tool.target_slug}` : tool.target_slug }}

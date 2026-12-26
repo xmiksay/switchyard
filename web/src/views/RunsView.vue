@@ -26,12 +26,15 @@ onMounted(() => {
 });
 
 const STATUSES: RunStatus[] = [
+  "queued",
+  "dispatched",
   "running",
   "succeeded",
   "failed",
   "timed_out",
   "cancelled",
   "interrupted",
+  "expired",
 ];
 
 const columns: Column[] = [

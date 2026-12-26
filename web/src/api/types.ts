@@ -224,7 +224,7 @@ export interface BudgetsView {
 export interface ToolView {
   name: string;
   input_schema: JsonSchema;
-  target_kind: "method" | "script" | "endpoint";
+  target_kind: "method" | "script" | "endpoint" | "command" | "agent";
   /** The api_call (method) or script slug; for a nested endpoint's tool, that endpoint. */
   target_slug: string;
   /** For a method: the instance it goes through; for a nested tool: its name there. */

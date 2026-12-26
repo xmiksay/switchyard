@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Editable string->string map — `default_headers`, `query_fixed`. Kept as a local array of pairs
 // while editing (not a live `Record`) so typing a duplicate or half-finished key doesn't collapse
-// two rows into one before the user is done; the `Record` is only rebuilt on emit.
+// two rows into one before the user is done; the `Record` is only rebuilt on emit — on blur, and
+// on Enter, which submits the form before any blur.
 import { ref, watch } from "vue";
 import { fieldClass, ghostButtonClass, smallIconButtonClass } from "@/lib/formStyle";
 
@@ -45,9 +46,9 @@ function removeAt(i: number): void {
 <template>
   <div class="flex flex-col gap-1.5">
     <div v-for="(pair, i) in pairs" :key="i" class="flex items-center gap-2">
-      <input v-model="pair.key" placeholder="name" :class="fieldClass + ' font-mono'" @blur="commit" />
+      <input v-model="pair.key" placeholder="name" :class="fieldClass + ' font-mono'" @blur="commit" @keydown.enter="commit" />
       <span class="text-ink-faint">=</span>
-      <input v-model="pair.value" placeholder="value" :class="fieldClass + ' font-mono'" @blur="commit" />
+      <input v-model="pair.value" placeholder="value" :class="fieldClass + ' font-mono'" @blur="commit" @keydown.enter="commit" />
       <button type="button" :class="smallIconButtonClass" title="remove" @click="removeAt(i)">&times;</button>
     </div>
     <button type="button" :class="ghostButtonClass + ' self-start'" @click="add">+ add</button>
