@@ -26,6 +26,7 @@ const lines = ref<Record<string, { seq: number; items: ChatItem[] }>>({});
 const now = ref(Date.now());
 const sending = ref(false);
 const stopping = ref(false);
+const composer = ref<InstanceType<typeof ChatComposer> | null>(null);
 let timer: ReturnType<typeof setInterval> | null = null;
 
 const items = computed(() => (session.value?.runs ?? []).flatMap((r) => lines.value[r]?.items ?? []));
@@ -88,6 +89,7 @@ async function send(text: string): Promise<void> {
   sending.value = true;
   try {
     await agentSessionsApi.send(props.slug, props.id, text);
+    composer.value?.clear();
     startPolling();
     await refresh();
   } catch (e) {
@@ -121,7 +123,7 @@ async function stop(): Promise<void> {
       <ChatTranscript :items="items" />
     </DetailSection>
     <DetailSection title="message">
-      <ChatComposer :session="session" :sending="sending" @send="send" />
+      <ChatComposer ref="composer" :session="session" :sending="sending" @send="send" />
     </DetailSection>
     <DetailSection title="runs">
       <ul class="flex flex-col gap-1 font-mono text-xs">

@@ -16,8 +16,13 @@ function submit(): void {
   const t = text.value.trim();
   if (!t || blocked.value) return;
   emit("send", t);
+}
+
+/** The parent clears the box once the message is accepted, so a refused one keeps its text. */
+function clear(): void {
   text.value = "";
 }
+defineExpose({ clear });
 </script>
 
 <template>
