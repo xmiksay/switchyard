@@ -44,13 +44,16 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
+/// A bare repository served file by file: `root` is the bare repo, `require` the exact
+/// `Authorization` header every request must carry.
 #[derive(Clone)]
-struct Served {
-    root: PathBuf,
-    require: Option<String>,
+pub struct Served {
+    pub root: PathBuf,
+    pub require: Option<String>,
 }
 
-async fn file(
+/// One dumb-HTTP file of the bare repository (`GET <repo>.git/{*path}`).
+pub async fn file(
     State(s): State<Served>,
     headers: HeaderMap,
     UrlPath(path): UrlPath<String>,
@@ -67,7 +70,8 @@ async fn file(
     std::fs::read(s.root.join(path)).map_err(|_| StatusCode::NOT_FOUND)
 }
 
-pub async fn serve(require: Option<String>) -> GitServer {
+/// A fresh bare repository (`main` with `README.md` = "hello from git"), ready for dumb HTTP.
+pub fn bare_repo() -> PathBuf {
     let base =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("sy-git-{}", uuid::Uuid::new_v4()));
     let src = base.join("src");
@@ -78,8 +82,12 @@ pub async fn serve(require: Option<String>) -> GitServer {
     git(&src, &["commit", "-q", "-m", "init"]);
     git(&base, &["clone", "-q", "--bare", "src", "repo.git"]);
     git(&base.join("repo.git"), &["update-server-info"]);
+    base.join("repo.git")
+}
+
+pub async fn serve(require: Option<String>) -> GitServer {
     let state = Served {
-        root: base.join("repo.git"),
+        root: bare_repo(),
         require,
     };
     let app = axum::Router::new()

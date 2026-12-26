@@ -9,6 +9,7 @@ mod common;
 mod delegation_support;
 mod draft_support;
 mod exec_support;
+mod forge_support;
 // Shared with tests/http_upstream.rs: each binary uses a different part of it.
 #[path = "mcp_control_plane_support/harness.rs"]
 mod cp_harness;
@@ -65,6 +66,7 @@ mod delegation;
 mod draft_runs;
 mod draft_runs_closure;
 mod exec_session;
+mod forge_packs;
 mod grant_refresh;
 mod health;
 mod hooks_challenge;
