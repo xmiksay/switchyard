@@ -191,14 +191,6 @@ fn deny_redirect(req: &ConsentRequest) -> Response {
     Redirect::to(&target).into_response()
 }
 
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 /// For a token bound to one endpoint (RFC 8707 `resource` = `/mcp/{slug}`), the instances it
 /// lists that act as the caller (delegated authorizations) — what the user lends the client.
 /// Only an endpoint `caller` may call is described: anyone else's looks exactly like a missing
@@ -276,7 +268,7 @@ fn render_page(
     } else {
         let items: String = downstreams
             .iter()
-            .map(|d| format!("<li><code>{}</code></li>", html_escape(d)))
+            .map(|d| format!("<li><code>{}</code></li>", crate::server::html::escape(d)))
             .collect();
         format!("<p class=\"scopes\">It will call these services as you:</p><ul>{items}</ul>")
     };
@@ -307,9 +299,9 @@ fn render_page(
 </body>
 </html>
 "#,
-        client_name = html_escape(client_name),
-        scope = html_escape(scope),
-        host = html_escape(&host),
+        client_name = crate::server::html::escape(client_name),
+        scope = crate::server::html::escape(scope),
+        host = crate::server::html::escape(&host),
     )
 }
 

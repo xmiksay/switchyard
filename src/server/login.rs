@@ -194,17 +194,14 @@ pub(super) fn set_cookie_header(cfg: &Config, value: &str, max_age_secs: u64) ->
 /// to "go to the dashboard", not fail the login.
 pub fn validate_next(next: Option<&str>) -> Option<&str> {
     let n = next?.trim();
-    let looks_safe =
-        n.starts_with('/') && !n.starts_with("//") && !n.starts_with("/\\") && !n.contains("://");
+    // A browser drops tabs and newlines from a URL, so `/\t/evil.com` would become the
+    // protocol-relative `//evil.com`: no control character passes.
+    let looks_safe = n.starts_with('/')
+        && !n.starts_with("//")
+        && !n.starts_with("/\\")
+        && !n.contains("://")
+        && !n.chars().any(char::is_control);
     looks_safe.then_some(n)
-}
-
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
 }
 
 /// `oidc_link` is `Some((provider_label, start_url))` when a provider is configured; the
@@ -216,14 +213,14 @@ fn render_page(
     password_form: bool,
 ) -> String {
     let error_html = match error {
-        Some(e) => format!(r#"<p class="error">{}</p>"#, html_escape(e)),
+        Some(e) => format!(r#"<p class="error">{}</p>"#, super::html::escape(e)),
         None => String::new(),
     };
     let oidc_html = match oidc_link {
         Some((label, url)) => format!(
             r#"<a class="oidc-btn" href="{}">Sign in with {}</a>"#,
-            html_escape(url),
-            html_escape(label)
+            super::html::escape(url),
+            super::html::escape(label)
         ),
         None => String::new(),
     };
@@ -240,7 +237,7 @@ fn render_page(
   <label>Password<input type="password" name="password" required></label>
   <button type="submit">Sign in</button>
 </form>"#,
-            next = html_escape(next),
+            next = super::html::escape(next),
         )
     } else if oidc_link.is_none() {
         r#"<p class="error">No login is configured on this server.</p>"#.to_owned()
@@ -319,6 +316,8 @@ mod tests {
     fn validate_next_rejects_backslash_trick_and_embedded_scheme() {
         assert_eq!(validate_next(Some("/\\evil.com")), None);
         assert_eq!(validate_next(Some("/x?y=http://evil.com")), None);
+        assert_eq!(validate_next(Some("/\t/evil.com")), None);
+        assert_eq!(validate_next(Some("/\n/evil.com")), None);
     }
 
     #[test]
