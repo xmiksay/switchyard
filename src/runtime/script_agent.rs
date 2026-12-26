@@ -43,7 +43,7 @@ pub(crate) async fn serve(
     }
 }
 
-fn manifest_has(plan: &EndpointPlan, script: &Slug, agent: &Slug) -> bool {
+pub(super) fn manifest_has(plan: &EndpointPlan, script: &Slug, agent: &Slug) -> bool {
     plan.script_agents
         .get(script)
         .is_some_and(|m| m.contains(agent))

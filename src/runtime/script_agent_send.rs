@@ -26,12 +26,6 @@ use super::budget::BudgetMeter;
 use super::error_object::refusal;
 use super::run::RunLink;
 
-fn manifest_has(plan: &EndpointPlan, script: &Slug, agent: &str) -> bool {
-    plan.script_agents
-        .get(script)
-        .is_some_and(|m| m.iter().any(|a| a.as_str() == agent))
-}
-
 pub(crate) async fn send(
     link: &RunLink<'_>,
     plan: &EndpointPlan,
@@ -62,7 +56,10 @@ pub(crate) async fn send(
         .ok_or_else(not_found)?;
     if session.scope != plan.scope
         || session.started_by_script.as_deref() != Some(script.as_str())
-        || !manifest_has(plan, script, &session.agent_slug)
+        || !session
+            .agent_slug
+            .parse::<Slug>()
+            .is_ok_and(|agent| super::script_agent::manifest_has(plan, script, &agent))
     {
         return Err(not_found());
     }
