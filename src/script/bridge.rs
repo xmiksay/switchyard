@@ -282,12 +282,13 @@ async fn service_one(
         link.in_flight.end(key);
     }
 
-    // Every item failing on the run's own wall clock (as opposed to one slow call's own
-    // per-request timeout, which stays a per-item `Failed` entry) means the deadline was already
-    // gone before this batch could even start — see `runtime::partial::run_batch`'s own
-    // `remaining_time()` check. That is promoted to termination rather than left as an ordinary
-    // catchable per-item failure a `try`/`catch` loop could spin on indefinitely.
-    if outcome.status == BatchStatus::AllFailedOnBudget(BudgetAxis::WallClock) {
+    // Every item failing on time *with the run's own deadline gone* is promoted to termination
+    // rather than left as an ordinary catchable per-item failure a `try`/`catch` loop could spin
+    // on indefinitely. A call's own `timeout_ms` elapsing while the run still has time stays a
+    // per-item `send` failure (`docs/scripting.md`), however many items it hit.
+    if outcome.status == BatchStatus::AllFailedOnBudget(BudgetAxis::WallClock)
+        && meter.remaining_time().is_err()
+    {
         return BridgeReply::Terminated("budget exceeded: wall_clock".to_owned());
     }
 

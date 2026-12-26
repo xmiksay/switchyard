@@ -7,7 +7,7 @@ use switchyard::model::Budgets;
 use switchyard::script::{RunScriptError, ScriptFailureKind};
 
 use super::support::{plan_with_script, run, script_def};
-use crate::fixture::{Fixture, harness::slug};
+use crate::fixture::{Behavior, Fixture, harness::slug};
 
 async fn failure(source: &str) -> (ScriptFailureKind, String) {
     let f = Fixture::start().await;
@@ -67,4 +67,28 @@ async fn a_shared_reference_dag_stringified_is_an_error() {
     assert_eq!(kind, ScriptFailureKind::Runtime, "{message}");
     assert!(message.contains("maximum marshalled size"), "{message}");
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+/// One call's own `timeout_ms` elapsing is a catchable `send` failure while the run still has
+/// time — only the run's own deadline terminates it.
+#[tokio::test]
+async fn a_calls_own_timeout_stays_catchable() {
+    let f = Fixture::start().await;
+    f.set("/items/1", Behavior::Hang);
+    let script_slug = slug("demo-script");
+    let mut plan = plan_with_script(&f, &script_slug);
+    for instance in plan.instances.values_mut() {
+        for method in instance.methods.values_mut() {
+            method.api_call.timeout_ms = Some(100);
+        }
+    }
+    let budgets = Budgets {
+        wall_clock: Some(std::time::Duration::from_secs(30)),
+        ..Budgets::default()
+    };
+    let source = r#"let r = api_try("items", "item", #{id: "1"}).await?; r["error"]["kind"]"#;
+    let value = run(&plan, budgets, &script_slug, &script_def(source))
+        .await
+        .expect("the script handles its own slow call");
+    assert_eq!(value, serde_json::json!("send"));
 }

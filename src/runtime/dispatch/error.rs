@@ -146,13 +146,9 @@ impl DispatchError {
     /// budget being exhausted — they share a variant only because the question being asked is
     /// "are this batch's failures uniformly time-related", and for that they are equivalent.
     ///
-    /// The consequence is worth knowing before changing anything here, because it is what a
-    /// script author actually observes: a single call timing out stays an ordinary catchable
-    /// `send` error, and it is only when *every* item in the same `api_many` batch trips the same
-    /// axis that `runtime::partial` escalates the whole call to an uncatchable termination. So
-    /// one slow upstream among ten is a per-item failure a script can handle, while ten slow
-    /// upstreams end the run. Tracing that took three files to confirm; it is written down here
-    /// so the next person does not have to.
+    /// A script still sees one slow call as an ordinary catchable `send` error, even when every
+    /// item of its batch timed out: `script::bridge` terminates the run only when the batch failed
+    /// on time *and* the run's own deadline is gone (`BudgetMeter::remaining_time`).
     pub fn budget_trip(&self) -> Option<BudgetAxis> {
         match self {
             DispatchError::Send(PaginateError::PageCapExceeded { .. }) => Some(BudgetAxis::Pages),
