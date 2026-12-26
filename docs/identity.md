@@ -163,7 +163,9 @@ Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je d
    souhlasu udělá switchyard **vlastní kolo OIDC** vůči IdP (s `prompt=none`, pokud má
    uživatel v IdP session, jinak interaktivně) a získá **samostatný refresh token**, uložený
    jako **grant MCP**. Nekopíruje refresh token session, protože IdP s rotací refresh tokenů
-   by kopie navzájem zneplatnil.
+   by kopie navzájem zneplatnil. Udělený souhlas si switchyard pamatuje **per resource**
+   (RFC 8707, `oauth_consents (user, client, resource)`, m0014/m0015): souhlas pro `/mcp/a`
+   nedává `/mcp/b`, ale klient přepínající mezi oběma už znovu nežádá.
 3. **Volání toolu:** OAuth token vlastního AS → MCP grant → čerstvý T0 z jeho refresh tokenu →
    OBO / token exchange pro delegovanou instanci.
 4. **Obnova claimu:** při každém obnovení refresh tokenu (session, MCP grant)

@@ -155,8 +155,8 @@ falling back to an app identity. Approving an MCP client as an OIDC user runs a 
 (`prompt=none`, then interactive) that stores an `mcp` grant of that client; its OAuth tokens
 point at it (`grant_id`), refresh it lazily (re-reading the claim) and die with it. A token issued
 for `{base}/mcp/{slug}` (RFC 8707 `resource`) reaches only that endpoint (not the control plane),
-and its consent screen describes only an endpoint the user may call; a remembered consent covers
-that resource only (`oauth_consents.resource`, m0014). Minted downstream tokens live in memory,
+and its consent screen describes only an endpoint the user may call; consents are remembered per
+resource (`oauth_consents.resource`, m0014; unique per resource, m0015). Downstream tokens live in memory,
 keyed (grant or raw token, subject, app, scope), until `exp − 60 s` (expired ones dropped on the
 next insert); logout, revoke and `invalid_grant` purge them; a lookup checks the grant live.
 

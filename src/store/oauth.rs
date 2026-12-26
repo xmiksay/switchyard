@@ -9,6 +9,7 @@
 //! need a slow KDF.
 
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use uuid::Uuid;
 
@@ -233,8 +234,9 @@ impl OauthStore {
         Ok(existing.is_some())
     }
 
-    /// Remembers the consent, linking the MCP grant it was given with (`None` for a password
-    /// user or a server without OIDC). A repeated consent re-links the grant.
+    /// Remembers the consent for its resource, linking the MCP grant it was given with (`None`
+    /// for a password user or a server without OIDC). Consents for other resources of the same
+    /// client stay (m0015); a repeated consent re-links the grant and takes the new scope.
     pub async fn grant_consent(
         &self,
         user_id: Uuid,
@@ -243,13 +245,7 @@ impl OauthStore {
         resource: Option<&str>,
         grant_id: Option<Uuid>,
     ) -> Result<(), StoreError> {
-        oauth_consents::Entity::delete_many()
-            .filter(oauth_consents::Column::UserId.eq(user_id))
-            .filter(oauth_consents::Column::ClientId.eq(client_id))
-            .exec(&self.db)
-            .await
-            .map_err(db_err("oauth::grant_consent"))?;
-        oauth_consents::ActiveModel {
+        let row = oauth_consents::ActiveModel {
             id: Set(Uuid::new_v4()),
             user_id: Set(user_id),
             client_id: Set(client_id),
@@ -257,26 +253,25 @@ impl OauthStore {
             resource: Set(resource.map(str::to_owned)),
             grant_id: Set(grant_id),
             ..Default::default()
-        }
-        .insert(&self.db)
-        .await
-        .map_err(db_err("oauth::grant_consent"))?;
-        Ok(())
-    }
-
-    /// The live MCP grant a remembered consent points at, if any (R2b/T7).
-    pub async fn consent_grant(
-        &self,
-        user_id: Uuid,
-        client_id: Uuid,
-    ) -> Result<Option<Uuid>, StoreError> {
-        Ok(oauth_consents::Entity::find()
-            .filter(oauth_consents::Column::UserId.eq(user_id))
-            .filter(oauth_consents::Column::ClientId.eq(client_id))
-            .one(&self.db)
+        };
+        // An upsert, not delete + insert: two racing approvals must not trip the unique index.
+        oauth_consents::Entity::insert(row)
+            .on_conflict(
+                OnConflict::columns([
+                    oauth_consents::Column::UserId,
+                    oauth_consents::Column::ClientId,
+                    oauth_consents::Column::Resource,
+                ])
+                .update_columns([
+                    oauth_consents::Column::Scope,
+                    oauth_consents::Column::GrantId,
+                ])
+                .to_owned(),
+            )
+            .exec(&self.db)
             .await
-            .map_err(db_err("oauth::consent_grant"))?
-            .and_then(|r| r.grant_id))
+            .map_err(db_err("oauth::grant_consent"))?;
+        Ok(())
     }
 
     pub async fn create_consent_request(&self, new: NewConsentRequest) -> Result<Uuid, StoreError> {

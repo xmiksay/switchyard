@@ -103,6 +103,7 @@ mod mcp_tool_calls;
 mod migrations;
 mod nested_endpoints;
 mod oauth;
+mod oauth_consent;
 mod oauth_flow;
 mod oauth_refresh;
 mod oidc_login;
