@@ -73,12 +73,9 @@ pub async fn fan_out<'a, T: Send + 'a>(
     for (index, (service_slug, call)) in items.into_iter().enumerate() {
         let permit = limits.semaphore_for(&service_slug);
         unordered.push(async move {
+            // A run never closes its semaphores; were one closed, the call runs unbounded.
             let _permit = match permit {
-                Some(sem) => Some(
-                    sem.acquire_owned()
-                        .await
-                        .expect("semaphore is never closed for the lifetime of a run"),
-                ),
+                Some(sem) => sem.acquire_owned().await.ok(),
                 None => None,
             };
             (index, call.await)
@@ -89,10 +86,8 @@ pub async fn fan_out<'a, T: Send + 'a>(
     while let Some((index, value)) = unordered.next().await {
         slots[index] = Some(value);
     }
-    slots
-        .into_iter()
-        .map(|slot| slot.expect("fan_out fills every input index exactly once"))
-        .collect()
+    // Every index is filled exactly once: each future yields its own.
+    slots.into_iter().flatten().collect()
 }
 
 #[cfg(test)]

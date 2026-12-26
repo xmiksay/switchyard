@@ -311,20 +311,6 @@ pub async fn dispatch(
     })
 }
 
-/// Applies the api_call's projection (if any) to each page's body independently and in fetch
-/// order (I7 — pagination is already sequential, so this adds no reordering risk of its own),
-/// then collapses to a single value for the common one-page case or an array of per-page values
-/// otherwise.
-///
-/// Recompiles the projection from `planned.api_call.projection` (the raw, pre-compile
-/// `model::Projection`) on every call rather than reusing `planned.projection`
-/// (`resolve::plan::CompiledProjection`, already parsed once at plan-build time): that type's
-/// fields are `pub`, but `crate::project::CompiledProjection` — the type `crate::project::apply`
-/// actually takes — only exposes a private-field, `compile`-only constructor. This is a real
-/// inefficiency (every dispatch re-parses every JSONPath expression in the projection instead of
-/// reusing the copy already parsed at plan-build time); fixing it would need a `pub(crate)`
-/// constructor (or field access) on `project::CompiledProjection` so this function could adapt
-/// the already-parsed `resolve::plan::CompiledProjection` directly.
 /// Builds the failure for a non-2xx page, carrying a bounded excerpt of the upstream's body.
 /// Truncated because an upstream error page can be a megabyte of HTML, and redacted because it
 /// is about to cross into a model's context and an audit row (I4).
@@ -345,6 +331,20 @@ fn http_status_error(page: &CallResponse) -> DispatchError {
     }
 }
 
+/// Applies the api_call's projection (if any) to each page's body independently and in fetch
+/// order (I7 — pagination is already sequential, so this adds no reordering risk of its own),
+/// then collapses to a single value for the common one-page case or an array of per-page values
+/// otherwise.
+///
+/// Recompiles the projection from `planned.api_call.projection` (the raw, pre-compile
+/// `model::Projection`) on every call rather than reusing `planned.projection`
+/// (`resolve::plan::CompiledProjection`, already parsed once at plan-build time): that type's
+/// fields are `pub`, but `crate::project::CompiledProjection` — the type `crate::project::apply`
+/// actually takes — only exposes a private-field, `compile`-only constructor. This is a real
+/// inefficiency (every dispatch re-parses every JSONPath expression in the projection instead of
+/// reusing the copy already parsed at plan-build time); fixing it would need a `pub(crate)`
+/// constructor (or field access) on `project::CompiledProjection` so this function could adapt
+/// the already-parsed `resolve::plan::CompiledProjection` directly.
 fn project_pages(planned: &PlannedApiCall, pages: &[CallResponse]) -> Result<Value, DispatchError> {
     let compiled = planned
         .api_call
@@ -379,12 +379,10 @@ fn project_pages(planned: &PlannedApiCall, pages: &[CallResponse]) -> Result<Val
         values.push(projected);
     }
 
-    Ok(match values.len() {
-        1 => values
-            .into_iter()
-            .next()
-            .expect("len checked to be exactly 1"),
-        _ => Value::Array(values),
+    Ok(if values.len() == 1 {
+        values.swap_remove(0)
+    } else {
+        Value::Array(values)
     })
 }
 
