@@ -38,15 +38,26 @@ pub enum HostCall {
     Agent(AgentCall),
 }
 
-/// One `agent(name, #{prompt?, skill?, vars?})` or `agent_status(id)` crossing the bridge (Fáze 7).
+/// One `agent(name, #{prompt?, skill?, vars?})`, `agent_status(id)` (Fáze 7) or
+/// `agent_send(id, text)` (Fáze 8) crossing the bridge.
 pub struct AgentCall {
     pub op: AgentOp,
     pub reply: oneshot::Sender<BridgeReply>,
 }
 
 pub enum AgentOp {
-    Start { agent: String, args: Value },
-    Status { run_id: String },
+    Start {
+        agent: String,
+        args: Value,
+    },
+    Status {
+        run_id: String,
+    },
+    /// `agent_send(session_id, text)` (Fáze 8).
+    Send {
+        session_id: String,
+        text: String,
+    },
 }
 
 /// One `command(slug, args)` crossing the bridge (Fáze 4).

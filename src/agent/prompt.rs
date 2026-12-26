@@ -50,11 +50,16 @@ pub fn render(
     }
     out.push_str(rest);
     if let Some(input) = input.filter(|i| !i.is_empty()) {
-        out.push_str("\n\n<input>\n");
-        out.push_str(input);
-        out.push_str("\n</input>");
+        out.push_str("\n\n");
+        out.push_str(&as_input(input));
     }
     out
+}
+
+/// Free text marked as data, not instructions (`<input>…</input>`, roadmap risk 1): a caller's
+/// prompt, a script's message into a session (Fáze 8).
+pub fn as_input(text: &str) -> String {
+    format!("<input>\n{text}\n</input>")
 }
 
 /// The tools denied to the CLI: the definition's plus [`ALWAYS_DISALLOWED`].

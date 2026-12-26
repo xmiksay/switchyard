@@ -33,6 +33,7 @@ mod wire;
 mod agent_sessions;
 mod agent_sessions_api;
 mod agent_sessions_resume;
+mod agent_sessions_script;
 mod agent_sessions_store;
 mod agents_api;
 mod agents_authz;

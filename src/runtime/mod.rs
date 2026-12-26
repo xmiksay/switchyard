@@ -46,6 +46,7 @@ pub mod recorder;
 pub mod registry;
 pub mod run;
 pub(crate) mod script_agent;
+mod script_agent_send;
 pub(crate) mod script_command;
 mod setup;
 pub mod snapshot;

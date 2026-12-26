@@ -174,7 +174,7 @@ Every element `api_many` returns, and everything `api_try` returns:
 `endpoint("crm", "fetch-item", #{ id: id }).await?` calls a tool of an endpoint in the script's
 `endpoints` manifest (under its ceiling, aliases and limits); `command("dig", #{ name: h })`
 runs a runner process of its `commands` manifest; `agent(name, args)` / `agent_status(id)` start
-and read a detached agent run ([`scripting_endpoint.md`](scripting_endpoint.md),
+and read a detached agent run, `agent_send(id, text)` writes into a session the script started ([`scripting_endpoint.md`](scripting_endpoint.md),
 [`scripting_commands.md`](scripting_commands.md), [`scripting_agents.md`](scripting_agents.md)).
 
 ## Triggers: `event()`

@@ -1,6 +1,7 @@
-# Scripting: `agent(name, args)` and `agent_status(id)`
+# Scripting: `agent(name, args)`, `agent_status(id)` and `agent_send(id, text)`
 
-Part of [`scripting.md`](scripting.md) (roadmap Fáze 7, [Rozhodnutí 7](roadmap.md#rozhodnutí-7);
+Part of [`scripting.md`](scripting.md) (roadmap Fáze 7, 8, [Rozhodnutí 7](roadmap.md#rozhodnutí-7),
+[Rozhodnutí 8](roadmap_done.md#rozhodnutí-8);
 agents in [`agents.md`](agents.md), runners in [`runners.md`](runners.md)).
 
 ```rune
@@ -46,9 +47,42 @@ structured output checked against its `output_schema` (the same value every call
 `budget_exceeded`, `max_turns`, `setup_failed`, `runner_not_logged_in`, `mcp_unavailable`,
 `timeout`, `expired`, …), `cost_usd` what the CLI reported. Any other id is `Err(not_found)`.
 
+For a **session** agent's run (Fáze 8) the map adds `session_id`, `current_run_id`, `phase`
+(`starting`, `working`, `waiting_input`, `ended`), `turns`, `last_text`, `ended_by` and
+`resumable_until`; `status` is `"waiting_input"` while the session's run waits for a message.
+A session's `result` is fixed: `#{last_text, turns, ended_by, cost_usd}` (Rozhodnutí 8/Q2).
+
 **Definer rights, deliberately.** `agent_status()` reads with the script's rights, not the
 caller's: a script with agent X in its manifest reads *any* run of X in its scope — including runs
 other users started through `/api/v1/agents/X` — and reading does not require `agent.X.read`.
 Whoever may call the script's endpoint and knows a run id sees that run's result. This is an
 intended choice ([Rozhodnutí 7](roadmap.md#rozhodnutí-7)), not a gap: keep agents whose results
 must stay private out of manifests of widely callable scripts.
+
+## `agent_send(session_id, text)` (Fáze 8)
+
+```rune
+// A hook on a new PR comment: hand it to the review session this script started.
+let id = state_get("reviews", "pr-7").await?;
+agent_send(id, event().body.comment.body).await?;
+```
+
+Writes `text` into a session of a **session** agent (`mode: session`) — only one this same
+script started with `agent()` (`agent_sessions.started_by_script`), of an agent of its `agents`
+manifest, in its scope; any other id is `Err(not_found)`. The text reaches the agent wrapped as
+data (`<input>…</input>`). `Ok(#{message_id, run_id})`:
+
+- a **live** session queues it; the agent gets it after its current turn (at most ten wait:
+  `session_busy`);
+- an **ended** one continues: a new run over a new resolve of the agent, refused
+  `session_definition_changed` when its approved definition is no longer the one the session
+  started with, under the start-time limits of the script's caller, resuming the CLI's session on
+  the runner holding its workspace (`session_not_resumable` once that is gone or for a draft's
+  session).
+
+One call of the script's budget; a **write** (a hook is not retried after it). A draft run never
+sends (`draft_call_denied`).
+
+`Err(#{kind, message})`: `not_found`, `draft_call_denied`, `message_too_large` (over 32 KiB with
+its wrapping), `session_busy`, `session_not_resumable`, `session_definition_changed`,
+`agent_busy`, `daily_budget_exceeded`, `budget_exceeded`, `write_not_marked`, `unsupported`.

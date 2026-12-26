@@ -5,7 +5,9 @@
 //! retried after it), refused before anything is written by the agent's own limits
 //! (`agent_busy`, `daily_budget_exceeded`). `agent_status(id)` reads such a run without blocking:
 //! `Ok(#{run_id, status, outcome, result, error: #{kind, message}, cost_usd})`, only for runs of
-//! the manifest's agents in the script's scope — any other id is `Err(not_found)`.
+//! the manifest's agents in the script's scope — any other id is `Err(not_found)`. A session's
+//! run adds the session's state, and `agent_send()` writes into it (Fáze 8,
+//! `script_agent_send`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,6 +37,9 @@ pub(crate) async fn serve(
     match op {
         AgentOp::Start { agent, args } => start(link, plan, meter, script, &agent, args).await,
         AgentOp::Status { run_id } => status(link, plan, script, &run_id).await,
+        AgentOp::Send { session_id, text } => {
+            super::script_agent_send::send(link, plan, meter, script, &session_id, &text).await
+        }
     }
 }
 
@@ -176,12 +181,14 @@ async fn status(
                 .unwrap_or(Value::Null);
             json!({"kind": kind, "message": message})
         });
-    Ok(json!({
+    let mut out = json!({
         "run_id": id.to_string(),
         "status": crate::store::state_to_str(s.status),
         "outcome": s.outcome.map(crate::store::outcome_to_str),
         "result": detail.output_redacted,
         "error": error,
         "cost_usd": cost,
-    }))
+    });
+    super::script_agent_send::session_fields(link, id, &mut out).await?;
+    Ok(out)
 }

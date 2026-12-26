@@ -100,6 +100,22 @@ pub(super) fn register(module: &mut Module, host: &Host) -> Result<(), ContextEr
 
     let h = host.clone();
     module
+        .function("agent_send", move |session_id: String, text: String| {
+            let h = h.clone();
+            async move {
+                reply_of(h, |reply| {
+                    HostCall::Agent(AgentCall {
+                        op: AgentOp::Send { session_id, text },
+                        reply,
+                    })
+                })
+                .await
+            }
+        })
+        .build()?;
+
+    let h = host.clone();
+    module
         .function("agent_status", move |run_id: String| {
             let h = h.clone();
             async move {
