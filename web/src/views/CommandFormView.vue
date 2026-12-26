@@ -247,7 +247,8 @@ async function submit(apply = false): Promise<void> {
       <DetailSection title="setup">
         <p class="mb-3 text-xs text-ink-dim">
           Steps run in the workspace before the script: <code>{"checkout": {"url", "ref", "path", "auth"}}</code> (the
-          instance's token only for that git, its origin must be the URL's) and
+          instance's token only for that git, its origin must be the URL's; <code>{param}</code> in the URL's path
+          takes a param with a pattern) and
           <code>{"run": {"script": [..], "max_duration_ms"}}</code>.
         </p>
         <textarea v-model="setupText" rows="6" class="font-mono" :class="textareaClass" />

@@ -196,5 +196,26 @@ async fn a_checkout_uses_its_instance_and_stays_on_its_origin() -> Result<()> {
         refused.expect_err("approval refuses an off-origin checkout")
     );
     assert!(message.contains("I5"), "{message}");
+
+    // Fáze 10: a URL template — the repository comes from a patterned param, the origin stays.
+    let mut repo = command_support::param("repo", true);
+    repo.pattern = Some("[a-z]+".into());
+    let mut any = command(
+        "clone-any",
+        &["printf '\"%s\"' \"$(cat app/README.md)\" > \"$SY_RESULT\""],
+        vec![repo],
+    );
+    any.setup = vec![step(&format!("{}/{{repo}}.git", server.origin))];
+    versions::put(&w.stores, w.admin_id, vec![versions::command(&any)]).await?;
+    let (_, body) = test_run(&w, &cookie, "clone-any", json!({"repo": "repo"})).await;
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert_eq!(body["value"], json!("hello from git"));
+
+    // A placeholder in the host would move the token to another origin: refused on save.
+    let mut host = command("host-clone", &["true"], vec![]);
+    host.setup = vec![step("https://{repo}.example/r.git")];
+    let refused = versions::put(&w.stores, w.admin_id, vec![versions::command(&host)]).await;
+    let message = format!("{:#}", refused.expect_err("a host placeholder is refused"));
+    assert!(message.contains("path"), "{message}");
     w.db.teardown().await
 }

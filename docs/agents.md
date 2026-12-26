@@ -39,16 +39,27 @@ do `workspace_ttl` od konce session).
 
 ## Setup
 
-`setup[]` funguje podobně jako steps v GitHub Actions a vykoná se před startem agenta.
-Repozitáře připojené k agentovi (`agent.repositories`) se checkoutují automaticky. Setup je
-potřeba jen pro jiný ref, cestu nebo přídavné kroky:
+`setup[]` funguje podobně jako steps v GitHub Actions a vykoná se před startem agenta
+(i commandu):
 
 ```yaml
+params:
+  - { name: owner, type: string, required: true, pattern: "^[A-Za-z0-9_.-]{1,100}$" }
+  - { name: name,  type: string, required: true, pattern: "^[A-Za-z0-9_.-]{1,100}$" }
+  - { name: ref,   type: string, required: true, pattern: "^[A-Za-z0-9._/-]{1,255}$" }
 setup:
-  - checkout: { repository: app, ref: main, path: app }
-  - checkout: { repository: infra, branch: "sy/{run_id}", path: infra }
-  - run: { cmd: ["make", "deps"], cwd: app, max_duration: 5m }
+  - checkout: { url: "https://github.com/{owner}/{name}.git", ref: { param: ref }, path: repo, auth: github-git }
+  - run: { script: ["make deps"], cwd: repo, max_duration_ms: 300000 }
 ```
+
+- `checkout`: `url`, `ref` (statický nebo `{param: x}`), `path`, volitelně `depth`,
+  `username` a `auth` (instance `token`/`app`, jejíž origin musí být origin URL, I5).
+  Credential jde jen do env procesu gitu, nikdy do `.git/config`.
+- **Šablona URL (Fáze 10):** `{param}` smí být **jen v cestě** (text před prvním `{` obsahuje
+  celý origin a `/`), takže origin je statický a I5 platí už při uložení. Každý placeholder je
+  deklarovaný parametr s `pattern` a jeho hodnota musí projít i pravidly refu
+  (`[A-Za-z0-9._/-]`, bez `..` a úvodního `-`; vnořené skupiny GitLabu `a/b/c` projdou). Po
+  dosazení se URL ověří znovu včetně shody originu, runner ji kontroluje ještě jednou.
 
 - Klonování, cache a tokeny repozitářů popisuje sekce [Repozitáře](#repozitáře).
 - Setup `run` kroky dostávají credentialy z `env_from`. Agent je dostat nemá, ale soubory po
@@ -139,22 +150,19 @@ odkud zpráva přišla.
 
 ## Repozitáře
 
-Definice: externí aplikace typu forge + `owner/name` + identita:
+**Skutečný stav (Fáze 10, [Rozhodnutí 10](roadmap.md#rozhodnutí-10)):** repozitář není
+samostatná entita. Je to krok `checkout` nad instancí `token`/`app` (pluginy `github` a
+`gitlab` dodávají instanci pro git: `github-git` nad `https://github.com`, u GitLabu stačí
+instance `gitlab`), s URL ze šablony podle parametrů runu (sekce [Setup](#setup)). Token je
+jen v env procesu `git fetch` na runneru, agent ho nevidí.
 
-- `app`: installation/project token aplikace, commity jako bot, funguje i z webhooku,
-- `user`: delegace (OBO / token exchange) nebo `oauth` autorizace iniciátora, commity jako
-  uživatel. **Agent ji použít nesmí** (agent má jen systémová práva), takže pro agenty je
-  repozitář vždy `app`.
+- **Push se nestaví** (Rozhodnutí 10/Q1): switchyard nemá push ani otevírání PR/MR. Co agent
+  s kódem udělá, je věc LLM a nástrojů, které mu admin dá.
+- Kdo agenta spustí, rozhoduje mapování hooku v handler skriptu (vzor
+  [`examples/forge/`](../examples/forge/)), ne filtr autorů.
 
-Repozitáře se připojují k agentovi (`agent.repositories[]` = instance repozitářů, s volitelným výchozím `ref` a
-`path`). Běh = checkout ve workspace runu.
+**Odloženo (v1 počítá jen s důvěryhodnými repozitáři):**
 
-**K dořešení (v1 počítá jen s důvěryhodnými repozitáři):**
-
-- Jak runner získává a obnovuje token (návrh: credential helper přes server).
-- Agent s Bashem si token z credential helperu umí vytáhnout (`git credential fill`) a helper
-  nezná cílový ref, takže omezení pushe na `sy/*` jím vynutit nejde. Možné řešení: agent má jen
-  read token a push dělá runner jako post-krok s pevným refspec.
 - Checkout nedůvěryhodného refu (PR z forku) spustí kód útočníka (setup `run`, `.claude/`,
   `CLAUDE.md`, gitattributes filtry, submoduly). Než se povolí cizí repozitáře: validace refu,
   `protocol.ext.allow=never`, bez submodulů, žádné `env_from` u šablonovaných checkoutů a

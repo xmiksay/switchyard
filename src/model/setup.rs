@@ -30,7 +30,8 @@ pub enum GitRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckoutStep {
-    /// `https` (or `http` to loopback), no credentials, query or fragment. Static.
+    /// `https` (or `http` to loopback), no credentials, query or fragment. Its path may hold
+    /// `{param}` placeholders (Fáze 10, `setup::url_template`); the origin is always static.
     pub url: String,
     #[serde(rename = "ref")]
     pub git_ref: GitRef,

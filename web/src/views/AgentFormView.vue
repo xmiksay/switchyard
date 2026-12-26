@@ -198,6 +198,10 @@ async function submit(apply = false): Promise<void> {
         </FormField>
       </DetailSection>
       <DetailSection title="setup (JSON steps: checkout / run)">
+        <p class="mb-3 text-xs text-ink-dim">
+          <code>{"checkout": {"url", "ref", "path", "auth"}}</code> — <code>{param}</code> in the URL's path takes a param
+          with a pattern (the origin stays the instance's) — and <code>{"run": {"script": [..], "max_duration_ms"}}</code>.
+        </p>
         <textarea v-model="json.setup" rows="5" class="font-mono" :class="textareaClass" />
       </DetailSection>
       <DetailSection title="runner and limits">

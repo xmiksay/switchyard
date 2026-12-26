@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::command::check::check_env_name;
-use crate::exec::checkout::{check_url, valid_ref};
+use crate::exec::checkout::valid_ref;
 use crate::model::setup::MAX_STEPS;
 use crate::model::{GitRef, SetupStep, command_limits as limits};
 use crate::runner::protocol as wire;
@@ -61,7 +61,7 @@ pub fn check(steps: &[SetupStep], params: &BTreeMap<String, bool>) -> Vec<String
         let mut push = |m: String| errors.push(format!("setup[{i}]: {m}"));
         match step {
             SetupStep::Checkout(c) => {
-                if let Err(e) = check_url(&c.url) {
+                for e in url_template::check(&c.url, params) {
                     push(e);
                 }
                 if let Err(e) = check_rel_path("path", &c.path, false) {
@@ -145,6 +145,10 @@ pub enum RenderError {
     MissingRef { step: usize, param: String },
     #[error("setup[{step}]: ref {value:?} is not a valid git ref")]
     BadRef { step: usize, value: String },
+    #[error("setup[{step}]: url param {param:?} has no value or is not a valid path")]
+    BadUrlParam { step: usize, param: String },
+    #[error("setup[{step}]: the filled-in checkout url is not valid")]
+    BadUrl { step: usize },
     #[error("setup[{step}]: no credential for instance {instance:?}")]
     MissingCredential { step: usize, instance: String },
 }
@@ -188,6 +192,12 @@ pub fn render(
                         value: git_ref,
                     });
                 }
+                let url = url_template::fill(&c.url, params_env).map_err(|e| match e {
+                    url_template::FillError::BadParam(param) => {
+                        RenderError::BadUrlParam { step: i, param }
+                    }
+                    url_template::FillError::BadUrl => RenderError::BadUrl { step: i },
+                })?;
                 let mut env = BTreeMap::new();
                 if let Some(a) = &c.auth {
                     env.insert(TOKEN_VAR.to_owned(), cred(a)?);
@@ -195,7 +205,7 @@ pub fn render(
                 }
                 out.push(wire::SetupStep::Checkout {
                     path: c.path.clone(),
-                    url: c.url.clone(),
+                    url,
                     git_ref,
                     depth: c.depth,
                     username: c.username.clone(),
@@ -229,3 +239,4 @@ pub fn render(
 
 #[cfg(test)]
 mod tests;
+pub mod url_template;

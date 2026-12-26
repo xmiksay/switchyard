@@ -49,6 +49,8 @@ pub(super) async fn plan_setup<C: Conn>(
                     planned.auth.label()
                 )));
             }
+            // A URL template's placeholders sit only in its path (`setup::url_template`), so the
+            // origin parsed here is the one every filled-in URL has.
             if let SetupStep::Checkout(c) = step {
                 let origin = url::Url::parse(&c.url)
                     .ok()
