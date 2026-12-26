@@ -204,6 +204,9 @@ async function submit(apply = false): Promise<void> {
         <div class="grid grid-cols-3 gap-4">
           <FormField label="runner labels (comma-separated)"><input v-model="labels" class="font-mono" :class="fieldClass" /></FormField>
           <FormField label="image (k8s Job; space only, no labels)"><input v-model="image" class="font-mono" :class="fieldClass" placeholder="node:22-slim" /></FormField>
+          <p v-if="image && !session.me?.k8s" class="col-span-3 text-xs text-error">
+            This server has no k8s pool (<code>SY_K8S_NAMESPACE</code>): a run fails <code>k8s_disabled</code>.
+          </p>
           <FormField label="max duration (ms)" required><input v-model.number="form.max_duration_ms" type="number" :class="fieldClass" /></FormField>
           <FormField label="queue ttl (ms)" required><input v-model.number="form.queue_ttl_ms" type="number" :class="fieldClass" /></FormField>
         </div>

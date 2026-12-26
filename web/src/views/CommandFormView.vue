@@ -207,6 +207,9 @@ async function submit(apply = false): Promise<void> {
           With an image the command runs in a k8s Job of that image, and only there; approving it approves the image
           (pin a digest: <code>@sha256:…</code>).
         </p>
+        <p v-if="form.runner.image && !session.me?.k8s" class="mt-1 text-xs text-error">
+          This server has no k8s pool (<code>SY_K8S_NAMESPACE</code>): a run fails <code>k8s_disabled</code>.
+        </p>
       </DetailSection>
 
       <DetailSection title="parameters">
