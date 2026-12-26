@@ -8,8 +8,11 @@
 //! like an access token (`typ: at+jwt`, a `scp`/`scope` claim, or Keycloak's `typ: Bearer`) and
 //! carry no `nonce`. Permissions come from the token's own claim, per request.
 //!
-//! An unknown `kid` refetches the JWKS — at most once a minute, so a stream of forged tokens
-//! cannot turn into a stream of requests to the IdP.
+//! An unknown `kid`, or a key set older than an hour (so a key the IdP retired stops being
+//! trusted), refetches the JWKS — at most one attempt a minute, failed or not, so a stream of
+//! forged tokens cannot turn into a stream of requests to the IdP. The fetch runs outside the
+//! lock: a token with a known key never waits for it. The `jwks_uri` must be https (plain http
+//! only to a loopback host), like every other endpoint discovered from the IdP.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -50,11 +53,16 @@ fn reject(why: impl Into<String>) -> TokenRejected {
 }
 
 const REFETCH_EVERY: Duration = Duration::from_secs(60);
+/// A key set this old is refreshed even when it knows the `kid`.
+const MAX_AGE: Duration = Duration::from_secs(3600);
 const LEEWAY_SECS: u64 = 60;
 
 struct Keys {
     set: JwkSet,
+    /// The last successful fetch.
     fetched_at: Option<Instant>,
+    /// The last attempt, successful or not: the rate limit.
+    tried_at: Option<Instant>,
 }
 
 pub struct JwksValidator {
@@ -71,6 +79,7 @@ impl JwksValidator {
             keys: Mutex::new(Keys {
                 set: JwkSet { keys: Vec::new() },
                 fetched_at: None,
+                tried_at: None,
             }),
         }
     }
@@ -94,6 +103,9 @@ impl JwksValidator {
             .json()
             .await
             .map_err(|_| reject("discovery has no jwks_uri"))?;
+        if !crate::config::is_tls_or_loopback(&discovery.jwks_uri) {
+            return Err(reject("jwks_uri must be https (or loopback http)"));
+        }
         self.http
             .get(&discovery.jwks_uri)
             .send()
@@ -105,28 +117,41 @@ impl JwksValidator {
             .map_err(|_| reject("jwks is malformed"))
     }
 
-    /// The key for `kid`, refetching the JWKS when it is unknown (rate-limited).
+    /// The key for `kid`, refetching the JWKS when it is unknown or the set is old
+    /// (rate-limited). A failed refresh of an old set keeps the keys it has.
     async fn key(&self, kid: Option<&str>) -> Result<DecodingKey, TokenRejected> {
-        let mut keys = self.keys.lock().await;
         let find = |set: &JwkSet| match kid {
             Some(kid) => set.find(kid).cloned(),
             None if set.keys.len() == 1 => set.keys.first().cloned(),
             None => None,
         };
-        let jwk = match find(&keys.set) {
-            Some(jwk) => jwk,
-            None => {
-                let stale = keys
-                    .fetched_at
-                    .is_none_or(|at| at.elapsed() >= REFETCH_EVERY);
-                if !stale {
-                    return Err(reject("unknown signing key"));
-                }
-                keys.set = self.fetch().await?;
+        let cached = {
+            let mut keys = self.keys.lock().await;
+            let cached = find(&keys.set);
+            let old = keys.fetched_at.is_none_or(|at| at.elapsed() >= MAX_AGE);
+            let may_try = keys.tried_at.is_none_or(|at| at.elapsed() >= REFETCH_EVERY);
+            if !may_try || (cached.is_some() && !old) {
+                let jwk = cached.ok_or_else(|| reject("unknown signing key"))?;
+                return DecodingKey::from_jwk(&jwk).map_err(|_| reject("unusable signing key"));
+            }
+            keys.tried_at = Some(Instant::now());
+            cached
+        };
+        let jwk = match self.fetch().await {
+            Ok(set) => {
+                let jwk = find(&set);
+                let mut keys = self.keys.lock().await;
+                keys.set = set;
                 keys.fetched_at = Some(Instant::now());
-                find(&keys.set).ok_or_else(|| reject("unknown signing key"))?
+                jwk
+            }
+            Err(e) if cached.is_none() => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %e, "refreshing the IdP's JWKS failed; keeping the cached keys");
+                cached
             }
         };
+        let jwk = jwk.ok_or_else(|| reject("unknown signing key"))?;
         DecodingKey::from_jwk(&jwk).map_err(|_| reject("unusable signing key"))
     }
 }
