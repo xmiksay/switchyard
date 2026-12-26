@@ -182,6 +182,27 @@ nový run s novým resolve, plochý chat se sbalenými subagenty.
 **Hotovo:** fake-claude testy multi-turnu, idle timeoutu, Stopu a pádu uprostřed turnu. Vue
 testy sbalování podle `parent_tool_use_id`.
 
+#### Rozhodnutí 8
+
+- **Pojmenování (Q1):** interaktivní běh agenta je **session** všude — API
+  (`/api/v1/agents/{agent}/sessions/{id}/…`), UI i Rune (`agent_send`). Slovo „instance“ zůstává
+  službě + autorizaci; `agents.md` se opraví.
+- **Výsledek session (Q2):** pevné systémové schéma `{last_text, turns, ended_by, cost_usd}`.
+  Session agent `output_schema` nevyplňuje (`null` nebo `{}`); neprázdné schéma `check` odmítne.
+  `--json-schema` se session procesu nepředává.
+- **Zpráva do ukončené session (Q3):** session automaticky pokračuje — nový run, nový resolve,
+  kontrola digestu (`409 session_definition_changed`) a startovní limity za autora zprávy.
+  Žádné zvláštní `continue` API ani `agent_continue`.
+- **Zpráva během práce (Q4):** jde do fronty (nejvýš 10 nedoručených, jinak `429
+  session_busy`). Server doručuje zprávy po jedné, vždy až po konci turnu; cenu turnu nese
+  zpráva, která ho otevřela.
+- **Rozpočet (Q5):** `max_budget_usd` platí na každý run zvlášť, celkovou útratu hlídají denní
+  limity agenta a uživatele.
+- **Odchylky od návrhu:** `waiting_input` není hodnota `runs.status`, ale fáze session
+  (`agent_sessions.phase`; navenek `status: "waiting_input"`). Id session = id jejího prvního
+  runu. Zprávy jdou do procesu přes `Job.input` (rámec `input` protokolu v3), konce turnů zpět
+  přes `turn`. Pokračování nemá `parent_run_id` (run ho spojuje přes `runs.session_id`).
+
 ### Fáze 9 — k8s Job runner
 Server zakládá Job (image z allowlistu, init container s runnerem, jednorázový token
 spotřebovaný prvním `hello`), ServiceAccount a RBAC, úklid Jobů.
