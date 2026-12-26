@@ -25,7 +25,7 @@ use nix::unistd::Pid;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use super::local_session;
-use super::local_steps::{append, masked, setup_failed, summary};
+use super::local_steps::{append, setup_failed, summary};
 use super::process::{Live, Spawn, base_env, spawn};
 use super::reader::Tap;
 use super::shim::Limits;
@@ -330,10 +330,8 @@ impl LocalExecutor {
         finished.exit_code = ran.exit_code;
         finished.signal = ran.signal;
         finished.timed_out = ran.timed_out;
-        let capped =
-            |path: PathBuf| Workspace::read_capped(&path, keep).map(|c| masked(c, &secrets));
-        finished.result = capped(ws.result_file());
-        finished.state = capped(ws.state_file());
+        finished.result = Workspace::read_capped(&ws.result_file(), keep);
+        finished.state = Workspace::read_capped(&ws.state_file(), keep);
         if let Some(rt) = agent {
             let stderr = output::finish(&finished.stderr, job.max_output_bytes, &secrets).text;
             let st = observed.into_inner().unwrap_or_else(|p| p.into_inner());

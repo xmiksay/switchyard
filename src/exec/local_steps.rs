@@ -88,18 +88,7 @@ pub(super) fn append(dst: &mut Captured, src: &Captured, keep: usize) {
     dst.total += src.total.saturating_sub(src.kept.len() as u64);
 }
 
-/// `c` with every secret masked: what leaves the executor never carries one, including those it
-/// added itself (a checkout's git header, the operator's Claude credential) that the lease's
-/// own mask cannot know.
-pub(super) fn masked(c: Captured, secrets: &[String]) -> Captured {
-    let text = crate::command::output::finish(&c, usize::MAX, secrets).text;
-    Captured {
-        kept: text.into_bytes(),
-        total: c.total,
-    }
-}
-
-/// stdout and stderr so far, and every secret to mask out of them.
+/// stdout and stderr so far, and every secret the run holds ([`Finished::masks`]).
 pub(super) type Streams<'a> = (Captured, Captured, &'a [String]);
 
 pub(super) fn summary(
@@ -108,8 +97,9 @@ pub(super) fn summary(
     queued: Duration,
 ) -> Finished {
     Finished {
-        stdout: masked(out, secrets),
-        stderr: masked(err, secrets),
+        stdout: out,
+        stderr: err,
+        masks: secrets.to_vec(),
         duration: start.elapsed(),
         queued,
         ..Finished::default()
@@ -138,15 +128,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_summary_masks_every_secret_and_keeps_the_total() {
-        let mut out = Captured::default();
-        out.push(b"git: Authorization: Basic dXNlcjp0b2s=", usize::MAX);
+    fn a_summary_carries_every_secret_to_mask() {
+        let secrets = ["dXNlcjp0b2s=".to_owned()];
         let f = summary(
-            (out, Captured::default(), &["dXNlcjp0b2s=".to_owned()]),
+            (Captured::default(), Captured::default(), &secrets),
             Instant::now(),
             Duration::ZERO,
         );
-        assert_eq!(f.stdout.kept, b"git: Authorization: Basic ***");
-        assert_eq!(f.stdout.total, 38);
+        assert_eq!(f.masks, secrets);
     }
 }

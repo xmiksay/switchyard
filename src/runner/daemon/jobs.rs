@@ -145,7 +145,7 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
         session,
     };
     // The lease's own credentials; the executor masks what it adds (a git header, the
-    // operator's Claude login) itself before anything leaves it.
+    // operator's Claude login) out of live lines itself, and names it in `Finished::masks`.
     let secrets = job.mask_values();
     let lease = l.lease;
     let (started_tx, started_rx) = oneshot::channel();
@@ -176,6 +176,11 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
     };
     let (outcome, (), (), ()) = tokio::join!(exec.execute(job, started_tx), notify, forward, turns);
     let max = l.max_output_bytes;
+    // The lease's credentials and every secret the executor added (`Finished::masks`).
+    let mut secrets = secrets;
+    if let ExecOutcome::Finished(f) | ExecOutcome::SetupFailed { finished: f, .. } = &outcome {
+        secrets.extend(f.masks.iter().cloned());
+    }
     let stream = |c: &Captured| stream_result(output::finish(c, max, &secrets));
     let result = match outcome {
         ExecOutcome::Finished(f) => JobResult::Exited {

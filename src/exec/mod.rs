@@ -196,6 +196,10 @@ pub struct Finished {
     pub state: Option<Captured>,
     /// What an agent's runtime saw.
     pub agent: Option<AgentReport>,
+    /// Every secret the executor masked its live lines with, those it added itself too (a
+    /// checkout's git header, the operator's Claude credential): whoever sends or records the
+    /// streams masks them all — the lease's own mask cannot know the added ones.
+    pub masks: Vec<String>,
 }
 
 /// The seam (design §11). One method: wait for capacity (at most `job.queue_ttl`), send on

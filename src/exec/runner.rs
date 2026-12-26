@@ -102,6 +102,8 @@ fn outcome(result: JobResult, queued: Duration, runner: crate::exec::RunnerRef) 
             result: result.map(captured),
             state: state.map(captured),
             agent,
+            // The runner masked what it added before it sent anything.
+            masks: Vec::new(),
         }),
         JobResult::SetupFailed {
             step,
