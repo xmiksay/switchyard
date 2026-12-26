@@ -241,10 +241,13 @@ impl AgentSessionStore {
         if !ended && queued >= MAX_QUEUED_MESSAGES {
             return Ok(Posted::Busy);
         }
+        // The old run leaves `current_run_id` with the claim: it is terminal, and the settle
+        // sweep would otherwise end the session again before the continuation's run attaches.
         if ended {
             txn.execute(stmt(
                 "UPDATE agent_sessions SET phase = 'starting', ended_by = NULL, \
-                   resumable_until = NULL, updated_at = now() WHERE id = $1",
+                   resumable_until = NULL, current_run_id = NULL, updated_at = now() \
+                 WHERE id = $1",
                 vec![session_id.into()],
             ))
             .await
@@ -274,13 +277,14 @@ impl AgentSessionStore {
 
     /// A continuation that did not start: the message goes and the session is ended again, with
     /// the window it had (`resumable_until` from [`Posted::Continue`]) — the workspace's own
-    /// expiry did not move, so a refusal must not stretch it.
+    /// expiry did not move, so a refusal must not stretch it — and `previous_run` back as its
+    /// current run.
     pub async fn undo_continue(
         &self,
         session_id: Uuid,
         message: Uuid,
-        ended_by: Option<String>,
-        resumable_until: Option<chrono::DateTime<chrono::Utc>>,
+        (ended_by, resumable_until): (Option<String>, Option<chrono::DateTime<chrono::Utc>>),
+        previous_run: Option<Uuid>,
     ) -> Result<(), StoreError> {
         let ctx = "agent_session::undo_continue";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
@@ -292,9 +296,14 @@ impl AgentSessionStore {
         .map_err(db_err(ctx))?;
         txn.execute(stmt(
             "UPDATE agent_sessions SET phase = 'ended', ended_by = $2, updated_at = now(), \
-               resumable_until = $3 \
-             WHERE id = $1 AND phase = 'starting'",
-            vec![session_id.into(), ended_by.into(), resumable_until.into()],
+               resumable_until = $3, current_run_id = $4 \
+             WHERE id = $1 AND phase = 'starting' AND current_run_id IS NULL",
+            vec![
+                session_id.into(),
+                ended_by.into(),
+                resumable_until.into(),
+                previous_run.into(),
+            ],
         ))
         .await
         .map_err(db_err(ctx))?;

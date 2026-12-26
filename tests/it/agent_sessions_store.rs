@@ -165,6 +165,14 @@ async fn a_session_from_start_to_purge() -> Result<()> {
     };
     assert_eq!(ended_by.as_deref(), Some("idle"));
     assert_eq!(resumable_until, window);
+    assert!(
+        sessions.settle(None).await?.is_empty(),
+        "the sweep leaves a claimed session alone"
+    );
+    assert_eq!(
+        sessions.get(run).await?.expect("session").phase,
+        SessionPhase::Starting
+    );
     assert!(matches!(
         sessions
             .post(run, &MessageAuthor::user(Some(alice)), "too")
@@ -172,10 +180,11 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         Posted::Queued { .. }
     ));
     sessions
-        .undo_continue(run, message, ended_by, resumable_until)
+        .undo_continue(run, message, (ended_by, resumable_until), Some(run))
         .await?;
     let s = sessions.get(run).await?.expect("session");
     assert_eq!(s.phase, SessionPhase::Ended);
+    assert_eq!(s.current_run_id, Some(run), "its run is put back");
     assert_eq!(
         s.resumable_until, window,
         "the window is put back as it was"

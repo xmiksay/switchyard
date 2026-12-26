@@ -154,7 +154,12 @@ pub async fn send(
             }),
             Err(e) => {
                 if let Err(undo) = sessions
-                    .undo_continue(session.id, message, ended_by, resumable_until)
+                    .undo_continue(
+                        session.id,
+                        message,
+                        (ended_by, resumable_until),
+                        session.current_run_id,
+                    )
                     .await
                 {
                     tracing::error!(error = %undo, session = %session.id, "undoing a continuation failed");
