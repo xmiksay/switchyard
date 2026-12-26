@@ -112,6 +112,14 @@ pub async fn validate_change(
     scope: Scope,
     change: PendingChange,
 ) -> Result<(), Vec<String>> {
+    let personal_image = match &change {
+        PendingChange::UpsertCommand(_, c) => c.runner.image.is_some(),
+        PendingChange::UpsertAgent(_, a) => a.runner.image.is_some(),
+        _ => false,
+    };
+    if personal_image && !scope.is_space() {
+        return Err(vec![crate::model::runner::PERSONAL_IMAGE.to_owned()]);
+    }
     let (mut pack, broken) = build_full_pack(stores, scope)
         .await
         .map_err(|e| vec![e.to_string()])?;

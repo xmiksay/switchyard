@@ -64,6 +64,7 @@ pub fn command(name: &str, script: &[&str], params: Vec<CommandParam>) -> Comman
         env_from: BTreeMap::new(),
         runner: RunnerSelector {
             labels: BTreeSet::from(["test".to_owned()]),
+            image: None,
         },
         max_duration: Duration::from_secs(20),
         queue_ttl: Duration::from_secs(10),

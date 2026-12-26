@@ -99,6 +99,10 @@ pub enum ServerFrame {
         mask: BTreeSet<String>,
         max_duration_ms: u64,
         max_output_bytes: u64,
+        /// The k8s Job's image (Fáze 9): only the k8s pool's launcher reads it; a daemon refuses
+        /// a lease that has one. Absent for a daemon, so its frames are unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
     },
     /// Stop the lease's process (Stop, the server's watchdog, revocation, an unknown lease).
     Cancel { lease: Uuid },

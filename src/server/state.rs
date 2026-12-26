@@ -158,6 +158,13 @@ impl AppState {
                     self.commands.clone(),
                     self.cfg.commands.clone(),
                     self.cfg.runners.lease_ttl,
+                )
+                .with_k8s_start(
+                    self.cfg
+                        .runners
+                        .k8s
+                        .as_ref()
+                        .map_or(std::time::Duration::ZERO, |k| k.start_timeout),
                 ),
         )
     }

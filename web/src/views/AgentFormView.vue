@@ -10,6 +10,7 @@ import type { AgentSpec, ScopeKind, SetupStep, SubagentSpec } from "@/api";
 import { useAgentsStore } from "@/stores/agents";
 import { useSessionStore } from "@/stores/session";
 import { blankAgent, parseJsonField, unknownPlaceholders } from "@/lib/agents";
+import { imageProblems, runnerOf } from "@/lib/runnerImage";
 import { slugError } from "@/lib/slug";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -31,6 +32,7 @@ const form = ref<AgentSpec>(blankAgent());
 const json = ref({ schema: "", setup: "", subagents: "" });
 const lists = ref({ endpoints: [] as string[], skills: [] as string[], allowed: [] as string[], disallowed: [] as string[] });
 const labels = ref("");
+const image = ref("");
 const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 const submitting = ref(false);
@@ -53,6 +55,7 @@ function load(a: AgentSpec): void {
     disallowed: [...(a.disallowed_tools ?? [])],
   };
   labels.value = a.runner.labels.join(", ");
+  image.value = a.runner.image ?? "";
 }
 
 onMounted(async () => {
@@ -89,9 +92,9 @@ function collect(): string[] {
     skills: clean(lists.value.skills),
     allowed_tools: clean(lists.value.allowed),
     disallowed_tools: clean(lists.value.disallowed),
-    runner: { labels: clean(labels.value.split(",")) },
+    runner: runnerOf(labels.value, image.value),
   };
-  return [];
+  return imageProblems(form.value.runner, scope.value);
 }
 
 /** "Save and approve" (Fáze H): an approver while four eyes are off, for a space object. */
@@ -200,6 +203,7 @@ async function submit(apply = false): Promise<void> {
       <DetailSection title="runner and limits">
         <div class="grid grid-cols-3 gap-4">
           <FormField label="runner labels (comma-separated)"><input v-model="labels" class="font-mono" :class="fieldClass" /></FormField>
+          <FormField label="image (k8s Job; space only, no labels)"><input v-model="image" class="font-mono" :class="fieldClass" placeholder="node:22-slim" /></FormField>
           <FormField label="max duration (ms)" required><input v-model.number="form.max_duration_ms" type="number" :class="fieldClass" /></FormField>
           <FormField label="queue ttl (ms)" required><input v-model.number="form.queue_ttl_ms" type="number" :class="fieldClass" /></FormField>
         </div>

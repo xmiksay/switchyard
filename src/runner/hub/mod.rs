@@ -66,6 +66,8 @@ pub struct ConnInfo {
     pub scope: Scope,
     pub labels: BTreeSet<String>,
     pub capacity: usize,
+    /// The k8s pool (Fáze 9): it takes exactly the jobs with an image.
+    pub k8s: bool,
 }
 
 struct Conn {
@@ -285,7 +287,7 @@ fn dispatch(inner: &mut Inner) {
         let pick = inner
             .conns
             .iter()
-            .filter(|(id, c)| eligible(**id, c.info.scope, &c.info.labels, job))
+            .filter(|(id, c)| eligible(**id, c.info.scope, &c.info.labels, c.info.k8s, job))
             .map(|(id, c)| (active(inner, *id), c.info.name.clone(), *id))
             .filter(|(busy, _, id)| inner.conns.get(id).is_some_and(|c| *busy < c.info.capacity))
             .min();

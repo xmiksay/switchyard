@@ -84,6 +84,7 @@ pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
         scope: runner.scope,
         labels: runner.labels.clone(),
         capacity,
+        k8s: false,
     };
     let Some(conn_id) = state.hub.connect(runner.id, info, tx) else {
         tracing::warn!(runner_id = %runner.id, "a second connection of a connected runner refused");

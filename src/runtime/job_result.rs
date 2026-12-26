@@ -77,11 +77,11 @@ pub(crate) fn not_finished(
             }))
         }
         ExecOutcome::SpawnFailed(message) => {
-            let kind = if message.starts_with("runners_disabled") {
-                "runners_disabled"
-            } else {
-                "spawn_failed"
-            };
+            // A whole backend that is off has its own kind; anything else failed to spawn.
+            let kind = ["runners_disabled", "k8s_disabled"]
+                .into_iter()
+                .find(|k| message.starts_with(k))
+                .unwrap_or("spawn_failed");
             exec["error_kind"] = json!(kind);
             let message = output::mask_text(&message, secrets);
             Err(Box::new(Body {

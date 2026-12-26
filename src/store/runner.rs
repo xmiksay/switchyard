@@ -65,7 +65,7 @@ impl RunnerStore {
             owner_id: Set(scope.owner_id()),
             kind: Set("daemon".to_owned()),
             labels: Set(serde_json::json!(labels)),
-            token_hash: Set(sha256_hex(token.as_bytes())),
+            token_hash: Set(Some(sha256_hex(token.as_bytes()))),
             token_prefix: Set(display_prefix(&token[RUNNER_TOKEN_PREFIX.len()..])),
             token_expires_at: Set(Some(expires.into())),
             created_by: Set(created_by),
@@ -168,7 +168,7 @@ impl RunnerStore {
         else {
             return Ok(None);
         };
-        let pending = row.token_hash != hash;
+        let pending = row.token_hash.as_deref() != Some(hash.as_str());
         let expires = if pending {
             row.pending_token_expires_at
         } else {

@@ -22,8 +22,9 @@ export interface PackCommand {
   env?: Record<string, string>;
   /** Variable -> instance (a `token` or `app` authorization) whose credential it receives. */
   env_from?: Record<string, string>;
-  /** Which runners may run it (mandatory): every label must be on the runner. */
-  runner: { labels: string[] };
+  /** Which runners may run it (mandatory): every label must be on the runner; with an `image` it
+   *  runs in a k8s Job of that image instead, and only there (Fáze 9). */
+  runner: { labels: string[]; image?: string };
   max_duration_ms: number;
   queue_ttl_ms: number;
   max_output_bytes: number;
@@ -54,7 +55,7 @@ export interface CommandView extends PackCommand, ScopeFields {
 }
 
 export type CommandPreview =
-  | { ok: true; argv: string[]; script: string[]; env: Record<string, string>; runner: { labels: string[] } }
+  | { ok: true; argv: string[]; script: string[]; env: Record<string, string>; runner: { labels: string[]; image?: string } }
   | { ok: false; error: string; param: string | null };
 
 /** What a command's process did, in the run's detail (`runs.exec`) — never in its value. */

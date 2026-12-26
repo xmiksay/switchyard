@@ -65,14 +65,39 @@ pub struct PackCommand {
 }
 
 /// A command's runner selector: every label must be on the runner (none: any runner of the
-/// command's scope).
+/// command's scope). `image` sends it to a k8s Job of that image instead (Fáze 9); skipped when
+/// absent, so a definition without one keeps its version hash.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackRunner {
     #[serde(default)]
     pub labels: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 fn default_max_output_bytes() -> u32 {
     65536
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PackRunner;
+
+    #[test]
+    fn a_selector_without_an_image_serializes_as_before() {
+        let plain = PackRunner {
+            labels: ["linux".to_owned()].into(),
+            image: None,
+        };
+        // The version hash is over this serialization: a definition without an image keeps it.
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            r#"{"labels":["linux"]}"#
+        );
+        let boxed: PackRunner = serde_json::from_str(r#"{"image":"busybox:1.36"}"#).unwrap();
+        assert_eq!(boxed.image.as_deref(), Some("busybox:1.36"));
+        assert!(boxed.labels.is_empty());
+        assert!(serde_json::from_str::<PackRunner>(r#"{"images":[]}"#).is_err());
+    }
 }

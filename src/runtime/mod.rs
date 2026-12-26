@@ -149,6 +149,9 @@ pub struct Executor {
     /// Added to a command's window so a runner's slow `finish` is not cut by the watchdog (the
     /// lease TTL, Fáze 6).
     lease_slack: Duration,
+    /// Added to the window of a job with an image: a k8s pod may take this long to start
+    /// (`SY_K8S_START_TIMEOUT_SECS`, Fáze 9).
+    k8s_start: Duration,
     /// `SY_AGENT_*` (Fáze 7).
     agent_cfg: crate::agent::config::AgentConfig,
     /// The run registry, for runs this one starts detached (a script's `agent()`, Fáze 7).
@@ -169,6 +172,7 @@ impl Executor {
             commands: Arc::new(crate::exec::NoCommands),
             command_cfg: Default::default(),
             lease_slack: Duration::ZERO,
+            k8s_start: Duration::ZERO,
             agent_cfg: Default::default(),
             runs: None,
         }
@@ -200,6 +204,21 @@ impl Executor {
         self.command_cfg = cfg;
         self.lease_slack = lease_slack;
         self
+    }
+
+    /// How long a k8s pod may take to start (Fáze 9): a job with an image gets it on its window.
+    pub fn with_k8s_start(mut self, start: Duration) -> Self {
+        self.k8s_start = start;
+        self
+    }
+
+    /// The start allowance of a job's window: a k8s pod's, for a job with an image.
+    pub(crate) fn k8s_start(&self, image: bool) -> Duration {
+        if image {
+            self.k8s_start
+        } else {
+            Duration::ZERO
+        }
     }
 
     /// The process's minter (token cache, token endpoints, caller tokens); without one, only

@@ -2,7 +2,8 @@
 //! its own scope — a space runner only space commands, a personal runner only its owner's
 //! personal commands (a space command never goes to a personal runner, even when its owner
 //! starts it) — and must carry every label of the command's selector. A session's continuation
-//! (Fáze 8) is pinned to the runner holding its workspace: no other runner takes it.
+//! (Fáze 8) is pinned to the runner holding its workspace: no other runner takes it. A job with
+//! an image runs on the k8s pool only, and the pool takes nothing else (Rozhodnutí 9).
 
 use std::collections::BTreeSet;
 
@@ -15,9 +16,11 @@ pub fn eligible(
     runner_id: Uuid,
     runner_scope: Scope,
     runner_labels: &BTreeSet<String>,
+    k8s: bool,
     job: &Placement,
 ) -> bool {
-    runner_scope == job.scope
+    job.image.is_some() == k8s
+        && runner_scope == job.scope
         && job.labels.is_subset(runner_labels)
         && job.runner.is_none_or(|pinned| pinned == runner_id)
 }
@@ -37,6 +40,7 @@ mod tests {
             scope,
             labels: labels(l),
             runner: None,
+            image: None,
         };
         let cases = [
             (
@@ -59,7 +63,7 @@ mod tests {
         ];
         for (i, (scope, l, j, want)) in cases.into_iter().enumerate() {
             assert_eq!(
-                eligible(Uuid::new_v4(), scope, &labels(l), &j),
+                eligible(Uuid::new_v4(), scope, &labels(l), false, &j),
                 want,
                 "case {i}"
             );
@@ -73,10 +77,47 @@ mod tests {
             scope: Scope::Space,
             labels: labels(&["claude"]),
             runner: Some(here),
+            image: None,
         };
         let l = labels(&["claude"]);
-        assert!(eligible(here, Scope::Space, &l, &job));
-        assert!(!eligible(other, Scope::Space, &l, &job));
-        assert!(!eligible(here, Scope::Space, &labels(&[]), &job));
+        assert!(eligible(here, Scope::Space, &l, false, &job));
+        assert!(!eligible(other, Scope::Space, &l, false, &job));
+        assert!(!eligible(here, Scope::Space, &labels(&[]), false, &job));
+    }
+
+    #[test]
+    fn an_image_job_goes_to_the_k8s_pool_only() {
+        let pool = Uuid::new_v4();
+        let none = labels(&[]);
+        let job = |image: Option<&str>, scope, runner| Placement {
+            scope,
+            labels: BTreeSet::new(),
+            runner,
+            image: image.map(str::to_owned),
+        };
+        let user = Scope::User(Uuid::new_v4());
+        // (k8s runner, image, scope, pin) → eligible
+        let cases = [
+            (true, Some("busybox"), Scope::Space, None, true),
+            (false, Some("busybox"), Scope::Space, None, false),
+            (true, None, Scope::Space, None, false),
+            (false, None, Scope::Space, None, true),
+            (true, Some("busybox"), user, None, false),
+            (true, Some("busybox"), Scope::Space, Some(pool), true),
+            (
+                true,
+                Some("busybox"),
+                Scope::Space,
+                Some(Uuid::new_v4()),
+                false,
+            ),
+        ];
+        for (i, (k8s, image, scope, pin, want)) in cases.into_iter().enumerate() {
+            assert_eq!(
+                eligible(pool, Scope::Space, &none, k8s, &job(image, scope, pin)),
+                want,
+                "case {i}"
+            );
+        }
     }
 }

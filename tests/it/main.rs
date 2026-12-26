@@ -77,6 +77,7 @@ mod http_status;
 mod http_upstream_pagination;
 mod http_upstream_timeouts;
 mod idp_token;
+mod k8s_definitions;
 mod label_guard;
 mod leader;
 mod mcp;

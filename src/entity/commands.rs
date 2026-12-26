@@ -18,6 +18,8 @@ pub struct Model {
     pub script: Json,
     pub env: Json,
     pub runner_labels: Json,
+    /// The image it runs in on the k8s pool (Fáze 9; space only).
+    pub runner_image: Option<String>,
     pub max_duration_ms: i32,
     pub queue_ttl_ms: i32,
     pub max_output_bytes: i32,

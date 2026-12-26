@@ -53,6 +53,29 @@ pub fn connect_url(server: &str) -> Result<url::Url> {
     Ok(url)
 }
 
+/// The connect URL of a k8s Job's runner (`switchyard-runner job`, Rozhodnutí 9): like
+/// [`connect_url`], and `http` also to an in-cluster Service (`*.svc`, `*.svc.cluster.local`) —
+/// the operator's opt-in through `SY_K8S_SERVER_URL`; the NetworkPolicy guards that hop.
+pub fn job_connect_url(server: &str) -> Result<url::Url> {
+    let base = url::Url::parse(server.trim_end_matches('/'))
+        .with_context(|| format!("{server:?} is not a URL"))?;
+    let in_cluster = base.scheme() == "http"
+        && matches!(base.host(), Some(url::Host::Domain(d))
+            if d.ends_with(".svc") || d.ends_with(".svc.cluster.local"));
+    if !in_cluster {
+        return connect_url(server);
+    }
+    let mut url = base.clone();
+    url.set_scheme("ws")
+        .map_err(|()| anyhow::anyhow!("cannot switch {server:?} to ws"))?;
+    url.set_path(&format!(
+        "{}/runner/connect",
+        base.path().trim_end_matches('/')
+    ));
+    url.set_query(None);
+    Ok(url)
+}
+
 /// The server's HTTP base (what an agent's `.mcp.json` points at), checked like the connect URL.
 pub fn http_base(server: &str) -> Result<url::Url> {
     connect_url(server)?;
@@ -133,5 +156,31 @@ mod tests {
         );
         assert!(connect_url("http://sy.example.com").is_err());
         assert!(connect_url("ftp://x").is_err());
+    }
+
+    #[test]
+    fn a_job_may_use_plain_http_to_an_in_cluster_service_only() {
+        assert_eq!(
+            job_connect_url("http://switchyard.switchyard.svc:8080")
+                .unwrap()
+                .as_str(),
+            "ws://switchyard.switchyard.svc:8080/runner/connect"
+        );
+        assert_eq!(
+            job_connect_url("http://sy.ns.svc.cluster.local")
+                .unwrap()
+                .as_str(),
+            "ws://sy.ns.svc.cluster.local/runner/connect"
+        );
+        assert_eq!(
+            job_connect_url("https://sy.example.com").unwrap().as_str(),
+            "wss://sy.example.com/runner/connect"
+        );
+        assert!(job_connect_url("http://sy.example.com").is_err());
+        assert!(job_connect_url("http://svc.example.com").is_err());
+        assert!(
+            connect_url("http://sy.ns.svc").is_err(),
+            "a daemon: loopback only"
+        );
     }
 }

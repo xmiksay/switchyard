@@ -42,11 +42,14 @@ export function objectRoute(kind: ChangeEntry["kind"], slug: string): string {
 
 /**
  * Approving a command lets a shell script run on runners (Fáze 6) — the approval screen says so,
- * naming the labels. `null`: not a command (or a deleted one).
+ * naming the labels, or the image of its k8s Job (Fáze 9: approving it is consenting to the image).
+ * `null`: not a command (or a deleted one).
  */
 export function runnerLabel(e: Pick<ChangeEntry, "kind" | "pending">): string | null {
   if (e.kind !== "command") return null;
-  const labels = (e.pending as { runner?: { labels?: string[] } } | null | undefined)?.runner?.labels;
+  const runner = (e.pending as { runner?: { labels?: string[]; image?: string } } | null | undefined)?.runner;
+  if (runner?.image) return `runs a process in a k8s Job of image ${runner.image}`;
+  const labels = runner?.labels;
   if (!labels) return null;
   return labels.length
     ? `runs a process on a runner with labels ${labels.join(", ")}`

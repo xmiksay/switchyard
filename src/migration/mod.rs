@@ -22,6 +22,7 @@ mod m0007_commands;
 mod m0008_runners;
 mod m0009_agents;
 mod m0010_agent_sessions;
+mod m0011_k8s;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -41,6 +42,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0008_runners::Migration),
             Box::new(m0009_agents::Migration),
             Box::new(m0010_agent_sessions::Migration),
+            Box::new(m0011_k8s::Migration),
         ]
     }
 }

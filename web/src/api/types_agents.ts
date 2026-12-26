@@ -43,7 +43,7 @@ export interface AgentSpec {
   disallowed_tools?: string[];
   permission_mode?: string;
   setup?: SetupStep[];
-  runner: { labels: string[] };
+  runner: { labels: string[]; image?: string };
   max_duration_ms: number;
   queue_ttl_ms: number;
   max_output_bytes?: number;
@@ -73,7 +73,7 @@ export type AgentPreview =
       allowed_tools: string[];
       disallowed_tools: string[];
       endpoints: string[];
-      runner: { labels: string[] };
+      runner: { labels: string[]; image?: string };
       env: Record<string, string>;
     }
   | { ok: false; error: string; param?: string | null };

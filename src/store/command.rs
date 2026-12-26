@@ -187,6 +187,7 @@ impl<C: Conn> CommandStore<C> {
                 labels: json_string_array(&row.runner_labels, "commands.runner_labels")?
                     .into_iter()
                     .collect(),
+                image: row.runner_image,
             },
             max_duration: millis(row.max_duration_ms),
             queue_ttl: millis(row.queue_ttl_ms),
@@ -287,6 +288,7 @@ fn to_active_model(c: &CommandDef, id: Uuid, version_id: Option<Uuid>) -> comman
         script: Set(strings_to_json(&c.script)),
         env: Set(string_map_to_json(&c.env)),
         runner_labels: Set(serde_json::json!(c.runner.labels)),
+        runner_image: Set(c.runner.image.clone()),
         max_duration_ms: Set(ms(c.max_duration)),
         queue_ttl_ms: Set(ms(c.queue_ttl)),
         max_output_bytes: Set(c.max_output_bytes.min(i32::MAX as u32) as i32),

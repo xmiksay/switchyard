@@ -34,6 +34,7 @@ pub(crate) fn def(script: &[&str], params: Vec<CommandParam>) -> CommandDef {
         env_from: Default::default(),
         runner: RunnerSelector {
             labels: BTreeSet::from(["linux".to_owned()]),
+            image: None,
         },
         max_duration: Duration::from_secs(10),
         queue_ttl: Duration::from_secs(10),
@@ -116,4 +117,20 @@ fn runner_labels_and_limits_are_checked() {
     d.queue_ttl = Duration::from_secs(7200);
     d.max_output_bytes = 10;
     assert_eq!(check_def(&d).len(), 3);
+}
+
+#[test]
+fn an_image_runs_only_in_the_space_and_without_labels() {
+    let mut d = def(&["true"], vec![]);
+    d.runner.labels.clear();
+    d.runner.image = Some("busybox:1.36".into());
+    assert_eq!(check_def(&d), Vec::<String>::new());
+    d.runner.labels.insert("linux".into());
+    assert!(check_def(&d).iter().any(|e| e.contains("must be empty")));
+    d.runner.labels.clear();
+    d.scope = Scope::User(uuid::Uuid::new_v4());
+    assert!(check_def(&d).iter().any(|e| e.contains("k8s pool only")));
+    d.scope = Scope::Space;
+    d.runner.image = Some("Not An Image".into());
+    assert!(check_def(&d).iter().any(|e| e.contains("image reference")));
 }

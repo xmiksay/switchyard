@@ -139,6 +139,7 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
             scope: Scope::Space,
             labels: BTreeSet::new(),
             runner: None,
+            image: None,
         },
         lines: Some(lines_tx),
         session,

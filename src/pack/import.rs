@@ -136,6 +136,11 @@ pub async fn import(
                 .into(),
         ));
     }
+    if pack.commands.values().any(|c| c.runner.image.is_some()) {
+        return Err(ImportError::Store(
+            crate::model::runner::PERSONAL_IMAGE.into(),
+        ));
+    }
     let mut report = ImportReport::default();
 
     for (slug_str, svc) in &pack.services {

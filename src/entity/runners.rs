@@ -1,4 +1,5 @@
-//! `runners` — registered runner daemons (roadmap Fáze 6). The token is only ever a hash.
+//! `runners` — registered runner daemons (roadmap Fáze 6) and the k8s pool's system row (Fáze 9,
+//! `kind = k8s`, no token). The token is only ever a hash.
 
 use sea_orm::entity::prelude::*;
 
@@ -12,7 +13,7 @@ pub struct Model {
     pub owner_id: Option<Uuid>,
     pub kind: String,
     pub labels: Json,
-    pub token_hash: String,
+    pub token_hash: Option<String>,
     pub token_prefix: String,
     pub token_expires_at: Option<DateTimeWithTimeZone>,
     pub pending_token_hash: Option<String>,

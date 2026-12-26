@@ -43,6 +43,9 @@ describe("commands on the approval screen", () => {
       "runs a process on a runner with labels linux",
     );
     expect(runnerLabel({ kind: "command", pending: { runner: { labels: [] } } })).toBe("runs a process on any space runner");
+    expect(runnerLabel({ kind: "command", pending: { runner: { labels: [], image: "busybox:1.36" } } })).toBe(
+      "runs a process in a k8s Job of image busybox:1.36",
+    );
     expect(runnerLabel({ kind: "script", pending: {} })).toBeNull();
     expect(objectRoute("command", "dig")).toBe("/commands/dig");
   });

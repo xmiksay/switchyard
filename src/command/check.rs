@@ -141,8 +141,15 @@ pub fn check_def(def: &CommandDef) -> Vec<String> {
     errors.extend(
         crate::model::runner::check_labels(&def.runner.labels)
             .into_iter()
+            .chain(crate::model::runner::check_selector_image(
+                &def.runner.labels,
+                def.runner.image.as_deref(),
+            ))
             .map(|e| format!("runner: {e}")),
     );
+    if def.runner.image.is_some() && !def.scope.is_space() {
+        errors.push(crate::model::runner::PERSONAL_IMAGE.to_owned());
+    }
 
     if !(limits::MIN_DURATION..=limits::MAX_DURATION).contains(&def.max_duration) {
         errors.push(format!(

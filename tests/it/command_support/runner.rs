@@ -54,6 +54,7 @@ pub async fn serve(w: &mut World, runners: RunnerConfig) -> Result<SocketAddr> {
 
 pub fn fast() -> RunnerConfig {
     RunnerConfig {
+        k8s: None,
         heartbeat: Duration::from_millis(200),
         lease_ttl: LEASE_TTL,
         ..RunnerConfig::default()

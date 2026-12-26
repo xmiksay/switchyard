@@ -11,6 +11,7 @@ import { useInstancesStore } from "@/stores/instances";
 import { useSessionStore } from "@/stores/session";
 import type { ScopeKind } from "@/api";
 import { asPackParams, scriptProblems } from "@/lib/commandScript";
+import { imageProblems, runnerOf } from "@/lib/runnerImage";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -56,18 +57,17 @@ const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 // env_from takes an instance of the command's own scope with an application credential.
 const credentialed = computed(() => instances.items.filter((i) => i.scope === scope.value && i.authorization));
-const problems = computed(() =>
-  scriptProblems(form.value.script, form.value.params, form.value.env ?? {}, form.value.env_from ?? {}, form.value.runner.labels),
-);
+const problems = computed(() => [
+  ...scriptProblems(form.value.script, form.value.params, form.value.env ?? {}, form.value.env_from ?? {}, form.value.runner.labels),
+  ...imageProblems(form.value.runner, scope.value),
+]);
 const labelsText = computed({
   get: () => form.value.runner.labels.join(", "),
-  set: (v: string) =>
-    (form.value.runner = {
-      labels: v
-        .split(",")
-        .map((l) => l.trim())
-        .filter(Boolean),
-    }),
+  set: (v: string) => (form.value.runner = runnerOf(v, form.value.runner.image ?? "")),
+});
+const imageText = computed({
+  get: () => form.value.runner.image ?? "",
+  set: (v: string) => (form.value.runner = runnerOf(form.value.runner.labels.join(","), v)),
 });
 const env = computed({
   get: () => form.value.env ?? {},
@@ -199,6 +199,13 @@ async function submit(apply = false): Promise<void> {
         <p class="mt-1 text-xs text-ink-dim">
           No labels: any runner of the command's scope. With no such runner online the run waits its queue ttl, then
           expires.
+        </p>
+        <FormField label="image (k8s Job; space only, no labels)">
+          <input v-model="imageText" class="max-w-96 font-mono" :class="fieldClass" placeholder="busybox:1.36" />
+        </FormField>
+        <p class="mt-1 text-xs text-ink-dim">
+          With an image the command runs in a k8s Job of that image, and only there; approving it approves the image
+          (pin a digest: <code>@sha256:…</code>).
         </p>
       </DetailSection>
 

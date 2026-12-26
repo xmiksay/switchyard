@@ -1,5 +1,6 @@
 //! The server's runner settings (roadmap Fáze 6): `SY_PERSONAL_RUNNERS`,
-//! `SY_RUNNER_HEARTBEAT_SECS`, `SY_RUNNER_LEASE_TTL_SECS`, `SY_RUNNER_TOKEN_TTL_DAYS`. Parsed
+//! `SY_RUNNER_HEARTBEAT_SECS`, `SY_RUNNER_LEASE_TTL_SECS`, `SY_RUNNER_TOKEN_TTL_DAYS`, and the
+//! k8s pool's `SY_K8S_*` (Fáze 9, `k8s::K8sConfig`). Parsed
 //! through `Config`'s `get`; the daemon's own settings are `runner::daemon::DaemonConfig`.
 
 use std::time::Duration;
@@ -21,6 +22,8 @@ pub struct RunnerConfig {
     /// `SY_RUNNER_TOKEN_TTL_DAYS` (default 90): a runner token's sliding lifetime; a connected
     /// runner renews it over its WebSocket past half of it (Rozhodnutí 6/O3).
     pub token_ttl: Duration,
+    /// `SY_K8S_*` (Fáze 9): the one k8s pool; `None` without `SY_K8S_NAMESPACE`.
+    pub k8s: Option<crate::k8s::K8sConfig>,
 }
 
 impl Default for RunnerConfig {
@@ -30,6 +33,7 @@ impl Default for RunnerConfig {
             heartbeat: Duration::from_secs(10),
             lease_ttl: Duration::from_secs(30),
             token_ttl: Duration::from_secs(90 * 86_400),
+            k8s: None,
         }
     }
 }
@@ -66,6 +70,7 @@ impl RunnerConfig {
             heartbeat: Duration::from_secs(heartbeat),
             lease_ttl: Duration::from_secs(lease_ttl),
             token_ttl: Duration::from_secs(days * 86_400),
+            k8s: crate::k8s::K8sConfig::from_lookup(get)?,
         })
     }
 }

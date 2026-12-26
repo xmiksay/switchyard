@@ -30,6 +30,8 @@ pub struct RunnerExecutor {
     runs: RunStore,
     lease_ttl: Duration,
     personal: bool,
+    /// The k8s pool is configured (`SY_K8S_NAMESPACE`, Fáze 9).
+    k8s: bool,
 }
 
 impl RunnerExecutor {
@@ -39,6 +41,7 @@ impl RunnerExecutor {
             runs,
             lease_ttl: cfg.lease_ttl,
             personal: cfg.personal,
+            k8s: cfg.k8s.is_some(),
         }
     }
 }
@@ -134,6 +137,13 @@ impl JobExecutor for RunnerExecutor {
                 "runners_disabled: personal runners are turned off (SY_PERSONAL_RUNNERS)".into(),
             );
         }
+        if job.placement.image.is_some() && !self.k8s {
+            return ExecOutcome::SpawnFailed(
+                "k8s_disabled: a job with runner.image runs on the k8s pool, which is not \
+                 configured (SY_K8S_NAMESPACE)"
+                    .into(),
+            );
+        }
         let waiting = Instant::now();
         let (wid, rx) = self.hub.enqueue(job.placement.clone());
         let queue = QueueGuard(&self.hub, wid);
@@ -175,6 +185,7 @@ impl JobExecutor for RunnerExecutor {
             mask: job.mask.clone(),
             max_duration_ms: job.max_duration.as_millis() as u64,
             max_output_bytes: job.max_output_bytes as u64,
+            image: job.placement.image.clone(),
         };
         if !self.hub.send(runner.id, frame) {
             // The runner was ended while the lease was being recorded (a revoke kicks it before

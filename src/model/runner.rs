@@ -40,11 +40,59 @@ pub fn check_labels(labels: &BTreeSet<String>) -> Vec<String> {
 }
 
 /// Where a command may run: any runner of the command's scope carrying every one of these labels
-/// (an empty set: any runner of that scope). Mandatory on every command (Rozhodnutí 6/O1).
+/// (an empty set: any runner of that scope). Mandatory on every command (Rozhodnutí 6/O1). With
+/// an `image` it runs in a k8s Job of that image instead, and only there (Rozhodnutí 9).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunnerSelector {
     pub labels: BTreeSet<String>,
+    pub image: Option<String>,
 }
+
+/// The longest image reference accepted.
+pub const MAX_IMAGE_BYTES: usize = 512;
+
+/// A container image reference: `[host[:port]/]path[:tag][@algo:hex]`, the path lowercase
+/// (the distribution spec's grammar). No allowlist (Rozhodnutí 9): approving the version is the
+/// consent to the image; this only keeps garbage out of a Job spec.
+pub fn check_image(image: &str) -> Result<(), String> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        let comp = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*";
+        let host = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*(?::[0-9]+)?";
+        let pattern = format!(
+            r"^(?:{host}/)?{comp}(?:/{comp})*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})?(?:@[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*:[0-9a-fA-F]{{32,}})?$"
+        );
+        regex::Regex::new(&pattern).ok()
+    });
+    let ok = image.len() <= MAX_IMAGE_BYTES && re.as_ref().is_some_and(|re| re.is_match(image));
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "image {image:?} is not an image reference ([host/]path[:tag][@sha256:…], at most \
+             {MAX_IMAGE_BYTES} bytes)"
+        ))
+    }
+}
+
+/// Every problem of a selector's `image` (empty: valid or none): its format, and no labels
+/// beside it — the k8s pool carries none (Rozhodnutí 9).
+pub fn check_selector_image(labels: &BTreeSet<String>, image: Option<&str>) -> Vec<String> {
+    let Some(image) = image else {
+        return Vec::new();
+    };
+    let mut errors: Vec<String> = check_image(image).err().into_iter().collect();
+    if !labels.is_empty() {
+        errors.push(
+            "runner.labels must be empty with runner.image (the k8s pool has no labels)".into(),
+        );
+    }
+    errors
+}
+
+/// A personal definition never runs on the k8s pool (Rozhodnutí 9: k8s is the space's).
+pub const PERSONAL_IMAGE: &str =
+    "runner.image runs on the space's k8s pool only: a personal definition cannot have one";
 
 /// A registered runner as the API shows it (never its token).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +120,45 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn images_are_checked() {
+        for ok in [
+            "busybox",
+            "busybox:1.36",
+            "library/busybox:1.36",
+            "ghcr.io/xmiksay/switchyard-runner:0.2.0",
+            "localhost:5000/a/b_c:dev",
+            "registry.example.com/team/agents@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "repo:tag@sha256:0123456789abcdef0123456789abcdef",
+        ] {
+            assert!(check_image(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "Busybox",
+            "a b",
+            "repo/../x",
+            "-x",
+            "/x",
+            "x:",
+            "x@sha256:12",
+            "x;rm",
+            &format!("a/{}", "b".repeat(600)),
+        ] {
+            assert!(check_image(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_image_takes_no_labels() {
+        let none = BTreeSet::new();
+        let some: BTreeSet<String> = ["gpu".to_owned()].into();
+        assert!(check_selector_image(&some, None).is_empty());
+        assert!(check_selector_image(&none, Some("busybox")).is_empty());
+        assert_eq!(check_selector_image(&some, Some("busybox")).len(), 1);
+        assert_eq!(check_selector_image(&none, Some("Bad")).len(), 1);
+    }
 
     #[test]
     fn labels_are_checked() {

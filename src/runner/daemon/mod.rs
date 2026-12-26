@@ -32,7 +32,9 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::exec::{JobExecutor, LocalExecutor};
 
-use super::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame, max_message_bytes};
+use super::protocol::{
+    ErrorCode, JobResult, PROTOCOL, RunnerFrame, ServerFrame, max_message_bytes,
+};
 
 pub use config::DaemonConfig;
 
@@ -220,7 +222,13 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
             incoming = stream.next() => {
                 let Some(frame) = parse(incoming)? else { continue };
                 match frame {
-                    ServerFrame::Lease { lease, run_id, name, setup, main, mask, max_duration_ms, max_output_bytes } => {
+                    ServerFrame::Lease { lease, image: Some(_), .. } => {
+                        // Defence in depth: the hub never sends one here (Rozhodnutí 9).
+                        d.queue.push(RunnerFrame::Finish { lease, result: JobResult::SpawnFailed {
+                            message: "image jobs run on the k8s pool only".into(),
+                        }});
+                    }
+                    ServerFrame::Lease { lease, run_id, name, setup, main, mask, max_duration_ms, max_output_bytes, image: None } => {
                         jobs::start(Arc::clone(&d.exec), Arc::clone(&d.running), Arc::clone(&d.queue), jobs::Lease {
                             lease,
                             run_id,

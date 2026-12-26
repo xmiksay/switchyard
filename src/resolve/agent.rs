@@ -91,6 +91,12 @@ pub async fn agent_package<C: Conn>(
     {
         return Err(invalid(slug, problem));
     }
+    if def.spec.runner.image.is_some() && !scope.is_space() {
+        return Err(invalid(
+            slug,
+            crate::model::runner::PERSONAL_IMAGE.to_owned(),
+        ));
+    }
     let params = def.spec.params().map_err(|e| invalid(slug, e))?;
     let mut skills = BTreeMap::new();
     for s in &def.spec.skills {

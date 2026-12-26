@@ -75,6 +75,7 @@ pub mod db;
 pub mod entity;
 pub mod exec;
 pub mod http;
+pub mod k8s;
 pub mod migration;
 pub mod model;
 pub mod observe;

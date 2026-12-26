@@ -47,6 +47,7 @@ impl Executor {
         match plan.commands.get(slug) {
             Some(c) => {
                 c.def.queue_ttl
+                    + self.k8s_start(c.def.runner.image.is_some())
                     + self.command_max_duration(&c.def)
                     + self.command_cfg.grace
                     + self.lease_slack
@@ -178,6 +179,7 @@ impl Executor {
                 scope: command.def.scope,
                 labels: command.def.runner.labels.clone(),
                 runner: None,
+                image: command.def.runner.image.clone(),
             },
             lines: Some(lines_tx),
             session: None,

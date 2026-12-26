@@ -1,7 +1,8 @@
 //! Running a job's processes behind one seam, [`JobExecutor`] (roadmap Fáze 4, 6, 7):
 //! [`RunnerExecutor`] hands the job to a runner daemon over its lease — the only backend of the
 //! server since Fáze 6 (Rozhodnutí 6/O1) — and the daemon runs it with [`LocalExecutor`]; a
-//! Kubernetes Job (Fáze 9) is the next implementation. A job (Fáze 7) is its setup steps
+//! k8s Job (Fáze 9) is no second backend: the k8s pool is a runner of the hub whose leases a
+//! launcher turns into Jobs (`k8s::pool`). A job (Fáze 7) is its setup steps
 //! (`checkout`, `run`) and one main process — a command's script or an agent. The queue belongs
 //! to the backend, and a cancel is a drop: dropping the future of [`JobExecutor::execute`] kills
 //! whatever it started (on a runner: a `cancel` frame).
@@ -47,6 +48,8 @@ pub struct Placement {
     pub labels: BTreeSet<String>,
     /// Only this runner (a session's continuation, where its workspace lies — Fáze 8).
     pub runner: Option<Uuid>,
+    /// A k8s Job of this image (Fáze 9): only the k8s pool takes it, and it takes nothing else.
+    pub image: Option<String>,
 }
 
 /// One stream of a process.

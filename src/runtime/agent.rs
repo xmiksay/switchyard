@@ -86,6 +86,7 @@ impl Executor {
         match plan.agents.get(slug) {
             Some(a) => {
                 a.def.spec.queue_ttl()
+                    + self.k8s_start(a.def.spec.runner.image.is_some())
                     + self.agent_max_duration(a)
                     + self.command_cfg.grace
                     + self.lease_slack
@@ -303,6 +304,7 @@ impl Executor {
                 scope: agent.def.scope,
                 labels: a.runner.labels.clone(),
                 runner: session.as_ref().and_then(|s| s.runner),
+                image: a.runner.image.clone(),
             },
             lines: Some(lines_tx),
             session: None,

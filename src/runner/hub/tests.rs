@@ -6,6 +6,7 @@ fn info(name: &str, labels: &[&str], capacity: usize) -> ConnInfo {
         scope: Scope::Space,
         labels: labels.iter().map(|s| (*s).to_owned()).collect(),
         capacity,
+        k8s: false,
     }
 }
 
@@ -14,6 +15,7 @@ fn job(labels: &[&str]) -> Placement {
         scope: Scope::Space,
         labels: labels.iter().map(|s| (*s).to_owned()).collect(),
         runner: None,
+        image: None,
     }
 }
 

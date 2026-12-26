@@ -48,6 +48,7 @@ pub fn job(script: &str) -> Job {
             scope: Scope::Space,
             labels: Default::default(),
             runner: None,
+            image: None,
         },
         lines: None,
         session: None,

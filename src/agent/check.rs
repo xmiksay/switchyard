@@ -189,6 +189,10 @@ pub fn check_agent(spec: &AgentSpec, max_budget: f64) -> Vec<String> {
     errors.extend(
         crate::model::runner::check_labels(&spec.runner.labels)
             .into_iter()
+            .chain(crate::model::runner::check_selector_image(
+                &spec.runner.labels,
+                spec.runner.image.as_deref(),
+            ))
             .map(|e| format!("runner: {e}")),
     );
     if !(limits::MIN_DURATION..=limits::MAX_DURATION).contains(&spec.max_duration()) {

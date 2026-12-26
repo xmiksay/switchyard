@@ -32,6 +32,7 @@ pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
             .collect(),
         runner: PackRunner {
             labels: c.runner.labels.clone(),
+            image: c.runner.image.clone(),
         },
         max_duration_ms: c.max_duration.as_millis() as u64,
         queue_ttl_ms: c.queue_ttl.as_millis() as u64,
@@ -89,6 +90,7 @@ pub(crate) fn command_from_pack(
         env_from,
         runner: RunnerSelector {
             labels: c.runner.labels.clone(),
+            image: c.runner.image.clone(),
         },
         max_duration: Duration::from_millis(c.max_duration_ms),
         queue_ttl: Duration::from_millis(c.queue_ttl_ms),
