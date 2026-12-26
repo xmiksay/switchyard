@@ -57,8 +57,14 @@ pub fn can_write_agent_session(caller: &Principal, scope: &Scope, slug: &Slug) -
 
 /// Reading a session — its state, messages and its own runs' transcript (Fáze 8, Rozhodnutí 8):
 /// whoever reads the agent's runs or may write into the session; a chat one can write into but
-/// not see would be blind.
+/// not see would be blind. A token restricted to some endpoints reads none: a session belongs to
+/// no endpoint (like starting or writing into one).
 pub fn can_read_agent_session(caller: &Principal, scope: &Scope, slug: &Slug) -> bool {
+    if matches!(caller.subject, Subject::User(_))
+        && !matches!(caller.endpoint_grants, EndpointGrants::All)
+    {
+        return false;
+    }
     can_read_agent_run(caller, scope, slug) || can_write_agent_session(caller, scope, slug)
 }
 
@@ -117,6 +123,10 @@ mod tests {
                 "a restricted token starts no agent: {claims:?}"
             );
             assert!(!can_start_agent(&restricted, &Scope::User(me), &slug));
+            assert!(
+                !can_read_agent_session(&restricted, &Scope::Space, &slug),
+                "nor reads a session: {claims:?}"
+            );
         }
         let reader = user(me, &["member", "agent.rev.read"]);
         assert!(
