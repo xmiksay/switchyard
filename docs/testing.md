@@ -34,6 +34,11 @@ the SPA's; `make verify` runs all of them after the linters.
   router on a loopback port (lease TTL 1 s) and runs the **real** daemon as a task (shim
   `CARGO_BIN_EXE_switchyard`); `command_support::raw` drives the protocol by hand; tests call
   `server::runners::supervisor::sweep` inline.
+- **k8s tests share `tests/it/k8s_support`** (F9): the command world without a daemon, served
+  with the k8s pool over `FakeK8s` (no cluster: its "pod" is `runner::daemon::job_mode::run` as a
+  task with the token from the Secret; knobs `never_starts`, `fail_create`, `pod_dies_after`;
+  every call recorded) and commands on endpoint `boxes`. `k8s_kind` runs against a real `kind`
+  cluster only through `make test-kind` (`#[ignore]`, not in CI).
 - **Every route has a row in `tests/it/route_table.rs`** (method, path, and why it is public if
   it is): `route_authz` checks the table equals the `.route("…")` paths under `src/server` and
   walks it as an anonymous caller (`401`, `WWW-Authenticate` on bearer surfaces), a service token

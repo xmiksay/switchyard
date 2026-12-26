@@ -78,8 +78,42 @@ zadat je potřeba:
 | Metrika | Alert |
 |---|---|
 | `switchyard_leader` | `== 0` déle než 1 min (nebo chybějící scrape): žádná instance neobsluhuje |
-| `switchyard_sweep_errors_total{sweep}` | `increase(...[15m]) > 0`: smyčka (retence, runy, runnery, hooky, plány) selhává |
+| `switchyard_sweep_errors_total{sweep}` | `increase(...[15m]) > 0`: smyčka (retence, runy, runnery, hooky, plány, `k8s` reconcile) selhává |
 | `switchyard_hook_deliveries_pending` | blízko `max_pending` hooku: dispatcher nestíhá nebo cíl padá |
 | `switchyard_runner_queue` | roste a `switchyard_runners_connected == 0`: chybí runner |
 | `switchyard_runs_active{status}` | dlouhodobě vysoké `queued`: málo kapacity runnerů |
 | `switchyard_build_info` | informativní (verze a commit) |
+| `switchyard_k8s_start_failures_total{reason}` | `increase(...[15m]) > 0`: Joby nestartují (`forbidden` = RBAC, `pod` = image nebo pod, `timeout`, `api`) |
+| `switchyard_k8s_jobs` | trvale na `SY_K8S_CAPACITY` a roste `switchyard_runner_queue`: málo kapacity poolu |
+
+## 7. k8s Job runner (Fáze 9)
+
+Definice s `runner.image` běží v k8s Jobu ([`runners.md`](runners.md#k8s-job-fáze-9)). Manifesty
+v [`examples/k8s/`](../examples/k8s/):
+
+- **Namespace** (`namespace.yaml`): Joby běží ve **vyhrazeném** `switchyard-jobs` s Pod Security
+  `restricted`. Kdo smí v namespace zakládat pody, přečte tam každý Secret: nedávejte do něj nic
+  jiného než Joby, jejich token Secrets a Claude Secret.
+- **RBAC** (`rbac.yaml`): Role v `switchyard-jobs` pro SA `switchyard` serveru — `batch/jobs`
+  `create, delete, get, list`; `secrets` jen `create`; `pods` `get, list`. Žádné `watch`,
+  `pods/exec`, `pods/log`, čtení Secrets ani ClusterRole. Pod serveru potřebuje svůj SA token
+  (`automountServiceAccountToken: true`); server ho čte při každém volání (rotace). SA podů
+  `switchyard-job` nemá žádný binding ani token.
+- **NetworkPolicy** (`networkpolicy.yaml`): do podů nic; z nich DNS, server (WebSocket a MCP
+  agenta) a 443 ven mimo privátní rozsahy a `169.254.0.0/16`. Upravte labely serveru a CIDR
+  clusteru.
+- **Claude** (`claude-secret.example.yaml`): Secret s `ANTHROPIC_API_KEY` nebo
+  `CLAUDE_CODE_OAUTH_TOKEN` založí provozovatel `kubectl create secret`, jméno do
+  `SY_K8S_CLAUDE_SECRET`. switchyard ho nečte, jen ho jmenuje v agentních Jobech.
+- **Env serveru:** `SY_K8S_NAMESPACE=switchyard-jobs` (zapíná pool), `SY_K8S_CAPACITY`,
+  `SY_K8S_CPU`/`_MEMORY`/`_EPHEMERAL_STORAGE`, `SY_K8S_START_TIMEOUT_SECS`,
+  `SY_K8S_RUNNER_IMAGE` (výchozí `ghcr.io/xmiksay/switchyard-runner:<verze serveru>`),
+  `SY_K8S_SERVER_URL` (výchozí `SY_BASE_URL`; opt-in `http://switchyard.switchyard.svc:8080`, pak
+  leasy s credentials tečou clusterem nešifrovaně a chrání je NetworkPolicy),
+  `SY_K8S_IMAGE_PULL_SECRETS`, `SY_K8S_JOB_SERVICE_ACCOUNT`, mimo cluster
+  `SY_K8S_API_URL`/`_TOKEN_FILE`/`_CA_FILE`.
+- **Jediná instance:** Joby spravuje leader. Restart ukončí runy na podech `interrupted` a
+  reconcile nového leadera smaže jejich Joby (do 60 s).
+- **Ruční test** (Rozhodnutí 9, není v CI): `make test-kind` (potřebuje `kind`, `kubectl`,
+  `docker`, `TEST_DATABASE_URL`) založí cluster `sy-test`, nahraje `switchyard-runner:dev`,
+  aplikuje manifesty a spustí `k8s_kind` testy; na konci ověří, že nezůstal Job ani Secret.

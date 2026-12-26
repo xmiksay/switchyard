@@ -363,7 +363,7 @@ trait na skutečný šev a dnes jedna implementace; žádné spekulativní obecn
 
 | Vrstva | Rozhraní (trait / kontrakt) | Dnes | Později |
 |---|---|---|---|
-| exekuce jobů | `exec::JobExecutor` (jedna metoda `execute`, fronta v backendu, cancel = drop; job = setup + command nebo agent) | `RunnerExecutor` (server → runner), `LocalExecutor` (daemon) | k8s Job |
+| exekuce jobů | `exec::JobExecutor` (jedna metoda `execute`, fronta v backendu, cancel = drop; job = setup + command nebo agent); k8s API za `k8s::api::K8sApi` | `RunnerExecutor` (server → runner; k8s pool je runner hubu, jeho leasy zakládají Joby, F9), `LocalExecutor` (daemon i Job); `RestK8s` | další clustery |
 | agent | `agent::runtime::AgentRuntime` (v daemonu) | `ClaudeCode` | další CLI |
 | skripty | `script::ScriptEngine` = spustitelný balíček (vstup + host API → výsledek); host API (`api`, `endpoint`, `command`, `agent*`, `state_*`, `event`) | `RuneEngine` | deklarativní YAML pravidla (`on`/`when`/`steps`, viz [`roadmap.md`](roadmap.md) Později), jiný engine |
 | kryptografie | `secret::SecretBackend` | lokální keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (volitelně; šifrované hodnoty dál v Postgresu) |

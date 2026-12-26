@@ -20,7 +20,7 @@ Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifec
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
 (hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners), Fáze 7 (agents, skills, setup, `$SY_RESULT`), Fáze H (hardening: space-only
 triggers and external apps, save and approve, leader lock, `/healthz` + `/metrics`, one test
-binary) and Fáze 8 (agent sessions and the chat UI) have landed.
+binary), Fáze 8 (agent sessions and the chat UI) and Fáze 9 (the k8s Job runner) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
@@ -44,7 +44,7 @@ make db-create    # create the role and database (idempotent)
 make migrate      # apply migrations
 make seed         # propose examples/demo.pack.yaml as space drafts (approve in the UI: Changes)
 make dev-user     # local password admin for SY_PASSWORD_LOGIN=true (dev only)
-make image        # container image switchyard:dev (same Dockerfile the release workflow pushes)
+make image        # container image switchyard:dev (same Dockerfile the release workflow pushes); make image-runner: the static runner (F9); make test-kind: manual k8s test
 ```
 
 Key rotation: `switchyard secrets status` / `switchyard secrets rotate [--dry-run]` (CLI only; put
@@ -209,6 +209,8 @@ runner runs (O2). The daemon is `switchyard-runner daemon` (`runner::daemon`, se
 handles `__exec` first, no DB); no `RUN_AS` (O4). An `Executor` without `with_commands` (the CLI)
 refuses every command (`exec::NoCommands`).
 
+**k8s Jobs (Fáze 9, [Rozhodnutí 9](../docs/roadmap_done.md#rozhodnutí-9), [`runners.md`](../docs/runners.md#k8s-job-fáze-9)).** A space command or agent with `runner.image` (in the hash, `skip_serializing_if` so old hashes hold; no labels beside it; personal → `400`; no allowlist — the approval is the consent) runs **only** in a k8s Job of that image, and a definition without one only on daemons (`placement::eligible`). One global pool from the env (`SY_K8S_NAMESPACE` turns it on, `k8s::K8sConfig`; off → `k8s_disabled` at once): `k8s::pool::attach` keeps its system `runners` row (`kind = k8s`, m0011, no token, `ensure_k8s_pool`, name `k8s` reserved) in the hub as a runner of `SY_K8S_CAPACITY`; the hub's frames for it go to the pool's loop, and `k8s::lease` makes each lease a Job (`k8s::spec`: PSA restricted, init container `switchyard-runner install`, then `switchyard-runner job`) plus a Secret owned by it holding a one-shot `sy_job_` token (`k8s::tokens`, sha256 in memory, spent by the pod's `hello` on `/runner/connect`, session held to its lease — `server::runners::session::frames`, `Peer::only`). Start failures end `spawn_failed` `k8s_start_failed: <reason>` / `k8s_start_timeout`; a pod's session ending without `finish` is `runner_lost` at once; the Job is deleted however a run ends, and `k8s::reconcile` deletes the pool's Jobs no lease holds (attach + every 60 s). A session agent on k8s never continues (`resumable_until` NULL). The API is `k8s::api::K8sApi` (`RestK8s` over `reqwest`, no `kube`; tests: `tests/it/k8s_support::FakeK8s`, whose "pod" is `job_mode::run` as a task). `make test-kind` is the manual cluster test (`#[ignore]`, not in CI).
+
 **Plugins (Fáze 5, [`plugins.md`](../docs/plugins.md), [Rozhodnutí 5](../docs/approvals.md#rozhodnutí-5)).**
 Built-in only (`plugins/<name>/plugin.yaml`, `rust-embed`, the Dockerfile copies `plugins/`).
 `plugin::apply` (install = update = configure; `admin`, or the CLI without secrets; one
@@ -335,7 +337,7 @@ deployment-specific lives here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions` on top instead of editing it (`make migrate` suffices).
+  Fáze 8 added `m0010_agent_sessions` and Fáze 9 `m0011_k8s` on top instead of editing it (`make migrate` suffices).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the
@@ -379,7 +381,7 @@ mutable and last-write-wins; each run's complete definition snapshot is their hi
 - **400-line cap per file.** Split on a natural seam; never grow a file already over it.
 - **Critical parts sit behind a trait** (design §11) so a backend can be swapped or added:
   `secret::SecretBackend` (crypto), `credential::SubjectTokens` (the caller's token), `script::ScriptEngine` (scripts), `exec::JobExecutor` (jobs:
-  `RunnerExecutor` on the server, `LocalExecutor` in the daemon), `agent::runtime::AgentRuntime` (`ClaudeCode`). One trait
+  `RunnerExecutor` on the server, `LocalExecutor` in the daemon), `agent::runtime::AgentRuntime` (`ClaudeCode`), `k8s::api::K8sApi` (`RestK8s`; a fake in tests). One trait
   per real seam with one implementation today — no speculative generic layers. Token acquisition
   (`credential::exchange::OAuthTokenEndpoint`) and IdP token validation (`credential::jwks::JwksValidator`)
   are concrete types (Fáze H): a trait comes back with a second implementation. Vault/OpenBao

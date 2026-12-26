@@ -1,16 +1,15 @@
 # switchyard — runnery
 
-Část [`design.md`](design.md) §7. Pořadí v [`roadmap.md`](roadmap.md) (Fáze 6 a 7 hotové, Fáze 9
-k8s). Rozhodnutí v [`approvals.md`](approvals.md#rozhodnutí-6) a
+Část [`design.md`](design.md) §7. Pořadí v [`roadmap.md`](roadmap.md) (Fáze 6, 7 a 9 hotové). Rozhodnutí v [`approvals.md`](approvals.md#rozhodnutí-6) a
 [Rozhodnutí 7](roadmap.md#rozhodnutí-7).
 
 **Stav po Fázi 7:** commandy i agenti běží **jen na runnerech**, server žádný proces nespouští
 (Rozhodnutí 6/O1). Job = kroky `setup` + hlavní proces (command nebo agent). Binárka
-`switchyard-runner` má zatím jeden režim:
+`switchyard-runner` má dva režimy:
 
 - **daemon**: dlouho běží (PC vývojáře, VPS) a sám se připojí odchozím WebSocketem na
   `/runner/connect`, takže funguje i za NATem. Autentizuje se runner tokenem.
-- **k8s** (Fáze 9, [Rozhodnutí 9](roadmap.md#rozhodnutí-9)): definice s `runner.image` běží
+- **k8s** (Fáze 9, [Rozhodnutí 9](roadmap_done.md#rozhodnutí-9)): definice s `runner.image` běží
   v k8s Jobu. Server přes k8s API založí Job s `image` z definice; binárku runneru dodá init
   container (`switchyard-runner install`) do sdíleného volume. Job dostane **job token**
   (`sy_job_…`), který se spotřebuje prvním `hello`. Pod (`switchyard-runner job`) provede jeden
@@ -146,7 +145,8 @@ prostor). Žádná DB, žádná konfigurace serveru, **žádný Claude credentia
   leasy ukončí po TTL.
 - Image `ghcr.io/xmiksay/switchyard` obsahuje i `/usr/local/bin/switchyard-runner`; nástroje
   pro commandy přidá odvozený image (`examples/Dockerfile.commands`), git, Node a Claude CLI pro
-  agenty `examples/Dockerfile.agents`. Samostatný image runneru přijde s F9.
+  agenty `examples/Dockerfile.agents`. Statický image jen s runnerem je
+  `ghcr.io/xmiksay/switchyard-runner` (F9, `Dockerfile.runner`).
 - **Session agenta (F8):** proces dostává zprávy na stdin (`--input-format stream-json`, první
   je `prompt` leasu, další rámce `input`). Po každém `result` runner pošle `turn` a spustí idle
   časovač; nová zpráva ho zruší, jeho vypršení zavře stdin a CLI skončí samo (`idle_closed`).
@@ -159,3 +159,49 @@ prostor). Žádná DB, žádná konfigurace serveru, **žádný Claude credentia
   Stream `chat` jde i z oneshot runů.
 - **Upgrade na protokol v3:** server a runnery z jednoho image; runner v1/v2 se nepřipojí
   (`protocol_unsupported`), aktualizujte runnery spolu se serverem.
+
+## k8s Job (Fáze 9)
+
+[Rozhodnutí 9](roadmap_done.md#rozhodnutí-9). Definice s `runner.image` (command i agent, jen
+space, bez labelů) běží **jen** v k8s Jobu toho image; definice bez image jen na daemonech.
+
+- **Pool:** jeden, globální, z env (`SY_K8S_NAMESPACE` ho zapne; `SY_K8S_CAPACITY`, `SY_K8S_CPU`,
+  `SY_K8S_MEMORY`, `SY_K8S_EPHEMERAL_STORAGE`). Server při startu založí systémový řádek
+  `runners` s `kind = k8s` (jméno `k8s`, bez tokenu) a připojí ho do hubu jako runner s kapacitou
+  `SY_K8S_CAPACITY`. Seznam runnerů ho ukazuje; přejmenovat ani přelabelovat nejde, revoke ho
+  zastaví do smazání, smazaný se při dalším startu založí znovu.
+- **Lease → Job:** launcher (`k8s::lease`) vyrobí job token `sy_job_…` (32 B, v paměti jen sha256),
+  založí Job `sy-<lease>` a pak Secret `sy-<lease>` s tokenem a `ownerReference` na Job. Do
+  připojení podu prodlužuje lease sám a každé 2 s čte pody: fatální důvod (`ErrImagePull`,
+  `ImagePullBackOff`, `InvalidImageName`, pod `Failed`) → `spawn_failed` s
+  `k8s_start_failed: <důvod>`, bez `hello` do `SY_K8S_START_TIMEOUT_SECS` →
+  `k8s_start_timeout`, RBAC `403` → zpráva o RBAC. Joby se mažou po každém konci runu.
+- **Pod:** init container (`SY_K8S_RUNNER_IMAGE`) spustí `switchyard-runner install /sy/bin`
+  (statická binárka do emptyDir). Hlavní kontejner (image z definice) spustí
+  `/sy/bin/switchyard-runner job` s `SY_RUNNER_SERVER` (`SY_K8S_SERVER_URL`, jinak
+  `SY_BASE_URL`), `SY_RUNNER_JOB_TOKEN` ze Secretu, `SY_RUNNER_WORKDIR=/work` a `HOME=/tmp`
+  (emptyDir). Pod Security `restricted`: uid 10001, `RuntimeDefault` seccomp, drop ALL, read-only
+  root, bez SA tokenu a Service links. Agentní Job navíc dostane `envFrom` Secretu
+  `SY_K8S_CLAUDE_SECRET` (command nikdy).
+- **Režim `job`:** připojení zkouší do 30 s jen na úrovni sítě (`401` je konečné), `hello` s
+  kapacitou 1, právě jeden `lease` přes `LocalExecutor`, po odeslání `finish` zavře a skončí `0`;
+  `cancel`, ztráta spojení nebo SIGTERM zabijí skupinu procesů a skončí nenulově. Je
+  non-dumpable. `http://` pustí i na `*.svc` / `*.svc.cluster.local` (in-cluster opt-in), jinak
+  jako daemon jen `https` nebo loopback.
+- **Job session (protokol v3, beze změny verze):** `lease` frame má navíc volitelné `image` (daemon
+  lease s image odmítne `spawn_failed`). `/runner/connect` s `sy_job_` tokenem: neutracený,
+  neprošlý, pool důvěryhodný, jinak `401`. První `hello` token spotřebuje (druhý `hello`
+  `already_connected`), `welcome` má `name` = Job, `token_expires_at: null`, `token_ttl_ms: 0`,
+  hned po něm přijde lease. Rámce jen k vlastnímu leasu (jinak `unknown_lease`, po třech close),
+  `token_refresh`/`token_ack` → `bad_frame`, heartbeat prodlužuje jen vlastní lease. Konec session
+  bez `finish` → run hned `interrupted` (`runner_lost`).
+- **Session agent:** smí, ale bez pokračování (workspace zanikne s podem): `resumable_until = NULL`,
+  další zpráva `409 session_not_resumable`.
+- **Úklid:** reconcile při startu a každých 60 s smaže Joby vlastního poolu, jejichž lease hub
+  nedrží (cizí pool id nechá). Backstopy: `activeDeadlineSeconds` (start + `max_duration` +
+  60 s), `ttlSecondsAfterFinished: 600`, `backoffLimit: 0`.
+- **Požadavky na image definice:** `/bin/sh`, běh pod uid 10001 s read-only rootem (zápis jen do
+  `/work` a `/tmp`); pro agenty `git` a `claude` v `/usr/local/bin/claude` (nebo env
+  `SY_RUNNER_CLAUDE` v image). Doporučený je pin `@sha256:…`: schválení verze je souhlas
+  s image.
+- Nasazení (namespace, RBAC, NetworkPolicy, Claude Secret): [`operations.md`](operations.md) §7.

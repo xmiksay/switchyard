@@ -80,6 +80,14 @@ works behind NAT; run it as a dedicated OS user — a command has the daemon's r
 carries `switchyard-runner`; tools for commands come from a derived image
 (`examples/Dockerfile.commands`). In Kubernetes give `/tmp` an `emptyDir` with a `sizeLimit` and
 restrict the runner pod's egress: the SSRF guard does not apply to a command's own connections.
+
+**k8s Jobs** (Fáze 9, [`docs/runners.md`](docs/runners.md#k8s-job-fáze-9)): a space command or
+agent with `runner: {image: …}` (no labels) runs in a Kubernetes Job of that image — one pod per
+run, and only there. `SY_K8S_NAMESPACE` turns the one pool on; the server creates the Job, a static
+runner (`ghcr.io/xmiksay/switchyard-runner`, `make image-runner`) is installed into it by an init
+container and connects back with a one-shot token. Namespace, RBAC and NetworkPolicy examples are
+in [`examples/k8s/`](examples/k8s/), operations in [`docs/operations.md`](docs/operations.md) §7;
+`make test-kind` runs the manual test against a `kind` cluster.
 The demo pack's `demo` instance has no authorization (a pack never carries one); bind one in the
 UI (Instances, Authorizations) when an upstream needs a credential.
 
@@ -156,7 +164,8 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 | `make test-db-clean` | drop the migrated test templates and leftover scratch databases (see [`docs/testing.md`](docs/testing.md)) |
 | `make run` / `make dev` / `make runner` | server on :8080 / vite on :5173 proxying to it / a runner daemon against it (`SY_RUNNER_TOKEN_FILE`) |
 | `make db-create` / `make migrate` / `make db-reset` | create the DB / apply the schema / recreate and migrate |
-| `make image` | build the container image `switchyard:dev` |
+| `make image` / `make image-runner` | build the container image `switchyard:dev` / the static runner image `switchyard-runner:dev` |
+| `make test-kind` | the manual k8s Job test against a `kind` cluster `sy-test` (needs `kind`, `kubectl`, `docker`; not in CI) |
 | `switchyard user add <email> --perms member,admin` | create a dev password user (served only with `SY_PASSWORD_LOGIN=true`) |
 | `switchyard user disable\|enable <email\|id>` | block a user everywhere at once / undo it |
 | `switchyard call <slug> --arg k=v --raw [--endpoint <slug>]` | run one api_call, raw and projected side by side |
@@ -214,6 +223,12 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_RUNNER_MEMORY_BYTES` / `SY_RUNNER_MAX_FILE_BYTES` | **daemon:** `RLIMIT_AS` (2 GiB, `0` = none) / `RLIMIT_FSIZE` (256 MiB) of a command's process |
 | `SY_RUNNER_GIT` / `SY_RUNNER_CLAUDE` | **daemon (F7):** absolute paths of `git` for setup checkouts (`/usr/bin/git`) and of the Claude Code CLI for agents (`/usr/local/bin/claude`) |
 | `SY_RUNNER_CLAUDE_CONFIG_DIR` / `SY_RUNNER_AGENT_MEMORY_BYTES` | **daemon (F7):** where the operator logged the CLI in (unset: the run's own empty `home/.claude`; or pass `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` to the daemon — switchyard holds no Claude credential) / `RLIMIT_AS` of an agent's CLI (`0` = none, the default: Node reserves a large address space) |
+| `SY_K8S_NAMESPACE` | **server (F9):** the namespace of k8s Jobs; set, the k8s pool runs definitions with `runner.image` (unset: they fail `k8s_disabled`) |
+| `SY_K8S_CAPACITY` / `SY_K8S_CPU` / `SY_K8S_MEMORY` / `SY_K8S_EPHEMERAL_STORAGE` | **server (F9):** Jobs at once (4, 1–64) / each pod's requests = limits (`1`, `2Gi`, `4Gi`; the work volume's size) |
+| `SY_K8S_START_TIMEOUT_SECS` / `SY_K8S_RUNNER_IMAGE` / `SY_K8S_SERVER_URL` | **server (F9):** from the Job to its pod's `hello` (300) / the init container (`ghcr.io/xmiksay/switchyard-runner:<version>`) / where pods connect (`SY_BASE_URL`; `http://<svc>.svc[.cluster.local]` as the in-cluster opt-in) |
+| `SY_K8S_CLAUDE_SECRET` / `SY_K8S_IMAGE_PULL_SECRETS` / `SY_K8S_JOB_SERVICE_ACCOUNT` | **server (F9):** a Secret with the Claude login mounted into agent Jobs only / pull Secrets / the pods' ServiceAccount (`switchyard-job`) |
+| `SY_K8S_API_URL` / `SY_K8S_TOKEN_FILE` / `SY_K8S_CA_FILE` | **server (F9):** the k8s API and the server's ServiceAccount credentials (in-cluster defaults) |
+| `SY_RUNNER_JOB_TOKEN` | **`switchyard-runner job` (F9):** the Job's one-shot token, from its Secret (set by the Job, not by you) |
 | `SY_AGENT_MAX_DURATION` / `SY_AGENT_MAX_BUDGET_USD` / `SY_AGENT_USER_DAILY_USD` | **server (F7):** ceiling over an agent's `max_duration_ms` (3600 s) / the highest `max_budget_usd` an agent may have (10) / optional spend per user and UTC day across the agents they start |
 | `SY_RETENTION_DAYS` | runs, finished hook deliveries, schedule firings and ended agent sessions are kept this many days (30; `0` keeps); a delivery's body dedupe outlives it. Session agents (F8) add no variable: their runner workspaces live under `SY_RUNNER_WORKDIR/sessions/` for each agent's `workspace_ttl_ms` |
 | `RUST_LOG`, `NO_COLOR` | optional |
