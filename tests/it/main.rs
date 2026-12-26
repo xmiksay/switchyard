@@ -58,6 +58,7 @@ mod credential_path_prefix;
 mod delegation;
 mod draft_runs;
 mod draft_runs_closure;
+mod exec_session;
 mod grant_refresh;
 mod health;
 mod hooks_challenge;

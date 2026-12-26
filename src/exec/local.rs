@@ -16,15 +16,15 @@
 //!   `agent`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
+use super::local_session;
 use super::local_steps::{append, setup_failed, summary};
 use super::process::{Live, Spawn, base_env, spawn};
 use super::reader::Tap;
@@ -39,6 +39,9 @@ use crate::runner::protocol::JobMain;
 
 /// The `PATH` every process starts from; nothing of the runner's own environment is passed on.
 pub(super) const BASE_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// A running session's workspace expires no sooner than this after its `max_duration`.
+const SESSION_SLACK: Duration = Duration::from_secs(300);
 
 pub struct LocalExecutor {
     pub(super) shim: PathBuf,
@@ -70,35 +73,6 @@ impl LocalExecutor {
         self
     }
 
-    /// Removes every leftover run directory (a crash leaves them behind) — called at startup,
-    /// before anything runs. The root itself is created (`0700`) if missing. Only entries named
-    /// like a run id are touched: a mistyped `SY_RUNNER_WORKDIR` must not wipe a shared directory.
-    pub fn clean_workdir(&self) -> std::io::Result<()> {
-        let root = &self.cfg.workdir;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(root)?;
-        for entry in std::fs::read_dir(root)? {
-            let entry = entry?;
-            let path = entry.path();
-            let is_run = entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| uuid::Uuid::parse_str(n).is_ok());
-            if !is_run {
-                tracing::warn!(path = %path.display(), "not a run directory; left in place");
-                continue;
-            }
-            if entry.file_type()?.is_dir() {
-                std::fs::remove_dir_all(&path)?;
-            } else {
-                std::fs::remove_file(&path)?;
-            }
-        }
-        Ok(())
-    }
-
     fn limits(&self, max: Duration, address_space: u64) -> Limits {
         Limits {
             nofile: 1024,
@@ -120,19 +94,34 @@ impl LocalExecutor {
     }
 
     async fn run(&self, job: Job, queued: Duration) -> ExecOutcome {
-        let ws = match Workspace::create(&self.cfg.workdir, job.run_id) {
-            Ok(ws) => ws,
-            Err(e) => {
-                return ExecOutcome::SpawnFailed(format!("creating the working directory: {e}"));
-            }
+        let session = match &job.main {
+            JobMain::Agent(a) => a.session.clone(),
+            JobMain::Command { .. } => None,
         };
+        let ws = match &session {
+            Some(s) => Workspace::session(
+                &self.cfg.workdir,
+                s.session_id,
+                s.resume.is_some(),
+                SystemTime::now() + job.max_duration + SESSION_SLACK,
+                Duration::from_millis(s.workspace_ttl_ms),
+            ),
+            None => Workspace::create(&self.cfg.workdir, job.run_id)
+                .map_err(|e| format!("creating the working directory: {e}")),
+        };
+        let ws = match ws {
+            Ok(ws) => ws,
+            Err(message) => return ExecOutcome::SpawnFailed(message),
+        };
+        // A continuation's workspace is ready: its setup ran with the session's first run.
+        let resumed = session.as_ref().is_some_and(|s| s.resume.is_some());
         let start = Instant::now();
         let deadline = start + job.max_duration;
         let mut secrets = job.mask_values();
         let base = base_env(&ws.home());
         let mut out = Captured::default();
         let mut err = Captured::default();
-        for (i, step) in job.setup.iter().enumerate() {
+        for (i, step) in job.setup.iter().enumerate().filter(|_| !resumed) {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let prepared = self.prepare_step(&ws, step, &base, &job);
             let (argv, env, cwd, max) = match prepared {
@@ -158,6 +147,7 @@ impl LocalExecutor {
                     keep,
                     stdout_tap: Self::tap(&job, Stream::Stdout, line_keep),
                     stderr_tap: Self::tap(&job, Stream::Stderr, line_keep),
+                    stdin: None,
                 },
                 &self.live,
             )
@@ -202,6 +192,8 @@ impl LocalExecutor {
         deadline: Instant,
         queued: Duration,
     ) -> ExecOutcome {
+        let mut job = job;
+        let io = job.session.take();
         let mut env = base.clone();
         env.insert("SY_WORKSPACE".into(), ws.ws().display().to_string());
         let (argv, memory, agent) = match &job.main {
@@ -251,7 +243,27 @@ impl LocalExecutor {
             }
         };
         let observed = Mutex::new(Observed::default());
+        let conversation = match &job.main {
+            JobMain::Agent(a) => a.session.as_ref().zip(agent.clone()).map(|(s, rt)| {
+                local_session::Conversation::new(rt, a.prompt.clone(), io, s.idle_timeout_ms)
+            }),
+            JobMain::Command { .. } => None,
+        };
+        let (stdin, turn_tx, converse) = match conversation {
+            Some(c) => {
+                let (stdin, turn_tx, converse) = c.start();
+                (Some(stdin), Some(turn_tx), Some(converse))
+            }
+            None => (None, None, None),
+        };
+        let converse = async {
+            match converse {
+                Some(c) => c.await,
+                None => false,
+            }
+        };
         let observe = async {
+            let turn_tx = turn_tx;
             let mut budget = job.max_output_bytes;
             let mut chat_budget = job.max_output_bytes;
             while let Some(line) = obs_rx.recv().await {
@@ -260,6 +272,9 @@ impl LocalExecutor {
                     (Some(rt), Ok(mut st)) => rt.observe(&mut st, &masked),
                     _ => Default::default(),
                 };
+                if let (Some(turn), Some(tx)) = (seen.turn, &turn_tx) {
+                    let _ = tx.send(turn).await;
+                }
                 let Some(tx) = &job.lines else { continue };
                 if budget > 0 {
                     budget = budget.saturating_sub(masked.len() + 1);
@@ -296,10 +311,11 @@ impl LocalExecutor {
                 keep,
                 stdout_tap,
                 stderr_tap: Self::tap(&job, Stream::Stderr, line_keep),
+                stdin,
             },
             &self.live,
         );
-        let (ran, ()) = tokio::join!(process, observe);
+        let (ran, (), idle_closed) = tokio::join!(process, observe, converse);
         let ran = match ran {
             Ok(r) => r,
             Err(e) => return ExecOutcome::SpawnFailed(e),
@@ -315,7 +331,9 @@ impl LocalExecutor {
         if let Some(rt) = agent {
             let stderr = output::finish(&finished.stderr, job.max_output_bytes, &secrets).text;
             let st = observed.into_inner().unwrap_or_else(|p| p.into_inner());
-            finished.agent = Some(rt.report(st, &stderr));
+            let mut report = rt.report(st, &stderr);
+            report.idle_closed = idle_closed;
+            finished.agent = Some(report);
         }
         drop(ws);
         ExecOutcome::Finished(finished)

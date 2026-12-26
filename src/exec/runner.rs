@@ -7,7 +7,8 @@
 //! 3. The run goes `queued → dispatched` on the lease (`RunStore::lease`), the `lease` frame is
 //!    sent — the only frame a credential travels in (I4).
 //! 4. `started` → `running` (the caller's `started`), `event` → live output, `finish` → the
-//!    result, a lost lease → `Interrupted`.
+//!    result, a lost lease → `Interrupted`; a session's messages go out as `input` frames to the
+//!    lease's runner and its `turn` frames come back (Fáze 8).
 //! 5. Dropping the future (Stop, the watchdog, a parent) sends `cancel` and frees the slot
 //!    ([`LeaseGuard`]); a late frame for the lease is then `unknown_lease`.
 
@@ -188,7 +189,36 @@ impl JobExecutor for RunnerExecutor {
             };
         }
         let mut started = Some(started);
-        while let Some(msg) = assigned.msgs.recv().await {
+        let mut job = job;
+        let (mut input, turns) = match job.session.take() {
+            Some(io) => (Some(io.input), Some(io.turns)),
+            None => (None, None),
+        };
+        let mut input_seq = 0;
+        loop {
+            let next = async {
+                match input.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let msg = tokio::select! {
+                msg = assigned.msgs.recv() => msg,
+                text = next => {
+                    match text {
+                        // Only to the runner holding the lease (`Hub::send_input`).
+                        Some(text) => {
+                            input_seq += 1;
+                            if !self.hub.send_input(runner.lease, input_seq, text) {
+                                tracing::warn!(run_id = %job.run_id, "a session message found no runner");
+                            }
+                        }
+                        None => input = None,
+                    }
+                    continue;
+                }
+            };
+            let Some(msg) = msg else { break };
             match msg {
                 LeaseMsg::Started => {
                     if let Some(tx) = started.take() {
@@ -201,7 +231,9 @@ impl JobExecutor for RunnerExecutor {
                     }
                 }
                 LeaseMsg::Turn(report) => {
-                    tracing::debug!(run_id = %job.run_id, turn = report.turn, "agent turn ended");
+                    if let Some(tx) = &turns {
+                        let _ = tx.send(report).await;
+                    }
                 }
                 LeaseMsg::Finish(result) => {
                     guard.done = true;

@@ -14,6 +14,7 @@
 pub mod checkout;
 mod config;
 mod local;
+pub mod local_session;
 mod local_steps;
 mod process;
 mod reader;
@@ -37,7 +38,7 @@ pub use local::LocalExecutor;
 pub(crate) use reader::charge;
 pub use reader::{MAX_LINE_BYTES, MAX_RECEIVED_LINE_BYTES};
 pub use runner::RunnerExecutor;
-pub use workspace::Workspace;
+pub use workspace::{SESSION_GONE, Workspace};
 
 /// Where a job may run (a runner backend reads it): the package's scope and its selector.
 #[derive(Debug, Clone, PartialEq, Eq)]

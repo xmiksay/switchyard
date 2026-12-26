@@ -1,15 +1,26 @@
 #!/bin/sh
-# A fake `claude` CLI for the Fáze 7 agent tests. It prints a recorded stream-json scenario,
+# A fake `claude` CLI for the agent tests (Fáze 7, 8). It prints a recorded stream-json scenario,
 # chosen by `scenario:<name>` in the prompt (the process environment is the runner's, not the
 # test's), and reports on stderr what it was started with, so a test can check the workspace:
 # argv, HOME, CLAUDE_CONFIG_DIR, the files under .claude, the .mcp.json, and `LEAK` if the host's
 # home (`real_home:<path>` in the prompt) could be read. With `mcp:<endpoint>/<tool>` in the
 # prompt it calls that tool over MCP with its run token first, like an agent's tool use.
+#
+# A session (`--input-format stream-json`, Fáze 8) reads its messages from stdin, one JSON line
+# each, and answers each with a recorded turn (`session_turn.jsonl`, the turn's number and the
+# process's cumulative cost filled in) — or, by `scenario:<name>` in the message, `crash_mid_turn`
+# (half a turn, then exit 1) or `slow` (30 s first). It ends at EOF (the runner's idle timeout).
+# `--resume <id>` needs the marker the first run left in the workspace, else it fails like the
+# real CLI, and reports `resumed:<id>` on stderr.
 dir=$(dirname "$0")
 prompt=""
 prev=""
+input_format=""
+resume=""
 for a in "$@"; do
   if [ "$prev" = "-p" ]; then prompt="$a"; fi
+  if [ "$prev" = "--input-format" ]; then input_format="$a"; fi
+  if [ "$prev" = "--resume" ]; then resume="$a"; fi
   prev="$a"
 done
 echo "argv: $*" >&2
@@ -38,6 +49,33 @@ if [ -n "$mcp" ]; then
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":{\"msg\":\"from agent\"}}}" \
     > mcp-reply.json 2>&1
   echo "mcp-reply: $(cat mcp-reply.json)" >&2
+fi
+if [ "$input_format" = "stream-json" ]; then
+  if [ -n "$resume" ]; then
+    if [ ! -f .fake-session ]; then
+      echo "No conversation found with session ID: $resume" >&2
+      exit 1
+    fi
+    echo "resumed:$resume" >&2
+  fi
+  echo "sess-1" > .fake-session
+  cat "$dir/session_init.jsonl"
+  n=0
+  while IFS= read -r line; do
+    n=$((n + 1))
+    total=$(printf '0.%02d' "$n")
+    scenario=$(printf '%s' "$line" | sed -n 's/.*scenario:\([a-z_]*\).*/\1/p')
+    echo "message $n: $(printf '%s' "$line" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')" >&2
+    case "$scenario" in
+      crash_mid_turn)
+        sed -n "1s/@N@/$n/gp" "$dir/session_turn.jsonl"
+        exit 1
+        ;;
+      slow) sleep 30 ;;
+    esac
+    sed "s/@N@/$n/g; s/@TOTAL@/$total/g" "$dir/session_turn.jsonl"
+  done
+  exit 0
 fi
 scenario=$(printf '%s' "$prompt" | sed -n 's/.*scenario:\([a-z_]*\).*/\1/p')
 case "$scenario" in
