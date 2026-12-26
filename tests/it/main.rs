@@ -78,6 +78,7 @@ mod http_upstream_pagination;
 mod http_upstream_timeouts;
 mod idp_token;
 mod k8s_definitions;
+mod k8s_rest;
 mod label_guard;
 mod leader;
 mod mcp;
