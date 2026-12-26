@@ -172,8 +172,10 @@ space, bez labelů) běží **jen** v k8s Jobu toho image; definice bez image je
   zastaví do smazání, smazaný se při dalším startu založí znovu.
 - **Lease → Job:** launcher (`k8s::lease`) vyrobí job token `sy_job_…` (32 B, v paměti jen sha256),
   založí Job `sy-<lease>` a pak Secret `sy-<lease>` s tokenem a `ownerReference` na Job. Do
-  připojení podu prodlužuje lease sám a každé 2 s čte pody: fatální důvod (`ErrImagePull`,
-  `ImagePullBackOff`, `InvalidImageName`, pod `Failed`) → `spawn_failed` s
+  připojení podu prodlužuje lease sám a každé 2 s čte pody: fatální důvod (waiting `ErrImagePull`,
+  `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerError` —
+  `k8s::api::FATAL_WAITING`; pod `Failed`; pod skončený před `hello` →
+  `PodExitedBeforeConnecting`) → `spawn_failed` s
   `k8s_start_failed: <důvod>`, bez `hello` do `SY_K8S_START_TIMEOUT_SECS` →
   `k8s_start_timeout`, RBAC `403` → zpráva o RBAC. Joby se mažou po každém konci runu.
 - **Pod:** init container (`SY_K8S_RUNNER_IMAGE`) spustí `switchyard-runner install /sy/bin`
