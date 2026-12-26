@@ -155,6 +155,8 @@ pub enum Posted {
         ended_by: Option<String>,
         /// Its window before the claim, which a refused continuation puts back as it was.
         resumable_until: Option<DateTime<Utc>>,
+        /// The run it ended on, as the locked row had it: a refused continuation puts it back.
+        previous_run: Option<Uuid>,
     },
     /// Too many undelivered messages, or its run just ended and the session is not settled yet.
     Busy,

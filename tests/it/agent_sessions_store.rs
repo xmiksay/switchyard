@@ -174,11 +174,13 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         vec![run.into()],
     )
     .await?;
-    let window = sessions.get(run).await?.expect("session").resumable_until;
+    let before = sessions.get(run).await?.expect("session");
+    let window = before.resumable_until;
     let Posted::Continue {
         message,
         ended_by,
         resumable_until,
+        previous_run,
         ..
     } = sessions
         .post(run, &MessageAuthor::user(Some(bob)), "again")
@@ -188,6 +190,8 @@ async fn a_session_from_start_to_purge() -> Result<()> {
     };
     assert_eq!(ended_by.as_deref(), Some("idle"));
     assert_eq!(resumable_until, window);
+    assert_eq!(previous_run, before.current_run_id, "the locked row's run");
+    assert!(previous_run.is_some());
     assert!(
         sessions.settle(None).await?.is_empty(),
         "the sweep leaves a claimed session alone"
@@ -203,7 +207,7 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         Posted::Queued { .. }
     ));
     sessions
-        .undo_continue(run, message, (ended_by, resumable_until), Some(run))
+        .undo_continue(run, message, (ended_by, resumable_until), previous_run)
         .await?;
     let s = sessions.get(run).await?.expect("session");
     assert_eq!(s.phase, SessionPhase::Ended);

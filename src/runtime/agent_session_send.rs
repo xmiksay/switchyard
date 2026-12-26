@@ -145,6 +145,7 @@ pub async fn send(
             seq,
             ended_by,
             resumable_until,
+            previous_run,
         } => match continue_run(exec.clone(), session, from).await {
             Ok(run_id) => Ok(Sent {
                 message_id: message,
@@ -158,7 +159,7 @@ pub async fn send(
                         session.id,
                         message,
                         (ended_by, resumable_until),
-                        session.current_run_id,
+                        previous_run,
                     )
                     .await
                 {

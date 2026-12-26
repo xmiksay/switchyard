@@ -211,7 +211,7 @@ impl AgentSessionStore {
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         let row = txn
             .query_one(stmt(
-                "SELECT phase, ended_by, draft, resumable_until AS until, \
+                "SELECT phase, ended_by, draft, resumable_until AS until, current_run_id, \
                         (resumable_until IS NOT NULL AND resumable_until > now()) AS resumable, \
                         (SELECT count(*) FROM agent_messages m \
                           WHERE m.session_id = s.id AND m.delivered_at IS NULL) AS queued, \
@@ -237,6 +237,7 @@ impl AgentSessionStore {
         let queued: i64 = row.try_get("", "queued").map_err(db_err(ctx))?;
         let seq: i32 = row.try_get("", "next_seq").map_err(db_err(ctx))?;
         let run_over: bool = row.try_get("", "run_over").map_err(db_err(ctx))?;
+        let previous_run: Option<Uuid> = row.try_get("", "current_run_id").map_err(db_err(ctx))?;
         let ended = phase == "ended";
         // Its run is over but the session not settled yet: nothing would deliver a queued
         // message. Busy, so the sender retries once it settled (and continues it).
@@ -277,6 +278,7 @@ impl AgentSessionStore {
                 seq,
                 ended_by,
                 resumable_until,
+                previous_run,
             }
         } else {
             Posted::Queued { message, seq }
@@ -284,9 +286,8 @@ impl AgentSessionStore {
     }
 
     /// A continuation that did not start: the message goes and the session is ended again, with
-    /// the window it had (`resumable_until` from [`Posted::Continue`]) — the workspace's own
-    /// expiry did not move, so a refusal must not stretch it — and `previous_run` back as its
-    /// current run.
+    /// the window and run it had ([`Posted::Continue`], the locked row's) — the workspace's own
+    /// expiry did not move, so a refusal must not stretch it.
     pub async fn undo_continue(
         &self,
         session_id: Uuid,
