@@ -18,7 +18,7 @@ use sea_orm::DatabaseConnection;
 
 use crate::config::Config;
 use crate::credential::TokenCache;
-use crate::credential::jwks::{AccessTokenPolicy, AccessTokenValidator, JwksValidator};
+use crate::credential::jwks::{AccessTokenPolicy, JwksValidator};
 use crate::http::{SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
 use crate::runtime::credentials::{LoginApp, Minter};
@@ -45,7 +45,7 @@ pub struct AppState {
     pub minter: Arc<Minter>,
     /// Raw login-IdP access tokens on `/mcp` (2b) — `None` unless `SY_OIDC_ALLOWED_CLIENTS` is
     /// set.
-    pub idp_tokens: Option<Arc<dyn AccessTokenValidator>>,
+    pub idp_tokens: Option<Arc<JwksValidator>>,
     /// The runs this process is running (roadmap 2d): cancel, wait and event streams.
     pub runs: Arc<RunRegistry>,
     /// Wakes the hook dispatcher and the scheduler (Fáze 3).
@@ -118,7 +118,7 @@ impl AppState {
                         tenant: o.tenant_id.clone(),
                         perms_claim: o.perms_claim.clone(),
                     },
-                )) as Arc<dyn AccessTokenValidator>
+                ))
             });
         Ok(Self {
             db,

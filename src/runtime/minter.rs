@@ -7,9 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::OnceCell;
 
-use crate::credential::{
-    Delegation, DelegationError, SubjectTokens, TokenCache, TokenExchanger, exchange,
-};
+use crate::credential::exchange::OAuthTokenEndpoint;
+use crate::credential::{Delegation, DelegationError, SubjectTokens, TokenCache, exchange};
 use crate::secret::Secret;
 
 use super::credentials::transient;
@@ -29,10 +28,10 @@ pub struct Minter {
     pub login: Option<LoginApp>,
     /// The login IdP's token endpoint and discovery (operator configuration — plain client).
     pub login_http: reqwest::Client,
-    pub login_exchanger: Arc<dyn TokenExchanger>,
+    pub login_exchanger: Arc<OAuthTokenEndpoint>,
     /// External apps' token endpoints and discovery (SSRF-guarded client, T9).
     pub app_http: reqwest::Client,
-    pub app_exchanger: Arc<dyn TokenExchanger>,
+    pub app_exchanger: Arc<OAuthTokenEndpoint>,
     pub subject_tokens: Arc<dyn SubjectTokens>,
     pub federated_token_file: Option<PathBuf>,
     login_endpoint: OnceCell<url::Url>,

@@ -1,13 +1,13 @@
 //! Token acquisition (identity §3, §4, §8): how a run turns an instance's authorization into a
 //! short-lived token, without axum and without the store.
 //!
-//! The seams (design §11, *Vyměnitelné vrstvy*), one trait each, one implementation each today:
-//! - [`TokenExchanger`] — a token endpoint: OBO, RFC 8693 token exchange, client credentials.
-//!   [`exchange::OAuthTokenEndpoint`] speaks the OAuth form protocol; a GitHub-App installation
-//!   token source would be another implementation.
-//! - [`SubjectTokens`] — the caller's own login-IdP access token (T0) for a delegation, held by
-//!   the server's grants (`server::grant`), so the runtime never depends on the server.
-//! - [`jwks::AccessTokenValidator`] — validating a raw login-IdP access token on `/mcp`.
+//! - [`exchange::OAuthTokenEndpoint`] — a token endpoint: OBO, RFC 8693 token exchange, client
+//!   credentials, over the OAuth form protocol. Concrete (Fáze H): a trait comes back with a
+//!   second source (a GitHub-App installation token).
+//! - [`SubjectTokens`] — the seam for the caller's own login-IdP access token (T0) for a
+//!   delegation, held by the server's grants (`server::grant`), so the runtime never depends on
+//!   the server.
+//! - [`jwks::JwksValidator`] — validating a raw login-IdP access token on `/mcp` (concrete too).
 //!
 //! **Delegation runs on the caller's token, never on anyone else's** (identity §1, §7). A
 //! [`Delegation`] refers to the caller's grant or carries the raw token they presented; a run
@@ -172,15 +172,4 @@ pub enum ExchangeError {
     ConsentRequired,
     #[error("{0}")]
     Other(String),
-}
-
-/// A token endpoint (the token-acquisition seam).
-#[async_trait]
-pub trait TokenExchanger: Send + Sync {
-    async fn exchange(
-        &self,
-        token_endpoint: &url::Url,
-        client: &ClientCredentials,
-        grant: &TokenGrant,
-    ) -> Result<IssuedToken, ExchangeError>;
 }

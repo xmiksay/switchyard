@@ -398,11 +398,11 @@ mutable and last-write-wins; each run's complete definition snapshot is their hi
 - **No `.unwrap()`/`.expect()`/`panic!`** on a path reachable from I/O, config, network or the DB.
 - **400-line cap per file.** Split on a natural seam; never grow a file already over it.
 - **Critical parts sit behind a trait** (design §11) so a backend can be swapped or added:
-  `secret::SecretBackend` (crypto), `credential::TokenExchanger` (token acquisition),
-  `credential::SubjectTokens` (the caller's token), `credential::jwks::AccessTokenValidator` (IdP
-  token validation), `script::ScriptEngine` (scripts), `exec::JobExecutor` (jobs:
+  `secret::SecretBackend` (crypto), `credential::SubjectTokens` (the caller's token), `script::ScriptEngine` (scripts), `exec::JobExecutor` (jobs:
   `RunnerExecutor` on the server, `LocalExecutor` in the daemon), `agent::runtime::AgentRuntime` (`ClaudeCode`). One trait
-  per real seam with one implementation today — no speculative generic layers. Vault/OpenBao
+  per real seam with one implementation today — no speculative generic layers. Token acquisition
+  (`credential::exchange::OAuthTokenEndpoint`) and IdP token validation (`credential::jwks::JwksValidator`)
+  are concrete types (Fáze H): a trait comes back with a second implementation. Vault/OpenBao
   Transit is an optional later `SecretBackend`, not built.
 - **`BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet`,** anywhere iteration order can be observed.
 - Tests ship with the change: inline `#[cfg(test)]` for pure logic, `tests/` for HTTP/DB flows.

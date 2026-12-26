@@ -63,7 +63,7 @@ agenti, skills a runnery.
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
 | Externí MCP | Definice nad externí app, připojuje se přímo k agentovi. I4 pro ně vědomě neplatí. |
 | Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace) přes šev `SecretBackend`. **Vault/OpenBao volitelně, později** (kryptografie: Transit encrypt/decrypt a rotace klíče za `SecretBackend`, šifrované hodnoty dál v Postgresu). |
-| Vyměnitelné vrstvy | Kritické části sedí za traitem, aby šel backend vyměnit nebo přidat: kryptografie (`SecretBackend`), získání tokenu (`TokenExchanger`), token volajícího (`SubjectTokens`), validace IdP tokenu (`AccessTokenValidator`), skriptovací engine (`ScriptEngine`), později `Executor` a `AgentRuntime`. Jeden trait na skutečný šev, jedna implementace, žádné spekulativní vrstvy ([`design.md`](design.md) §11). |
+| Vyměnitelné vrstvy | Kritické části sedí za traitem, aby šel backend vyměnit nebo přidat: kryptografie (`SecretBackend`, místo pro Vault/OpenBao), token volajícího (`SubjectTokens`), skriptovací engine (`ScriptEngine`), exekuce (`JobExecutor`) a `AgentRuntime`. Získání tokenu (`OAuthTokenEndpoint`) a validace IdP tokenu (`JwksValidator`) jsou od Fáze H konkrétní typy, trait se vrátí s druhou implementací. Jeden trait na skutečný šev, žádné spekulativní vrstvy ([`design.md`](design.md) §11). |
 | Tokeny | Limity na run (`max_budget_usd`, `effort`), model per agent a denní limity z `total_cost_usd`. |
 
 ---

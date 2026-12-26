@@ -1,5 +1,5 @@
 //! Raw login-IdP access tokens on `/mcp` (identity §2, roadmap §4; 2a O4 deferred here):
-//! [`AccessTokenValidator`] is the seam, [`JwksValidator`] the implementation.
+//! [`JwksValidator`] validates them (a concrete type: one IdP, one validator).
 //!
 //! Only an **access token** of the login IdP is accepted, never an ID token: signed RS256 /
 //! ES256 / PS256 with a key from the issuer's JWKS (`none` and HS* are refused), `iss` = the
@@ -14,7 +14,6 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
@@ -48,12 +47,6 @@ pub struct TokenRejected(pub String);
 
 fn reject(why: impl Into<String>) -> TokenRejected {
     TokenRejected(why.into())
-}
-
-/// The IdP-token validation seam.
-#[async_trait]
-pub trait AccessTokenValidator: Send + Sync {
-    async fn validate(&self, raw: &str) -> Result<IdpAccessClaims, TokenRejected>;
 }
 
 const REFETCH_EVERY: Duration = Duration::from_secs(60);
@@ -138,9 +131,8 @@ impl JwksValidator {
     }
 }
 
-#[async_trait]
-impl AccessTokenValidator for JwksValidator {
-    async fn validate(&self, raw: &str) -> Result<IdpAccessClaims, TokenRejected> {
+impl JwksValidator {
+    pub async fn validate(&self, raw: &str) -> Result<IdpAccessClaims, TokenRejected> {
         let header = decode_header(raw).map_err(|_| reject("not a JWT"))?;
         if !matches!(
             header.alg,

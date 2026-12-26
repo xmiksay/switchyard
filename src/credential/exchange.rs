@@ -1,15 +1,14 @@
 //! [`OAuthTokenEndpoint`]: the OAuth 2.0 token-endpoint client (`application/x-www-form-urlencoded`)
-//! behind [`TokenExchanger`] — Entra OBO, RFC 8693 token exchange and client credentials.
+//! — Entra OBO, RFC 8693 token exchange and client credentials.
 //!
 //! Which `reqwest::Client` it uses is the caller's choice (T9): the login IdP is operator
 //! configuration and goes through the plain client; an external app's token endpoint goes
 //! through the SSRF-guarded one.
 
-use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{ClientCredentials, ExchangeError, IssuedToken, TokenExchanger, TokenGrant};
+use super::{ClientCredentials, ExchangeError, IssuedToken, TokenGrant};
 use crate::secret::Secret;
 
 const JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
@@ -34,9 +33,8 @@ struct TokenResponse {
     expires_in: Option<u64>,
 }
 
-#[async_trait]
-impl TokenExchanger for OAuthTokenEndpoint {
-    async fn exchange(
+impl OAuthTokenEndpoint {
+    pub async fn exchange(
         &self,
         token_endpoint: &url::Url,
         client: &ClientCredentials,
