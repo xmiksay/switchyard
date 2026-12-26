@@ -25,7 +25,7 @@ use nix::unistd::Pid;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use super::local_session;
-use super::local_steps::{append, setup_failed, summary};
+use super::local_steps::{append, masked, setup_failed, summary};
 use super::process::{Live, Spawn, base_env, spawn};
 use super::reader::Tap;
 use super::shim::Limits;
@@ -83,13 +83,14 @@ impl LocalExecutor {
         }
     }
 
-    fn tap(job: &Job, stream: Stream, keep: usize) -> Option<Tap> {
+    fn tap(job: &Job, stream: Stream, keep: usize, secrets: &[String]) -> Option<Tap> {
         job.lines.clone().map(|tx| Tap {
             tx,
             stream,
             budget: job.max_output_bytes,
             keep,
             lossless: false,
+            mask: secrets.to_vec(),
         })
     }
 
@@ -130,7 +131,7 @@ impl LocalExecutor {
                     (argv, env, cwd, step_max.min(remaining))
                 }
                 Err(message) => {
-                    return setup_failed(i, message, None, out, err, start, queued);
+                    return setup_failed(i, message, None, (out, err, &secrets), start, queued);
                 }
             };
             let keep = keep_for(job.max_output_bytes, &secrets);
@@ -145,8 +146,8 @@ impl LocalExecutor {
                     max_duration: max,
                     grace: self.cfg.grace,
                     keep,
-                    stdout_tap: Self::tap(&job, Stream::Stdout, line_keep),
-                    stderr_tap: Self::tap(&job, Stream::Stderr, line_keep),
+                    stdout_tap: Self::tap(&job, Stream::Stdout, line_keep, &secrets),
+                    stderr_tap: Self::tap(&job, Stream::Stderr, line_keep, &secrets),
                     stdin: None,
                 },
                 &self.live,
@@ -154,7 +155,9 @@ impl LocalExecutor {
             .await;
             let ran = match ran {
                 Ok(r) => r,
-                Err(message) => return setup_failed(i, message, None, out, err, start, queued),
+                Err(message) => {
+                    return setup_failed(i, message, None, (out, err, &secrets), start, queued);
+                }
             };
             append(&mut out, &ran.stdout, keep);
             append(&mut err, &ran.stderr, keep);
@@ -164,7 +167,7 @@ impl LocalExecutor {
                 } else {
                     format!("setup step {i} exited with {:?}", ran.exit_code)
                 };
-                let mut finished = summary(out, err, start, queued);
+                let mut finished = summary((out, err, &secrets), start, queued);
                 finished.exit_code = ran.exit_code;
                 finished.signal = ran.signal;
                 finished.timed_out = ran.timed_out;
@@ -236,10 +239,11 @@ impl LocalExecutor {
                 budget: usize::MAX,
                 keep,
                 lossless: true,
+                mask: Vec::new(), // the observer masks each line with every secret
             }),
             None => {
                 drop(obs_tx);
-                Self::tap(&job, Stream::Stdout, line_keep)
+                Self::tap(&job, Stream::Stdout, line_keep, &secrets)
             }
         };
         let observed = Mutex::new(Observed::default());
@@ -310,7 +314,7 @@ impl LocalExecutor {
                 grace: self.cfg.grace,
                 keep,
                 stdout_tap,
-                stderr_tap: Self::tap(&job, Stream::Stderr, line_keep),
+                stderr_tap: Self::tap(&job, Stream::Stderr, line_keep, &secrets),
                 stdin,
             },
             &self.live,
@@ -322,12 +326,14 @@ impl LocalExecutor {
         };
         append(&mut out, &ran.stdout, keep);
         append(&mut err, &ran.stderr, keep);
-        let mut finished = summary(out, err, start, queued);
+        let mut finished = summary((out, err, &secrets), start, queued);
         finished.exit_code = ran.exit_code;
         finished.signal = ran.signal;
         finished.timed_out = ran.timed_out;
-        finished.result = Workspace::read_capped(&ws.result_file(), keep);
-        finished.state = Workspace::read_capped(&ws.state_file(), keep);
+        let capped =
+            |path: PathBuf| Workspace::read_capped(&path, keep).map(|c| masked(c, &secrets));
+        finished.result = capped(ws.result_file());
+        finished.state = capped(ws.state_file());
         if let Some(rt) = agent {
             let stderr = output::finish(&finished.stderr, job.max_output_bytes, &secrets).text;
             let st = observed.into_inner().unwrap_or_else(|p| p.into_inner());

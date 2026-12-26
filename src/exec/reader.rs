@@ -34,6 +34,9 @@ pub(super) struct Tap {
     /// Wait for room instead of dropping a line (an agent's stream-json: its last line is the
     /// result the runtime must see).
     pub lossless: bool,
+    /// Masked out of every line before it leaves: what the executor itself added (a checkout's
+    /// git header, the operator's Claude credential), which the lease's own mask cannot know.
+    pub mask: Vec<String>,
 }
 
 /// Charges a line of `len` bytes and its newline to a stream's `budget`: `true` when it fits.
@@ -67,7 +70,8 @@ fn charged_len(line: &str) -> usize {
 impl Tap {
     async fn send(&mut self, raw: &[u8]) {
         let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-        let line = String::from_utf8_lossy(&raw[..raw.len().min(self.keep + 1)]).into_owned();
+        let line = String::from_utf8_lossy(&raw[..raw.len().min(self.keep + 1)]);
+        let line = crate::command::output::mask_text(&line, &self.mask);
         if !charge(&mut self.budget, charged_len(&line)) {
             return;
         }
@@ -154,6 +158,7 @@ mod tests {
             budget: 10_000,
             keep: MAX_LINE_BYTES + 5,
             lossless: false,
+            mask: Vec::new(),
         };
         let r = reader(
             Some(std::io::Cursor::new(data.into_bytes())),
@@ -178,6 +183,7 @@ mod tests {
             budget: 7,
             keep: MAX_LINE_BYTES,
             lossless: false,
+            mask: Vec::new(),
         };
         let r = reader(
             Some(std::io::Cursor::new(b"abcdef\nnext\n".to_vec())),
@@ -213,6 +219,7 @@ mod tests {
             budget: 1 << 20,
             keep: crate::command::Captured::keep_for(MAX_LINE_BYTES, &[secret]),
             lossless: false,
+            mask: Vec::new(),
         };
         let r = reader(Some(std::io::Cursor::new(line.into_bytes())), 10, Some(tap));
         r.collect(Duration::from_secs(5)).await;
@@ -240,6 +247,7 @@ mod tests {
             budget,
             keep: MAX_LINE_BYTES,
             lossless: false,
+            mask: Vec::new(),
         };
         reader(Some(std::io::Cursor::new(data)), 10, Some(tap))
             .collect(Duration::from_secs(5))
@@ -256,5 +264,28 @@ mod tests {
         assert!(sent > 3, "the runner sent only {sent} lines");
         assert!(sent < 40, "the runner never reached its budget");
         assert!(!server.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_tap_masks_what_the_executor_added() {
+        let (tx, mut rx) = mpsc::channel(16);
+        let tap = Tap {
+            tx,
+            stream: Stream::Stderr,
+            budget: 10_000,
+            keep: MAX_LINE_BYTES,
+            lossless: false,
+            mask: vec!["sk-operator".to_owned()],
+        };
+        let r = reader(
+            Some(std::io::Cursor::new(b"key=sk-operator\n".to_vec())),
+            100,
+            Some(tap),
+        );
+        r.collect(Duration::from_secs(5)).await;
+        assert_eq!(
+            rx.try_recv().map(|l| l.line).ok().as_deref(),
+            Some("key=***")
+        );
     }
 }
