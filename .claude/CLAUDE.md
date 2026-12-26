@@ -20,7 +20,8 @@ Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifec
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
 (hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners), Fáze 7 (agents, skills, setup, `$SY_RESULT`), Fáze H (hardening: space-only
 triggers and external apps, save and approve, leader lock, `/healthz` + `/metrics`, one test
-binary), Fáze 8 (agent sessions and the chat UI) and Fáze 9 (the k8s Job runner) have landed.
+binary), Fáze 8 (agent sessions and the chat UI), Fáze 9 (the k8s Job runner) and Fáze 10 (the
+`agent` replacement: forge plugins 1.1.0, example forge packs) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
@@ -220,6 +221,21 @@ overwrites local edits (O4) but keeps an instance's binding (I5), makes hooks di
 target or secret; `plugin::uninstall` tombstones by provenance, an approval sweeps the row.
 O2: `verify.challenge`; O3: a `token` in the path (`placement = path_prefix`, only the wire URL).
 
+**The forge agent (Fáze 10, [Rozhodnutí 10](../docs/roadmap_done.md#rozhodnutí-10)) replaces `agent`.**
+The `github`/`gitlab` plugins (1.1.0) bring only building blocks: comment/list api_calls,
+normalizers with an `output_schema` (`newly_assigned`, `newly_labeled`, comment/note text,
+branches; every plugin script must have one, `plugin::manifest_check`, which also refuses
+`commands`, `agents` and `skills` in a manifest) and GitHub's `github-git` instance for checkouts
+(GitLab's `gitlab` instance serves both). The agent, its skill and the hook handler are the
+example packs `examples/forge/{github,gitlab}-agent.pack.yaml` an admin imports, adapts and
+approves; the handler maps events (assignment, label, `@bot` mention; its own bot ignored) to one
+session per issue in state `forge`. No push, no author filtering. A checkout URL may carry
+`{param}` placeholders in its path only (`setup::url_template`), and an agent's setup instance
+need not travel in its pack (the plan checks it). A script may declare an optional
+`output_schema` (m0012): checked on save, enforced on its value (`output_schema_violation`), MCP
+`outputSchema` + `structuredContent`. Tests: `tests/it/forge_support` (+ `gitlab`: fake GitLab
+with notes API and dumb-HTTP git; the fake CLI's `mcpjson:` calls a tool with JSON arguments).
+
 **The space changes only by approval** (roadmap 2c, `versioning`, [`approvals.md`](../docs/approvals.md)).
 Live tables hold the approved state; a space write (admin API, MCP control plane, `import --space`,
 `make seed`) proposes a **pending version** (`versioning::propose`: one per object, edited in place,
@@ -303,6 +319,9 @@ deployment-specific lives here.
   tools for commands come from a derived image (`examples/Dockerfile.commands`).
 - **`rust-embed` reads from disk in debug builds**, so after `make ui` the new assets are served
   without recompiling.
+- **Rune 0.14 traps** (`docs/scripting.md`): a closure whose block has statements returns `()`
+  (use a `fn` item), `!(a || b)` writes into `a` (write `!a && !b`), a string passed to a host
+  call is moved (`.clone()` it).
 - **Scripts are Rune, pinned exactly (`rune = "=0.14.2"`).** Bumping it means re-running the
   golden probe (`src/script/engine_probe.golden`) and the limit tests — `engine::vm_failure`
   classifies the instruction-budget and memory-limit errors by their display text.
@@ -337,7 +356,7 @@ deployment-specific lives here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions` and Fáze 9 `m0011_k8s` on top instead of editing it (`make migrate` suffices).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s` and Fáze 10 `m0012_script_output_schema` on top instead of editing it (`make migrate` suffices).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

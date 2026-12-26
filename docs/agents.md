@@ -150,7 +150,7 @@ odkud zpráva přišla.
 
 ## Repozitáře
 
-**Skutečný stav (Fáze 10, [Rozhodnutí 10](roadmap.md#rozhodnutí-10)):** repozitář není
+**Skutečný stav (Fáze 10, [Rozhodnutí 10](roadmap_done.md#rozhodnutí-10)):** repozitář není
 samostatná entita. Je to krok `checkout` nad instancí `token`/`app` (pluginy `github` a
 `gitlab` dodávají instanci pro git: `github-git` nad `https://github.com`, u GitLabu stačí
 instance `gitlab`), s URL ze šablony podle parametrů runu (sekce [Setup](#setup)). Token je

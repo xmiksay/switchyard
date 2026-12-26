@@ -39,6 +39,13 @@ the SPA's; `make verify` runs all of them after the linters.
   task with the token from the Secret; knobs `never_starts`, `fail_create`, `pod_dies_after`;
   every call recorded) and commands on endpoint `boxes`. `k8s_kind` runs against a real `kind`
   cluster only through `make test-kind` (`#[ignore]`, not in CI).
+- **Forge tests share `tests/it/forge_support`** (F10): a built-in plugin installed with a token,
+  an example pack from `examples/forge/` imported and approved, its hook enabled
+  (`max_concurrent: 1`) and deliveries processed inline (`handled`); `forge_support::gitlab` is a
+  fake GitLab on loopback (the notes API, recorded with the `PRIVATE-TOKEN` it got, and the
+  dumb-HTTP repository `grp/app` behind `oauth2:<token>`) plus the pack adapted to the `test`
+  runner and the fake CLI, which calls `mcpjson:<endpoint>/<tool>/<base64 JSON>` from a session
+  message and dumps its env to `env-dump.txt`.
 - **Every route has a row in `tests/it/route_table.rs`** (method, path, and why it is public if
   it is): `route_authz` checks the table equals the `.route("…")` paths under `src/server` and
   walks it as an anonymous caller (`401`, `WWW-Authenticate` on bearer surfaces), a service token

@@ -14,9 +14,10 @@ Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b auto
 commandy od ní běží jen na runnerech) a **Fáze 7** (agent oneshot, skills, subagenti, setup,
 `$SY_RESULT`; [Rozhodnutí 7](#rozhodnutí-7)), **Fáze H** (hardening,
 [Rozhodnutí H](roadmap_done.md#rozhodnutí-h)) a **Fáze 8** (session a chat UI,
-[Rozhodnutí 8](roadmap_done.md#rozhodnutí-8)) a **Fáze 9** (k8s Job runner,
-[Rozhodnutí 9](roadmap_done.md#rozhodnutí-9)) jsou hotové. Další krok je **Fáze 10**. Po ní
-přijde **Fáze 11** (review celého kódu).
+[Rozhodnutí 8](roadmap_done.md#rozhodnutí-8)), **Fáze 9** (k8s Job runner,
+[Rozhodnutí 9](roadmap_done.md#rozhodnutí-9)) a **Fáze 10** (náhrada `agent`,
+[Rozhodnutí 10](roadmap_done.md#rozhodnutí-10)) jsou hotové. Další krok je **Fáze 11** (review
+celého kódu).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 
@@ -176,34 +177,6 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
 - **Odchylky od cíleného návrhu:** agent a skill mají celou definici v `spec` (jsonb) místo
   sloupců a `agent_params`; skript smí jen agenty vlastního scope; `agent()` z draftového runu je
   `draft_call_denied`; draft agent vidí schválené (ne draftové) endpointy.
-
-### Fáze 10 — Náhrada `agent`
-Plugin GitHub/GitLab: hook → balíček → session agent se setup checkoutem → komentář přes
-api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
-
-#### Rozhodnutí 10
-
-- **Push (Q1): ne.** Switchyard nestaví žádný push mechanismus (žádný protokol v4, příznak
-  `push` na checkoutu, helper ani api_calls na otevření PR/MR kvůli pushi). Co agent s kódem
-  udělá, je věc LLM, ne deterministické vrstvy. Protokol runneru zůstává v3.
-- **Vlastnictví (Q2):** agenti a skills jsou obecné samostatné definice (runner, model, prompt,
-  skills), **ne součást pluginu**. Plugin dodá jen stavební kameny: api_calls, normalizaci
-  událostí se `output_schema` a instanci `github-git` pro checkout. Agent, skill a handler jsou
-  vzorový pack v `examples/forge/`, který admin naimportuje, upraví a schválí. Manifest pluginu
-  s `agents` nebo `skills` je odmítnutý (dřív se tiše zahodily).
-- **Spouštění (Q3):** agenta spouští namapovaný hook, ne uživatel. Žádné filtrování autorů
-  (`author_association`, členství, forky, seznamy). Co agenta spustí, rozhoduje handler skript
-  (které události mapuje). Smí ignorovat události vlastního bota (konstanta, ochrana proti
-  smyčce).
-- **Co z `agent` odpadne (Q4):** tool approvals v chatu, per-task Postgres, NVM, statistiky
-  a GitHub App / label-mode se nestaví ani nepopisují jako náhrada.
-- **Výstupní schéma skriptů:** `output_schema` skriptu je volitelné (validuje se na konci runu,
-  MCP `outputSchema` a `structuredContent`); skripty pluginů ho mít musí. Povinnost pro všechny
-  skripty rozhodne Fáze 11.
-- **Checkout libovolného repa:** URL kroku `checkout` smí mít placeholdery `{param}` jen
-  v cestě (origin zůstává statický, I5), každý parametr musí mít `pattern` a hodnota projde
-  pravidly refu.
-- **Setup instance agenta** nemusí být v packu: ověří ji plán (jako endpointy agenta).
 
 ### Fáze 11 — Review (security, KISS, DRY)
 Celkové review celého kódu se zaměřením na bezpečnost, jednoduchost (KISS) a duplicity (DRY).

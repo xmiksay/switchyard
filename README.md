@@ -146,6 +146,14 @@ shapes a delivery with the plugin's normalizer, e.g.
 `endpoint("github", "github-normalize", #{ "event": json_stringify(event())? })`. See
 [`docs/plugins.md`](docs/plugins.md).
 
+**A coding agent on GitHub or GitLab** (Fáze 10, the replacement of `agent`): install the
+plugin, then import the example pack [`examples/forge/`](examples/forge/) (`switchyard import
+--space examples/forge/github-agent.pack.yaml`), adapt its bot name, trigger label, runner and
+budgets, approve, and point the plugin's hook at its handler. An issue assigned to the bot,
+labelled, or mentioning `@bot` starts a session agent with the repository checked out; later
+mentions go into the same session; the agent answers with a comment. Runbook:
+[`docs/operations.md`](docs/operations.md) §8.
+
 Then point a client at it:
 
 ```bash
