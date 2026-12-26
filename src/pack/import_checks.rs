@@ -62,42 +62,29 @@ pub(super) async fn ensure_slugs_free(
     pack: &Pack,
     scope: Scope,
 ) -> Result<(), ImportError> {
-    let elsewhere = |held: Option<Scope>| held.is_some_and(|h| h != scope);
-    for slug_str in pack.services.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.service().scope_of(&slug).await?) {
-            return Err(slug_taken("service", &slug).into());
-        }
+    /// Every slug of one kind: the first held in another scope is the conflict.
+    macro_rules! free {
+        ($kind:literal, $keys:expr, $store:ident) => {
+            for slug_str in $keys {
+                let slug = convert::parse_slug(slug_str)?;
+                if stores
+                    .$store()
+                    .scope_of(&slug)
+                    .await?
+                    .is_some_and(|held| held != scope)
+                {
+                    return Err(slug_taken($kind, &slug).into());
+                }
+            }
+        };
     }
-    for slug_str in pack.api_calls.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.api_call().scope_of(&slug).await?) {
-            return Err(slug_taken("api_call", &slug).into());
-        }
-    }
-    for slug_str in pack.instances.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.instance().scope_of(&slug).await?) {
-            return Err(slug_taken("instance", &slug).into());
-        }
-    }
-    for slug_str in pack.commands.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.command().scope_of(&slug).await?) {
-            return Err(slug_taken("command", &slug).into());
-        }
-    }
-    for slug_str in pack.scripts.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.script().scope_of(&slug).await?) {
-            return Err(slug_taken("script", &slug).into());
-        }
-    }
-    for slug_str in pack.endpoints.keys() {
-        let slug = convert::parse_slug(slug_str)?;
-        if elsewhere(stores.endpoint().scope_of(&slug).await?) {
-            return Err(slug_taken("endpoint", &slug).into());
-        }
-    }
+    free!("service", pack.services.keys(), service);
+    free!("api_call", pack.api_calls.keys(), api_call);
+    free!("instance", pack.instances.keys(), instance);
+    free!("command", pack.commands.keys(), command);
+    free!("script", pack.scripts.keys(), script);
+    free!("endpoint", pack.endpoints.keys(), endpoint);
+    free!("skill", pack.skills.keys(), skill);
+    free!("agent", pack.agents.keys(), agent);
     Ok(())
 }

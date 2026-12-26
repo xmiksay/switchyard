@@ -161,8 +161,12 @@ mod tests {
 
     #[test]
     fn recognises_a_pasted_header_value() {
-        assert!(looks_like_credential("Bearer ghp_aBcDeFgHiJkLmNoPqRsT1234567890"));
-        assert!(looks_like_credential("token aB3dE9fG2hJ4kL6mN8pQ0rS2tU4vW6x"));
+        assert!(looks_like_credential(
+            "Bearer ghp_aBcDeFgHiJkLmNoPqRsT1234567890"
+        ));
+        assert!(looks_like_credential(
+            "token aB3dE9fG2hJ4kL6mN8pQ0rS2tU4vW6x"
+        ));
         assert!(!looks_like_credential("Bearer {token}"));
     }
 

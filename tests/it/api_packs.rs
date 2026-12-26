@@ -281,3 +281,24 @@ async fn importing_into_the_space_a_pack_naming_a_personal_instance_is_a_conflic
     assert!(report.to_string().contains("already taken"), "{report:?}");
     h.db.teardown().await
 }
+
+/// A dry run reports the same conflict the real import would hit — for skills (and agents) too.
+#[tokio::test]
+async fn a_dry_run_reports_a_skill_slug_held_by_another_scope() -> Result<()> {
+    let h = setup().await?;
+    let pack =
+        "version: 2\nskills:\n  review:\n    description: Review.\n    body: Check the diff.\n";
+    let (status, resp) = admin(
+        &h,
+        Method::POST,
+        "/api/skills",
+        Some(json!({"slug": "review", "description": "Mine.", "body": "Mine."})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{resp:?}");
+    let (status, report) =
+        admin_yaml_import(&h, "/api/packs/import?scope=space&dry_run=true", pack).await;
+    assert!(status.is_client_error(), "{status}: {report:?}");
+    assert!(report.to_string().contains("already taken"), "{report:?}");
+    h.db.teardown().await
+}
