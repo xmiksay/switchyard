@@ -2,14 +2,21 @@
 //! are capped ([`EVENT_CAP`]): past it a new one is dropped (and counted), so a chatty command
 //! during a long outage cannot grow the daemon's memory without limit — the lines are best
 //! effort anyway (a lease past its TTL is gone on the server, and `finish` carries the output).
-//! `started` and `finish` are never dropped.
+//! `started`, `finish` and the `chat` stream are never dropped: the chat is the session's
+//! transcript, which no `finish` carries, and its own budget (`max_output_bytes`) bounds it.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use tokio::sync::Notify;
 
+use crate::exec::Stream;
 use crate::runner::protocol::RunnerFrame;
+
+/// A live line that may be dropped under backpressure (everything but the chat).
+fn droppable(frame: &RunnerFrame) -> bool {
+    matches!(frame, RunnerFrame::Event { stream, .. } if *stream != Stream::Chat)
+}
 
 /// At most this many `event` frames wait (each up to 4 KiB: a few MiB at most).
 pub const EVENT_CAP: usize = 1024;
@@ -48,7 +55,7 @@ impl Queue {
     }
 
     pub fn push(&self, frame: RunnerFrame) {
-        let event = matches!(frame, RunnerFrame::Event { .. });
+        let event = droppable(&frame);
         {
             let mut s = self.lock();
             if event && s.events >= self.cap {
@@ -72,7 +79,7 @@ impl Queue {
     fn try_pop(&self) -> Option<RunnerFrame> {
         let mut s = self.lock();
         let frame = s.frames.pop_front()?;
-        if matches!(frame, RunnerFrame::Event { .. }) {
+        if droppable(&frame) {
             s.events -= 1;
         }
         Some(frame)
@@ -100,7 +107,6 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::exec::Stream;
     use crate::runner::protocol::JobResult;
 
     #[tokio::test]
@@ -135,5 +141,24 @@ mod tests {
             line: "again".into(),
         });
         assert!(matches!(q.pop().await, RunnerFrame::Event { seq: 6, .. }));
+    }
+
+    #[test]
+    fn chat_lines_are_never_dropped() {
+        let q = Queue::with_cap(1);
+        let lease = Uuid::new_v4();
+        for (seq, stream) in [(1, Stream::Stdout), (2, Stream::Chat), (3, Stream::Chat)] {
+            q.push(RunnerFrame::Event {
+                lease,
+                seq,
+                stream,
+                line: "x".into(),
+            });
+        }
+        assert_eq!(
+            q.dropped(),
+            0,
+            "the chat does not take the live lines' room"
+        );
     }
 }
