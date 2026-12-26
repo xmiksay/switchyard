@@ -122,20 +122,20 @@ pub async fn import(
     scope: Scope,
     author: Option<Uuid>,
 ) -> Result<ImportReport, ImportError> {
-    ensure_slugs_free(stores, pack, scope).await?;
-    if scope.is_space() {
-        return super::import_space::import_space(stores, pack, dry_run, author).await;
-    }
-    ensure_bindings_kept(stores, pack, scope).await?;
     // Agents reference endpoints and scripts reference agents: only the space's change set
     // orders that cycle (by dependency); a personal pack carries neither (Fáze 7).
-    if !pack.skills.is_empty() || !pack.agents.is_empty() {
+    if !scope.is_space() && (!pack.skills.is_empty() || !pack.agents.is_empty()) {
         return Err(ImportError::Store(
             "skills and agents import into the space only (`--space`); create personal ones in \
              the UI or API"
                 .into(),
         ));
     }
+    ensure_slugs_free(stores, pack, scope).await?;
+    if scope.is_space() {
+        return super::import_space::import_space(stores, pack, dry_run, author).await;
+    }
+    ensure_bindings_kept(stores, pack, scope).await?;
     if pack.commands.values().any(|c| c.runner.image.is_some()) {
         return Err(ImportError::Store(
             crate::model::runner::PERSONAL_IMAGE.into(),
