@@ -44,8 +44,14 @@ pub async fn intake(
     body: Body,
 ) -> Response {
     let not_found = || error(StatusCode::NOT_FOUND, "not_found");
-    let Some(hook) = live_hook(&state, &slug).await else {
-        return not_found();
+    let hook = match live_hook(&state, &slug).await {
+        Ok(Some(hook)) => hook,
+        Ok(None) => return not_found(),
+        // A sender retries a 5xx; a 404 would make it drop the delivery for good.
+        Err(e) => {
+            tracing::error!(error = %e, "intake: reading the hook failed");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+        }
     };
     let limit = usize::try_from(hook.limits.max_payload_bytes)
         .unwrap_or(usize::MAX)
@@ -158,9 +164,14 @@ fn duplicate(id: &str) -> Response {
         .into_response()
 }
 
-/// The enabled hook `slug`.
-async fn live_hook(state: &AppState, slug: &str) -> Option<HookDef> {
-    let slug: Slug = slug.parse().ok()?;
-    let hook = state.stores().hook().get(&slug).await.ok().flatten()?;
-    hook.enabled.then_some(hook)
+/// The enabled hook `slug`; `Ok(None)` for an unknown or disabled one.
+async fn live_hook(
+    state: &AppState,
+    slug: &str,
+) -> Result<Option<HookDef>, crate::store::StoreError> {
+    let Ok(slug) = slug.parse::<Slug>() else {
+        return Ok(None);
+    };
+    let hook = state.stores().hook().get(&slug).await?;
+    Ok(hook.filter(|h| h.enabled))
 }
