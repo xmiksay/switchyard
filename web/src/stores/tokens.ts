@@ -6,9 +6,6 @@ import { defineStore } from "pinia";
 import { errorMessage, tokensApi } from "@/api";
 import type { TokenCreateRequest, TokenCreateResponse, TokenView } from "@/api";
 
-function messageOf(e: unknown): string {
-  return errorMessage(e);
-}
 
 export const useTokensStore = defineStore("tokens", () => {
   const items = ref<TokenView[]>([]);
@@ -24,7 +21,7 @@ export const useTokensStore = defineStore("tokens", () => {
       items.value = await tokensApi.list();
       loaded.value = true;
     } catch (e) {
-      error.value = messageOf(e);
+      error.value = errorMessage(e);
     } finally {
       loading.value = false;
     }

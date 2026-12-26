@@ -20,9 +20,6 @@ export interface WritableResourceApi<T, D> extends SlugResourceApi<T> {
   remove(slug: string, opts?: WriteOpts): Promise<void>;
 }
 
-function messageOf(e: unknown): string {
-  return errorMessage(e);
-}
 
 /**
  * Builds a Pinia store definition for one slug-addressed resource. Called once per resource at
@@ -58,7 +55,7 @@ export function createResourceStore<T extends { slug: string }, D>(
         items.value = await resource.list();
         loaded.value = true;
       } catch (e) {
-        error.value = messageOf(e);
+        error.value = errorMessage(e);
       } finally {
         loading.value = false;
       }
@@ -77,7 +74,7 @@ export function createResourceStore<T extends { slug: string }, D>(
             : [...items.value, item];
         return item;
       } catch (e) {
-        detailError.value = messageOf(e);
+        detailError.value = errorMessage(e);
         return null;
       } finally {
         detailLoading.value = false;

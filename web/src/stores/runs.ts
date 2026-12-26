@@ -8,9 +8,6 @@ import type { RunDetailView, RunFilterParams, RunStatus, RunSummaryView } from "
 
 const PAGE_SIZE = 50;
 
-function messageOf(e: unknown): string {
-  return errorMessage(e);
-}
 
 export const useRunsStore = defineStore("runs", () => {
   const items = ref<RunSummaryView[]>([]);
@@ -38,7 +35,7 @@ export const useRunsStore = defineStore("runs", () => {
       hasMore.value = rows.length > PAGE_SIZE;
       items.value = rows.slice(0, PAGE_SIZE);
     } catch (e) {
-      error.value = messageOf(e);
+      error.value = errorMessage(e);
     } finally {
       loading.value = false;
     }
@@ -63,22 +60,29 @@ export const useRunsStore = defineStore("runs", () => {
   const detailLoading = ref(false);
   const detailError = ref<string | null>(null);
 
-  /** Re-reads the open run without the loading state — the detail view polls a live run. */
+  /** Why the last stop was refused; the run page shows it beside the button, not instead of it. */
+  const cancelError = ref<string | null>(null);
+
+  /** Re-reads the open run without the loading state — the detail view polls a live run. A
+   * failed poll keeps what is shown (the next one tries again), and an answer for a run that is
+   * no longer open is dropped. */
   async function refreshOne(id: string): Promise<void> {
     try {
-      detail.value = await runsApi.get(id);
-    } catch (e) {
-      detailError.value = messageOf(e);
+      const fresh = await runsApi.get(id);
+      if (detail.value?.id === id) detail.value = fresh;
+    } catch {
+      // Transient: the next poll reads it again.
     }
   }
 
   /** Requests the stop of the run's tree; the run itself reports when it ended. */
   async function cancel(id: string): Promise<void> {
+    cancelError.value = null;
     try {
       await runsApi.cancel(id);
       await refreshOne(id);
     } catch (e) {
-      detailError.value = messageOf(e);
+      cancelError.value = errorMessage(e);
     }
   }
 
@@ -89,7 +93,7 @@ export const useRunsStore = defineStore("runs", () => {
     try {
       detail.value = await runsApi.get(id);
     } catch (e) {
-      detailError.value = messageOf(e);
+      detailError.value = errorMessage(e);
     } finally {
       detailLoading.value = false;
     }
@@ -109,6 +113,7 @@ export const useRunsStore = defineStore("runs", () => {
     detail,
     detailLoading,
     detailError,
+    cancelError,
     fetchOne,
     refreshOne,
     cancel,

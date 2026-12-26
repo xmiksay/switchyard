@@ -99,6 +99,7 @@ const RAW_STREAMS = ["agent", "stderr"];
         >
           {{ run.cancel_requested_at ? "stopping…" : "stop" }}
         </button>
+        <span v-if="store.cancelError" class="text-xs text-error">{{ store.cancelError }}</span>
       </template>
     </PageHeader>
 
