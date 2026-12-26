@@ -140,10 +140,17 @@ drafty bez autora a secrets nebere. Odinstalace jen v UI a API.
 
 | Plugin | api_calls | Skripty | Hook + preset | Config |
 |---|---|---|---|---|
-| **github** | `github-get-issue`, `github-list-pulls`, `github-get-pull` (read), `github-create-comment` (write) | `github-normalize` → `#{type, action, repo, number, sender, url}` | `github-events`: `hmac` sha256 hex, `x-hub-signature-256`, `sha256=`, `x-github-delivery`, `x-github-event` | `token` (PAT) |
-| **gitlab** | `gitlab-get-issue`, `gitlab-get-merge-request` (read), `gitlab-create-mr-note` (write); `{project}` = id nebo `group/repo` | `gitlab-normalize` → `#{type, action, project, iid, user, url}` | `gitlab-events`: `token` v `x-gitlab-token`, `x-gitlab-event-uuid`, `x-gitlab-event` | `token` (`PRIVATE-TOKEN`), `base_url` |
-| **slack** | `slack-post-message` (write), `slack-conversations-history` (read) | `slack-notify(channel, text, thread?)` (`ok:false` → `Err`), `slack-normalize` → `#{type, user, channel, text, thread, ts}` | `slack-events`: `hmac` `v0=` s timestampem (300 s), `type_pointer: /event/type`, `challenge` (O2) | `token` (bot) |
-| **telegram** | `telegram-send-message` (write), `telegram-get-me` (read) | `telegram-notify(chat_id, text)`, `telegram-normalize` → `#{chat_id, from, text, message_id}` | `telegram-updates`: `token` v `x-telegram-bot-api-secret-token` | `token` jako předpona cesty `/bot{token}` (O3) |
+| **github** 1.1.0 | `github-get-issue`, `github-list-pulls`, `github-get-pull`, `github-list-comments` (read), `github-create-comment` (write); instance `github-git` (služba `https://github.com`, bez api_calls, týž token) pro checkout | `github-normalize` → `#{type, action, repo, owner, name, number, is_pull, title, sender, comment, comment_id, assignees, newly_assigned, labels, newly_labeled, head_ref, base_ref, default_branch, url}` | `github-events`: `hmac` sha256 hex, `x-hub-signature-256`, `sha256=`, `x-github-delivery`, `x-github-event` | `token` (PAT) |
+| **gitlab** 1.1.0 | `gitlab-get-issue`, `gitlab-get-merge-request`, `gitlab-list-issue-notes`, `gitlab-list-mr-notes` (read), `gitlab-create-issue-note`, `gitlab-create-mr-note` (write); `{project}` = id nebo `group/repo`; checkout přes instanci `gitlab` (`username: oauth2`) | `gitlab-normalize` → `#{type, action, project, iid, is_merge_request, title, user, note, note_id, assignees, newly_assigned, labels, newly_labeled, source_branch, target_branch, default_branch, url}` | `gitlab-events`: `token` v `x-gitlab-token`, `x-gitlab-event-uuid`, `x-gitlab-event` | `token` (`PRIVATE-TOKEN`), `base_url` |
+| **slack** 1.0.1 | `slack-post-message` (write), `slack-conversations-history` (read) | `slack-notify(channel, text, thread?)` (`ok:false` → `Err`), `slack-normalize` → `#{type, user, channel, text, thread, ts}` | `slack-events`: `hmac` `v0=` s timestampem (300 s), `type_pointer: /event/type`, `challenge` (O2) | `token` (bot) |
+| **telegram** 1.0.1 | `telegram-send-message` (write), `telegram-get-me` (read) | `telegram-notify(chat_id, text)`, `telegram-normalize` → `#{chat_id, from, text, message_id}` | `telegram-updates`: `token` v `x-telegram-bot-api-secret-token` | `token` jako předpona cesty `/bot{token}` (O3) |
+
+Každý skript pluginu má `output_schema` (Fáze 10; validace manifestu ho vyžaduje): handler staví
+na tvaru normalizace a nesoulad je chyba runu (`output_schema_violation`), ne tichá změna.
+Chybějící hodnoty jsou `null`, seznamy prázdné. `newly_assigned` / `newly_labeled` jsou
+přiřazení a labely, které přidala právě tato událost (GitHub `assigned`/`labeled`, GitLab
+`changes`). Agent, skill a handler pro náhradu `agent` jsou vzorové packy
+[`examples/forge/`](../examples/forge/), ne součást pluginu (Rozhodnutí 10).
 
 Každý plugin má endpoint se jménem pluginu (strop `write`). Telegram webhook se registruje
 ručně (`setWebhook` se `secret_token` = secret hooku), takže secret nikdy neprojde runem.

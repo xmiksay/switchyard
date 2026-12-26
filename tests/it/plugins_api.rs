@@ -106,7 +106,7 @@ async fn preview_install_detail_and_uninstall_never_show_the_token() -> Result<(
     let mut seen = vec![preview, report];
     let (_, list) = call(&w, Method::GET, "/api/plugins", &admin, None).await;
     let github = list.as_array().expect("list")[0].clone();
-    assert_eq!(github["installed"]["version"], "1.0.0");
+    assert_eq!(github["installed"]["version"], "1.1.0");
     assert!(github["pending_changes"].as_u64().unwrap_or_default() > 0);
     seen.push(list);
     let (status, detail) = call(&w, Method::GET, "/api/plugins/github", &admin, None).await;
@@ -128,7 +128,7 @@ async fn preview_install_detail_and_uninstall_never_show_the_token() -> Result<(
     assert!(
         entries
             .iter()
-            .all(|e| e["plugin"] == json!({"slug": "github", "version": "1.0.0"}))
+            .all(|e| e["plugin"] == json!({"slug": "github", "version": "1.1.0"}))
     );
     let any = entries[0]["version_id"].as_str().expect("id").to_owned();
     let (_, set) = call(

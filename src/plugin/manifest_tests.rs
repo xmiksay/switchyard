@@ -170,3 +170,21 @@ fn a_plugin_carries_no_agents_or_skills() {
         problems(&m)
     );
 }
+
+/// Fáze 10: a plugin's script always states its output shape.
+#[test]
+fn a_plugin_script_needs_an_output_schema() {
+    let mut m = example();
+    m.pack
+        .scripts
+        .get_mut("example-normalize")
+        .expect("script")
+        .output_schema = None;
+    assert!(
+        problems(&m)
+            .iter()
+            .any(|e| e.contains("needs an output_schema")),
+        "{:?}",
+        problems(&m)
+    );
+}

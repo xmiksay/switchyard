@@ -81,6 +81,9 @@ by the script at all; it ends the run with its line and column.
 - A block expression used as a statement (`match`, `if`) needs a `;` when the next line starts
   with `[` or `(`, or the parser reads it as an index or a call on the block's value.
 - A missing object field is a VM error (`obj.missing`); use `obj.get("k")` for an `Option`.
+- A closure whose block body has statements returns `()` (Rune 0.14): `|a| { let x = a; x }` is
+  `()`. Use an expression closure (`|o, k| match o { .. }`) or a `fn` item
+  (`fn names(list) { let out = []; …; out }`), which the plugin normalizers do.
 
 ## Calling APIs: `api`, `api_many`, `api_try`
 

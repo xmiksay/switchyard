@@ -56,8 +56,10 @@ pack:
         #{ "type": e["type"], "id": b["id"] }
       params:
         - {name: event, location: local, type: string, required: true, position: 0}
+      output_schema: {type: object}
     example-old:
       source: "1"
+      output_schema: {type: integer}
   endpoints:
     example:
       items:

@@ -198,6 +198,7 @@ impl Manifest {
             }
         }
         self.check_kinds(&mut errors);
+        self.check_script_schemas(&mut errors);
         for (name, preset) in &self.hook_presets {
             if let Err(problems) = preset.clone().normalize() {
                 errors.extend(problems.iter().map(|p| format!("preset {name:?}: {p}")));

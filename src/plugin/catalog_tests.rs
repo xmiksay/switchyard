@@ -20,13 +20,22 @@ fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
     h
 }
 
-/// Runs plugin `name`'s `<name>-normalize` on `event()` as the hook would deliver it.
+/// Runs plugin `name`'s `<name>-normalize` on `event()` as the hook would deliver it; the value
+/// must conform to the script's `output_schema` (Fáze 10).
 fn normalize(name: &str, event: Value) -> Value {
     let e = entry(name);
     let script = &e.manifest.pack.scripts[&format!("{name}-normalize")];
     let text = serde_json::to_string(&event.to_string()).expect("json");
     let source = format!("let event = {text};\n{}", script.source);
-    crate::script::engine::eval_for_test(&source).expect("the normalizer runs")
+    let value = crate::script::engine::eval_for_test(&source).expect("the normalizer runs");
+    let schema = script
+        .output_schema
+        .as_ref()
+        .expect("a plugin script has a schema");
+    if let Err(errors) = crate::schema::output::validate(schema, &value) {
+        panic!("{name}: {errors:?} in {value}");
+    }
+    value
 }
 
 #[test]
@@ -58,26 +67,53 @@ fn the_github_normalizer_shapes_an_issue_comment_and_a_push() {
         "type": "issue_comment", "delivery_id": "d", "headers": {},
         "body": {
             "action": "created",
-            "issue": {"number": 42, "html_url": "https://github.com/o/r/issues/42"},
-            "comment": {"body": "hi"},
-            "repository": {"full_name": "o/r"},
+            "issue": {"number": 42, "title": "T", "html_url": "https://github.com/o/r/issues/42",
+                      "pull_request": {"url": "x"}, "assignees": [{"login": "a"}],
+                      "labels": [{"name": "bug"}]},
+            "comment": {"id": 9, "body": "hi"},
+            "repository": {"full_name": "o/r", "name": "r", "owner": {"login": "o"},
+                           "default_branch": "main"},
             "sender": {"login": "octocat"}
         }
     });
     assert_eq!(
         normalize("github", comment),
-        json!({"type": "issue_comment", "action": "created", "repo": "o/r", "number": 42,
-               "sender": "octocat", "url": "https://github.com/o/r/issues/42"})
+        json!({"type": "issue_comment", "action": "created", "repo": "o/r", "owner": "o",
+               "name": "r", "number": 42, "is_pull": true, "title": "T", "sender": "octocat",
+               "comment": "hi", "comment_id": 9, "assignees": ["a"], "newly_assigned": [],
+               "labels": ["bug"], "newly_labeled": [], "head_ref": null, "base_ref": null,
+               "default_branch": "main", "url": "https://github.com/o/r/issues/42"})
+    );
+    // Fáze 10: what this event added, and a review's text as the comment.
+    let assigned = json!({"type": "issues", "body": {"action": "assigned",
+        "assignee": {"login": "bot"}, "issue": {"number": 1, "assignees": [{"login": "bot"}]}}});
+    assert_eq!(
+        normalize("github", assigned)["newly_assigned"],
+        json!(["bot"])
+    );
+    let labeled = json!({"type": "issues", "body": {"action": "labeled",
+        "label": {"name": "agent"}, "issue": {"number": 1}}});
+    assert_eq!(
+        normalize("github", labeled)["newly_labeled"],
+        json!(["agent"])
+    );
+    let review = json!({"type": "pull_request_review", "body": {"action": "submitted",
+        "review": {"id": 5, "body": "needs tests"},
+        "pull_request": {"number": 3, "head": {"ref": "feat"}, "base": {"ref": "main"}}}});
+    let review = normalize("github", review);
+    assert_eq!(
+        (&review["comment"], &review["head_ref"], &review["is_pull"]),
+        (&json!("needs tests"), &json!("feat"), &json!(true))
     );
     let push = json!({
         "type": "push", "delivery_id": "d", "headers": {},
         "body": {"ref": "refs/heads/main", "repository": {"full_name": "o/r"},
                  "sender": {"login": "octocat"}}
     });
+    let push = normalize("github", push);
     assert_eq!(
-        normalize("github", push),
-        json!({"type": "push", "action": null, "repo": "o/r", "number": null,
-               "sender": "octocat", "url": null})
+        (&push["number"], &push["repo"]),
+        (&Value::Null, &json!("o/r"))
     );
 }
 
@@ -118,7 +154,11 @@ fn the_gitlab_normalizer_shapes_a_merge_request_and_a_note() {
     assert_eq!(
         normalize("gitlab", mr),
         json!({"type": "merge_request", "action": "open", "project": "group/repo", "iid": 7,
-               "user": "jdoe", "url": "https://gitlab.com/group/repo/-/merge_requests/7"})
+               "is_merge_request": true, "title": null, "user": "jdoe", "note": null,
+               "note_id": null, "assignees": [], "newly_assigned": [], "labels": [],
+               "newly_labeled": [], "source_branch": null, "target_branch": null,
+               "default_branch": null,
+               "url": "https://gitlab.com/group/repo/-/merge_requests/7"})
     );
     let note = json!({
         "type": "Note Hook", "delivery_id": "d", "headers": {},
@@ -126,14 +166,40 @@ fn the_gitlab_normalizer_shapes_a_merge_request_and_a_note() {
             "object_kind": "note",
             "user": {"username": "jdoe"},
             "project": {"path_with_namespace": "group/repo"},
-            "merge_request": {"iid": 7},
-            "object_attributes": {"note": "LGTM", "url": "https://gitlab.com/n/1"}
+            "merge_request": {"iid": 7, "source_branch": "feat", "target_branch": "main"},
+            "object_attributes": {"id": 4, "note": "LGTM", "noteable_type": "MergeRequest",
+                                  "url": "https://gitlab.com/n/1"}
         }
     });
+    let note = normalize("gitlab", note);
     assert_eq!(
-        normalize("gitlab", note),
-        json!({"type": "note", "action": null, "project": "group/repo", "iid": 7,
-               "user": "jdoe", "url": "https://gitlab.com/n/1"})
+        (
+            &note["iid"],
+            &note["note"],
+            &note["note_id"],
+            &note["action"]
+        ),
+        (&json!(7), &json!("LGTM"), &json!(4), &Value::Null)
+    );
+    assert_eq!(
+        (&note["is_merge_request"], &note["source_branch"]),
+        (&json!(true), &json!("feat"))
+    );
+    // Fáze 10: assignees and labels this update added (`changes`).
+    let issue = json!({"type": "Issue Hook", "body": {"object_kind": "issue",
+        "object_attributes": {"iid": 3, "action": "update"},
+        "assignees": [{"username": "bot"}, {"username": "c"}], "labels": [{"title": "agent"}],
+        "changes": {"assignees": {"previous": [{"username": "c"}],
+                                  "current": [{"username": "bot"}, {"username": "c"}]},
+                    "labels": {"previous": [], "current": [{"title": "agent"}]}}}});
+    let issue = normalize("gitlab", issue);
+    assert_eq!(
+        (
+            &issue["newly_assigned"],
+            &issue["newly_labeled"],
+            &issue["assignees"]
+        ),
+        (&json!(["bot"]), &json!(["agent"]), &json!(["bot", "c"]))
     );
 }
 

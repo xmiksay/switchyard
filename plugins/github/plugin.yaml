@@ -1,26 +1,33 @@
 # GitHub (docs/plugins.md): the REST API over a fine-grained token, repository webhooks and a
 # normalizer that turns a delivery into a small, stable shape.
 plugin: github
-version: 1.0.0
-description: GitHub REST API (issues, pull requests, comments), repository webhooks and event normalization.
+version: 1.1.0
+description: GitHub REST API (issues, pull requests, comments), repository webhooks, event normalization and a git instance for checkouts.
 setup: |
   1. Create a fine-grained personal access token for the repositories you want
      (Issues: read and write, Pull requests: read and write, Contents: read) and enter it
-     as "token", then approve the drafts in Changes.
+     as "token", then approve the drafts in Changes. The same token serves the API
+     (instance github) and git checkouts (instance github-git over https://github.com).
   2. Repository → Settings → Webhooks → Add webhook:
      Payload URL = the URL of hook github-events, Content type = application/json,
-     Secret = the hook's secret (set or generate it here first).
+     Secret = the hook's secret (set or generate it here first). Events: Issues, Issue
+     comments, Pull requests, Pull request reviews (whatever your handler maps).
   3. Write a space script that handles the events, approve it, pick it as the hook's
      target and enable the hook. The handler normalizes a delivery with
        let e = endpoint("github", "github-normalize", #{ "event": json_stringify(event())? }).await?;
-     and gets #{type, action, repo, number, sender, url}.
+     and gets #{type, action, repo, owner, name, number, is_pull, title, sender, comment,
+     comment_id, assignees, newly_assigned, labels, newly_labeled, head_ref, base_ref,
+     default_branch, url} (absent values are null, lists empty).
+  4. A coding agent: import examples/forge/github-agent.pack.yaml as space drafts (switchyard
+     import --space), adjust the bot name, trigger label, runner, model and budgets, approve,
+     and pick its handler as the hook's target (max_concurrent: 1 keeps one session per issue).
 config:
   token:
     kind: token
     header_name: Authorization
     value_template: "Bearer {token}"
-    instances: [github]
-    description: Fine-grained personal access token
+    instances: [github, github-git]
+    description: Fine-grained personal access token (API and git checkouts)
 hook_presets:
   github:
     preset: hmac
@@ -47,9 +54,17 @@ pack:
       timeout_ms: 10000
       max_concurrency: 4
       max_response_bytes: 2097152
+    github-git:
+      base_url: https://github.com
+      origin_allowlist: [https://github.com]
+      timeout_ms: 10000
+      max_concurrency: 4
+      max_response_bytes: 1048576
   instances:
     github:
       service: github
+    github-git:
+      service: github-git
   api_calls:
     github-get-issue:
       service: github
@@ -129,26 +144,97 @@ pack:
         fields:
           - {name: id, path: "$.id", cardinality: one}
           - {name: url, path: "$.html_url", cardinality: one}
+    github-list-comments:
+      service: github
+      method: GET
+      path_template: /repos/{owner}/{repo}/issues/{number}/comments
+      access: read
+      idempotent: true
+      description: List the comments of an issue or a pull request, oldest first.
+      params:
+        - {name: owner, location: path, type: string, required: true, position: 0}
+        - {name: repo, location: path, type: string, required: true, position: 1}
+        - {name: number, location: path, type: integer, required: true, position: 2}
+        - {name: per_page, location: query, type: integer, default: 100, position: 3}
+      projection:
+        fields:
+          - {name: id, path: "$[*].id", cardinality: many}
+          - {name: author, path: "$[*].user.login", cardinality: many}
+          - {name: body, path: "$[*].body", cardinality: many}
   scripts:
     github-normalize:
       description: >-
-        Turns a github-events delivery (event() as JSON text) into
-        #{type, action, repo, number, sender, url}.
+        Turns a github-events delivery (event() as JSON text) into a stable shape: the
+        repository, the issue or pull request, the comment or review text, assignees and labels
+        (with the ones this event added).
       source: |
         let e = json_parse(event)?;
         let b = e["body"];
-        let get = |o, k| match o { Some(o) => o.get(k), None => None };
-        let item = match b.get("issue") { Some(i) => Some(i), None => b.get("pull_request") };
+        // `fn` items, not closures: a Rune 0.14 closure whose block has statements returns ().
+        fn get(o, k) { match o { Some(o) => o.get(k), None => None } }
+        fn names(list, key) {
+            let out = [];
+            match list { Some(l) => { for x in l { match x.get(key) { Some(v) => out.push(v), None => () } } }, None => () }
+            out
+        }
+        let pull = b.get("pull_request");
+        let issue = b.get("issue");
+        let item = match issue { Some(i) => Some(i), None => pull };
+        let repo = b.get("repository");
+        let comment = match b.get("comment") { Some(c) => Some(c), None => b.get("review") };
+        let act = match b.get("action") { Some(a) => a, None => "" };
+        let newly_assigned = [];
+        if act == "assigned" { match get(b.get("assignee"), "login") { Some(l) => newly_assigned.push(l), None => () } }
+        let newly_labeled = [];
+        if act == "labeled" { match get(b.get("label"), "name") { Some(l) => newly_labeled.push(l), None => () } }
+        let is_pull = match pull { Some(_) => true, None => match get(issue, "pull_request") { Some(_) => true, None => false } };
         #{
             "type": e["type"],
             "action": b.get("action"),
-            "repo": get(b.get("repository"), "full_name"),
+            "repo": get(repo, "full_name"),
+            "owner": get(get(repo, "owner"), "login"),
+            "name": get(repo, "name"),
             "number": get(item, "number"),
+            "is_pull": is_pull,
+            "title": get(item, "title"),
             "sender": get(b.get("sender"), "login"),
+            "comment": get(comment, "body"),
+            "comment_id": get(comment, "id"),
+            "assignees": names(get(item, "assignees"), "login"),
+            "newly_assigned": newly_assigned,
+            "labels": names(get(item, "labels"), "name"),
+            "newly_labeled": newly_labeled,
+            "head_ref": get(get(pull, "head"), "ref"),
+            "base_ref": get(get(pull, "base"), "ref"),
+            "default_branch": get(repo, "default_branch"),
             "url": get(item, "html_url"),
         }
       params:
         - {name: event, location: local, type: string, required: true, position: 0}
+      output_schema:
+        type: object
+        required: [type, action, repo, owner, name, number, is_pull, title, sender, comment, comment_id, assignees, newly_assigned, labels, newly_labeled, head_ref, base_ref, default_branch, url]
+        additionalProperties: false
+        properties:
+          type: {type: [string, "null"]}
+          action: {type: [string, "null"]}
+          repo: {type: [string, "null"]}
+          owner: {type: [string, "null"]}
+          name: {type: [string, "null"]}
+          number: {type: [integer, "null"]}
+          is_pull: {type: boolean}
+          title: {type: [string, "null"]}
+          sender: {type: [string, "null"]}
+          comment: {type: [string, "null"]}
+          comment_id: {type: [integer, "null"]}
+          assignees: {type: array, items: {type: string}}
+          newly_assigned: {type: array, items: {type: string}}
+          labels: {type: array, items: {type: string}}
+          newly_labeled: {type: array, items: {type: string}}
+          head_ref: {type: [string, "null"]}
+          base_ref: {type: [string, "null"]}
+          default_branch: {type: [string, "null"]}
+          url: {type: [string, "null"]}
   endpoints:
     github:
       items:

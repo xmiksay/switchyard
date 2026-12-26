@@ -10,6 +10,15 @@ use crate::model::{CredentialPlacement, Slug};
 use super::manifest::{ConfigItem, Manifest};
 
 impl Manifest {
+    /// Every script of a plugin has an `output_schema` (Fáze 10): a handler builds on its shape.
+    pub(super) fn check_script_schemas(&self, errors: &mut Vec<String>) {
+        for (slug, script) in &self.pack.scripts {
+            if script.output_schema.is_none() {
+                errors.push(format!("pack: script {slug:?} needs an output_schema"));
+            }
+        }
+    }
+
     /// Kinds a plugin never carries: they were silently dropped on install before Fáze 10.
     pub(super) fn check_kinds(&self, errors: &mut Vec<String>) {
         let p = &self.pack;

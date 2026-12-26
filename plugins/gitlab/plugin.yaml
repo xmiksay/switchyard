@@ -1,20 +1,26 @@
 # GitLab (docs/plugins.md): the REST API v4 of gitlab.com or a self-hosted instance (base_url),
 # project webhooks with a secret token, and a normalizer for their deliveries.
 plugin: gitlab
-version: 1.0.0
+version: 1.1.0
 description: GitLab REST API v4 (issues, merge requests, notes), project webhooks and event normalization; gitlab.com or self-hosted.
 setup: |
   1. Self-hosted GitLab: set base_url to its origin (https://gitlab.example.com).
-  2. Create a personal, project or group access token with the api scope and enter it as
-     "token", then approve the drafts in Changes.
+  2. Create a personal, project or group access token with the api scope (read_repository
+     too for checkouts) and enter it as "token", then approve the drafts in Changes. The same
+     instance gitlab serves the API and git checkouts (username oauth2, same origin).
   3. Project → Settings → Webhooks → Add new webhook:
      URL = the URL of hook gitlab-events, Secret token = the hook's secret (set or generate it
-     here first); pick the triggers you want.
+     here first); pick the triggers you want (issues, comments, merge requests).
   4. Write a space script that handles the events, approve it, pick it as the hook's target
      and enable the hook. The handler normalizes a delivery with
        let e = endpoint("gitlab", "gitlab-normalize", #{ "event": json_stringify(event())? }).await?;
-     and gets #{type, action, project, iid, user, url}. A {project} parameter is the
+     and gets #{type, action, project, iid, is_merge_request, title, user, note, note_id,
+     assignees, newly_assigned, labels, newly_labeled, source_branch, target_branch,
+     default_branch, url} (absent values are null, lists empty). A {project} parameter is the
      project's id or its full path (group/repo).
+  5. A coding agent: import examples/forge/gitlab-agent.pack.yaml as space drafts (switchyard
+     import --space), adjust the bot name, trigger label, runner, model and budgets, approve,
+     and pick its handler as the hook's target (max_concurrent: 1 keeps one session per issue).
 config:
   base_url:
     kind: base_url
@@ -103,28 +109,133 @@ pack:
       projection:
         fields:
           - {name: id, path: "$.id", cardinality: one}
+    gitlab-create-issue-note:
+      service: gitlab
+      method: POST
+      path_template: /api/v4/projects/{project}/issues/{iid}/notes
+      access: write
+      description: Comment on an issue.
+      params:
+        - {name: project, location: path, type: string, required: true, position: 0}
+        - {name: iid, location: path, type: integer, required: true, position: 1}
+        - {name: body, location: !body /body, type: string, required: true, position: 2}
+      projection:
+        fields:
+          - {name: id, path: "$.id", cardinality: one}
+    gitlab-list-issue-notes:
+      service: gitlab
+      method: GET
+      path_template: /api/v4/projects/{project}/issues/{iid}/notes
+      access: read
+      idempotent: true
+      description: List the comments of an issue, oldest first.
+      params:
+        - {name: project, location: path, type: string, required: true, position: 0}
+        - {name: iid, location: path, type: integer, required: true, position: 1}
+        - {name: sort, location: query, type: string, default: asc, enum_values: [asc, desc], position: 2}
+        - {name: per_page, location: query, type: integer, default: 100, position: 3}
+      projection:
+        fields:
+          - {name: id, path: "$[*].id", cardinality: many}
+          - {name: author, path: "$[*].author.username", cardinality: many}
+          - {name: body, path: "$[*].body", cardinality: many}
+    gitlab-list-mr-notes:
+      service: gitlab
+      method: GET
+      path_template: /api/v4/projects/{project}/merge_requests/{iid}/notes
+      access: read
+      idempotent: true
+      description: List the comments of a merge request, oldest first.
+      params:
+        - {name: project, location: path, type: string, required: true, position: 0}
+        - {name: iid, location: path, type: integer, required: true, position: 1}
+        - {name: sort, location: query, type: string, default: asc, enum_values: [asc, desc], position: 2}
+        - {name: per_page, location: query, type: integer, default: 100, position: 3}
+      projection:
+        fields:
+          - {name: id, path: "$[*].id", cardinality: many}
+          - {name: author, path: "$[*].author.username", cardinality: many}
+          - {name: body, path: "$[*].body", cardinality: many}
   scripts:
     gitlab-normalize:
       description: >-
-        Turns a gitlab-events delivery (event() as JSON text) into
-        #{type, action, project, iid, user, url}.
+        Turns a gitlab-events delivery (event() as JSON text) into a stable shape: the project,
+        the issue or merge request, the note text, assignees and labels (with the ones this
+        event added).
       source: |
         let e = json_parse(event)?;
         let b = e["body"];
-        let get = |o, k| match o { Some(o) => o.get(k), None => None };
+        // `fn` items, not closures: a Rune 0.14 closure whose block has statements returns ().
+        fn get(o, k) { match o { Some(o) => o.get(k), None => None } }
+        fn names(list, key) {
+            let out = [];
+            match list { Some(l) => { for x in l { match x.get(key) { Some(v) => out.push(v), None => () } } }, None => () }
+            out
+        }
+        fn added(change, key) {
+            let prev = names(get(change, "previous"), key);
+            let out = [];
+            for c in names(get(change, "current"), key) {
+                let seen = false;
+                for p in prev { if p == c { seen = true; } }
+                if !seen { out.push(c); }
+            }
+            out
+        }
+        let kind = match b.get("object_kind") { Some(k) => k, None => "" };
         let attrs = b.get("object_attributes");
-        let item = match b.get("merge_request") { Some(m) => Some(m), None => b.get("issue") };
-        let iid = match get(item, "iid") { Some(i) => Some(i), None => get(attrs, "iid") };
+        let mr = b.get("merge_request");
+        let is_note = kind == "note";
+        let item = if is_note { match mr { Some(m) => Some(m), None => b.get("issue") } } else { attrs };
+        let is_mr = if is_note {
+            match get(attrs, "noteable_type") { Some(t) => t == "MergeRequest", None => false }
+        } else { kind == "merge_request" };
+        let branches = if is_mr { item } else { None };
+        let project = b.get("project");
+        let changes = b.get("changes");
         #{
             "type": b.get("object_kind"),
-            "action": get(attrs, "action"),
-            "project": get(b.get("project"), "path_with_namespace"),
-            "iid": iid,
+            "action": if is_note { None } else { get(attrs, "action") },
+            "project": get(project, "path_with_namespace"),
+            "iid": get(item, "iid"),
+            "is_merge_request": is_mr,
+            "title": get(item, "title"),
             "user": get(b.get("user"), "username"),
+            "note": if is_note { get(attrs, "note") } else { None },
+            "note_id": if is_note { get(attrs, "id") } else { None },
+            "assignees": names(b.get("assignees"), "username"),
+            "newly_assigned": added(get(changes, "assignees"), "username"),
+            "labels": names(b.get("labels"), "title"),
+            "newly_labeled": added(get(changes, "labels"), "title"),
+            "source_branch": get(branches, "source_branch"),
+            "target_branch": get(branches, "target_branch"),
+            "default_branch": get(project, "default_branch"),
             "url": get(attrs, "url"),
         }
       params:
         - {name: event, location: local, type: string, required: true, position: 0}
+      output_schema:
+        type: object
+        required: [type, action, project, iid, is_merge_request, title, user, note, note_id, assignees, newly_assigned, labels, newly_labeled, source_branch, target_branch, default_branch, url]
+        additionalProperties: false
+        properties:
+          type: {type: [string, "null"]}
+          action: {type: [string, "null"]}
+          project: {type: [string, "null"]}
+          iid: {type: [integer, "null"]}
+          is_merge_request: {type: boolean}
+          title: {type: [string, "null"]}
+          user: {type: [string, "null"]}
+          note: {type: [string, "null"]}
+          note_id: {type: [integer, "null"]}
+          assignees: {type: array, items: {type: string}}
+          newly_assigned: {type: array, items: {type: string}}
+          labels: {type: array, items: {type: string}}
+          newly_labeled: {type: array, items: {type: string}}
+          source_branch: {type: [string, "null"]}
+          target_branch: {type: [string, "null"]}
+          default_branch: {type: [string, "null"]}
+          url: {type: [string, "null"]}
   endpoints:
     gitlab:
       items:
