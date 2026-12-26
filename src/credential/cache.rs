@@ -6,10 +6,12 @@
 //! Nothing here is persisted: a restart simply mints again. Expired entries are dropped on the
 //! next insert, a key's single-flight lock once its last waiter is done; `purge_grant` runs on
 //! logout, MCP grant revoke and `invalid_grant`; `purge_authorization` when an authorization
-//! changes.
+//! changes. A mint still in flight when a purge runs hands its token to the caller that asked
+//! but does not cache it (`purges`), so nothing minted from a revoked grant outlives the purge.
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -42,11 +44,15 @@ pub struct TokenKey {
 const SKEW: Duration = Duration::from_secs(60);
 /// When the token endpoint does not say how long the token lives.
 const DEFAULT_TTL: Duration = Duration::from_secs(300);
+/// The longest a token is cached, whatever `expires_in` says (and `Instant + ttl` cannot overflow).
+const MAX_TTL: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Default)]
 pub struct TokenCache {
     tokens: Mutex<BTreeMap<TokenKey, (Secret, Instant)>>,
     flights: Mutex<BTreeMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>,
+    /// Bumped by every purge: a mint that started before one does not store its token.
+    purges: AtomicU64,
 }
 
 impl std::fmt::Debug for TokenCache {
@@ -96,13 +102,17 @@ impl TokenCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<IssuedToken, E>>,
     {
+        let purges = self.purges.load(Ordering::SeqCst);
         let issued = mint().await?;
         let ttl = issued
             .expires_in
             .map(Duration::from_secs)
-            .unwrap_or(DEFAULT_TTL);
+            .unwrap_or(DEFAULT_TTL)
+            .min(MAX_TTL);
         let now = Instant::now();
-        if let Ok(mut tokens) = self.tokens.lock() {
+        if let Ok(mut tokens) = self.tokens.lock()
+            && self.purges.load(Ordering::SeqCst) == purges
+        {
             // Expired entries go here, or a key never asked for again (a rotated raw IdP token)
             // would stay forever.
             tokens.retain(|_, (_, until)| *until > now);
@@ -126,12 +136,12 @@ impl TokenCache {
         }
     }
 
+    /// Drops the cached tokens `keep` refuses. Flights stay: they hold no token, and dropping
+    /// one would let a second mint start beside the one in progress.
     fn retain(&self, keep: impl Fn(&TokenKey) -> bool) {
         if let Ok(mut tokens) = self.tokens.lock() {
+            self.purges.fetch_add(1, Ordering::SeqCst);
             tokens.retain(|k, _| keep(k));
-        }
-        if let Ok(mut flights) = self.flights.lock() {
-            flights.retain(|k, _| keep(k));
         }
     }
 
@@ -300,5 +310,36 @@ mod tests {
         assert_eq!(err, "nope");
         assert!(cache.is_empty());
         assert_eq!(cache.flights_len(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_absurd_expires_in_is_capped_instead_of_overflowing() {
+        let cache = TokenCache::new();
+        let k = key(SourceKey::Grant(Uuid::from_u128(7)), "a");
+        cache
+            .get_or_mint::<(), _, _>(k, || async { Ok(issued("t", u64::MAX)) })
+            .await
+            .unwrap();
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_mint_in_flight_across_a_purge_is_not_cached() {
+        let cache = TokenCache::new();
+        let grant = Uuid::from_u128(8);
+        let k = key(SourceKey::Grant(grant), "a");
+        let t = cache
+            .get_or_mint::<(), _, _>(k, || async {
+                cache.purge_grant(grant);
+                Ok(issued("t", 3600))
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            t.expose_for_token_request(),
+            "t",
+            "the caller still gets it"
+        );
+        assert!(cache.is_empty(), "but it is not kept past the purge");
     }
 }
