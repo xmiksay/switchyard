@@ -70,6 +70,12 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         (SessionPhase::Starting, Some(run))
     );
     assert_eq!(sessions.of_run(run).await?.map(|s| s.id), Some(run));
+    // The run is live until the idle timeout below.
+    let (live, over) = (
+        "UPDATE runs SET status = 'running', outcome = NULL, finished_at = NULL WHERE id = $1",
+        "UPDATE runs SET status = 'succeeded', outcome = 'ok', finished_at = now() WHERE id = $1",
+    );
+    exec(&db, live, vec![run.into()]).await?;
 
     sessions.record_turn(run, run, &turn(0.02, "one")).await?;
     let s = sessions.get(run).await?.expect("session");
@@ -131,6 +137,15 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         vec![runner.id.into(), run.into()],
     )
     .await?;
+    // Its run is over before the session settled: a message would reach no process.
+    exec(&db, over, vec![run.into()]).await?;
+    assert_eq!(
+        sessions
+            .post(run, &MessageAuthor::user(Some(alice)), "late")
+            .await?,
+        Posted::Busy,
+        "retry once it settled"
+    );
     assert_eq!(sessions.settle(Some(run)).await?, vec![run]);
     let s = sessions.get(run).await?.expect("session");
     assert_eq!(s.phase, SessionPhase::Ended);

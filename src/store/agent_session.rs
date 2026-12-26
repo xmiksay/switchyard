@@ -216,7 +216,9 @@ impl AgentSessionStore {
                         (SELECT count(*) FROM agent_messages m \
                           WHERE m.session_id = s.id AND m.delivered_at IS NULL) AS queued, \
                         (SELECT COALESCE(max(seq), -1) + 1 FROM agent_messages m \
-                          WHERE m.session_id = s.id) AS next_seq \
+                          WHERE m.session_id = s.id) AS next_seq, \
+                        EXISTS (SELECT 1 FROM runs r WHERE r.id = s.current_run_id \
+                          AND r.status NOT IN ('queued', 'dispatched', 'running')) AS run_over \
                  FROM agent_sessions s WHERE id = $1 FOR UPDATE",
                 vec![session_id.into()],
             ))
@@ -234,7 +236,13 @@ impl AgentSessionStore {
         let resumable: bool = row.try_get("", "resumable").map_err(db_err(ctx))?;
         let queued: i64 = row.try_get("", "queued").map_err(db_err(ctx))?;
         let seq: i32 = row.try_get("", "next_seq").map_err(db_err(ctx))?;
+        let run_over: bool = row.try_get("", "run_over").map_err(db_err(ctx))?;
         let ended = phase == "ended";
+        // Its run is over but the session not settled yet: nothing would deliver a queued
+        // message. Busy, so the sender retries once it settled (and continues it).
+        if !ended && run_over {
+            return Ok(Posted::Busy);
+        }
         if ended && (draft || !resumable) {
             return Ok(Posted::NotResumable);
         }

@@ -156,7 +156,7 @@ pub enum Posted {
         /// Its window before the claim, which a refused continuation puts back as it was.
         resumable_until: Option<DateTime<Utc>>,
     },
-    /// Too many undelivered messages.
+    /// Too many undelivered messages, or its run just ended and the session is not settled yet.
     Busy,
     /// Ended and past `resumable_until`, a draft's, or without a workspace to resume.
     NotResumable,
