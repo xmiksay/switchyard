@@ -58,7 +58,7 @@ pub struct AgentSpec {
     pub description: Option<String>,
     #[serde(default = "claude_code")]
     pub runtime: String,
-    /// `oneshot` (Fáze 7); `session` is Fáze 8.
+    /// `oneshot` (Fáze 7) or `session` (Fáze 8: interactive, multi-turn).
     #[serde(default = "oneshot")]
     pub mode: String,
     pub model: String,
@@ -78,7 +78,10 @@ pub struct AgentSpec {
     pub prompt_template: String,
     #[serde(default)]
     pub params: Vec<PackCommandParam>,
-    /// JSON Schema of the structured result (mandatory, Rozhodnutí 7/Q5, R7/Q7).
+    /// JSON Schema of the structured result (mandatory for a oneshot, Rozhodnutí 7/Q5, R7/Q7).
+    /// A session's result is fixed (`{last_text, turns, ended_by, cost_usd}`, Rozhodnutí 8/Q2):
+    /// it has none (`null` or `{}`).
+    #[serde(default, skip_serializing_if = "Value::is_null")]
     pub output_schema: Value,
     /// Switchyard endpoints the agent reaches over MCP with its run token.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -104,9 +107,30 @@ pub struct AgentSpec {
     pub queue_ttl_ms: u64,
     #[serde(default = "default_max_output_bytes")]
     pub max_output_bytes: u32,
+    /// A session (Fáze 8): after a turn's end with no new message for this long its process ends
+    /// (required for a session, refused for a oneshot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_timeout_ms: Option<u64>,
+    /// A session: how long the runner keeps its workspace after a run ends — the window a
+    /// message continues it in (default 24 h, refused for a oneshot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_ttl_ms: Option<u64>,
 }
 
+/// A session's workspace lifetime when the agent sets none.
+pub const DEFAULT_WORKSPACE_TTL_MS: u64 = 24 * 3600 * 1000;
+/// The longest a session's workspace is kept.
+pub const MAX_WORKSPACE_TTL_MS: u64 = 7 * 24 * 3600 * 1000;
+
 impl AgentSpec {
+    pub fn is_session(&self) -> bool {
+        self.mode == "session"
+    }
+
+    pub fn workspace_ttl_ms(&self) -> u64 {
+        self.workspace_ttl_ms.unwrap_or(DEFAULT_WORKSPACE_TTL_MS)
+    }
+
     pub fn max_duration(&self) -> Duration {
         Duration::from_millis(self.max_duration_ms)
     }

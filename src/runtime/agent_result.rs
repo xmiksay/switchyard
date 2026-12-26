@@ -147,6 +147,79 @@ pub(crate) fn finished(
     (body, cost)
 }
 
+/// The body of a finished session job and why it ended (Fáze 8): `timeout` past
+/// `max_duration`; `runner_not_logged_in`; `budget` (`budget_exceeded`) when its last turn hit
+/// `max_budget_usd`; `crash` (`agent_failed`) for a non-zero exit, a turn cut short; else it
+/// ended well — `idle` when the runner closed its stdin after the idle timeout, `exited` when the
+/// CLI ended by itself. The value is the session's, set by the caller.
+pub(crate) fn session_finished(
+    f: &Finished,
+    secrets: &[Vec<u8>],
+    max: usize,
+) -> (Body, &'static str) {
+    let mut exec = json!({"backend": "runner"});
+    process(&mut exec, f, secrets, max);
+    exec["stdout"] = json!(null);
+    let Some(r) = &f.agent else {
+        let body = failed(
+            exec,
+            RunOutcome::Error,
+            "agent_failed",
+            "agent_failed: the runner reported nothing about the agent".into(),
+        );
+        return (body, "crash");
+    };
+    exec["agent"] = json!({
+        "cli_version": r.cli_version,
+        "model": r.model,
+        "session_id": r.session_id,
+        "num_turns": r.num_turns,
+        "subtype": r.subtype,
+        "is_error": r.is_error,
+        "mcp_failed": r.mcp_failed,
+        "idle_closed": r.idle_closed,
+    });
+    if f.timed_out {
+        let message = "timeout: the session passed its max_duration and was killed".into();
+        (
+            failed(exec, RunOutcome::Timeout, "timeout", message),
+            "timeout",
+        )
+    } else if r.not_logged_in {
+        let body = failed(
+            exec,
+            RunOutcome::Error,
+            "runner_not_logged_in",
+            NOT_LOGGED_IN.into(),
+        );
+        (body, "runner_not_logged_in")
+    } else if r.subtype.as_deref() == Some("error_max_budget_usd") {
+        let message = "budget_exceeded: the session reached its max_budget_usd".into();
+        let body = failed(exec, RunOutcome::BudgetExceeded, "budget_exceeded", message);
+        (body, "budget")
+    } else if f.exit_code != Some(0) {
+        let why = match f.exit_code {
+            Some(c) => format!("the CLI exited with code {c} mid-session"),
+            None => "the CLI was killed mid-session".into(),
+        };
+        let body = failed(
+            exec,
+            RunOutcome::Error,
+            "agent_failed",
+            format!("agent_failed: {why}"),
+        );
+        (body, "crash")
+    } else {
+        let ended_by = if r.idle_closed { "idle" } else { "exited" };
+        let body = Body {
+            outcome: RunOutcome::Ok,
+            exec: Some(exec),
+            ..Body::default()
+        };
+        (body, ended_by)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +288,34 @@ mod tests {
         r.mcp_failed = vec!["sy-cmds".into()];
         assert_eq!(kind(done(r)).1, "mcp_unavailable");
         assert_eq!(kind(Finished::default()).1, "agent_failed");
+    }
+
+    #[test]
+    fn a_session_ends_by_idle_exit_crash_budget_or_timeout() {
+        let end = |f: Finished| {
+            let (b, by) = session_finished(&f, &[], 1000);
+            (b.outcome, by)
+        };
+        let idle = AgentReport {
+            idle_closed: true,
+            ..AgentReport::default()
+        };
+        assert_eq!(end(done(idle.clone())), (RunOutcome::Ok, "idle"));
+        assert_eq!(
+            end(done(AgentReport::default())),
+            (RunOutcome::Ok, "exited")
+        );
+        let mut crash = done(AgentReport::default());
+        crash.exit_code = Some(1);
+        assert_eq!(end(crash), (RunOutcome::Error, "crash"));
+        let mut slow = done(idle);
+        slow.timed_out = true;
+        assert_eq!(end(slow), (RunOutcome::Timeout, "timeout"));
+        let budget = AgentReport {
+            subtype: Some("error_max_budget_usd".into()),
+            ..AgentReport::default()
+        };
+        assert_eq!(end(done(budget)), (RunOutcome::BudgetExceeded, "budget"));
+        assert_eq!(end(Finished::default()).1, "crash");
     }
 }

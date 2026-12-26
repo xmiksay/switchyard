@@ -25,6 +25,8 @@
 
 pub mod agent;
 mod agent_result;
+pub mod agent_session;
+pub mod agent_session_send;
 pub(crate) mod body;
 pub mod budget;
 pub(crate) mod child;
