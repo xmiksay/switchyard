@@ -7,7 +7,6 @@ import { ApiError, hooksApi } from "@/api";
 import type { HookView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
-import ScopeBadge from "@/components/ScopeBadge.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
@@ -35,7 +34,6 @@ onMounted(load);
 
 const columns: Column[] = [
   { key: "slug", label: "slug" },
-  { key: "scope", label: "scope" },
   { key: "script", label: "script" },
   { key: "state", label: "state" },
   { key: "preset", label: "verify" },
@@ -53,7 +51,6 @@ const columns: Column[] = [
   <EmptyState v-else-if="hooks.length === 0" title="no hooks" hint="A hook gives a sender a URL; each delivery runs its script." />
   <DataTable v-else :columns="columns" :rows="hooks" :row-key="(r) => r.slug" @row-click="(r: HookView) => router.push(`/hooks/${r.slug}`)">
     <template #cell-slug="{ row }"><span class="font-medium text-ink">{{ row.slug }}</span></template>
-    <template #cell-scope="{ row }"><ScopeBadge :item="row" /></template>
     <template #cell-script="{ row }"><span class="font-mono text-xs text-ink-dim">{{ row.script ?? "—" }}</span></template>
     <template #cell-state="{ row }">
       <StatusPill v-if="row.broken" label="broken" tone="error" />

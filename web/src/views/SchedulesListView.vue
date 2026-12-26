@@ -7,7 +7,6 @@ import { ApiError, schedulesApi } from "@/api";
 import type { ScheduleView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
-import ScopeBadge from "@/components/ScopeBadge.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
@@ -36,7 +35,6 @@ onMounted(load);
 
 const columns: Column[] = [
   { key: "slug", label: "slug" },
-  { key: "scope", label: "scope" },
   { key: "script", label: "script" },
   { key: "cron", label: "cron" },
   { key: "state", label: "state" },
@@ -55,7 +53,6 @@ const columns: Column[] = [
   <EmptyState v-else-if="schedules.length === 0" title="no schedules" hint="A schedule runs a script on a cron expression in a time zone." />
   <DataTable v-else :columns="columns" :rows="schedules" :row-key="(r) => r.slug" @row-click="(r: ScheduleView) => router.push(`/schedules/${r.slug}`)">
     <template #cell-slug="{ row }"><span class="font-medium text-ink">{{ row.slug }}</span></template>
-    <template #cell-scope="{ row }"><ScopeBadge :item="row" /></template>
     <template #cell-script="{ row }"><span class="font-mono text-xs text-ink-dim">{{ row.script ?? "—" }}</span></template>
     <template #cell-cron="{ row }"><span class="font-mono text-xs">{{ row.cron }} · {{ row.timezone }}</span></template>
     <template #cell-state="{ row }">

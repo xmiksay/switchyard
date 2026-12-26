@@ -1,23 +1,14 @@
-//! The static check against the database: the target script planned as a package, the trigger's
-//! right to start it, and — on every approval — every trigger re-checked inside the approval's
-//! own transaction, its `problems` stored (Rozhodnutí 3/O2: the approval goes through; a broken
-//! trigger is marked, and refused on every fire until a later check clears it).
-
-use std::sync::Arc;
+//! The static check against the database: the target script planned as a package and — on every
+//! approval — every trigger re-checked inside the approval's own transaction, its `problems`
+//! stored (Rozhodnutí 3/O2: the approval goes through; a broken trigger is marked, and refused on
+//! every fire until a later check clears it). A trigger belongs to the space and acts as itself
+//! (`Principal::space_trigger`), so nothing about a person is checked.
 
 use serde_json::Value;
 
-use crate::authz::{EndpointGrants, Perms, Principal, may_start_script};
 use crate::model::{Scope, TriggerKind, TriggerTarget};
 use crate::resolve::{EndpointPlan, ResolveError, build_script_plan};
 use crate::store::{Conn, StoreError, Stores};
-
-/// Who a trigger acts as for the check, and whether its runs carry a trigger grant.
-#[derive(Debug, Clone)]
-pub struct Acting {
-    pub who: Principal,
-    pub delegation: bool,
-}
 
 /// Why a trigger's check did not produce a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,16 +20,14 @@ pub enum Unchecked {
     Store(String),
 }
 
-/// Every problem of a trigger of `kind` in `scope` targeting `target`.
+/// Every problem of a trigger of `kind` targeting `target`.
 pub async fn problems<C: Conn>(
     stores: &Stores<C>,
     kind: TriggerKind,
-    scope: &Scope,
     target: Option<&TriggerTarget>,
     args: &Value,
-    acting: &Acting,
 ) -> Vec<String> {
-    match checked_plan(stores, kind, scope, target, args, acting).await {
+    match checked_plan(stores, kind, target, args).await {
         Ok(_) => Vec::new(),
         Err(Unchecked::Problems(problems)) => problems,
         Err(Unchecked::Store(e)) => vec![e],
@@ -49,24 +38,15 @@ pub async fn problems<C: Conn>(
 pub async fn checked_plan<C: Conn>(
     stores: &Stores<C>,
     kind: TriggerKind,
-    scope: &Scope,
     target: Option<&TriggerTarget>,
     args: &Value,
-    acting: &Acting,
 ) -> Result<EndpointPlan, Unchecked> {
     let Some(target) = target else {
         return Err(Unchecked::Problems(vec![
             "no script is set, or it was deleted".to_owned(),
         ]));
     };
-    if !may_start_script(&acting.who, scope, &target.script, &target.scope) {
-        return Err(Unchecked::Problems(vec![format!(
-            "the owner may not start space script {:?} (it takes script.{}.call)",
-            target.script.as_str(),
-            target.script.as_str()
-        )]));
-    }
-    let plan = build_script_plan(stores, target.scope, &target.script)
+    let plan = build_script_plan(stores, Scope::Space, &target.script)
         .await
         .map_err(|e| {
             let msg = format!("script {:?} does not plan: {e}", target.script.as_str());
@@ -75,33 +55,11 @@ pub async fn checked_plan<C: Conn>(
                 _ => Unchecked::Problems(vec![msg]),
             }
         })?;
-    let problems = super::check::check(&plan, kind, args, acting.delegation);
+    let problems = super::check::check(&plan, kind, args);
     if problems.is_empty() {
         Ok(plan)
     } else {
         Err(Unchecked::Problems(problems))
-    }
-}
-
-/// How the trigger owned by `owner` (`None`: the space) acts, from the database alone (no
-/// gate: that is checked on every fire).
-async fn acting<C: Conn>(
-    stores: &Stores<C>,
-    trigger_id: uuid::Uuid,
-    scope: &Scope,
-) -> Result<Acting, StoreError> {
-    match scope {
-        Scope::Space => Ok(Acting {
-            who: Principal::space_trigger(trigger_id),
-            delegation: false,
-        }),
-        Scope::User(owner) => {
-            let (claims, has_grant) = stores.hook().owner_context(*owner).await?;
-            Ok(Acting {
-                who: Principal::user(*owner, Arc::new(Perms::parse(&claims)), EndpointGrants::All),
-                delegation: has_grant,
-            })
-        }
     }
 }
 
@@ -110,14 +68,11 @@ async fn acting<C: Conn>(
 pub async fn recheck_all<C: Conn>(stores: &Stores<C>) -> Result<usize, StoreError> {
     let mut broken = 0;
     for hook in stores.hook().all().await? {
-        let acting = acting(stores, hook.id, &hook.scope).await?;
         let found = problems(
             stores,
             TriggerKind::Hook,
-            &hook.scope,
             hook.target.as_ref(),
             &Value::Null,
-            &acting,
         )
         .await;
         broken += usize::from(!found.is_empty());
@@ -126,14 +81,11 @@ pub async fn recheck_all<C: Conn>(stores: &Stores<C>) -> Result<usize, StoreErro
         }
     }
     for schedule in stores.schedule().all().await? {
-        let acting = acting(stores, schedule.id, &schedule.scope).await?;
         let found = problems(
             stores,
             TriggerKind::Schedule,
-            &schedule.scope,
             schedule.target.as_ref(),
             &schedule.args,
-            &acting,
         )
         .await;
         broken += usize::from(!found.is_empty());

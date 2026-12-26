@@ -73,14 +73,11 @@ Běh                                volání s krátkodobým tokenem
 - **Delegovaná instance (OBO / token exchange) jede vždy na tokenu toho, kdo běh spustil.** Platí pro přímé volání
   toolu z UI nebo MCP, pro space balíček zavolaný uživatelem i pro osobní rutinu. Za jiného
   uživatele nevolá nikdo, ani `admin`.
-- **Space hook a cron delegaci nemají** (`Subject::SpaceTrigger`). Statická kontrola odmítne
-  zapnout trigger, jehož skript na delegovanou instanci dosáhne (F3), a spuštění rozbitého
-  triggeru skončí `refused` dřív, než by se cokoli mintovalo.
-- **Osobní hook a cron** mají dvě cesty, jak dosáhnout na API jako uživatel (sekce 4):
-  - **uložený grant:** delegace z refresh tokenu login IdP, který si uživatel výslovně
-    povolil pro své triggery,
-  - **osobní token:** osobní instance nad stejnou službou (`cyberscore_token` s PAT nebo API
-    klíčem), pokud ho služba umí.
+- **Hook a cron delegaci nemají** (`Subject::SpaceTrigger`). Jsou jen ve space (Fáze H:
+  osobní triggery a trigger grant odpadly). Statická kontrola odmítne zapnout trigger, jehož
+  skript na delegovanou instanci dosáhne (F3), a spuštění rozbitého triggeru skončí `refused`
+  dřív, než by se cokoli mintovalo. Neinteraktivní běh dosáhne na API přes nedelegovanou
+  autorizaci (`app`, `token`).
 - Riziko, že autor space balíčku zneužije delegaci volajícího, kryje přijaté pravidlo
   „schvalovatelé jsou důvěryhodní“.
 
@@ -110,7 +107,7 @@ osobní rutina uživatele (skript nad cyberscore_obo) ──► stejně, na jeho
 | MCP přes vlastní AS | OAuth token switchyardu | grant vázaný na MCP grant (refresh token z consentu) |
 | MCP / API s tokenem login IdP | JWT od login IdP, `aud` = switchyard | jen ten token, **krátká instance** |
 | **systémový token** | token vydaný switchyardem s životností | žádná, jen nedelegované autorizace |
-| webhook, cron | podpis hooku / plán | space: žádná; osobní: trigger grant vlastníka, pokud ho povolil |
+| webhook, cron (jen space) | podpis hooku / plán | žádná |
 
 **Systémový token** (`access_token`, nahrazuje dnešní service token) vydává switchyard
 uživateli nebo space. Má životnost, popis a omezení na endpointy. Uživatelský token má
@@ -169,7 +166,7 @@ Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je d
    by kopie navzájem zneplatnil.
 3. **Volání toolu:** OAuth token vlastního AS → MCP grant → čerstvý T0 z jeho refresh tokenu →
    OBO / token exchange pro delegovanou instanci.
-4. **Obnova claimu:** při každém obnovení refresh tokenu (session, MCP grant, trigger grant)
+4. **Obnova claimu:** při každém obnovení refresh tokenu (session, MCP grant)
    switchyard přečte aktuální role z IdP tokenu a aktualizuje snapshot práv. Běžný uživatel,
    který používá jen MCP a do UI se nepřihlásí, tak práva neztratí.
 5. **Konec:** revoke MCP grantu v UI smaže jeho refresh token. Selhání obnovy v IdP (zrušení,
@@ -263,20 +260,6 @@ na širší identitu aplikace.
   volání instance selžou s `delegation_expired`. Ostatní (nedelegované autorizace) běží dál.
 - Delegace z **grantu** (session, MCP grant) trvá, dokud grant žije. Logout, revoke nebo
   zrušení v IdP ji okamžitě ukončí.
-- **Uložený grant pro osobní triggery.** Uživatel může v UI výslovně povolit „moje crony a
-  hooky smí jednat mým jménem“. Switchyard pak (šifrovaně) drží jeho refresh token login IdP
-  (`offline_access`) jako **trigger grant** oddělený od session a z něj mintuje OBO / token
-  exchange pro jeho osobní hooky a crony.
-  - Jen osobní triggery a jen vlastník. Space hooky a crony trigger grant nikdy nepoužijí.
-  - Platí, dokud grant žije v IdP (u Entra klouzavě, omezuje Conditional Access a sign-in
-    frequency). Vypršení → `delegation_expired` a výzva k novému povolení.
-  - Odvolání: vypnutí v UI, `user disable`, zrušení v IdP. Vše smaže grant i jeho cache.
-  - Run zaznamená, že jel na trigger grantu (`runs.delegation = trigger`), ne na interaktivní
-    delegaci.
-  - **Implementace (F3):** vlastní OIDC kolo jako MCP grant (`POST /api/grants/trigger/start`
-    s JSON tělem vrací authorize URL — ne navigace, aby kolo nešlo vyvolat cross-site přes
-    `SameSite=Lax` cookie; `prompt=none`, pak interaktivně), nejvýš jeden na uživatele (nové kolo starý nahradí),
-    `GET /api/grants?kind=trigger`, odvolání `DELETE /api/grants/{id}` (UI „Delegace“).
 - Druhá cesta pro dlouhé a neinteraktivní běhy jsou **nedelegované autorizace** (`oauth`,
   `token`, `app`) a systémové tokeny.
 - Instance drží odkaz na grant, nikdy token. Run zaznamená použitý tok, app a subjekt
@@ -304,7 +287,6 @@ obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a
 | `endpoint.<slug>.call` | volat všechny tools endpointu (přes MCP, HTTP API i z osobních skriptů a rutin) |
 | `endpoint.<slug>.review` | číst všechny runy tools endpointu (vstupy, výstupy, chyby), i cizí, kvůli ladění |
 | `hook.<slug>.review`, `schedule.<slug>.review` | číst runy space hooku / cronu a jeho doručení / spuštění (a přehrát uložené doručení); `approver` bez něj ne (F3) |
-| `script.<slug>.call` | osobní hook nebo cron smí spouštět schválený space skript (kontrola při uložení i při každém spuštění, F3) |
 | `agent.<slug>.call` | spustit agenta |
 | `agent.<slug>.read` | číst instance a runy agenta (vždy, i iniciátor) |
 | `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |
@@ -346,7 +328,7 @@ obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a
   daný endpoint, a podřízené runy pod nimi — rozhodnutí 2d, O3) a `admin`. `approver` runy nečte, pokud nemá výslovné `review`. Runy delegovaných volání obsahují data uživatelů, takže `review` je citlivé
   právo. `admin` vidí i do osobních prostorů (metadata a runy, nikdy secrets).
 - **`user disable`** okamžitě zablokuje vše: login, session, systémové tokeny, MCP granty,
-  uložený trigger grant, osobní hooky a crony a cache jeho tokenů. Běžící runy dostanou
+  a cache jeho tokenů. Běžící runy dostanou
   `cancel`. Je **vratný** (rozhodnutí 2a/O5): `disable` smaže sessions, granty a OAuth tokeny,
   systémové tokeny jen blokuje; `user enable` vrátí login a systémové tokeny znovu fungují.
   `cancel` běžících runů (2d) jde přes DB: supervisor serveru do 5 s zruší běžící runy

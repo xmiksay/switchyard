@@ -169,7 +169,7 @@ běhu se zapíše do `.mcp.json` runu.
 | komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
 
 - **Agent je autonomní a nemá žádná práva uživatele.** Používá jen systémové (aplikační)
-  instance a autorizace space: žádné OBO, token exchange, trigger grant ani osobní
+  instance a autorizace space: žádné OBO, token exchange ani osobní
   autorizace toho, kdo ho spustil. Validace odmítne agenta s delegovanou nebo osobní
   instancí v manifestu (API, externí MCP, repozitáře, Claude účet). Kdo agenta spustí, mu
   tedy své oprávnění nikdy nepůjčí.

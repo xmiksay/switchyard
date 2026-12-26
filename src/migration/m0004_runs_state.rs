@@ -49,7 +49,7 @@ const UP: &[&str] = &[
                                             'hook', 'schedule')),
         caller_id           text        NOT NULL,
         delegation          text        NULL
-                                        CHECK (delegation IN ('session', 'mcp', 'idp_token', 'trigger')),
+                                        CHECK (delegation IN ('session', 'mcp', 'idp_token')),
         delegation_subject  text        NULL,
         request_id          text        NOT NULL,
         execution_start     timestamptz NOT NULL,

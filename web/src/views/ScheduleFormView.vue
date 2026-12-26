@@ -5,14 +5,12 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError, schedulesApi } from "@/api";
-import type { ScopeKind } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import ScopeSelect from "@/components/ScopeSelect.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { formatDateTime } from "@/lib/format";
 import { slugError } from "@/lib/slug";
@@ -23,7 +21,6 @@ const router = useRouter();
 const scripts = useScriptsStore();
 
 const slugInput = ref(props.slug ?? "");
-const scope = ref<ScopeKind>("personal");
 const description = ref("");
 const script = ref("");
 const args = ref("{}");
@@ -41,7 +38,6 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     try {
       const s = await schedulesApi.get(props.slug);
-      scope.value = s.scope;
       description.value = s.description ?? "";
       script.value = s.script ?? "";
       args.value = JSON.stringify(s.args, null, 2);
@@ -73,7 +69,7 @@ watch(
 );
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
-const targets = computed(() => scripts.items.filter((s) => scope.value === "personal" || s.scope === "space"));
+const targets = computed(() => scripts.items.filter((s) => s.scope === "space"));
 
 async function submit(): Promise<void> {
   if (slugProblem.value || cronProblem.value) return;
@@ -95,7 +91,7 @@ async function submit(): Promise<void> {
     enabled: enabled.value,
   };
   try {
-    if (props.mode === "create") await schedulesApi.create({ ...body, slug: slugInput.value, scope: scope.value });
+    if (props.mode === "create") await schedulesApi.create({ ...body, slug: slugInput.value });
     else if (props.slug) await schedulesApi.update(props.slug, body);
     router.push(`/schedules/${props.slug ?? slugInput.value}`);
   } catch (e) {
@@ -121,9 +117,6 @@ async function submit(): Promise<void> {
           <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
             <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="nightly-sync" />
           </FormField>
-          <FormField v-if="mode === 'create'" label="scope" required>
-            <ScopeSelect v-model="scope" />
-          </FormField>
           <FormField label="description">
             <input v-model="description" :class="fieldClass" />
           </FormField>
@@ -141,7 +134,7 @@ async function submit(): Promise<void> {
           <FormField label="script">
             <select v-model="script" :class="fieldClass + ' max-w-80'">
               <option value="">— none —</option>
-              <option v-for="s in targets" :key="s.slug" :value="s.slug">{{ s.slug }} ({{ s.scope }})</option>
+              <option v-for="s in targets" :key="s.slug" :value="s.slug">{{ s.slug }}</option>
             </select>
           </FormField>
           <FormField label="arguments" help="a JSON object, checked against the script's parameters">

@@ -55,8 +55,8 @@ pub async fn start(
     .await
 }
 
-/// Redirects to the login IdP for a grant round (`prompt=none` unless `interactive`): the MCP
-/// grant here, the trigger grant (`trigger_grant`). `mark` says which round the flow is.
+/// Redirects to the login IdP for the MCP grant round (`prompt=none` unless `interactive`).
+/// `mark` says which round the flow is.
 pub(super) async fn start_round(
     state: &AppState,
     oidc_cfg: &OidcConfig,
@@ -83,7 +83,6 @@ pub(super) async fn start_round(
         nonce: auth::new_token(),
         next: "/".to_owned(),
         mcp_grant: None,
-        trigger_grant: None,
     };
     mark(&mut flow);
     let url = match oidc::authorize_url(

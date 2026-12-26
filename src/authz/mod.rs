@@ -32,7 +32,7 @@ pub use drafts::{
 pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};
 pub use runners::{can_manage_runner, can_read_runner, sees_token_prefix};
-pub use triggers::{can_manage_trigger, can_read_trigger, may_start_script};
+pub use triggers::{can_manage_trigger, can_read_trigger};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

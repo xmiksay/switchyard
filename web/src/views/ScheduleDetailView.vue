@@ -13,7 +13,6 @@ import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
-import ScopeBadge from "@/components/ScopeBadge.vue";
 import JsonViewer from "@/components/JsonViewer.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import type { Column } from "@/lib/table";
@@ -29,7 +28,7 @@ const firings = ref<FiringView[] | null>(null);
 const error = ref<string | null>(null);
 const actionErrors = ref<string[]>([]);
 
-const manage = computed(() => (schedule.value ? canManageTrigger(session.me, schedule.value) : false));
+const manage = computed(() => (schedule.value ? canManageTrigger(session.me) : false));
 
 async function load(): Promise<void> {
   error.value = null;
@@ -85,7 +84,6 @@ const columns: Column[] = [
     <ValidationErrors :errors="actionErrors" />
     <DetailSection title="schedule">
       <dl>
-        <FieldRow label="scope"><ScopeBadge :item="schedule" /></FieldRow>
         <FieldRow label="state">
           <StatusPill v-if="schedule.broken" label="broken" tone="error" />
           <StatusPill v-else :label="schedule.enabled ? 'enabled' : 'disabled'" :tone="schedule.enabled ? 'ok' : 'neutral'" />

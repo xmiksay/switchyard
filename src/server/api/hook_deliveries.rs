@@ -78,7 +78,7 @@ pub(crate) async fn reviewed(
     id: Uuid,
 ) -> Result<DeliveryRecord, ApiError> {
     let hook = readable(state, caller, slug).await?;
-    triggers::review(caller, TriggerKind::Hook, &hook.slug, &hook.scope)?;
+    triggers::review(caller, TriggerKind::Hook, &hook.slug)?;
     state
         .stores()
         .delivery()
@@ -95,7 +95,7 @@ async fn list(
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Vec<DeliveryView>>, ApiError> {
     let hook = readable(&state, &caller, &slug).await?;
-    triggers::review(&caller, TriggerKind::Hook, &hook.slug, &hook.scope)?;
+    triggers::review(&caller, TriggerKind::Hook, &hook.slug)?;
     let rows = state
         .stores()
         .delivery()

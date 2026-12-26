@@ -48,6 +48,9 @@ fází.
   určuje právě jednu věc.
 - **Space** nikdy nevolá osobní definice ani instance. **Osobní** prostor smí space věci
   používat (endpointy, na které má `call`, a space definice pro osobní instance).
+- **Jen space** (Fáze H): hooky, plány (cron), externí aplikace a autorizace `app` (a
+  rezervovaná `oauth`). Osobní prostor má služby, instance (`none`, `token`, `delegated`),
+  skripty, endpointy, commandy, agenty, skills a runnery.
 - Credential se nevybírá podle kontextu. Určuje ho instance API, na kterou se odkazuje
   ([`identity.md`](identity.md) §3). Žádný fallback osobní → space.
 - Run zaznamenává verze a scope každé použité definice (viz [`approvals.md`](approvals.md#verze)).
@@ -58,8 +61,8 @@ fází.
 
 - Zdroj: OIDC claim (`SY_OIDC_PERMS_CLAIM`, default `perms`) = pole stringů. Entra ID / xmiksay
   oauth: app roles. Keycloak: client roles. Při každém loginu a každém obnovení
-  refresh tokenu grantu (session, MCP, trigger grant, [`identity.md`](identity.md) §2) se ukládá jako snapshot
-  `users.permissions`, který používají MCP OAuth tokeny, systémové tokeny a osobní triggery.
+  refresh tokenu grantu (session, MCP, [`identity.md`](identity.md) §2) se ukládá jako snapshot
+  `users.permissions`, který používají MCP OAuth tokeny a systémové tokeny.
 - Hodnoty claimu (podrobně [`identity.md`](identity.md) §7):
 
   | Claim | Smí |
@@ -100,8 +103,7 @@ fází.
 | `Oauth` (MCP klient) | snapshot vlastníka tokenu |
 | `IdpToken` (access token login IdP přímo) | claim tokenu; jen klienti z `SY_OIDC_ALLOWED_CLIENTS` |
 | `AccessToken` (systémový token, [`identity.md`](identity.md)) | uživatelský: snapshot vydavatele ∩ endpointy; space: výslovný seznam endpointů |
-| `Hook(space)`, `Schedule(space)` | `SpaceTrigger`: žádná vlastní práva, spustí jen schválený cílový skript, který běží na svém schválení; runy čte `admin` a `hook|schedule.<slug>.review` |
-| `Hook(user U)`, `Schedule(user U)` | jako U přes bránu při každém spuštění (space skript jen s `script.<slug>.call`); delegace jen z trigger grantu U |
+| `Hook`, `Schedule` (jen space) | `SpaceTrigger`: žádná vlastní práva, spustí jen schválený cílový skript, který běží na svém schválení; runy čte `admin` a `hook|schedule.<slug>.review` |
 | `RunToken` (`sy_run_…`, MCP z běžícího agenta) | manifest agenta ∩ endpoint; jen systémové (aplikační) instance, žádná práva uživatele |
 | `Cli` | vše kromě schvalování |
 
@@ -222,7 +224,7 @@ cílovému skriptu. Filtrování (typ události, repozitář, akce) i veškerou 
 skript, který prostě skončí, když ho doručení nezajímá. `delivery_id`: hlavička určená
 presetem (u obecného presetu konfigurovatelná), jinak sha256 těla.
 
-`POST /hooks/{slug}` (space i osobní, slug je globálně unikátní). Postup: ověření →
+`POST /hooks/{slug}` (hooky jsou jen ve space, slug je globálně unikátní). Postup: ověření →
 dedupe (`hook_deliveries (hook_id, delivery_id)` UNIQUE; bez podepsaného timestampu i
 `(hook_id, body_sha256)`, [`approvals.md`](approvals.md#rozhodnutí-3) O5) →
 uložení → **202** → asynchronní skript. Jádro má jen dva obecné presety: `hmac` (header,
@@ -242,13 +244,11 @@ doručení je v Postgresu, restart nic neztratí.
 ### Plánované úlohy (cron)
 
 `schedule` spouští skript podle cron výrazu (5 polí, `0 7 * * 1-5`, IANA časová zóna v
-definici). Space schedule zakládá a mění `admin` a cílem je jen schválený space skript. Osobní
-schedule má každý `member` nad svými skripty (space skript s `script.<slug>.call`).
+definici). Schedule je jen ve space (Fáze H), zakládá a mění ho `admin` a cílem je jen
+schválený space skript.
 
-- Space cron nemá delegaci, cíl s delegovanou instancí (i tranzitivně) ohlásí statická
-  kontrola při uložení.
-  Osobní cron jede na trigger grantu vlastníka, pokud ho povolil ([`identity.md`](identity.md)
-  §4), jinak platí stejná kontrola.
+- Cron nemá delegaci, cíl s delegovanou instancí (i tranzitivně) ohlásí statická kontrola při
+  uložení.
 - **Overlap:** běží-li předchozí run, nový se přeskočí (`skipped`), i u „spustit teď“.
 - **Výpadek:** nedohání se; termín starší než 60 s je jednou `missed`, další až v budoucnu.
   (`overlap: queue` a `catch_up: last` jsou odložené.)
@@ -363,7 +363,7 @@ trait na skutečný šev a dnes jedna implementace; žádné spekulativní obecn
 | skripty | `script::ScriptEngine` = spustitelný balíček (vstup + host API → výsledek); host API (`api`, `endpoint`, `command`, `agent*`, `state_*`, `event`) | `RuneEngine` | deklarativní YAML pravidla (`on`/`when`/`steps`, viz [`roadmap.md`](roadmap.md) Později), jiný engine |
 | kryptografie | `secret::SecretBackend` | lokální keyring (AES-256-GCM, `SY_SECRET_KEYS`) | Vault/OpenBao Transit (volitelně; šifrované hodnoty dál v Postgresu) |
 | získání tokenu | `credential::TokenExchanger` (token endpoint) | OAuth token endpoint: OBO, RFC 8693, client credentials | GitHub App installation, další toky |
-| token volajícího | `credential::SubjectTokens` | session a MCP granty (`server::grant`) | trigger grant (Fáze 3) |
+| token volajícího | `credential::SubjectTokens` | session a MCP granty (`server::grant`) | další zdroje grantů |
 | validace IdP tokenu | `credential::jwks::AccessTokenValidator` | JWKS login IdP | další IdP |
 | autorizace | druh autorizace (`delegated`, `app`, `token`) | jeden kód v `runtime::credentials` | `oauth`, `runner_login`, `app_installation` |
 | vstupy | hook, cron, MCP, HTTP API, rozhraní zpráv | MCP, admin API | další kanály a pluginy |

@@ -1,7 +1,7 @@
 //! Fáze 3 "Hotovo": the static check that a trigger never leads to a delegated instance — on
 //! save and enable (`422`), transitively, and on approval (Rozhodnutí 3/O2: the approval goes
 //! through, the trigger is marked broken and every fire is refused) — plus who may manage
-//! triggers and which scripts a personal trigger may start.
+//! triggers: `admin` alone, in the space alone (Fáze H).
 
 use crate::common;
 use crate::nested_support;
@@ -148,14 +148,6 @@ async fn space_triggers_are_admins_and_secrets_never_leave() -> Result<()> {
     let (status, _) = w.create_hook(&editor, hook_body("e", "echo", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, view) = w
-        .create_hook(
-            &editor,
-            json!({"slug": "mine", "verify": github(), "secret": SECRET}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{view:?}");
-    assert_eq!(view["scope"], "personal");
-    let (status, view) = w
         .create_hook(&w.admin_cookie, hook_body("adm", "echo", true))
         .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -183,118 +175,57 @@ async fn space_triggers_are_admins_and_secrets_never_leave() -> Result<()> {
     Ok(())
 }
 
+/// Triggers are space-only (Fáze H): a member owns none, and the database knows no trigger
+/// grant and no run delegated through one.
 #[tokio::test]
-async fn a_personal_trigger_starts_a_space_script_only_with_its_call_claim() -> Result<()> {
+async fn there_are_no_personal_triggers_and_no_trigger_grant() -> Result<()> {
     let w = world().await?;
-    let body = json!({"slug": "s", "script": "echo", "cron": "*/5 * * * *", "enabled": true});
-    let (_, plain) = w.cookie(&["member"]).await?;
-    let (status, problems) = w
-        .json(
-            Method::POST,
-            "/api/schedules",
-            None,
-            Some(&plain),
-            Some(body.clone()),
-        )
-        .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        problems.to_string().contains("script.echo.call"),
-        "{problems:?}"
-    );
-    let (_, granted) = w.cookie(&["member", "script.echo.call"]).await?;
-    let (status, view) = w
-        .json(
-            Method::POST,
-            "/api/schedules",
-            None,
-            Some(&granted),
-            Some(body),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{view:?}");
-    assert_eq!(view["script_scope"], "space");
-    let (status, run) = w
-        .json(
-            Method::POST,
-            "/api/schedules/s/run",
-            None,
-            Some(&granted),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{run:?}");
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_personal_trigger_reaches_its_owners_delegation_only_through_the_trigger_grant()
--> Result<()> {
-    let w = world().await?;
-    let (owner, cookie) = w.cookie(&["member"]).await?;
-    for (path, body) in [
-        (
-            "/api/authorizations",
-            json!({"slug": "my-obo", "kind": "delegated", "flow": "obo"}),
-        ),
-        (
-            "/api/instances",
-            json!({"slug": "my-inst", "service": "svc", "authorization": "my-obo"}),
-        ),
-    ] {
-        let (status, v) = w
-            .json(Method::POST, path, None, Some(&cookie), Some(body))
-            .await;
-        assert_eq!(status, StatusCode::CREATED, "{path}: {v:?}");
-    }
-    let mine = script(Scope::User(owner), "mine", "1", &["my-inst"], &[]);
-    w.stores.script().create(&mine, &Default::default()).await?;
-    let body = json!({"slug": "own", "script": "mine", "cron": "*/5 * * * *", "enabled": true});
+    let (owner, member) = w.cookie(&["member"]).await?;
     let (status, _) = w
         .json(
             Method::POST,
             "/api/schedules",
             None,
-            Some(&cookie),
-            Some(body.clone()),
+            Some(&member),
+            Some(json!({"slug": "s", "script": "echo", "cron": "*/5 * * * *"})),
         )
         .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = w
+        .create_hook(&member, json!({"slug": "mine", "verify": github()}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // With the owner's trigger grant the run delegates as them.
-    // (The sealed refresh token is never opened here: the script calls nothing.)
     use sea_orm::ConnectionTrait;
-    w.db.conn
-        .execute(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Postgres,
-            "INSERT INTO grants (id, user_id, kind, refresh_token, access_expires_at) \
+    let grant =
+        w.db.conn
+            .execute(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Postgres,
+                "INSERT INTO grants (id, user_id, kind, refresh_token, access_expires_at) \
              VALUES (gen_random_uuid(), $1, 'trigger', '{}'::jsonb, now())",
-            [owner.into()],
-        ))
-        .await?;
-    let (status, view) = w
-        .json(
-            Method::POST,
-            "/api/schedules",
-            None,
-            Some(&cookie),
-            Some(body),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{view:?}");
-    let (status, fired) = w
-        .json(
-            Method::POST,
-            "/api/schedules/own/run",
-            None,
-            Some(&cookie),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{fired:?}");
-    let run_id: uuid::Uuid = serde_json::from_value(fired["run_id"].clone())?;
-    let run = w.run(run_id).await;
-    assert_eq!(run.delegation.as_deref(), Some("trigger"));
-    assert_eq!(run.summary.initiator_user_id, Some(owner));
+                [owner.into()],
+            ))
+            .await;
+    assert!(grant.is_err(), "grants.kind took 'trigger'");
+    let delegation =
+        w.db.conn
+            .execute(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Postgres,
+                "UPDATE runs SET delegation = 'trigger'",
+            ))
+            .await;
+    // No run exists yet; the CHECK is what refuses the value, rows or not.
+    let check =
+        w.db.conn
+            .query_one(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Postgres,
+                "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint \
+             WHERE conrelid = 'runs'::regclass AND pg_get_constraintdef(oid) LIKE '%delegation%'",
+            ))
+            .await?
+            .expect("the delegation CHECK")
+            .try_get::<String>("", "def")?;
+    assert!(delegation.is_ok());
+    assert!(!check.contains("trigger"), "{check}");
     Ok(())
 }

@@ -9,8 +9,6 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub slug: String,
-    pub scope_kind: String,
-    pub owner_id: Option<Uuid>,
     pub description: Option<String>,
     pub script_id: Option<Uuid>,
     #[sea_orm(column_type = "JsonBinary")]

@@ -55,8 +55,7 @@ async fn every_built_in_plugin_installs_plans_and_checks() -> Result<()> {
             "{name}"
         );
         let package = build_script_plan(&w.stores, Scope::Space, &slug("handler")).await?;
-        let problems =
-            switchyard::trigger::check::check(&package, TriggerKind::Hook, &json!({}), false);
+        let problems = switchyard::trigger::check::check(&package, TriggerKind::Hook, &json!({}));
         assert!(problems.is_empty(), "{name}: {problems:?}");
         let hook = w
             .stores

@@ -96,11 +96,7 @@ pub(super) async fn find<C: Conn>(
             continue;
         };
         if foreign(owner) {
-            let label = match tx.hook().get(hook).await? {
-                Some(h) if matches!(h.scope, Scope::User(_)) => "personal".to_owned(),
-                _ => owner_label(owner, names),
-            };
-            conflict("hook", hook.as_str(), label);
+            conflict("hook", hook.as_str(), owner_label(owner, names));
         }
     }
     out.sort_by(|a, b| (a.kind, &a.slug).cmp(&(b.kind, &b.slug)));

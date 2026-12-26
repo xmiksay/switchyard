@@ -22,9 +22,7 @@ use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use serde_json::{Value, json};
 
-use crate::authz::EndpointGrants;
-use crate::model::{HookDef, Scope, Slug};
-use crate::server::principal::load_principal;
+use crate::model::{HookDef, Slug};
 use crate::server::state::AppState;
 use crate::store::NewDelivery;
 use crate::trigger::delivery::{
@@ -161,18 +159,9 @@ fn duplicate(id: &str) -> Response {
         .into_response()
 }
 
-/// The enabled hook `slug` whose owner (if personal) may act right now.
+/// The enabled hook `slug`.
 async fn live_hook(state: &AppState, slug: &str) -> Option<HookDef> {
     let slug: Slug = slug.parse().ok()?;
     let hook = state.stores().hook().get(&slug).await.ok().flatten()?;
-    if !hook.enabled {
-        return None;
-    }
-    if let Scope::User(owner) = hook.scope {
-        load_principal(&state.stores(), &state.cfg, owner, EndpointGrants::All)
-            .await
-            .ok()
-            .flatten()?;
-    }
-    Some(hook)
+    hook.enabled.then_some(hook)
 }

@@ -13,11 +13,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::entity::schedules;
-use crate::model::{ScheduleDef, Scope, Slug};
+use crate::model::{ScheduleDef, Slug};
 
 use super::conn::Conn;
 use super::hook::{problems_of, target_id, target_of};
-use super::{StoreError, db_err, in_scope, parse_slug, slug_taken};
+use super::{StoreError, db_err, parse_slug, slug_taken};
 
 /// What a schedule is created or replaced with. `next_run_at` is `Some` exactly when enabled.
 #[derive(Debug, Clone)]
@@ -43,19 +43,16 @@ impl<C: Conn> ScheduleStore<C> {
     pub async fn create(
         &self,
         slug: &Slug,
-        scope: Scope,
         write: &ScheduleWrite,
         created_by: Option<Uuid>,
     ) -> Result<ScheduleDef, StoreError> {
         if self.get(slug).await?.is_some() {
             return Err(slug_taken("schedule", slug));
         }
-        let script_id = target_id(&self.db, scope, write.script.as_ref()).await?;
+        let script_id = target_id(&self.db, write.script.as_ref()).await?;
         schedules::ActiveModel {
             id: Set(Uuid::new_v4()),
             slug: Set(slug.as_str().to_owned()),
-            scope_kind: Set(scope.kind().as_db().to_owned()),
-            owner_id: Set(scope.owner_id()),
             created_by: Set(created_by),
             ..fields(write, script_id)
         }
@@ -66,13 +63,7 @@ impl<C: Conn> ScheduleStore<C> {
     }
 
     pub async fn update(&self, id: Uuid, write: &ScheduleWrite) -> Result<ScheduleDef, StoreError> {
-        let row = self.row(id).await?;
-        let script_id = target_id(
-            &self.db,
-            Scope::from_owner(row.owner_id),
-            write.script.as_ref(),
-        )
-        .await?;
+        let script_id = target_id(&self.db, write.script.as_ref()).await?;
         schedules::ActiveModel {
             id: Set(id),
             updated_at: Set(Utc::now().into()),
@@ -108,21 +99,7 @@ impl<C: Conn> ScheduleStore<C> {
         }
     }
 
-    pub async fn list(&self, scope: Scope) -> Result<Vec<ScheduleDef>, StoreError> {
-        let rows = schedules::Entity::find()
-            .filter(in_scope(schedules::Column::OwnerId, scope))
-            .order_by_asc(schedules::Column::Slug)
-            .all(&self.db)
-            .await
-            .map_err(db_err("schedule::list"))?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            out.push(to_model(&self.db, row).await?);
-        }
-        Ok(out)
-    }
-
-    /// Every schedule, in every scope — what an approval re-checks.
+    /// Every schedule — the list, and what an approval re-checks.
     pub async fn all(&self) -> Result<Vec<ScheduleDef>, StoreError> {
         let rows = schedules::Entity::find()
             .order_by_asc(schedules::Column::Slug)
@@ -173,7 +150,6 @@ pub(super) async fn to_model<C: ConnectionTrait>(
     Ok(ScheduleDef {
         id: row.id,
         slug: parse_slug(&row.slug)?,
-        scope: Scope::from_owner(row.owner_id),
         description: row.description,
         target: target_of(db, row.script_id).await?,
         args: row.args,

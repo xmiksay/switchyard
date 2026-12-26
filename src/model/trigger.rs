@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Scope, Slug};
+use super::Slug;
 
 /// The longest timestamp window an `hmac` preset may accept (and the floor of the delivery
 /// retention, so a replay inside the window is always a duplicate).
@@ -304,18 +304,16 @@ impl HookLimits {
     }
 }
 
-/// What a trigger runs: the script, by slug, in its own scope. `None` once it was deleted.
+/// What a trigger runs: an approved space script, by slug. `None` once it was deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TriggerTarget {
     pub script: Slug,
-    pub scope: Scope,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HookDef {
     pub id: Uuid,
     pub slug: Slug,
-    pub scope: Scope,
     pub description: Option<String>,
     pub target: Option<TriggerTarget>,
     pub verify: Verify,
@@ -331,7 +329,6 @@ pub struct HookDef {
 pub struct ScheduleDef {
     pub id: Uuid,
     pub slug: Slug,
-    pub scope: Scope,
     pub description: Option<String>,
     pub target: Option<TriggerTarget>,
     pub args: Value,

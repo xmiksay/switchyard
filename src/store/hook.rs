@@ -1,5 +1,5 @@
-//! `hooks` façade (roadmap Fáze 3). Hooks are not versioned (approvals: `admin` changes a space
-//! hook at once), so this store writes the live row directly. The secret is sealed under AAD
+//! `hooks` façade (roadmap Fáze 3). Hooks belong to the space and are not versioned (approvals:
+//! `admin` changes a hook at once), so this store writes the live row directly. The secret is sealed under AAD
 //! `hooks\0secret\0<id>` and only ever leaves through [`HookStore::secret`], which the intake
 //! alone calls; every read model carries `has_secret` instead (I4).
 //!
@@ -17,11 +17,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::entity::{hooks, scripts};
-use crate::model::{HookDef, HookLimits, Scope, Slug, TriggerTarget, Verify};
+use crate::model::{HookDef, HookLimits, Slug, TriggerTarget, Verify};
 use crate::secret::{Aad, Sealed, Secret, SecretBackend};
 
 use super::conn::Conn;
-use super::{StoreError, db_err, in_scope, parse_slug, slug_taken};
+use super::{StoreError, db_err, parse_slug, slug_taken};
 
 fn aad(id: Uuid) -> Aad<'static> {
     Aad {
@@ -31,7 +31,7 @@ fn aad(id: Uuid) -> Aad<'static> {
     }
 }
 
-/// What a hook is created or replaced with. Its slug and scope never change.
+/// What a hook is created or replaced with. Its slug never changes.
 #[derive(Debug, Clone)]
 pub struct HookWrite {
     pub description: Option<String>,
@@ -56,7 +56,6 @@ impl<C: Conn> HookStore<C> {
     pub async fn create(
         &self,
         slug: &Slug,
-        scope: Scope,
         write: &HookWrite,
         created_by: Option<Uuid>,
     ) -> Result<HookDef, StoreError> {
@@ -64,12 +63,10 @@ impl<C: Conn> HookStore<C> {
             return Err(slug_taken("hook", slug));
         }
         let id = Uuid::new_v4();
-        let script_id = target_id(&self.db, scope, write.script.as_ref()).await?;
+        let script_id = target_id(&self.db, write.script.as_ref()).await?;
         hooks::ActiveModel {
             id: Set(id),
             slug: Set(slug.as_str().to_owned()),
-            scope_kind: Set(scope.kind().as_db().to_owned()),
-            owner_id: Set(scope.owner_id()),
             created_by: Set(created_by),
             enabled: Set(false),
             ..fields(write, script_id)?
@@ -84,13 +81,12 @@ impl<C: Conn> HookStore<C> {
     /// Replaces the hook's settings. Enabling one without a secret is a conflict.
     pub async fn update(&self, id: Uuid, write: &HookWrite) -> Result<HookDef, StoreError> {
         let row = self.row(id).await?;
-        let scope = Scope::from_owner(row.owner_id);
         if write.enabled && row.secret.is_none() {
             return Err(StoreError::Conflict(
                 "a hook cannot be enabled before its secret is set".to_owned(),
             ));
         }
-        let script_id = target_id(&self.db, scope, write.script.as_ref()).await?;
+        let script_id = target_id(&self.db, write.script.as_ref()).await?;
         hooks::ActiveModel {
             id: Set(id),
             enabled: Set(write.enabled),
@@ -172,7 +168,7 @@ impl<C: Conn> HookStore<C> {
         }
     }
 
-    /// The hook `slug`, in whatever scope holds it (slugs are global, the URL names only it).
+    /// The hook `slug`.
     pub async fn get(&self, slug: &Slug) -> Result<Option<HookDef>, StoreError> {
         let row = hooks::Entity::find()
             .filter(hooks::Column::Slug.eq(slug.as_str()))
@@ -185,21 +181,7 @@ impl<C: Conn> HookStore<C> {
         }
     }
 
-    pub async fn list(&self, scope: Scope) -> Result<Vec<HookDef>, StoreError> {
-        let rows = hooks::Entity::find()
-            .filter(in_scope(hooks::Column::OwnerId, scope))
-            .order_by_asc(hooks::Column::Slug)
-            .all(&self.db)
-            .await
-            .map_err(db_err("hook::list"))?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            out.push(to_model(&self.db, row).await?);
-        }
-        Ok(out)
-    }
-
-    /// Every hook, in every scope — what an approval re-checks.
+    /// Every hook — the list, and what an approval re-checks.
     pub async fn all(&self) -> Result<Vec<HookDef>, StoreError> {
         let rows = hooks::Entity::find()
             .order_by_asc(hooks::Column::Slug)
@@ -219,32 +201,6 @@ impl<C: Conn> HookStore<C> {
             .await
             .map_err(db_err("hook::delete"))?;
         Ok(())
-    }
-
-    /// A trigger owner's claims and whether they hold a trigger grant — what an approval's
-    /// re-check needs about them, read in its own transaction.
-    pub async fn owner_context(&self, user_id: Uuid) -> Result<(Vec<String>, bool), StoreError> {
-        let row = self
-            .db
-            .query_one(sea_orm::Statement::from_sql_and_values(
-                sea_orm::DatabaseBackend::Postgres,
-                "SELECT u.permissions, EXISTS (SELECT 1 FROM grants g \
-                 WHERE g.user_id = u.id AND g.kind = 'trigger') AS has_grant \
-                 FROM users u WHERE u.id = $1",
-                [user_id.into()],
-            ))
-            .await
-            .map_err(db_err("hook::owner_context"))?;
-        let Some(row) = row else {
-            return Ok((Vec::new(), false));
-        };
-        let perms: Value = row
-            .try_get("", "permissions")
-            .map_err(db_err("hook::owner_context"))?;
-        let has_grant: bool = row
-            .try_get("", "has_grant")
-            .map_err(db_err("hook::owner_context"))?;
-        Ok((super::json_string_array(&perms, "permissions")?, has_grant))
     }
 
     async fn row(&self, id: Uuid) -> Result<hooks::Model, StoreError> {
@@ -273,12 +229,10 @@ fn fields(write: &HookWrite, script_id: Option<Uuid>) -> Result<hooks::ActiveMod
     })
 }
 
-/// The id of the script a trigger in `scope` may target: a space trigger only a space script; a
-/// personal one its owner's own script or a space script (Rozhodnutí 3). Anything else — another
-/// user's script included — is "not found".
+/// The id of the script a trigger may target: a space script (Rozhodnutí 3). A personal one is
+/// "not found", like one that does not exist.
 pub(crate) async fn target_id<C: ConnectionTrait>(
     db: &C,
-    scope: Scope,
     script: Option<&Slug>,
 ) -> Result<Option<Uuid>, StoreError> {
     let Some(slug) = script else {
@@ -290,7 +244,7 @@ pub(crate) async fn target_id<C: ConnectionTrait>(
         .await
         .map_err(db_err("trigger::target_id"))?;
     match row {
-        Some(r) if r.owner_id.is_none() || r.owner_id == scope.owner_id() => Ok(Some(r.id)),
+        Some(r) if r.owner_id.is_none() => Ok(Some(r.id)),
         _ => Err(StoreError::Conflict(format!(
             "script {:?} does not exist",
             slug.as_str()
@@ -313,7 +267,6 @@ pub(crate) async fn target_of<C: ConnectionTrait>(
     match row {
         Some(r) => Ok(Some(TriggerTarget {
             script: parse_slug(&r.slug)?,
-            scope: Scope::from_owner(r.owner_id),
         })),
         None => Ok(None),
     }
@@ -333,7 +286,6 @@ async fn to_model<C: Conn>(db: &C, row: hooks::Model) -> Result<HookDef, StoreEr
     Ok(HookDef {
         id: row.id,
         slug: parse_slug(&row.slug)?,
-        scope: Scope::from_owner(row.owner_id),
         description: row.description.clone(),
         target: target_of(db, row.script_id).await?,
         verify,

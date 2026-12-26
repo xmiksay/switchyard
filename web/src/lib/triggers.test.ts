@@ -47,10 +47,9 @@ describe("cron and rights", () => {
     expect(cronShapeProblem("0 */5 * * * *")).toContain("6");
   });
 
-  it("leaves space triggers to admin and personal ones to their owner", () => {
-    expect(canManageTrigger(me(["member", "editor", "approver"]), { scope: "space" })).toBe(false);
-    expect(canManageTrigger(me(["member", "admin"]), { scope: "space" })).toBe(true);
-    expect(canManageTrigger(me(["member"], "u1"), { scope: "personal", owner_id: "u1" })).toBe(true);
-    expect(canManageTrigger(me(["member", "admin"], "u2"), { scope: "personal", owner_id: "u1" })).toBe(false);
+  it("leaves triggers to admin", () => {
+    expect(canManageTrigger(me(["member", "editor", "approver"]))).toBe(false);
+    expect(canManageTrigger(me(["member", "admin"]))).toBe(true);
+    expect(canManageTrigger(null)).toBe(false);
   });
 });

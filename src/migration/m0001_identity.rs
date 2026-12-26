@@ -12,7 +12,7 @@
 //! session that came from an OIDC login points at its grant; deleting the grant ends the
 //! session. An `mcp` grant (2b) belongs to one OAuth client: the codes and tokens issued on it
 //! point at it (`grant_id`, cascade), so revoking the grant ends them; a remembered consent keeps a
-//! `SET NULL` link to reuse a live grant. `trigger` is Fáze 3. Every sealed column carries
+//! `SET NULL` link to reuse a live grant. Every sealed column carries
 //! `COMMENT … 'sealed'` (the `store::sealed` registry is tested against it).
 //!
 //! Every token (session cookie, service token, OAuth code/access/refresh) is stored as a sha256
@@ -70,7 +70,7 @@ const UP: &[&str] = &[
     "CREATE TABLE grants (
         id                uuid        PRIMARY KEY,
         user_id           uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        kind              text        NOT NULL CHECK (kind IN ('session', 'mcp', 'trigger')),
+        kind              text        NOT NULL CHECK (kind IN ('session', 'mcp')),
         oauth_client_id   uuid        NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
         refresh_token     jsonb       NOT NULL,
         access_expires_at timestamptz NOT NULL,

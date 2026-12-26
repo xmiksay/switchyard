@@ -45,7 +45,6 @@ pub struct Perms {
     agent_call: BTreeSet<Slug>,
     agent_read: BTreeSet<Slug>,
     agent_write: BTreeSet<Slug>,
-    script_call: BTreeSet<Slug>,
     hook_review: BTreeSet<Slug>,
     schedule_review: BTreeSet<Slug>,
     raw: Vec<String>,
@@ -75,7 +74,6 @@ impl Perms {
                 ("agent", "call") => &mut perms.agent_call,
                 ("agent", "read") => &mut perms.agent_read,
                 ("agent", "write") => &mut perms.agent_write,
-                ("script", "call") => &mut perms.script_call,
                 ("hook", "review") => &mut perms.hook_review,
                 ("schedule", "review") => &mut perms.schedule_review,
                 _ => continue,
@@ -109,11 +107,6 @@ impl Perms {
     /// `agent.<slug>.read` (Fáze 7): the agents whose runs this user reads.
     pub fn readable_agents(&self) -> &BTreeSet<Slug> {
         &self.agent_read
-    }
-
-    /// `script.<slug>.call` (Fáze 3): a personal trigger may start this approved space script.
-    pub fn script_call(&self, slug: &Slug) -> bool {
-        self.script_call.contains(slug)
     }
 
     /// `hook.<slug>.review` / `schedule.<slug>.review` (Fáze 3): reads a space trigger's runs

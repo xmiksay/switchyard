@@ -5,7 +5,7 @@
 
 use uuid::Uuid;
 
-use crate::model::{HookDef, ScheduleDef, Scope, Slug};
+use crate::model::{HookDef, ScheduleDef, Slug};
 use crate::secret::Secret;
 
 use super::conn::{Conn, TxConn};
@@ -17,7 +17,6 @@ impl<C: Conn> HookStore<C> {
     pub async fn create_with(
         &self,
         slug: &Slug,
-        scope: Scope,
         write: &HookWrite,
         secret: Option<&Secret>,
         problems: &[String],
@@ -25,7 +24,7 @@ impl<C: Conn> HookStore<C> {
     ) -> Result<HookDef, StoreError> {
         let txn = self.db.begin().await.map_err(db_err("hook::create_with"))?;
         let hooks = HookStore::new(TxConn(&txn), self.secrets.clone());
-        let created = hooks.create(slug, scope, write, created_by).await?;
+        let created = hooks.create(slug, write, created_by).await?;
         if let Some(secret) = secret {
             hooks.set_secret(created.id, secret).await?;
         }
@@ -63,7 +62,6 @@ impl<C: Conn> ScheduleStore<C> {
     pub async fn create_with(
         &self,
         slug: &Slug,
-        scope: Scope,
         write: &ScheduleWrite,
         problems: &[String],
         created_by: Option<Uuid>,
@@ -74,7 +72,7 @@ impl<C: Conn> ScheduleStore<C> {
             .await
             .map_err(db_err("schedule::create_with"))?;
         let schedules = ScheduleStore::new(TxConn(&txn));
-        let created = schedules.create(slug, scope, write, created_by).await?;
+        let created = schedules.create(slug, write, created_by).await?;
         schedules.set_problems(created.id, problems).await?;
         let saved = schedules.get(slug).await?.ok_or(StoreError::NotFound)?;
         txn.commit()

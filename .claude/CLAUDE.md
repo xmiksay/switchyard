@@ -18,7 +18,7 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
-(hooks, schedules, `event()`, the trigger grant), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners) and Fáze 7 (agents, skills, setup, `$SY_RESULT`) have landed.
+(hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners) and Fáze 7 (agents, skills, setup, `$SY_RESULT`) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
@@ -76,8 +76,8 @@ blocks service tokens; `enable` reverses the block.
 
 **Authorization lives in `src/authz` and nowhere else** — pure, unit-tested as a claim × scope
 matrix. Claims (`member`, `editor`, `approver`, `admin`, `endpoint.<slug>.call|review`,
-`agent.<slug>.call|read|write`, and F3's `hook.<slug>.review`, `schedule.<slug>.review`,
-`script.<slug>.call`) match **exactly**. Space objects: every `member` reads (drafts
+`agent.<slug>.call|read|write`, and F3's `hook.<slug>.review`, `schedule.<slug>.review`)
+match **exactly**. Space objects: every `member` reads (drafts
 too), `editor` and `admin` write — as drafts only — while external apps, authorizations and
 credentials stay `admin`'s; `approver`/`admin` decide change sets; calling a space endpoint takes
 `admin`, `approver` or `endpoint.<slug>.call`. Personal objects: the owner only; claims never apply; an `admin` may *read*
@@ -106,7 +106,8 @@ the runs it started; an `admin` mints it (`POST /api/tokens {scope: "space"}`, `
 
 **Every definition has a scope** — the shared space or one user's personal space (`model::Scope`;
 `scope_kind` + nullable `owner_id` on `services`, `external_apps`, `authorizations`, `instances`,
-`api_calls`, `scripts`, `endpoints`, `runs`, `state_entries`, `hooks`, `schedules`). **Slugs are unique per kind across
+`api_calls`, `scripts`, `endpoints`, `runs`, `state_entries`). Hooks and schedules are
+**space-only** (Fáze H): no scope columns. **Slugs are unique per kind across
 every scope**; endpoint slugs `agents`, `runs`, `openapi` and the external-app slug `login` are
 reserved. **`authz::scope_rules` decides cross-scope references**, enforced by the stores on write
 and again by `resolve`: the space never uses anything personal; a personal instance uses only its
@@ -161,20 +162,18 @@ HTTP API, test runs (`channel = test`) and `switchyard script run` all go throug
 only with `include_raw` (the UI asks), `status_code`/`response_bytes` always.
 
 **Triggers (Fáze 3, [`approvals.md`](../docs/approvals.md#rozhodnutí-3)).** `hooks` and
-`schedules` are **not versioned** (a space one is `admin`'s, changed at once; personal: the owner)
-and target an approved **script** directly: `resolve::build_script_plan` plans it as a package
+`schedules` are **not versioned** and **space-only** (`admin`'s, changed at once; Fáze H dropped
+personal triggers and the trigger grant) and target an approved space **script** directly: `resolve::build_script_plan` plans it as a package
 (`PlanKind::Script` — its manifest and budgets, no write ceiling), runs record `endpoint_slug`
 NULL, `caller_kind = hook|schedule`, `caller_id` = the trigger, `trigger_event_id`. All of
-`server::triggers::fire` is the one start: a space trigger acts as `Subject::SpaceTrigger` (no
-rights, no delegation), a personal one as its owner through `load_principal` on **every** fire —
-a space script only with `script.<slug>.call` — delegating through the owner's **trigger grant**
-(`server::trigger_grant`, its own OIDC round, one per user) if they allowed it. The static check
+`server::triggers::fire` is the one start: a trigger acts as `Subject::SpaceTrigger` (no
+rights, no delegation). The static check
 (`trigger::check`: a hook's script takes `{}`, a schedule's its `args`, nothing reachable is
-`delegated` without that grant) refuses save/enable (`422`); `versioning::approve` re-checks every
+`delegated`) refuses save/enable (`422`); `versioning::approve` re-checks every
 trigger in its transaction and **stores `problems` instead of refusing** — every fire while
 broken is `refused`, no run. `POST /hooks/{slug}` (`server::triggers::intake`) reads no cookie or
 bearer: verify over the raw body (`trigger::verify`, `401`), `413`/`415`, dedupe on `(hook, delivery_id)`
-and, without a signed timestamp, `(hook, sha256(body))` (O5) → `200 duplicate` (before backpressure), `max_pending` → `503`, else stored then `202`. The dispatcher works the
+and, without a signed timestamp, `(hook, sha256(body))` (O5; kept past retention in `hook_seen_bodies`, cleared by a new secret) → `200 duplicate` (before backpressure), `max_pending` → `503`, else stored then `202`. The dispatcher works the
 delivery queue in Postgres (`claim_next`, `FOR UPDATE SKIP LOCKED`, `max_concurrent`) and retries
 only before the run's first `write` dispatch anywhere in its tree (`runs.first_write_at`,
 `RunLink::mark_write`, fail-closed: an unstored mark refuses the write; `state_*` does not count). The scheduler ticks over `next_run_at`: each due

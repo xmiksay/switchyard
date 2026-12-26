@@ -13,7 +13,6 @@ import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
-import ScopeBadge from "@/components/ScopeBadge.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ReplayPanel from "@/components/triggers/ReplayPanel.vue";
 import { useClipboard } from "@/composables/useClipboard";
@@ -31,7 +30,7 @@ const error = ref<string | null>(null);
 const actionErrors = ref<string[]>([]);
 const { copied, copy } = useClipboard();
 
-const manage = computed(() => (hook.value ? canManageTrigger(session.me, hook.value) : false));
+const manage = computed(() => (hook.value ? canManageTrigger(session.me) : false));
 
 async function load(): Promise<void> {
   error.value = null;
@@ -89,7 +88,6 @@ const columns: Column[] = [
     <ValidationErrors :errors="actionErrors" />
     <DetailSection title="hook">
       <dl>
-        <FieldRow label="scope"><ScopeBadge :item="hook" /></FieldRow>
         <FieldRow label="state">
           <StatusPill v-if="hook.broken" label="broken" tone="error" />
           <StatusPill v-else :label="hook.enabled ? 'enabled' : 'disabled'" :tone="hook.enabled ? 'ok' : 'neutral'" />

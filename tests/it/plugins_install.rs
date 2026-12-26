@@ -152,7 +152,6 @@ async fn collisions_are_refused_whole_and_nothing_is_written() -> Result<()> {
         .hook()
         .create(
             &slug("example-events"),
-            Scope::Space,
             &HookWrite {
                 description: None,
                 script: None,

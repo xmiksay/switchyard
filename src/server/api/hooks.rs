@@ -1,22 +1,21 @@
 //! `GET/POST /api/hooks`, `GET/PUT/DELETE /api/hooks/{slug}`, `PUT /api/hooks/{slug}/secret`
 //! (roadmap Fáze 3). Session only, like every `/api` route. A hook's secret is write-only: set
-//! with the hook or through `/secret`, never in a view (`has_secret`, I4). Not versioned — a
-//! space hook is `admin`'s and changes at once; an enabled hook must check (`422`) and have a
-//! secret.
+//! with the hook or through `/secret`, never in a view (`has_secret`, I4). Not versioned and
+//! space-only — a hook is `admin`'s and changes at once; an enabled hook must check (`422`) and
+//! have a secret.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{HookDef, HookLimits, ScopeKind, TriggerKind, Verify};
+use crate::model::{HookDef, HookLimits, TriggerKind, Verify};
 use crate::secret::Secret;
 use crate::server::state::AppState;
 use crate::store::HookWrite;
 
-use super::access::ScopeQuery;
 use super::triggers::{self, Proposed, TriggerHead};
 use super::{ApiError, Caller};
 
@@ -32,8 +31,6 @@ pub fn router() -> Router<AppState> {
 pub struct HookBody {
     #[serde(default)]
     slug: Option<String>,
-    #[serde(default)]
-    scope: ScopeKind,
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
@@ -63,7 +60,6 @@ fn view(state: &AppState, h: &HookDef) -> HookView {
     HookView {
         head: triggers::head(
             &h.slug,
-            h.scope,
             &h.description,
             &h.target,
             h.enabled,
@@ -96,7 +92,7 @@ pub(crate) async fn readable(
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| triggers::not_found(slug))?;
-    triggers::read(caller, &hook.scope, slug)?;
+    triggers::read(caller, slug)?;
     Ok(hook)
 }
 
@@ -107,26 +103,22 @@ pub(crate) async fn managed(
     slug: &str,
 ) -> Result<HookDef, ApiError> {
     let hook = readable(state, caller, slug).await?;
-    triggers::manage(caller, &hook.scope, slug)?;
+    triggers::manage(caller, slug)?;
     Ok(hook)
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<HookView>>, ApiError> {
-    let mut out = Vec::new();
-    for scope in triggers::scopes(&state, &caller, q.scope).await? {
-        let hooks = state
-            .stores()
-            .hook()
-            .list(scope)
-            .await
-            .map_err(ApiError::from_store)?;
-        out.extend(hooks.iter().map(|h| view(&state, h)));
-    }
-    Ok(Json(out))
+    triggers::read(&caller, "")?;
+    let hooks = state
+        .stores()
+        .hook()
+        .all()
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(Json(hooks.iter().map(|h| view(&state, h)).collect()))
 }
 
 async fn get_one(
@@ -164,18 +156,15 @@ async fn create(
     caller: Caller,
     Json(body): Json<HookBody>,
 ) -> Result<(StatusCode, Json<HookView>), ApiError> {
-    let scope = triggers::create_scope(&caller, body.scope)?;
+    triggers::manage(&caller, "")?;
     let slug = triggers::parse_slug(body.slug.as_deref().unwrap_or_default())?;
     let (verify, limits) = validated(&body)?;
     let secret = secret_of(&body)?;
-    let target = triggers::target(&state, &scope, body.script.as_deref()).await?;
+    let target = triggers::target(&state, body.script.as_deref()).await?;
     let problems = triggers::check(
         &state,
-        &caller,
         Proposed {
             kind: TriggerKind::Hook,
-            scope: &scope,
-            id: None,
             target: target.as_ref(),
             args: &Value::Null,
             enabled: body.enabled,
@@ -197,14 +186,7 @@ async fn create(
     state
         .stores()
         .hook()
-        .create_with(
-            &slug,
-            scope,
-            &write,
-            secret.as_ref(),
-            &problems,
-            Some(caller.id()),
-        )
+        .create_with(&slug, &write, secret.as_ref(), &problems, Some(caller.id()))
         .await
         .map_err(ApiError::from_store)?;
     let hook = readable(&state, &caller, slug.as_str()).await?;
@@ -220,14 +202,11 @@ async fn update(
     let hook = managed(&state, &caller, &slug).await?;
     let (verify, limits) = validated(&body)?;
     let secret = secret_of(&body)?;
-    let target = triggers::target(&state, &hook.scope, body.script.as_deref()).await?;
+    let target = triggers::target(&state, body.script.as_deref()).await?;
     let problems = triggers::check(
         &state,
-        &caller,
         Proposed {
             kind: TriggerKind::Hook,
-            scope: &hook.scope,
-            id: Some(hook.id),
             target: target.as_ref(),
             args: &Value::Null,
             enabled: body.enabled,

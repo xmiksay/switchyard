@@ -5,14 +5,13 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError, hooksApi } from "@/api";
-import type { HookLimits, ScopeKind, Verify } from "@/api";
+import type { HookLimits, Verify } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import ScopeSelect from "@/components/ScopeSelect.vue";
 import VerifyEditor from "@/components/triggers/VerifyEditor.vue";
 import PresetPicker from "@/components/plugins/PresetPicker.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
@@ -24,7 +23,6 @@ const router = useRouter();
 const scripts = useScriptsStore();
 
 const slugInput = ref(props.slug ?? "");
-const scope = ref<ScopeKind>("personal");
 const description = ref("");
 const script = ref<string>("");
 const verify = ref<Verify>(defaultVerify("hmac"));
@@ -41,7 +39,6 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     try {
       const h = await hooksApi.get(props.slug);
-      scope.value = h.scope;
       description.value = h.description ?? "";
       script.value = h.script ?? "";
       verify.value = h.verify;
@@ -58,7 +55,7 @@ onMounted(async () => {
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 // A space hook starts a space script; a personal one its owner's or a space script.
-const targets = computed(() => scripts.items.filter((s) => scope.value === "personal" || s.scope === "space"));
+const targets = computed(() => scripts.items.filter((s) => s.scope === "space"));
 const blocked = computed(() => !!slugProblem.value || verifyProblems(verify.value).length > 0);
 
 async function submit(): Promise<void> {
@@ -74,7 +71,7 @@ async function submit(): Promise<void> {
     secret: secret.value || undefined,
   };
   try {
-    if (props.mode === "create") await hooksApi.create({ ...body, slug: slugInput.value, scope: scope.value });
+    if (props.mode === "create") await hooksApi.create({ ...body, slug: slugInput.value });
     else if (props.slug) await hooksApi.update(props.slug, body);
     router.push(`/hooks/${props.slug ?? slugInput.value}`);
   } catch (e) {
@@ -100,16 +97,13 @@ async function submit(): Promise<void> {
           <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
             <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="github-push" />
           </FormField>
-          <FormField v-if="mode === 'create'" label="scope" required>
-            <ScopeSelect v-model="scope" />
-          </FormField>
           <FormField label="description">
             <input v-model="description" :class="fieldClass" />
           </FormField>
           <FormField label="script" help="the approved script each delivery starts; it reads the delivery as event()">
             <select v-model="script" :class="fieldClass + ' max-w-80'">
               <option value="">— none —</option>
-              <option v-for="s in targets" :key="s.slug" :value="s.slug">{{ s.slug }} ({{ s.scope }})</option>
+              <option v-for="s in targets" :key="s.slug" :value="s.slug">{{ s.slug }}</option>
             </select>
           </FormField>
           <FormField label="secret" :help="hasSecret ? 'A secret is stored. Leave blank to keep it; it is never shown again.' : 'Sealed in the database and never shown again. Needed to enable the hook.'">

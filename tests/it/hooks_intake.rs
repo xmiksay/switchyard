@@ -199,7 +199,7 @@ async fn payload_limits_and_backpressure() -> Result<()> {
 }
 
 #[tokio::test]
-async fn unknown_disabled_and_blocked_hooks_are_not_found() -> Result<()> {
+async fn unknown_and_disabled_hooks_are_not_found() -> Result<()> {
     let w = world().await?;
     let (status, body, _) = w.deliver("nope", &[], None, b"x".to_vec()).await;
     assert_eq!(
@@ -210,37 +210,11 @@ async fn unknown_disabled_and_blocked_hooks_are_not_found() -> Result<()> {
     let (status, _) = w
         .create_hook(
             &w.admin_cookie,
-            json!({"slug": "off", "scope": "space", "script": "echo", "verify": github()}),
+            json!({"slug": "off", "script": "echo", "verify": github()}),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
     let (status, _, _) = w.deliver("off", &[], None, b"x".to_vec()).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    // A personal hook whose owner was disabled.
-    let (owner, cookie) = w.cookie(&["member"]).await?;
-    let mine = trigger_support::script(
-        switchyard::model::Scope::User(owner),
-        "mine",
-        "event()",
-        &[],
-        &[],
-    );
-    w.stores.script().create(&mine, &Default::default()).await?;
-    let (status, view) = w
-        .create_hook(
-            &cookie,
-            json!({"slug": "own", "script": "mine", "verify": github(), "secret": SECRET,
-                   "enabled": true}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{view:?}");
-    assert!(view.get("secret").is_none());
-    assert_eq!(view["has_secret"], true);
-    let (status, _) = w.deliver_signed("own", "p-1", json!({})).await;
-    assert_eq!(status, StatusCode::ACCEPTED);
-    w.stores.user().set_disabled(owner, true).await?;
-    let (status, _) = w.deliver_signed("own", "p-2", json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let (status, list) = w

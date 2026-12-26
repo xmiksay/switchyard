@@ -1,8 +1,9 @@
 //! m0006 — triggers (roadmap Fáze 3): `hooks` and their `hook_deliveries`, `schedules` and their
 //! `schedule_firings`.
 //!
-//! **Triggers are not versioned** (approvals: a space hook or schedule is `admin`'s, changed at
-//! once, like a space token); what they start is. Both target an approved **script** directly
+//! **Triggers are not versioned and belong to the space alone** (approvals: a hook or schedule
+//! is `admin`'s, changed at once, like a space token; Fáze H dropped personal triggers, so there
+//! is no scope column); what they start is. Both target an approved **script** directly
 //! (`script_id`, Rozhodnutí 3/O1). Deleting the script detaches the trigger (`SET NULL`), which
 //! then reads as broken; an approval that breaks an enabled trigger still goes through and the
 //! trigger carries the reason in `problems` (O2) — every fire while it is non-empty is refused.
@@ -38,8 +39,6 @@ const UP: &[&str] = &[
     "CREATE TABLE hooks (
         id                uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
         slug              text        NOT NULL,
-        scope_kind        text        NOT NULL CHECK (scope_kind IN ('space', 'user')),
-        owner_id          uuid        NULL REFERENCES users(id) ON DELETE CASCADE,
         description       text        NULL,
         script_id         uuid        NULL REFERENCES scripts(id) ON DELETE SET NULL,
         verify            jsonb       NOT NULL,
@@ -54,7 +53,6 @@ const UP: &[&str] = &[
         created_by        uuid        NULL REFERENCES users(id) ON DELETE SET NULL,
         created_at        timestamptz NOT NULL DEFAULT now(),
         updated_at        timestamptz NOT NULL DEFAULT now(),
-        CONSTRAINT ck_hooks_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
         CONSTRAINT ck_hooks_enabled CHECK (NOT enabled OR secret IS NOT NULL),
         CONSTRAINT ux_hooks_slug UNIQUE (slug)
     )",
@@ -91,8 +89,6 @@ const UP: &[&str] = &[
     "CREATE TABLE schedules (
         id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
         slug             text        NOT NULL,
-        scope_kind       text        NOT NULL CHECK (scope_kind IN ('space', 'user')),
-        owner_id         uuid        NULL REFERENCES users(id) ON DELETE CASCADE,
         description      text        NULL,
         script_id        uuid        NULL REFERENCES scripts(id) ON DELETE SET NULL,
         args             jsonb       NOT NULL DEFAULT '{}',
@@ -105,7 +101,6 @@ const UP: &[&str] = &[
         created_by       uuid        NULL REFERENCES users(id) ON DELETE SET NULL,
         created_at       timestamptz NOT NULL DEFAULT now(),
         updated_at       timestamptz NOT NULL DEFAULT now(),
-        CONSTRAINT ck_schedules_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
         CONSTRAINT ck_schedules_enabled CHECK (enabled = (next_run_at IS NOT NULL)),
         CONSTRAINT ux_schedules_slug UNIQUE (slug)
     )",
@@ -122,11 +117,9 @@ const UP: &[&str] = &[
         CONSTRAINT ux_schedule_firings_due UNIQUE (schedule_id, scheduled_for)
     )",
     "CREATE INDEX ix_schedule_firings_fired ON schedule_firings (schedule_id, fired_at)",
-    "CREATE UNIQUE INDEX ux_grants_trigger ON grants (user_id) WHERE kind = 'trigger'",
 ];
 
 const DOWN: &[&str] = &[
-    "DROP INDEX ux_grants_trigger",
     "DROP TABLE schedule_firings",
     "DROP TABLE schedules",
     "DROP TABLE hook_seen_bodies",

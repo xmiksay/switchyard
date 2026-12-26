@@ -29,7 +29,9 @@ z api2mcp.
 (nebo je volají jejich hooky a rutiny) a nic nenastavují. Definice, instance, schvalování a
 triggery spravují **power useři** (`editor`, `approver`, `admin`). UI se navrhuje pro ně.
 Osobní agenti, osobní runnery a osobní napojení na GitHub/GitLab nejsou cílový use case.
-Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje ani nepřidává.
+Osobní prostor je proto od Fáze H zúžený: hooky, plány (cron), externí aplikace a autorizace
+`app` jsou jen ve space; osobní zůstávají služby, instance, skripty, endpointy, commandy,
+agenti, skills a runnery.
 
 | Téma | Rozhodnutí |
 |---|---|
@@ -37,12 +39,12 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Název | `switchyard`: repo `xmiksay/switchyard`, binárky `switchyard` a `switchyard-runner`, prefix `SY_`, image `ghcr.io/xmiksay/switchyard{,-runner}`. |
 | Skriptování | Rune (async). Rhai se odstraní, stávající skripty se přepíšou ručně. |
 | Definice | DB je zdroj pravdy, editor v SPA. Space věci mají historii verzí: schválená běží dál, úprava je čekající verze, sada změn se přepíná atomicky, schvalování s diffem. Formát packu a protokol runneru se navrhnou až po základním modelu. |
-| Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Slug je unikátní per druh v celém systému, stínění neexistuje. |
+| Prostory | Jeden sdílený space a osobní prostor každého uživatele. Osobní definice vidí space, space nevidí osobní. Hooky, plány, externí aplikace a autorizace `app` jsou jen ve space (Fáze H). Slug je unikátní per druh v celém systému, stínění neexistuje. |
 | Credentials | Jen přes autorizace. Space nikdy nevolá osobní instance, osobní prostor smí volat space instance (s `call`). |
-| Login a práva | OIDC (produkce). Heslový login jen pro vývoj a testy, ve výchozím stavu vypnutý (`SY_PASSWORD_LOGIN`, 2a/O1). Claim: `member`, `endpoint.<slug>.call|review` (deterministické věci), `agent.<slug>.call|read|write` (agenti, jen systémová práva), exact match, `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
+| Login a práva | OIDC (produkce). Heslový login jen pro vývoj a testy, ve výchozím stavu vypnutý (`SY_PASSWORD_LOGIN`, 2a/O1). Claim: `member`, `endpoint.<slug>.call|review` (deterministické věci), `agent.<slug>.call|read|write` (agenti, jen systémová práva), `hook|schedule.<slug>.review`, exact match, `editor` (drafty ve space), `approver`, `admin`. Každá space věc se schvaluje, volat jde jen schválená. Osobní prostor bez schvalování. |
 | Hook | Bez vlastních práv. Spouští jen schválený balíček, který běží na svém schválení (definer rights). |
 | Exekuce | Od Fáze 6 server nic nespouští: commandy běží jen na runnerech (daemon s odchozím WS, později k8s Job). Fáze 4 je spouštěla na serveru. |
-| Nasazení | Server v k8s, 1 replika ve v1. |
+| Nasazení | Server v k8s, 1 replika ve v1 (`strategy: Recreate`); jedinou instanci hlídá leader lock v Postgresu (Fáze H, [`operations.md`](operations.md)). |
 | Runnery | Space runner registruje `admin` a spouští jen schválené space věci. Osobní runner registruje kdokoli a spouští jen osobní definice vlastníka. Runner a provozovatel jsou důvěryhodní. |
 | Claude účet | Autorizace (`token` = API klíč / token předplatného, `runner_login` = existující přihlášení CLI na konkrétním runneru, za které ručí jeho provozovatel; switchyard `claude login` nikdy nevolá), povinná v instanci agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
 | Bez runneru | Fronta do `queue_ttl`, pak `expired`. |
@@ -57,7 +59,7 @@ Model je ale jednotný a vazby fungují stejně, nic se kvůli tomu nezakazuje a
 | Webhook presety | Jádro: obecné `hmac` (s volitelným timestampem) a `token`. Presety služeb dodávají pluginy. |
 | Pluginy | Entita `plugin` (jen space, `admin`), vzniklé objekty na ni odkazují (`source_plugin_id`). Manifest = konfigurace, presety a hooky nad packem formátu 2 ([`plugins.md`](plugins.md)). Instalace = drafty ke schválení. Jen veřejný webhook. Hotové: GitHub, GitLab, Slack, Telegram. Zdroj: YAML ve složce `plugins/` tohoto repa, zabalené do binárky. Chat přes Slack/Telegram později. |
 | Definice × instance | Definice nese jen „co“, nikdy token. Autorizace nese „jak“. Instance = služba + autorizace. Běh nese identitu a mintuje krátkodobé tokeny až při použití. |
-| Externí aplikace | `external_app` (IdP i forge), autorizace (`none` / `delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + autorizace + scope; schvalování každé space věci, přístup přes endpointy (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace z tokenu v requestu (krátká), z grantu session/MCP, nebo pro osobní triggery z výslovně povoleného trigger grantu. Dlouhé běhy přes nedelegované autorizace a systémové tokeny. |
+| Externí aplikace | `external_app` (IdP i forge), autorizace (`none` / `delegated` / `oauth` / `token` / `app`), instance API/MCP/repozitářů = definice + autorizace + scope; schvalování každé space věci, přístup přes endpointy (definer rights). Toky OBO, token exchange, client credentials, app installation, authorization code. Delegace z tokenu v requestu (krátká) nebo z grantu session/MCP. Externí aplikace a autorizace `app` jsou jen ve space (Fáze H). Dlouhé běhy přes nedelegované autorizace a systémové tokeny. |
 | Repozitáře | Definice nad forge app s identitou `app` / `user`, připojují se k agentovi. Klonuje runner, token obnovuje přes server. |
 | Externí MCP | Definice nad externí app, připojuje se přímo k agentovi. I4 pro ně vědomě neplatí. |
 | Secrets | Šifrované v DB (AES-GCM, klíče z `SY_SECRET_KEYS`, rotace) přes šev `SecretBackend`. **Vault/OpenBao volitelně, později** (kryptografie: Transit encrypt/decrypt a rotace klíče za `SecretBackend`, šifrované hodnoty dál v Postgresu). |
@@ -313,9 +315,6 @@ Přijato po review:
 - **Schvalovatelé jsou důvěryhodní.** `approver` má fakticky práva
   provozovatele serveru nebo runneru (spuštění kódu) a space balíček s delegovanou instancí jede
   na delegaci toho, kdo ho zavolá. Za jiného uživatele ale nevolá nikdo.
-- **Osobní triggery** (hook, cron, skript) smí volat vše, co smí volat jejich vlastník ze
-  space. Osobní hook (i s uloženým grantem) nemá žádné povinné zabezpečení navíc: jedná
-  jménem uživatele a riziko nese on.
 - **Přístupy řídí IdP.** Každý nový endpoint (`endpoint.<slug>.call`) znamená app roli v IdP.
   Nový tool v existujícím endpointu změnu v IdP nepotřebuje, jen schválení endpointu.
   Switchyard přístupy sám nepřiděluje.
@@ -393,7 +392,8 @@ Otevřená a přijatá rizika:
    permission mode Claude Code. Bez sandboxu (bubblewrap) to v1 nevynucuje.
 4. **Jedna replika serveru.** Restart podu přeruší Rune skripty a na chvíli i streamy
    (runner se znovu připojí). Dlouhé skripty by proto měly být tenké a dlouhou práci nechat
-   v commandu nebo agentovi.
+   v commandu nebo agentovi. Druhou instanci proti stejné DB nepustí leader lock (Fáze H):
+   čeká, dokud první neskončí, a ztráta zámku první instanci ukončí.
 5. **Formát stream-json** se mění mezi verzemi CLI. Tolerantní parser, fixtures z reálné verze
    a verze CLI uložená na každém runu.
 6. **Entra ID app roles:** počet rolí na aplikaci je omezený. Při velkém počtu instancí a

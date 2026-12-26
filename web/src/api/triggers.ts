@@ -1,7 +1,6 @@
 // Hooks and schedules (roadmap Fáze 3) — mirrors `src/server/api/{hooks,hook_deliveries,replay,
 // schedules}.rs`. A hook's secret is write-only: it goes out in a body and never comes back.
 import { api } from "./client";
-import type { ScopeFields, ScopeKind } from "./types";
 import type { ScriptTestResult } from "./types_runs_tokens";
 
 export type HmacAlgorithm = "sha256" | "sha512";
@@ -55,11 +54,10 @@ export interface HookLimits {
 }
 
 /** What every trigger view shares. */
-export interface TriggerHead extends ScopeFields {
+export interface TriggerHead {
   slug: string;
   description: string | null;
   script: string | null;
-  script_scope: ScopeKind | null;
   enabled: boolean;
   /** Why it may not fire; empty when it may. */
   problems: string[];
@@ -77,7 +75,6 @@ export interface HookView extends TriggerHead {
 
 export interface HookWrite {
   slug?: string;
-  scope?: ScopeKind;
   description: string | null;
   script: string | null;
   verify: Verify;
@@ -119,7 +116,6 @@ export interface ScheduleView extends TriggerHead {
 
 export interface ScheduleWrite {
   slug?: string;
-  scope?: ScopeKind;
   description: string | null;
   script: string | null;
   args: Record<string, unknown>;

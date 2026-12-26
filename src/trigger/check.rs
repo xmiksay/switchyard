@@ -6,8 +6,7 @@
 //!   schedule's script its `args`;
 //! - nothing the script can reach — its manifest's instances, and every instance of every
 //!   endpoint its `endpoint()` manifest names, recursively and conservatively whole — may use a
-//!   `delegated` authorization, unless a personal trigger runs on its owner's trigger grant: a
-//!   trigger has no user whose identity a delegation could carry.
+//!   `delegated` authorization: a trigger has no user whose identity a delegation could carry.
 
 use std::collections::BTreeSet;
 
@@ -32,13 +31,8 @@ pub fn delegated_reach(plan: &EndpointPlan) -> BTreeSet<Slug> {
 }
 
 /// The problems of a trigger of `kind` over its script's package `plan`. `args` are a
-/// schedule's; `delegation` says whether the run will carry its owner's trigger grant.
-pub fn check(
-    plan: &EndpointPlan,
-    kind: TriggerKind,
-    args: &Value,
-    delegation: bool,
-) -> Vec<String> {
+/// schedule's.
+pub fn check(plan: &EndpointPlan, kind: TriggerKind, args: &Value) -> Vec<String> {
     let mut problems = Vec::new();
     let script = plan.scripts.get(&plan.slug);
     match script {
@@ -65,17 +59,12 @@ pub fn check(
         }
     }
     let delegated = delegated_reach(plan);
-    if !delegated.is_empty() && !delegation {
+    if !delegated.is_empty() {
         let names: Vec<&str> = delegated.iter().map(Slug::as_str).collect();
         problems.push(format!(
-            "script {:?} reaches delegated instance(s) {}, which a trigger has no user for{}",
+            "script {:?} reaches delegated instance(s) {}, which a trigger has no user for",
             plan.slug.as_str(),
             names.join(", "),
-            if plan.scope.is_space() {
-                ""
-            } else {
-                " (allow your triggers to act as you: trigger grant)"
-            }
         ));
     }
     problems
@@ -179,27 +168,26 @@ mod tests {
     #[test]
     fn a_clean_script_passes() {
         let plan = package(instance("crm"), false);
-        assert!(check(&plan, TriggerKind::Hook, &json!({}), false).is_empty());
-        assert!(check(&plan, TriggerKind::Schedule, &json!({"n": 3}), false).is_empty());
+        assert!(check(&plan, TriggerKind::Hook, &json!({})).is_empty());
+        assert!(check(&plan, TriggerKind::Schedule, &json!({"n": 3})).is_empty());
     }
 
     #[test]
     fn a_hook_needs_a_script_that_takes_no_arguments() {
         let plan = package(instance("crm"), true);
-        assert_eq!(check(&plan, TriggerKind::Hook, &json!({}), false).len(), 1);
-        assert!(check(&plan, TriggerKind::Schedule, &json!({"n": 1}), false).is_empty());
+        assert_eq!(check(&plan, TriggerKind::Hook, &json!({})).len(), 1);
+        assert!(check(&plan, TriggerKind::Schedule, &json!({"n": 1})).is_empty());
         assert_eq!(
-            check(&plan, TriggerKind::Schedule, &json!({"n": "x"}), false).len(),
+            check(&plan, TriggerKind::Schedule, &json!({"n": "x"})).len(),
             1
         );
     }
 
     #[test]
-    fn a_delegated_instance_anywhere_is_a_problem_without_the_grant() {
+    fn a_delegated_instance_anywhere_is_a_problem() {
         let plan = package(delegate(instance("crm")), false);
-        let problems = check(&plan, TriggerKind::Hook, &json!({}), false);
+        let problems = check(&plan, TriggerKind::Hook, &json!({}));
         assert!(problems[0].contains("crm"), "{problems:?}");
-        assert!(check(&plan, TriggerKind::Hook, &json!({}), true).is_empty());
 
         // Through an endpoint the script calls, however deep.
         let mut outer = package(instance("crm"), false);

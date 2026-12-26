@@ -12,13 +12,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::model::{ScheduleDef, ScopeKind, TriggerKind};
+use crate::model::{ScheduleDef, TriggerKind};
 use crate::server::state::AppState;
 use crate::server::triggers::scheduler::start;
 use crate::store::{FiringRecord, FiringStatus, ScheduleWrite};
 use crate::trigger::cron;
 
-use super::access::ScopeQuery;
 use super::triggers::{self, Proposed, TriggerHead};
 use super::{ApiError, Caller};
 
@@ -35,8 +34,6 @@ pub fn router() -> Router<AppState> {
 pub struct ScheduleBody {
     #[serde(default)]
     slug: Option<String>,
-    #[serde(default)]
-    scope: ScopeKind,
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
@@ -72,7 +69,6 @@ fn view(s: &ScheduleDef) -> ScheduleView {
     ScheduleView {
         head: triggers::head(
             &s.slug,
-            s.scope,
             &s.description,
             &s.target,
             s.enabled,
@@ -96,32 +92,28 @@ async fn readable(state: &AppState, caller: &Caller, slug: &str) -> Result<Sched
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| triggers::not_found(slug))?;
-    triggers::read(caller, &s.scope, slug)?;
+    triggers::read(caller, slug)?;
     Ok(s)
 }
 
 async fn managed(state: &AppState, caller: &Caller, slug: &str) -> Result<ScheduleDef, ApiError> {
     let s = readable(state, caller, slug).await?;
-    triggers::manage(caller, &s.scope, slug)?;
+    triggers::manage(caller, slug)?;
     Ok(s)
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<ScheduleView>>, ApiError> {
-    let mut out = Vec::new();
-    for scope in triggers::scopes(&state, &caller, q.scope).await? {
-        let found = state
-            .stores()
-            .schedule()
-            .list(scope)
-            .await
-            .map_err(ApiError::from_store)?;
-        out.extend(found.iter().map(view));
-    }
-    Ok(Json(out))
+    triggers::read(&caller, "")?;
+    let found = state
+        .stores()
+        .schedule()
+        .all()
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(Json(found.iter().map(view).collect()))
 }
 
 async fn get_one(
@@ -135,9 +127,6 @@ async fn get_one(
 /// The write a body asks for, after the cron, the zone and the static check.
 async fn write_of(
     state: &AppState,
-    caller: &Caller,
-    scope: &crate::model::Scope,
-    id: Option<Uuid>,
     body: &ScheduleBody,
 ) -> Result<(ScheduleWrite, Vec<String>), ApiError> {
     let errors = cron::validate(&body.cron, &body.timezone);
@@ -147,14 +136,11 @@ async fn write_of(
     if !body.args.is_object() {
         return Err(ApiError::BadRequest("args must be an object".into()));
     }
-    let target = triggers::target(state, scope, body.script.as_deref()).await?;
+    let target = triggers::target(state, body.script.as_deref()).await?;
     let problems = triggers::check(
         state,
-        caller,
         Proposed {
             kind: TriggerKind::Schedule,
-            scope,
-            id,
             target: target.as_ref(),
             args: &body.args,
             enabled: body.enabled,
@@ -186,13 +172,13 @@ async fn create(
     caller: Caller,
     Json(body): Json<ScheduleBody>,
 ) -> Result<(StatusCode, Json<ScheduleView>), ApiError> {
-    let scope = triggers::create_scope(&caller, body.scope)?;
+    triggers::manage(&caller, "")?;
     let slug = triggers::parse_slug(body.slug.as_deref().unwrap_or_default())?;
-    let (write, problems) = write_of(&state, &caller, &scope, None, &body).await?;
+    let (write, problems) = write_of(&state, &body).await?;
     state
         .stores()
         .schedule()
-        .create_with(&slug, scope, &write, &problems, Some(caller.id()))
+        .create_with(&slug, &write, &problems, Some(caller.id()))
         .await
         .map_err(ApiError::from_store)?;
     state.triggers.schedules.notify_one();
@@ -207,7 +193,7 @@ async fn update(
     Json(body): Json<ScheduleBody>,
 ) -> Result<Json<ScheduleView>, ApiError> {
     let s = managed(&state, &caller, &slug).await?;
-    let (write, problems) = write_of(&state, &caller, &s.scope, Some(s.id), &body).await?;
+    let (write, problems) = write_of(&state, &body).await?;
     state
         .stores()
         .schedule()
@@ -260,7 +246,7 @@ async fn firings(
     Path(slug): Path<String>,
 ) -> Result<Json<Vec<FiringView>>, ApiError> {
     let s = readable(&state, &caller, &slug).await?;
-    triggers::review(&caller, TriggerKind::Schedule, &s.slug, &s.scope)?;
+    triggers::review(&caller, TriggerKind::Schedule, &s.slug)?;
     let rows = state
         .stores()
         .schedule()

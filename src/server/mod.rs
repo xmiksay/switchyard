@@ -20,7 +20,6 @@ mod run_token;
 pub mod runners;
 pub mod runs_supervisor;
 pub mod state;
-pub mod trigger_grant;
 pub mod triggers;
 
 pub use router::build_router;

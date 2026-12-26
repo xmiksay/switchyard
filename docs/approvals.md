@@ -173,30 +173,27 @@ Cílený návrh Fáze 3 (hooky a cron) nad kódem 2d; rozhodnutí uživatele maj
   jediný tool, jeho manifest (`script_instances`, `script_endpoints`), jeho rozpočty a
   `wall_clock`, **bez stropu** (manifest schváleného skriptu = definer rights).
   `runs.target_kind = script`, `runs.endpoint_slug` NULL, `caller_kind = hook | schedule`,
-  `caller_id` = slug triggeru (i u podřízených runů). Space trigger smí jen space skript,
-  osobní svůj osobní skript **nebo** schválený space skript, má-li vlastník `script.<slug>.call`
-  (nebo `admin`) — kontroluje se při uložení/zapnutí (`422`) a při **každém** spuštění
-  (`load_principal`, jinak `refused`).
+  `caller_id` = slug triggeru (i u podřízených runů). Triggery jsou od Fáze H jen ve space
+  (osobní hooky a crony, `script.<slug>.call` a trigger grant odpadly) a smí jen space skript.
 - **Kdo čte runy, doručení a spuštění:** `admin` a nová exact-match práva z IdP
-  `hook.<slug>.review` / `schedule.<slug>.review` (space trigger, run bez iniciátora); osobní
-  trigger vlastník. `approver` bez review nečte. Podřízené runy (`endpoint()`) se řídí pravidlem
+  `hook.<slug>.review` / `schedule.<slug>.review` (run bez iniciátora). `approver` bez review
+  nečte. Podřízené runy (`endpoint()`) se řídí pravidlem
   2d: log teče nahoru ke čtenáři kořene.
 - **Statická kontrola (T9):** skript existuje a jde naplánovat, hook přijme `{}` (doručení je
   `event()`), cron jeho `args`, a nic, kam skript dosáhne (manifest, tranzitivně každý endpoint z
-  `endpoints` manifestu celý), nepoužívá `delegated` autorizaci — ledaže jde o osobní trigger
-  s trigger grantem vlastníka. Uložení nebo zapnutí, které neprojde, je `422` se všemi
+  `endpoints` manifestu celý), nepoužívá `delegated` autorizaci. Uložení nebo zapnutí, které neprojde, je `422` se všemi
   problémy; vypnutý trigger se uloží s nimi.
 - **O2 — schválení, které trigger rozbije, projde.** `versioning::approve` po materializaci
   v téže transakci přepočítá všechny triggery (`trigger::recheck_all`) a uloží jejich
   `problems` (UI „broken“). Trigger se tiše nevypíná: každé spuštění s problémem skončí
   `refused` s důvodem, run nevznikne a delegovaná instance se nikdy nepoužije. Každé spuštění
   kontroluje znovu naživo (uložené `problems` jen zobrazuje a přepíše výsledkem), takže problém
-  zmizí při další kontrole (uložení triggeru, další schválení nebo spuštění), pokud už neplatí —
-  např. po novém trigger grantu. Chyba čtení definic při spuštění se neukládá (interní chyba,
+  zmizí při další kontrole (uložení triggeru, další schválení nebo spuštění), pokud už neplatí.
+  Chyba čtení definic při spuštění se neukládá (interní chyba,
   doručení hooku se zkusí znovu). Smazání
   cílového skriptu trigger odpojí (`script_id` NULL), je pak broken.
 - **O3 — přehrání (S7):** uložené doručení přehraje jen ten, kdo ho smí číst (`admin`,
-  `hook.<slug>.review`, vlastník osobního hooku), a navíc platí pravidla draft běhu (draft
+  `hook.<slug>.review`), a navíc platí pravidla draft běhu (draft
   spouští jen autor jeho čekající verze). Ostatní smí jen vložený payload. Přehrání je
   testovací run (`channel = test`) nad draftem skriptu, je-li čekající, jinak nad schváleným
   skriptem s test-run právy přehrávajícího; ověření se přeskočí, `delivery_id` má prefix
@@ -207,12 +204,13 @@ Cílený návrh Fáze 3 (hooky a cron) nad kódem 2d; rozhodnutí uživatele maj
 - **O5 — dedupe i na tělo, když podpis nekryje timestamp.** Hlavička `delivery_id` (např.
   `X-GitHub-Delivery`) podepsaná není: zachycené doručení by šlo poslat znovu s novým id a spustit
   nový run. Hook bez podepsaného timestampu (`hmac` bez `timestamp`, `token`) proto deduplikuje na
-  `(hook, delivery_id)` **i** na `(hook, sha256(body))` po celou retenci doručení: stejné tělo
+  `(hook, delivery_id)` **i** na `(hook, sha256(body))` — i po retenci doručení, otisk těla
+  zůstává v `hook_seen_bodies` (Fáze H; rotace secretu ho maže): stejné tělo
   s novým id je `200 duplicate` bez runu. Oba klíče jsou unikátní indexy
   (`hook_deliveries.body_sha256`, částečný), takže souběžná doručení téhož těla uloží jedno.
   Hook s podepsaným timestampem deduplikuje jen na `delivery_id` — replay omezuje okno (retence
   ≥ okno) a stejné tělo smí legitimně přijít znovu. Cena: odesílatel bez timestampu, který
-  posílá opakovaně identické tělo (např. stejný `ping`), dostane v retenci jen první. Ruční
+  posílá opakovaně identické tělo (např. stejný `ping`), dostane jen první. Ruční
   redelivery (`POST /api/hooks/{slug}/deliveries/{id}/redeliver`) znovu zařadí uložené
   doručení a dedupe příjmu neprochází.
 - **Odloženo:** `overlap: queue`, `catch_up: last`, sekundové pole cronu, hooky a crony v

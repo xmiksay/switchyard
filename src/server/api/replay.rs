@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::model::{Scope, TriggerTarget};
+use crate::model::TriggerTarget;
 use crate::resolve::{EndpointPlan, build_script_plan};
 use crate::runtime::TriggerEvent;
 use crate::server::state::AppState;
@@ -125,13 +125,12 @@ async fn plan_for_replay(
     caller: &Caller,
     target: &TriggerTarget,
 ) -> Result<Arc<EndpointPlan>, ApiError> {
-    if target.scope == Scope::Space
-        && let Some(plan) = draft_package_plan(
-            state,
-            caller,
-            &crate::model::EndpointItem::Script(target.script.clone()),
-        )
-        .await?
+    if let Some(plan) = draft_package_plan(
+        state,
+        caller,
+        &crate::model::EndpointItem::Script(target.script.clone()),
+    )
+    .await?
     {
         return Ok(Arc::new(plan));
     }

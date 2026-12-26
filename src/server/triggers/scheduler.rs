@@ -94,7 +94,6 @@ pub async fn start(
         kind: TriggerKind::Schedule,
         trigger_id: s.id,
         slug: &s.slug,
-        scope: s.scope,
         target: s.target.as_ref(),
         stored_problems: &s.problems,
         args: s.args.clone(),

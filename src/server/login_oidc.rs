@@ -55,9 +55,6 @@ pub(super) struct FlowState {
     /// Set when this round obtains an MCP grant at OAuth consent (2b) rather than a login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) mcp_grant: Option<super::mcp_grant::McpGrantRound>,
-    /// Set when this round obtains the user's trigger grant (Fáze 3).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) trigger_grant: Option<super::trigger_grant::TriggerGrantRound>,
 }
 
 /// `GET /login/oidc/start` — discovers the provider, mints `state`/`nonce`/PKCE, stashes them
@@ -82,7 +79,6 @@ pub async fn get_oidc_start(
         nonce: auth::new_token(),
         next,
         mcp_grant: None,
-        trigger_grant: None,
     };
     let authorize_url = match oidc::authorize_url(
         &discovery,
@@ -126,10 +122,6 @@ pub async fn get_oidc_callback(
     };
     if let Some(round) = flow.mcp_grant.clone() {
         return super::mcp_grant::callback(state, oidc_cfg, query, &flow, round, cookie_header)
-            .await;
-    }
-    if let Some(round) = flow.trigger_grant.clone() {
-        return super::trigger_grant::callback(state, oidc_cfg, query, &flow, round, cookie_header)
             .await;
     }
     if let Some(err) = query.error {
@@ -303,7 +295,6 @@ mod tests {
             nonce: "n1".into(),
             next: "/runs".into(),
             mcp_grant: None,
-            trigger_grant: None,
         };
         let encoded = encode_flow(&flow);
         let decoded = decode_flow(&encoded).expect("round trips");

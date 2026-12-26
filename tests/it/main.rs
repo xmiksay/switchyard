@@ -129,7 +129,6 @@ mod store_oidc_identity;
 mod store_service_token_endpoints;
 mod store_user_delete;
 mod trigger_check;
-mod trigger_grant;
 mod versions_api;
 mod versions_change_set;
 mod versions_slugs;

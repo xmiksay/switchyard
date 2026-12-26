@@ -30,7 +30,7 @@ fn aad(id: Uuid) -> Aad<'static> {
 
 pub struct NewGrant {
     pub user_id: Uuid,
-    /// `session`, `mcp` (2b) or `trigger` (Fáze 3: one per user, for their personal triggers).
+    /// `session` or `mcp` (2b).
     pub kind: &'static str,
     /// Exactly for an `mcp` grant: the OAuth client it was consented to.
     pub oauth_client_id: Option<Uuid>,
@@ -99,17 +99,6 @@ impl GrantStore {
             .await
             .map_err(db_err("grant::find_mcp"))?
             .map(|r| r.id))
-    }
-
-    /// The user's trigger grant (Fáze 3), if they allowed their triggers to act as them.
-    pub async fn trigger_of(&self, user_id: Uuid) -> Result<Option<GrantRecord>, StoreError> {
-        Ok(grants::Entity::find()
-            .filter(grants::Column::UserId.eq(user_id))
-            .filter(grants::Column::Kind.eq("trigger"))
-            .one(&self.db)
-            .await
-            .map_err(db_err("grant::trigger_of"))?
-            .map(to_record))
     }
 
     /// The user's grants of `kind`, newest first (`GET /api/grants`).

@@ -163,37 +163,6 @@ async fn an_overlapping_firing_is_skipped_also_for_run_now() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_personal_schedule_of_a_disabled_owner_is_refused() -> Result<()> {
-    let w = world().await?;
-    let (owner, cookie) = w.cookie(&["member"]).await?;
-    let mine =
-        trigger_support::script(switchyard::model::Scope::User(owner), "mine", "1", &[], &[]);
-    w.stores.script().create(&mine, &Default::default()).await?;
-    let (status, view) = w
-        .json(
-            Method::POST,
-            "/api/schedules",
-            None,
-            Some(&cookie),
-            Some(
-                json!({"slug": "own", "script": "mine", "cron": "*/5 * * * *",
-                        "enabled": true}),
-            ),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{view:?}");
-    w.stores.user().set_disabled(owner, true).await?;
-    let due = minute(Utc::now());
-    due_at(&w, "own", due).await;
-    let report = tick(&w.state, due).await?;
-    assert_eq!((report.started.len(), report.refused), (0, 1));
-    let all = firings(&w, "own").await;
-    assert_eq!(all[0].status, "refused");
-    assert!(all[0].error.as_deref().is_some_and(|e| e.contains("owner")));
-    Ok(())
-}
-
-#[tokio::test]
 async fn the_cron_and_its_zone_are_checked_and_previewed() -> Result<()> {
     let w = world().await?;
     for (cron, tz) in [("0 */5 * * * *", "UTC"), ("* * * * *", "Mars/Base")] {

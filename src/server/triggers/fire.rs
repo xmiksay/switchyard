@@ -1,36 +1,29 @@
-//! Starting a trigger's run (roadmap Fáze 3, T1), shared by hooks and schedules.
+//! Starting a trigger's run (roadmap Fáze 3, T1), shared by hooks and schedules. A trigger
+//! belongs to the space and acts as `Subject::SpaceTrigger` — no rights, definer rights, no
+//! delegation (`no_user_assertion`).
 //!
-//! | Trigger  | acts as                                             | delegation                 |
-//! |----------|-----------------------------------------------------|----------------------------|
-//! | space    | `Subject::SpaceTrigger` — no rights, definer rights | none (`no_user_assertion`) |
-//! | personal | its owner through the gate (`load_principal`)       | the owner's trigger grant  |
-//!
-//! Every fire re-checks live — the owner's gate and right to the script (`script.<slug>.call`)
-//! and the static check over the live plan — rather than trusting stored `problems`: a trigger
-//! broken by its definitions fails that same check (O2), while one refused only by the moment
-//! (a revoked trigger grant, a claim lost) fires again once that is fixed (O1). A refusal starts
-//! no run and never touches a delegated instance.
+//! Every fire re-checks the static check over the live plan rather than trusting stored
+//! `problems`: a trigger broken by its definitions fails that same check (O2) and fires again
+//! once a fix is approved. A refusal starts no run and never touches a delegated instance.
 
 use std::sync::Arc;
 
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::authz::{EndpointGrants, Principal};
-use crate::credential::{Delegation, GrantKind};
-use crate::model::{Scope, Slug, TriggerKind, TriggerTarget};
+use crate::authz::Principal;
+use crate::credential::Delegation;
+use crate::model::{Slug, TriggerKind, TriggerTarget};
 use crate::runtime::{ExecutorError, RunHandle, RunSpec, TriggerEvent};
-use crate::server::principal::{grant_delegation, load_principal};
 use crate::server::state::AppState;
 use crate::store::{RunCaller, RunCallerKind, RunChannel};
-use crate::trigger::{Acting, Unchecked};
+use crate::trigger::Unchecked;
 
 /// One firing of a trigger.
 pub struct Firing<'a> {
     pub kind: TriggerKind,
     pub trigger_id: Uuid,
     pub slug: &'a Slug,
-    pub scope: Scope,
     pub target: Option<&'a TriggerTarget>,
     pub stored_problems: &'a [String],
     pub args: Value,
@@ -47,81 +40,28 @@ pub enum FireError {
     Internal,
 }
 
-/// How the trigger acts right now, or why it may not act at all.
-pub async fn acting(
-    state: &AppState,
-    trigger_id: Uuid,
-    scope: &Scope,
-) -> Result<(Acting, Delegation), FireError> {
-    let stores = state.stores();
-    match scope {
-        Scope::Space => Ok((
-            Acting {
-                who: Principal::space_trigger(trigger_id),
-                delegation: false,
-            },
-            Delegation::None,
-        )),
-        Scope::User(owner) => {
-            let who = load_principal(&stores, &state.cfg, *owner, EndpointGrants::All)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "trigger: loading the owner failed");
-                    FireError::Internal
-                })?
-                .ok_or_else(|| {
-                    FireError::Refused("the owner's account may not act right now".to_owned())
-                })?;
-            let grant = stores.grant().trigger_of(*owner).await.map_err(|e| {
-                tracing::error!(error = %e, "trigger: loading the trigger grant failed");
-                FireError::Internal
-            })?;
-            let delegation = match grant {
-                Some(g) => grant_delegation(&stores, g.id, *owner, GrantKind::Trigger)
-                    .await
-                    .map_err(|e| {
-                        tracing::error!(error = %e, "trigger: building the delegation failed");
-                        FireError::Internal
-                    })?,
-                None => Delegation::None,
-            };
-            let has_grant = !matches!(delegation, Delegation::None);
-            Ok((
-                Acting {
-                    who,
-                    delegation: has_grant,
-                },
-                delegation,
-            ))
-        }
-    }
-}
-
 /// Starts the trigger's run, or says why not.
 pub async fn fire(state: &AppState, f: Firing<'_>) -> Result<RunHandle, FireError> {
-    let (acting, delegation) = acting(state, f.trigger_id, &f.scope).await?;
+    let who = Principal::space_trigger(f.trigger_id);
     let stores = state.stores();
-    let plan =
-        match crate::trigger::checked_plan(&stores, f.kind, &f.scope, f.target, &f.args, &acting)
-            .await
-        {
-            Ok(plan) => {
-                if !f.stored_problems.is_empty() {
-                    store_problems(state, f.kind, f.trigger_id, &[]).await;
-                }
-                plan
+    let plan = match crate::trigger::checked_plan(&stores, f.kind, f.target, &f.args).await {
+        Ok(plan) => {
+            if !f.stored_problems.is_empty() {
+                store_problems(state, f.kind, f.trigger_id, &[]).await;
             }
-            Err(Unchecked::Problems(problems)) => {
-                if problems != f.stored_problems {
-                    store_problems(state, f.kind, f.trigger_id, &problems).await;
-                }
-                return Err(FireError::Refused(problems.join("; ")));
+            plan
+        }
+        Err(Unchecked::Problems(problems)) => {
+            if problems != f.stored_problems {
+                store_problems(state, f.kind, f.trigger_id, &problems).await;
             }
-            Err(Unchecked::Store(e)) => {
-                tracing::error!(error = %e, "trigger: planning its script failed");
-                return Err(FireError::Internal);
-            }
-        };
+            return Err(FireError::Refused(problems.join("; ")));
+        }
+        Err(Unchecked::Store(e)) => {
+            tracing::error!(error = %e, "trigger: planning its script failed");
+            return Err(FireError::Internal);
+        }
+    };
     let (caller_kind, channel) = match f.kind {
         TriggerKind::Hook => (RunCallerKind::Hook, RunChannel::Hook),
         TriggerKind::Schedule => (RunCallerKind::Schedule, RunChannel::Schedule),
@@ -133,11 +73,11 @@ pub async fn fire(state: &AppState, f: Firing<'_>) -> Result<RunHandle, FireErro
         caller: RunCaller {
             kind: caller_kind,
             id: f.slug.as_str().to_owned(),
-            user_id: acting.who.user_id(),
+            user_id: None,
             token_id: None,
         },
-        who: acting.who,
-        delegation,
+        who,
+        delegation: Delegation::None,
         channel,
         parent: None,
         trigger: Some(TriggerEvent {

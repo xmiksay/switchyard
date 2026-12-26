@@ -53,7 +53,8 @@ proposing a **pending version** (credentials, authorizations and external apps s
 and an `approver` (or `admin`) approves or rejects a whole change set in the UI, by the hash the
 screen showed. Production keeps running the approved versions; a draft runs only for its author,
 in test runs. `SY_APPROVAL_FOUR_EYES=true` keeps the authors of a set from approving it. A personal
-space has no versions — a change applies at once.
+space has no versions — a change applies at once. Hooks, schedules, external apps and `app`
+authorizations are space-only (`admin`).
 
 **Commands** (roadmap Fáze 4, Fáze 6) are shell scripts — a list of lines run as one `/bin/sh -e`
 script, like a CI job — that **runners** run as tools; the server itself spawns no process. Typed

@@ -84,7 +84,6 @@ pub async fn process(state: AppState, d: DeliveryRecord) {
         kind: TriggerKind::Hook,
         trigger_id: hook.id,
         slug: &hook.slug,
-        scope: hook.scope,
         target: hook.target.as_ref(),
         stored_problems: &hook.problems,
         args: serde_json::json!({}),

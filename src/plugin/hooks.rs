@@ -6,7 +6,7 @@
 
 use uuid::Uuid;
 
-use crate::model::{HookLimits, Scope, Slug};
+use crate::model::{HookLimits, Slug};
 use crate::store::{Conn, HookWrite, StoreError, Stores};
 
 use super::manifest::Manifest;
@@ -57,7 +57,7 @@ pub(super) async fn sync<C: Conn>(
                     limits: HookLimits::default(),
                     enabled: false,
                 };
-                let created = hooks.create(&slug, Scope::Space, &write, author).await?;
+                let created = hooks.create(&slug, &write, author).await?;
                 tx.plugin().stamp_hook(created.id, plugin).await?;
                 out.push(change(&slug, Change::Created));
             }
