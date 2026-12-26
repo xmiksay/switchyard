@@ -177,7 +177,7 @@ pub enum ExecOutcome {
 }
 
 /// A process that ran (the main one; or, in [`ExecOutcome::SetupFailed`], the failing step).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Finished {
     pub exit_code: Option<i32>,
     pub signal: Option<i32>,
@@ -202,6 +202,26 @@ pub struct Finished {
     pub masks: Vec<String>,
 }
 
+/// By hand: `masks` are raw secrets, so only their count is printed.
+impl std::fmt::Debug for Finished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Finished")
+            .field("exit_code", &self.exit_code)
+            .field("signal", &self.signal)
+            .field("timed_out", &self.timed_out)
+            .field("stdout", &self.stdout)
+            .field("stderr", &self.stderr)
+            .field("duration", &self.duration)
+            .field("queued", &self.queued)
+            .field("runner", &self.runner)
+            .field("result", &self.result)
+            .field("state", &self.state)
+            .field("agent", &self.agent)
+            .field("masks", &format_args!("[redacted; {}]", self.masks.len()))
+            .finish()
+    }
+}
+
 /// The seam (design §11). One method: wait for capacity (at most `job.queue_ttl`), send on
 /// `started` once the first process is about to start, run the job to its end. Dropping the
 /// returned future kills the job.
@@ -223,5 +243,24 @@ impl JobExecutor for NoCommands {
         ExecOutcome::SpawnFailed(
             "this process does not run commands; run it through the server".to_owned(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_never_prints_a_mask() {
+        let f = Finished {
+            masks: vec!["hunter2-secret".to_owned(), "ghp_token".to_owned()],
+            ..Finished::default()
+        };
+        let printed = format!("{:?}", ExecOutcome::Finished(f));
+        assert!(
+            !printed.contains("hunter2") && !printed.contains("ghp_"),
+            "{printed}"
+        );
+        assert!(printed.contains("masks: [redacted; 2]"), "{printed}");
     }
 }
