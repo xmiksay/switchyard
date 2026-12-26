@@ -184,6 +184,34 @@ impl RunnerStore {
         }))
     }
 
+    /// The k8s pool's system row (Fáze 9): made if missing — space, no token, no labels — and
+    /// returned as it is (a revoked one stays revoked until it is deleted).
+    pub async fn ensure_k8s_pool(&self) -> Result<Runner, StoreError> {
+        self.db
+            .execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "INSERT INTO runners (name, scope_kind, kind, labels, token_prefix) \
+                 VALUES ($1, 'space', 'k8s', '[]', '') \
+                 ON CONFLICT (kind) WHERE kind = 'k8s' DO NOTHING",
+                [crate::model::runner::K8S_POOL_NAME.into()],
+            ))
+            .await
+            .map_err(|e| match e.sql_err() {
+                Some(sea_orm::SqlErr::UniqueConstraintViolation(_)) => StoreError::Conflict(
+                    "a daemon runner is named k8s: rename it so the k8s pool can take its name"
+                        .into(),
+                ),
+                _ => db_err("runner::ensure_k8s_pool")(e),
+            })?;
+        let row = runners::Entity::find()
+            .filter(runners::Column::Kind.eq("k8s"))
+            .one(&self.db)
+            .await
+            .map_err(db_err("runner::ensure_k8s_pool"))?
+            .ok_or(StoreError::NotFound)?;
+        to_model(row)
+    }
+
     /// Records a `hello` (and that the runner was seen).
     pub async fn hello(&self, id: Uuid, hello: serde_json::Value) -> Result<(), StoreError> {
         runners::Entity::update_many()
@@ -276,5 +304,6 @@ fn to_model(row: runners::Model) -> Result<Runner, StoreError> {
         created_at: row.created_at.with_timezone(&Utc),
         last_seen_at: row.last_seen_at.map(|d| d.with_timezone(&Utc)),
         last_hello: row.last_hello,
+        k8s: row.kind == "k8s",
     })
 }

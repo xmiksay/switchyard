@@ -300,11 +300,13 @@ fn dispatch(inner: &mut Inner) {
         };
         let lease = Uuid::new_v4();
         let (tx, msgs) = mpsc::unbounded_channel();
+        let k8s = inner.conns.get(&runner_id).is_some_and(|c| c.info.k8s);
         let assigned = Assigned {
             runner: RunnerRef {
                 id: runner_id,
                 name,
                 lease,
+                job: k8s.then(|| crate::k8s::spec::job_name(lease)),
             },
             msgs,
         };

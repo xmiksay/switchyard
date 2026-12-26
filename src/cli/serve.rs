@@ -62,22 +62,30 @@ pub async fn run() -> Result<()> {
         },
     ));
     let plans = Arc::new(PlanCache::new());
-    let state = AppState::new(conn.clone(), cfg.clone(), upstream, plans)
+    let mut state = AppState::new(conn.clone(), cfg.clone(), upstream, plans)
         .context("building the external-app token client")?
         .with_leader(leader);
+    if let Some(k8s) = &cfg.runners.k8s {
+        let api = crate::k8s::rest::RestK8s::new(k8s).context("the k8s API client")?;
+        state = state.with_k8s(Arc::new(api));
+    }
     let retention_task = retention::spawn(conn.clone(), cfg.clone());
     let runs = crate::store::RunStore::new(conn);
     runs_supervisor::interrupt_leftovers(&runs).await;
     triggers::recover(&state.stores()).await;
     drop(runs);
+    // The k8s pool joins the hub after the leftovers are interrupted (its reconcile deletes
+    // their Jobs); it acts for the leader.
+    let k8s_task = crate::k8s::pool::attach(&state).await;
     let dispatcher_task = triggers::dispatcher::spawn(state.clone());
     let scheduler_task = triggers::scheduler::spawn(state.clone());
     // What acts for the leader; stopped before draining, on any shutdown.
-    let acting = vec![
+    let mut acting = vec![
         retention_task.abort_handle(),
         dispatcher_task.abort_handle(),
         scheduler_task.abort_handle(),
     ];
+    acting.extend(k8s_task.as_ref().map(|t| t.abort_handle()));
     let supervisor_task = runs_supervisor::spawn(state.clone(), acting.clone());
 
     let commands = state.commands.clone();
@@ -119,6 +127,9 @@ pub async fn run() -> Result<()> {
     supervisor_task.abort();
     dispatcher_task.abort();
     scheduler_task.abort();
+    if let Some(t) = &k8s_task {
+        t.abort();
+    }
     // Every runner is told to cancel what it runs for this server (R6/O2).
     commands.shutdown().await;
 

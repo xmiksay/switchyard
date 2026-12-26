@@ -29,6 +29,9 @@ pub(crate) fn refused(kind: &str, outcome: RunOutcome, message: &str) -> Body {
 fn runner(exec: &mut Value, r: &Option<RunnerRef>) {
     if let Some(r) = r {
         exec["runner"] = json!({"id": r.id, "name": r.name});
+        if let Some(job) = &r.job {
+            exec["runner"]["job"] = json!(job);
+        }
         exec["lease_id"] = json!(r.lease);
     }
 }

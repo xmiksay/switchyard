@@ -165,7 +165,12 @@ impl JobExecutor for RunnerExecutor {
                 .unwrap_or_else(|_| chrono::Duration::zero());
         match self
             .runs
-            .lease(job.run_id, (runner.id, &runner.name), runner.lease, expires)
+            .lease(
+                job.run_id,
+                (runner.id, &runner.name, runner.job.as_deref()),
+                runner.lease,
+                expires,
+            )
             .await
         {
             Ok(true) => {}

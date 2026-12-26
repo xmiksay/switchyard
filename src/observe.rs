@@ -57,15 +57,18 @@ pub enum Sweep {
     Runners,
     Hooks,
     Schedules,
+    /// The k8s pool: its row, reconciling its Jobs (Fáze 9).
+    K8s,
 }
 
 impl Sweep {
-    pub const ALL: [Sweep; 5] = [
+    pub const ALL: [Sweep; 6] = [
         Sweep::Retention,
         Sweep::Runs,
         Sweep::Runners,
         Sweep::Hooks,
         Sweep::Schedules,
+        Sweep::K8s,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -75,12 +78,13 @@ impl Sweep {
             Sweep::Runners => "runners",
             Sweep::Hooks => "hooks",
             Sweep::Schedules => "schedules",
+            Sweep::K8s => "k8s",
         }
     }
 }
 
 // Process-wide on purpose: a counter only grows, and every loop of this process feeds it.
-static SWEEP_ERRORS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static SWEEP_ERRORS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 /// Counts one failure of a background loop, next to its `tracing::error!`.
 pub fn sweep_error(sweep: Sweep) {

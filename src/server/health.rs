@@ -97,7 +97,7 @@ struct Snapshot {
     deliveries_pending: i64,
     runners_connected: usize,
     runner_queue: usize,
-    sweep_errors: [(&'static str, u64); 5],
+    sweep_errors: [(&'static str, u64); 6],
 }
 
 impl Snapshot {

@@ -55,6 +55,8 @@ pub struct AppState {
     /// Where commands' processes run: a runner (Fáze 6, `exec::RunnerExecutor`); the server
     /// spawns no process itself (Rozhodnutí 6/O1).
     pub commands: Arc<dyn crate::exec::JobExecutor>,
+    /// The k8s pool (Fáze 9): `None` without `SY_K8S_NAMESPACE` (or before [`Self::with_k8s`]).
+    pub k8s: Option<Arc<crate::k8s::K8s>>,
     /// The leader lock this process holds (`serve`); `None` where nothing serves (tests).
     pub leader: Option<Arc<crate::db::Leader>>,
     /// Ends `serve` gracefully, as SIGTERM would — the leader lock was lost.
@@ -134,9 +136,21 @@ impl AppState {
             triggers: Arc::default(),
             hub,
             commands,
+            k8s: None,
             leader: None,
             shutdown: Arc::default(),
         })
+    }
+
+    /// The k8s pool over `api`, when `SY_K8S_NAMESPACE` configures one (Fáze 9).
+    pub fn with_k8s(mut self, api: Arc<dyn crate::k8s::api::K8sApi>) -> Self {
+        self.k8s = self
+            .cfg
+            .runners
+            .k8s
+            .clone()
+            .map(|cfg| Arc::new(crate::k8s::K8s::new(cfg, api)));
+        self
     }
 
     /// This state as the leader's: the supervisor watches the lock and `/healthz` reports it.

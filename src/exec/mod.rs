@@ -150,6 +150,9 @@ pub struct RunnerRef {
     pub id: Uuid,
     pub name: String,
     pub lease: Uuid,
+    /// The k8s Job it ran in (Fáze 9; the runner is then the k8s pool).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 /// How a job ended.

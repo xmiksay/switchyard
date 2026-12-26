@@ -109,7 +109,12 @@ pub struct Runner {
     pub last_seen_at: Option<DateTime<Utc>>,
     /// `{runner_version, hostname, capacity}` of its last `hello`.
     pub last_hello: Option<serde_json::Value>,
+    /// The k8s pool's system row (Fáze 9, `kind = k8s`): no token, configured by the environment.
+    pub k8s: bool,
 }
+
+/// The k8s pool's row's name; no daemon may take it.
+pub const K8S_POOL_NAME: &str = "k8s";
 
 impl Runner {
     pub fn usable(&self, now: DateTime<Utc>) -> bool {

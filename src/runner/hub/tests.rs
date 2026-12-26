@@ -211,3 +211,27 @@ fn input_goes_only_to_the_runner_holding_the_lease() {
     assert_eq!(hub.route(b, lease, turn()), Route::Delivered);
     assert!(matches!(assigned.msgs.try_recv(), Ok(LeaseMsg::Turn(_))));
 }
+
+#[test]
+fn the_k8s_pool_takes_image_jobs_and_names_their_job() {
+    let hub = Hub::default();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let pool = Uuid::new_v4();
+    let mut k8s = info("k8s", &[], 1);
+    k8s.k8s = true;
+    hub.connect(pool, k8s, tx).unwrap();
+    let (_, mut plain) = hub.enqueue(job(&[]));
+    assert!(
+        plain.try_recv().is_err(),
+        "a job without an image waits for a daemon"
+    );
+    let mut boxed = job(&[]);
+    boxed.image = Some("busybox".into());
+    let (_, mut rx) = hub.enqueue(boxed);
+    let assigned = rx.try_recv().expect("the pool takes it");
+    assert_eq!(assigned.runner.id, pool);
+    assert_eq!(
+        assigned.runner.job,
+        Some(crate::k8s::spec::job_name(assigned.runner.lease))
+    );
+}

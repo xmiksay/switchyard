@@ -16,11 +16,11 @@ impl RunStore {
     pub async fn lease(
         &self,
         run_id: Uuid,
-        runner: (Uuid, &str),
+        runner: (Uuid, &str, Option<&str>),
         lease_id: Uuid,
         expires_at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        let (runner_id, runner_name) = runner;
+        let (runner_id, runner_name, job) = runner;
         let res = self
             .db
             .execute(Statement::from_sql_and_values(
@@ -28,7 +28,8 @@ impl RunStore {
                 "UPDATE runs SET status = 'dispatched', runner_id = $2, lease_id = $3, \
                    lease_expires_at = $4, \
                    exec = COALESCE(exec, '{}'::jsonb) || jsonb_build_object( \
-                     'runner', jsonb_build_object('id', $2::uuid, 'name', $5::text), \
+                     'runner', jsonb_strip_nulls(jsonb_build_object( \
+                       'id', $2::uuid, 'name', $5::text, 'job', $6::text)), \
                      'lease_id', $3::uuid) \
                  WHERE id = $1 AND status = 'queued'",
                 [
@@ -37,6 +38,7 @@ impl RunStore {
                     lease_id.into(),
                     expires_at.into(),
                     runner_name.into(),
+                    job.map(str::to_owned).into(),
                 ],
             ))
             .await

@@ -7,6 +7,13 @@
 //! dropped quietly: the runner queued it before it saw the end. Leases outlive the connection —
 //! they are the runner's, not the socket's. A heartbeat marks the runner seen, at most every
 //! [`SEEN_EVERY`] heartbeats.
+//!
+//! A k8s job's session ([`run_job`], Fáze 9) is the pool's, for one lease: its token is spent by
+//! this `hello` (a second `hello` with it is `already_connected`), it never registers with the hub
+//! as a connection — what the launcher forwards reaches it instead — and it gets the lease right
+//! after `welcome`. Its end tells the launcher (the claim's `alive` goes).
+
+mod frames;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -17,11 +24,12 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::exec::Stream;
 use crate::model::Runner;
-use crate::runner::hub::{ConnInfo, ConnMsg, LeaseMsg, Route};
+use crate::runner::hub::{ConnInfo, ConnMsg};
 use crate::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame};
 use crate::server::state::AppState;
+
+use frames::{Tally, handle};
 
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 const MAX_REFUSALS: usize = 3;
@@ -30,6 +38,13 @@ const REFUSAL_WINDOW: Duration = Duration::from_secs(60);
 const SEEN_EVERY: u32 = 6;
 
 type Sink = futures::stream::SplitSink<WebSocket, Message>;
+type Stream = futures::stream::SplitStream<WebSocket>;
+
+/// Who the session is: a runner, and for a k8s job the one lease it may speak of.
+pub struct Peer {
+    pub runner: Runner,
+    pub only: Option<Uuid>,
+}
 
 async fn send(sink: &mut Sink, frame: &ServerFrame) -> bool {
     match serde_json::to_string(frame) {
@@ -56,27 +71,63 @@ async fn close(sink: &mut Sink, code: ErrorCode, close_code: u16, message: &str)
         .await;
 }
 
-pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
-    let (mut sink, mut stream) = socket.split();
+/// `hello` within [`HELLO_WITHIN`] at the current protocol: its runner version, hostname,
+/// capacity and the leases it still runs; `None` once the socket was answered and closed.
+async fn hello(
+    sink: &mut Sink,
+    stream: &mut Stream,
+) -> Option<(String, String, u32, BTreeSet<Uuid>)> {
     let first = tokio::time::timeout(HELLO_WITHIN, stream.next()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
-        return;
+        return None;
     };
-    let hello = match serde_json::from_str::<RunnerFrame>(&text) {
-        Ok(RunnerFrame::Hello {
-            protocol,
-            runner_version,
-            hostname,
-            capacity,
-            leases,
-        }) => (protocol, runner_version, hostname, capacity, leases),
-        _ => return close(&mut sink, ErrorCode::BadFrame, 1002, "expected hello").await,
+    let Ok(RunnerFrame::Hello {
+        protocol,
+        runner_version,
+        hostname,
+        capacity,
+        leases,
+    }) = serde_json::from_str::<RunnerFrame>(&text)
+    else {
+        close(sink, ErrorCode::BadFrame, 1002, "expected hello").await;
+        return None;
     };
-    let (protocol, runner_version, hostname, capacity, leases) = hello;
     if protocol != PROTOCOL {
         let message = format!("protocol {protocol} is not supported; supported: [{PROTOCOL}]");
-        return close(&mut sink, ErrorCode::ProtocolUnsupported, 1002, &message).await;
+        close(sink, ErrorCode::ProtocolUnsupported, 1002, &message).await;
+        return None;
     }
+    Some((runner_version, hostname, capacity, leases))
+}
+
+fn welcome(state: &AppState, runner: &Runner, name: String, job: bool) -> ServerFrame {
+    let cfg = &state.cfg.runners;
+    ServerFrame::Welcome {
+        runner_id: runner.id,
+        name,
+        scope: runner.scope.kind().as_db().to_owned(),
+        labels: runner.labels.clone(),
+        heartbeat_ms: cfg.heartbeat.as_millis() as u64,
+        lease_ttl_ms: cfg.lease_ttl.as_millis() as u64,
+        max_message_bytes: crate::runner::protocol::max_message_bytes(
+            state.cfg.commands.max_output_bytes as u64,
+        ),
+        // A job's token is spent: nothing to renew.
+        token_expires_at: if job { None } else { runner.token_expires_at },
+        token_ttl_ms: if job {
+            0
+        } else {
+            cfg.token_ttl.as_millis() as u64
+        },
+    }
+}
+
+pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    let Some((runner_version, hostname, capacity, leases)) = hello(&mut sink, &mut stream).await
+    else {
+        return;
+    };
     let capacity = capacity.clamp(1, 64) as usize;
     let (tx, mut rx) = mpsc::unbounded_channel();
     let info = ConnInfo {
@@ -101,38 +152,58 @@ pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
     if let Err(e) = state.stores().runner().hello(runner.id, hello_json).await {
         tracing::error!(error = %e, "runner: recording hello failed");
     }
-    let cfg = &state.cfg.runners;
-    let welcome = ServerFrame::Welcome {
-        runner_id: runner.id,
-        name: runner.name.clone(),
-        scope: runner.scope.kind().as_db().to_owned(),
-        labels: runner.labels.clone(),
-        heartbeat_ms: cfg.heartbeat.as_millis() as u64,
-        lease_ttl_ms: cfg.lease_ttl.as_millis() as u64,
-        max_message_bytes: crate::runner::protocol::max_message_bytes(
-            state.cfg.commands.max_output_bytes as u64,
-        ),
-        token_expires_at: runner.token_expires_at,
-        token_ttl_ms: cfg.token_ttl.as_millis() as u64,
-    };
+    let welcome = welcome(&state, &runner, runner.name.clone(), false);
     if send(&mut sink, &welcome).await {
         // Leases it still runs that this server does not know (a restart, R6/O2): stop them.
-        heartbeat(&state, &runner, &leases, &mut sink).await;
-        serve(&state, &runner, &mut sink, &mut stream, &mut rx).await;
+        heartbeat(&state, runner.id, &leases, &mut sink).await;
+        let peer = Peer { runner, only: None };
+        serve(&state, &peer, &mut sink, &mut stream, &mut rx).await;
+        state.hub.disconnect(peer.runner.id, conn_id);
+    } else {
+        state.hub.disconnect(runner.id, conn_id);
     }
-    state.hub.disconnect(runner.id, conn_id);
+}
+
+/// A k8s job's session (Fáze 9): `pool` is the pool's runner row, `token` the job token the
+/// connect checked; its `hello` spends it.
+pub async fn run_job(state: AppState, pool: Runner, token: String, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    if hello(&mut sink, &mut stream).await.is_none() {
+        return;
+    }
+    let claim = state.k8s.as_ref().and_then(|k| k.tokens.claim(&token));
+    drop(token);
+    let Some(mut claim) = claim else {
+        return close(
+            &mut sink,
+            ErrorCode::AlreadyConnected,
+            1008,
+            "already connected",
+        )
+        .await;
+    };
+    let name = crate::k8s::spec::job_name(claim.lease);
+    let welcome = welcome(&state, &pool, name, true);
+    if send(&mut sink, &welcome).await && send(&mut sink, &claim.frame).await {
+        let peer = Peer {
+            runner: pool,
+            only: Some(claim.lease),
+        };
+        serve(&state, &peer, &mut sink, &mut stream, &mut claim.rx).await;
+    }
+    // `claim.alive` goes here: the launcher learns the pod's session is over.
 }
 
 /// Renews the leases this runner holds and cancels the ones it reports but does not hold.
-async fn heartbeat(state: &AppState, runner: &Runner, leases: &BTreeSet<Uuid>, sink: &mut Sink) {
-    let (held, unknown) = state.hub.held(runner.id, leases);
+async fn heartbeat(state: &AppState, runner_id: Uuid, leases: &BTreeSet<Uuid>, sink: &mut Sink) {
+    let (held, unknown) = state.hub.held(runner_id, leases);
     let expires = chrono::Utc::now()
         + chrono::Duration::from_std(state.cfg.runners.lease_ttl)
             .unwrap_or_else(|_| chrono::Duration::zero());
     if let Err(e) = state
         .stores()
         .run()
-        .extend_leases(runner.id, &held, expires)
+        .extend_leases(runner_id, &held, expires)
         .await
     {
         tracing::error!(error = %e, "runner: renewing leases failed");
@@ -144,9 +215,9 @@ async fn heartbeat(state: &AppState, runner: &Runner, leases: &BTreeSet<Uuid>, s
 
 async fn serve(
     state: &AppState,
-    runner: &Runner,
+    peer: &Peer,
     sink: &mut Sink,
-    stream: &mut futures::stream::SplitStream<WebSocket>,
+    stream: &mut Stream,
     rx: &mut mpsc::UnboundedReceiver<ConnMsg>,
 ) {
     let silence = state.cfg.runners.lease_ttl;
@@ -182,124 +253,10 @@ async fn serve(
                     Ok(f) => f,
                     Err(_) => return close(sink, ErrorCode::BadFrame, 1002, "bad frame").await,
                 };
-                if !handle(state, runner, frame, sink, &mut tally).await {
+                if !handle(state, peer, frame, sink, &mut tally).await {
                     return;
                 }
             }
-        }
-    }
-}
-
-/// What a session counts across frames.
-struct Tally {
-    refusals: Vec<Instant>,
-    /// When `last_seen_at` was last written.
-    seen_at: Instant,
-}
-
-/// One frame; `false` ends the session.
-async fn handle(
-    state: &AppState,
-    runner: &Runner,
-    frame: RunnerFrame,
-    sink: &mut Sink,
-    tally: &mut Tally,
-) -> bool {
-    let kind = frame.kind();
-    let (lease, msg) = match frame {
-        RunnerFrame::Hello { .. } => {
-            close(sink, ErrorCode::BadFrame, 1002, "hello twice").await;
-            return false;
-        }
-        RunnerFrame::Heartbeat { leases } => {
-            heartbeat(state, runner, &leases, sink).await;
-            if tally.seen_at.elapsed() >= state.cfg.runners.heartbeat * SEEN_EVERY {
-                tally.seen_at = Instant::now();
-                if let Err(e) = state.stores().runner().seen(runner.id).await {
-                    tracing::error!(error = %e, "runner: recording last seen failed");
-                }
-            }
-            return true;
-        }
-        RunnerFrame::TokenRefresh {} => {
-            let runners = state.stores().runner();
-            return match runners.renew(runner.id, state.cfg.runners.token_ttl).await {
-                Ok((token, expires_at)) => {
-                    send(
-                        sink,
-                        &ServerFrame::Token {
-                            token,
-                            expires_at: Some(expires_at),
-                        },
-                    )
-                    .await
-                }
-                Err(e) => {
-                    tracing::error!(error = %e, "runner: renewing the token failed");
-                    true
-                }
-            };
-        }
-        RunnerFrame::TokenAck {} => {
-            if let Err(e) = state.stores().runner().promote(runner.id).await {
-                tracing::error!(error = %e, "runner: promoting the renewed token failed");
-            }
-            return true;
-        }
-        RunnerFrame::Started { lease } => (lease, LeaseMsg::Started),
-        // The `input` stream is the server's own record of the messages it sent (Fáze 8).
-        RunnerFrame::Event {
-            lease,
-            stream: Stream::Input,
-            ..
-        } => {
-            let refused = ServerFrame::Error {
-                code: ErrorCode::BadFrame,
-                lease: Some(lease),
-                message: "the input stream is written by the server only".into(),
-            };
-            return send(sink, &refused).await;
-        }
-        // Uncut: the server masks it once more and only then cuts it (`command_output`).
-        RunnerFrame::Event {
-            lease,
-            stream,
-            line,
-            ..
-        } => (lease, LeaseMsg::Event { stream, line }),
-        RunnerFrame::Finish { lease, result } => (lease, LeaseMsg::Finish(result)),
-        RunnerFrame::Turn { lease, report } => (lease, LeaseMsg::Turn(report)),
-    };
-    match state.hub.route(runner.id, lease, msg) {
-        // Not the runner's fault, and possibly many (a chatty command): not a refusal.
-        Route::Delivered | Route::Ended => true,
-        Route::Unknown { foreign } => {
-            if foreign {
-                tracing::warn!(runner_id = %runner.id, %lease, frame = kind, "a runner sent a frame for another runner's lease");
-            }
-            let refused = ServerFrame::Error {
-                code: ErrorCode::UnknownLease,
-                lease: Some(lease),
-                message: "no such lease on this runner".into(),
-            };
-            let now = Instant::now();
-            let refusals = &mut tally.refusals;
-            refusals.retain(|t| now.duration_since(*t) < REFUSAL_WINDOW);
-            refusals.push(now);
-            if !send(sink, &refused).await {
-                return false;
-            }
-            if refusals.len() >= MAX_REFUSALS {
-                close(
-                    sink,
-                    ErrorCode::UnknownLease,
-                    1008,
-                    "too many refused frames",
-                )
-                .await;
-                return false;
-            }
-            true
         }
     }
 }
