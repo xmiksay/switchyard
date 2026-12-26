@@ -108,7 +108,7 @@ async function remove(apply = false): Promise<void> {
       <CodeBlock :code="script.source" />
     </DetailSection>
 
-    <DetailSection v-if="script.output_schema" title="output schema">
+    <DetailSection title="output schema">
       <CodeBlock :code="JSON.stringify(script.output_schema, null, 2)" />
     </DetailSection>
 

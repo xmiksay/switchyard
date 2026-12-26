@@ -24,6 +24,7 @@ mod m0009_agents;
 mod m0010_agent_sessions;
 mod m0011_k8s;
 mod m0012_script_output_schema;
+mod m0013_script_output_schema_required;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -45,6 +46,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0010_agent_sessions::Migration),
             Box::new(m0011_k8s::Migration),
             Box::new(m0012_script_output_schema::Migration),
+            Box::new(m0013_script_output_schema_required::Migration),
         ]
     }
 }

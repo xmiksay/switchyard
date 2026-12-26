@@ -150,7 +150,7 @@ mod tests {
     fn strip_broken_drops_only_references_to_broken_instances() {
         use crate::pack::{PackAliasTarget, PackEndpoint, PackEndpointItem};
         let mut pack: Pack = serde_norway::from_str(
-            "version: 2\nendpoints:\n  ep:\n    items:\n      - instance: gone\n      - instance: ok\n    aliases:\n      a:\n        method: {instance: gone, method: m}\n      b:\n        method: {instance: ok, method: m}\nscripts:\n  s:\n    source: ''\n    instances: [gone, ok]\n",
+            "version: 2\nendpoints:\n  ep:\n    items:\n      - instance: gone\n      - instance: ok\n    aliases:\n      a:\n        method: {instance: gone, method: m}\n      b:\n        method: {instance: ok, method: m}\nscripts:\n  s:\n    source: ''\n    output_schema: {}\n    instances: [gone, ok]\n",
         )
         .expect("test pack parses");
         strip_broken(&mut pack, &BTreeSet::from(["gone".to_owned()]));

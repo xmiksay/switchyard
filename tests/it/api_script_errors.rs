@@ -80,7 +80,7 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
         .script()
         .create(
             &ScriptDef {
-                output_schema: None,
+                output_schema: serde_json::json!({}),
                 scope: Scope::User(owner_id),
                 slug: slug("probe"),
                 source: source.to_owned(),

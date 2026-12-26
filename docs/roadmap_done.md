@@ -398,8 +398,8 @@ api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 **Hotová** ([Rozhodnutí 10](#rozhodnutí-10)): pluginy `github`/`gitlab` 1.1.0, vzorové packy
 [`examples/forge/`](../examples/forge/), e2e hook → handler → session → checkout → poznámka přes
 api_call nad falešným GitLabem (`tests/it/forge_e2e.rs`), runbook v
-[`operations.md`](operations.md) §8. Ruční přepnutí na reálném GitHubu a GitLabu provede
-uživatel a výsledek zapíše do PR.
+[`operations.md`](operations.md) §8. Ruční přepnutí na reálném GitHubu a GitLabu se
+**odkládá do nasazení**: služba zatím nasazená není, ověří se při prvním nasazení podle runbooku.
 
 #### Rozhodnutí 10
 
@@ -418,8 +418,8 @@ uživatel a výsledek zapíše do PR.
 - **Co z `agent` odpadne (Q4):** tool approvals v chatu, per-task Postgres, NVM, statistiky
   a GitHub App / label-mode se nestaví ani nepopisují jako náhrada.
 - **Výstupní schéma skriptů:** `output_schema` skriptu je volitelné (validuje se na konci runu,
-  MCP `outputSchema` a `structuredContent`); skripty pluginů ho mít musí. Povinnost pro všechny
-  skripty rozhodne Fáze 11.
+  MCP `outputSchema` a `structuredContent`); skripty pluginů ho mít musí. Fáze 11 ho udělala
+  povinným pro všechny skripty (m0013).
 - **Checkout libovolného repa:** URL kroku `checkout` smí mít placeholdery `{param}` jen
   v cestě (origin zůstává statický, I5), každý parametr musí mít `pattern` a hodnota projde
   pravidly refu.

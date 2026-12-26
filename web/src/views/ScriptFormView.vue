@@ -40,7 +40,7 @@ function toggleCommand(slug: string, on: boolean): void {
 }
 
 function blank(): PackScript {
-  return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [] };
+  return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [], output_schema: {} };
 }
 
 function toggleEndpoint(slug: string, on: boolean): void {
@@ -67,7 +67,7 @@ onMounted(async () => {
     if (existing) {
       form.value = { ...existing };
       scope.value = existing.scope;
-      schemaText.value = existing.output_schema ? JSON.stringify(existing.output_schema, null, 2) : "";
+      schemaText.value = JSON.stringify(existing.output_schema, null, 2);
     }
     loading.value = false;
   } else {
@@ -75,13 +75,9 @@ onMounted(async () => {
   }
 });
 
-// Fáze 10: an optional output contract; empty = none.
-const schemaText = ref("");
+// The output contract is mandatory (Fáze 11); `{}` accepts any value.
+const schemaText = ref("{}");
 function applySchema(): string[] {
-  if (!schemaText.value.trim()) {
-    delete form.value.output_schema;
-    return [];
-  }
   const schema = parseJsonField<Record<string, unknown>>("output schema", schemaText.value, "object");
   if ("error" in schema) return [schema.error];
   form.value.output_schema = schema.value;
@@ -225,10 +221,10 @@ async function submit(apply = false): Promise<void> {
         <InputSchemaPreview :params="form.params" />
       </DetailSection>
 
-      <DetailSection title="output schema (optional)">
+      <DetailSection title="output schema">
         <p class="mb-3 text-xs text-ink-dim">
           A JSON Schema the script's value must conform to at the end of a run — a mismatch fails the run
-          (`output_schema_violation`). An object schema becomes the tool's MCP `outputSchema`. Leave empty for no contract.
+          (`output_schema_violation`). An object schema becomes the tool's MCP `outputSchema`. `{}` accepts any value.
         </p>
         <textarea v-model="schemaText" rows="6" spellcheck="false" class="font-mono" :class="textareaClass" />
       </DetailSection>

@@ -24,7 +24,7 @@ async fn production_runs_the_approved_version_and_the_author_the_draft() -> Resu
     for (path, body) in [
         (
             "/api/scripts",
-            json!({"slug": "answer", "scope": "space", "source": "1"}),
+            json!({"slug": "answer", "scope": "space", "output_schema": {}, "source": "1"}),
         ),
         (
             "/api/endpoints",
@@ -70,7 +70,7 @@ async fn production_runs_the_approved_version_and_the_author_the_draft() -> Resu
         &editor_cookie,
         Method::PUT,
         "/api/scripts/answer",
-        Some(json!({"source": "2"})),
+        Some(json!({"output_schema": {}, "source": "2"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{resp:?}");
@@ -160,7 +160,7 @@ async fn the_approval_screen_is_session_only_and_checks_role_and_hash() -> Resul
         &editor,
         Method::POST,
         "/api/scripts",
-        Some(json!({"slug": "s", "scope": "space", "source": "1"})),
+        Some(json!({"slug": "s", "scope": "space", "output_schema": {}, "source": "1"})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{resp:?}");
@@ -169,7 +169,7 @@ async fn the_approval_screen_is_session_only_and_checks_role_and_hash() -> Resul
         &member,
         Method::POST,
         "/api/scripts",
-        Some(json!({"slug": "s2", "scope": "space", "source": "1"})),
+        Some(json!({"slug": "s2", "scope": "space", "output_schema": {}, "source": "1"})),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a member proposes nothing");
@@ -178,7 +178,7 @@ async fn the_approval_screen_is_session_only_and_checks_role_and_hash() -> Resul
         &approver,
         Method::POST,
         "/api/scripts",
-        Some(json!({"slug": "s3", "scope": "space", "source": "1"})),
+        Some(json!({"slug": "s3", "scope": "space", "output_schema": {}, "source": "1"})),
     )
     .await;
     assert_eq!(

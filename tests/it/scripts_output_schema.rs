@@ -1,6 +1,6 @@
-//! Fáze 10: a script's optional `output_schema` — checked on save, validated against the value
-//! at the end of a run (`output_schema_violation`), and offered as MCP `outputSchema` with
-//! `structuredContent`. A script without one behaves as before.
+//! A script's `output_schema` (Fáze 10, mandatory since Fáze 11) — checked on save, validated
+//! against the value at the end of a run (`output_schema_violation`), and offered as MCP
+//! `outputSchema` with `structuredContent` when it is an object schema. `{}` accepts any value.
 
 use crate::api_support;
 
@@ -14,20 +14,17 @@ fn schema() -> Value {
     json!({"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}})
 }
 
-async fn script(h: &Harness, slug: &str, source: &str, output_schema: Option<Value>) {
-    let mut body = json!({"slug": slug, "source": source, "params": [], "instances": [],
-                          "budgets": {}, "tags": []});
-    if let Some(s) = output_schema {
-        body["output_schema"] = s;
-    }
+async fn script(h: &Harness, slug: &str, source: &str, output_schema: Value) {
+    let body = json!({"slug": slug, "source": source, "params": [], "instances": [],
+                      "budgets": {}, "tags": [], "output_schema": output_schema});
     let (status, resp) = admin(h, Method::POST, "/api/scripts", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{resp:?}");
 }
 
 async fn seed(h: &Harness) {
-    script(h, "good", "#{\"a\": 1}", Some(schema())).await;
-    script(h, "bad", "#{\"a\": \"x\"}", Some(schema())).await;
-    script(h, "free", "#{\"a\": \"x\"}", None).await;
+    script(h, "good", "#{\"a\": 1}", schema()).await;
+    script(h, "bad", "#{\"a\": \"x\"}", schema()).await;
+    script(h, "free", "#{\"a\": \"x\"}", json!({})).await;
     let (status, resp) = admin(
         h,
         Method::POST,
@@ -135,5 +132,22 @@ async fn an_invalid_schema_is_refused_on_save() -> Result<()> {
     .await;
     assert!(status.is_client_error(), "{status} {resp:?}");
     assert!(resp.to_string().contains("output_schema"), "{resp:?}");
+    h.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_script_without_a_schema_is_refused_on_save() -> Result<()> {
+    let h = setup().await?;
+    let (status, resp) = admin(
+        &h,
+        Method::POST,
+        "/api/scripts",
+        Some(
+            json!({"slug": "x", "source": "1", "params": [], "instances": [], "budgets": {},
+                    "tags": []}),
+        ),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status} {resp:?}");
     h.db.teardown().await
 }

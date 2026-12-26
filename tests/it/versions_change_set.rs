@@ -57,7 +57,7 @@ fn call(service: &str, name: &str) -> ApiCall {
 
 fn script(name: &str, instance: &Slug) -> ScriptDef {
     ScriptDef {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         scope: Scope::Space,
         slug: slug(name),
         source: "pub async fn main(args) { 1 }".to_owned(),
@@ -342,8 +342,8 @@ async fn an_invalid_switch_rolls_back_entirely() -> Result<()> {
     use sea_orm::ConnectionTrait;
     db.conn
         .execute_unprepared(&format!(
-            "INSERT INTO scripts (scope_kind, owner_id, slug, source) \
-             VALUES ('user', '{mallory}', 'late', '()')"
+            "INSERT INTO scripts (scope_kind, owner_id, slug, source, output_schema) \
+             VALUES ('user', '{mallory}', 'late', '()', '{{}}')"
         ))
         .await?;
 

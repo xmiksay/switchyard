@@ -145,7 +145,7 @@ drafty bez autora a secrets nebere. Odinstalace jen v UI a API.
 | **slack** 1.0.1 | `slack-post-message` (write), `slack-conversations-history` (read) | `slack-notify(channel, text, thread?)` (`ok:false` → `Err`), `slack-normalize` → `#{type, user, channel, text, thread, ts}` | `slack-events`: `hmac` `v0=` s timestampem (300 s), `type_pointer: /event/type`, `challenge` (O2) | `token` (bot) |
 | **telegram** 1.0.1 | `telegram-send-message` (write), `telegram-get-me` (read) | `telegram-notify(chat_id, text)`, `telegram-normalize` → `#{chat_id, from, text, message_id}` | `telegram-updates`: `token` v `x-telegram-bot-api-secret-token` | `token` jako předpona cesty `/bot{token}` (O3) |
 
-Každý skript pluginu má `output_schema` (Fáze 10; validace manifestu ho vyžaduje): handler staví
+Každý skript pluginu má `output_schema` (Fáze 10; od Fáze 11 povinné pro každý skript): handler staví
 na tvaru normalizace a nesoulad je chyba runu (`output_schema_violation`), ne tichá změna.
 Chybějící hodnoty jsou `null`, seznamy prázdné. `newly_assigned` / `newly_labeled` jsou
 přiřazení a labely, které přidala právě tato událost (GitHub `assigned`/`labeled`, GitLab

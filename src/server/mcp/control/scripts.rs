@@ -56,9 +56,16 @@ fn pack_script_schema() -> Value {
                     the resulting tool. Without one, the tool falls back to a generic \
                     \"script: <name>\" label."
             },
-            "tags": tags_schema()
+            "tags": tags_schema(),
+            "output_schema": {
+                "type": "object",
+                "description": "Mandatory JSON Schema (draft 2020-12) the script's value must \
+                    conform to; a run whose value does not fails `output_schema_violation`. \
+                    `{}` accepts any value; an object schema becomes the tool's MCP \
+                    `outputSchema`."
+            }
         },
-        "required": ["source"]
+        "required": ["source", "output_schema"]
     })
 }
 

@@ -23,7 +23,7 @@ fn value(n: i64) -> StateWrite {
 /// A pending space script's version id — a real layer key (`state_entries.layer` references it).
 async fn pending_layer(stores: &Stores, user: uuid::Uuid, slug: &str) -> Result<uuid::Uuid> {
     let script = ScriptDef {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         scope: Scope::Space,
         slug: slug.parse()?,
         source: "1".into(),

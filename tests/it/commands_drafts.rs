@@ -224,7 +224,7 @@ async fn a_script_reaches_only_its_manifest() -> Result<()> {
             "/api/scripts",
             None,
             Some(&cookie),
-            Some(json!({"slug": "mine", "source": "1", "commands": ["echo-tok"]})),
+            Some(json!({"slug": "mine", "output_schema": {}, "source": "1", "commands": ["echo-tok"]})),
         )
         .await;
     assert!(status.is_client_error(), "{status} {body:?}");

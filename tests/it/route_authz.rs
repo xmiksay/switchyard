@@ -244,7 +244,7 @@ async fn alices(h: &Harness) -> Result<Mine> {
         h,
         &cookie,
         "/api/scripts",
-        json!({"slug": "a-script", "source": "1"}),
+        json!({"slug": "a-script", "output_schema": {}, "source": "1"}),
     )
     .await?;
     created(

@@ -127,7 +127,7 @@ mod tests {
 
     fn script(name: &str, required: bool) -> ScriptDef {
         ScriptDef {
-            output_schema: None,
+            output_schema: serde_json::json!({}),
             scope: Scope::Space,
             slug: slug(name),
             source: "1".into(),

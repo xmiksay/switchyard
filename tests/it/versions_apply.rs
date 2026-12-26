@@ -35,7 +35,7 @@ async fn live_script(h: &Harness, slug: &str) -> Result<bool> {
 }
 
 fn script(slug: &str) -> Value {
-    json!({"slug": slug, "scope": "space", "source": "1"})
+    json!({"slug": slug, "scope": "space", "output_schema": {}, "source": "1"})
 }
 
 #[tokio::test]

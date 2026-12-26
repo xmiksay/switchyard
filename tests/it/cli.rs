@@ -199,7 +199,7 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
     // (I1) before any HTTP happens, giving a deterministic runtime failure with a known line,
     // with no dependency on fixture behaviour. Listed on the "demo" endpoint below.
     let broken = ScriptDef {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         scope: Scope::User(owner),
         slug: slug("broken-script"),
         source: "let x = 1;\napi(\"demo\", \"not-declared\", #{}).await.unwrap();\n".to_owned(),

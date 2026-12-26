@@ -196,6 +196,7 @@ async fn a_session_can_create_a_script() -> Result<()> {
 
     let script_body = json!({
         "slug": "script-write",
+        "output_schema": {},
         "source": "let r = api(\"inst-for-script-write\", \"call-for-script-write\", #{}); r",
         "instances": ["inst-for-script-write"]
     });

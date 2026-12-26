@@ -128,6 +128,7 @@ async fn a_draft_calls_an_approved_endpoint_only_as_its_author_could() -> Result
         // The editor's draft of via-b: a pending version they authored.
         let draft = endpoint_script(Scope::Space, "via-b", "b");
         let body = json!({
+            "output_schema": {},
             "source": draft.source,
             "params": [{"name": "tool", "location": "local", "type": "string",
                         "required": true, "position": 0}],
@@ -168,7 +169,7 @@ async fn a_draft_calls_an_approved_endpoint_only_as_its_author_could() -> Result
 /// script `via-bm-<max>` — `endpoint("bm", "three", ..)` under `max_calls = max`.
 async fn shared_budget_world(w: &World, maxes: &[u32]) -> Result<()> {
     let three = ScriptDef {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         scope: Scope::Space,
         slug: slug("three"),
         source: "api(\"svc-inst\", \"get-item\", #{ id: id }).await?;\n\

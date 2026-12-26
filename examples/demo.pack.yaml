@@ -104,6 +104,12 @@ scripts:
       - demo
     budgets:
       max_calls: 5
+    output_schema:
+      type: object
+      required: [count, first]
+      properties:
+        count: {type: integer}
+        first: {type: [object, "null"]}
     tags:
       - demo
   item-title:
@@ -122,6 +128,8 @@ scripts:
         position: 0
     endpoints:
       - demo
+    output_schema:
+      type: string
     tags:
       - demo
 

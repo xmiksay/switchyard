@@ -241,6 +241,7 @@ async fn a_space_definition_cannot_reference_a_personal_one() -> Result<()> {
     let script = json!({
         "slug": "space-script",
         "scope": "space",
+        "output_schema": {},
         "source": "pub async fn main(args) { Ok(args) }",
         "instances": ["mine-inst"]
     });

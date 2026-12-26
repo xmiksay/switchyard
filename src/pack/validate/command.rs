@@ -79,7 +79,7 @@ commands:
 endpoints:
   ops: {write_ceiling: write, items: [{command: dig}]}
 scripts:
-  s: {source: "1", commands: [dig]}
+  s: {source: "1", commands: [dig], output_schema: {}}
 "#,
         );
         assert_eq!(validate(&p), Ok(()));
@@ -104,7 +104,7 @@ commands:
 endpoints:
   ro: {items: [{command: bad}]}
 scripts:
-  s: {source: "1", commands: [missing]}
+  s: {source: "1", commands: [missing], output_schema: {}}
 "#,
         );
         let errors: Vec<String> = validate(&p)

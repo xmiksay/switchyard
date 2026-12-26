@@ -84,7 +84,7 @@ async fn instance(
 
 fn script(owner_id: uuid::Uuid, name: &str, instances: &[&Slug], budgets: Budgets) -> ScriptDef {
     ScriptDef {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         scope: Scope::User(owner_id),
         slug: slug(name),
         source: "()".to_owned(),

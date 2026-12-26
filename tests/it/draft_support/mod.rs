@@ -83,7 +83,7 @@ pub fn probe_on(instance: &str, method: &str) -> Value {
     let source = format!(
         r#"match api("{instance}", "{method}", #{{}}).await {{ Ok(v) => v, Err(e) => e }}"#
     );
-    json!({"source": source, "instances": [instance]})
+    json!({"output_schema": {}, "source": source, "instances": [instance]})
 }
 
 /// `cookie` drafts script `probe` (calling `method` of `instance`) and endpoint `ep-draft`

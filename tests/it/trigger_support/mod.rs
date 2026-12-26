@@ -47,7 +47,7 @@ pub fn script(
     endpoints: &[&str],
 ) -> ScriptDef {
     ScriptDef {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         scope,
         slug: slug(name),
         source: source.to_owned(),

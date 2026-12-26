@@ -60,8 +60,7 @@ pub(crate) fn output_schema<'a>(plan: &'a EndpointPlan, target: &ToolTarget) -> 
         ToolTarget::Script(slug) => plan
             .scripts
             .get(slug)
-            .and_then(|s| s.output_schema.as_ref())
-            .and_then(crate::schema::output::mcp_output_schema),
+            .and_then(|s| crate::schema::output::mcp_output_schema(&s.output_schema)),
         ToolTarget::Method { .. } => None,
     }
 }
@@ -270,7 +269,7 @@ mod tests {
     fn a_script_tool_falls_back_to_a_generic_description_when_undocumented() {
         let mut plan = empty_plan();
         let script = crate::model::ScriptDef {
-            output_schema: None,
+            output_schema: serde_json::json!({}),
             scope: crate::model::Scope::Space,
             slug: "compose".parse().unwrap(),
             source: "()".to_owned(),

@@ -28,11 +28,7 @@ fn normalize(name: &str, event: Value) -> Value {
     let text = serde_json::to_string(&event.to_string()).expect("json");
     let source = format!("let event = {text};\n{}", script.source);
     let value = crate::script::engine::eval_for_test(&source).expect("the normalizer runs");
-    let schema = script
-        .output_schema
-        .as_ref()
-        .expect("a plugin script has a schema");
-    if let Err(errors) = crate::schema::output::validate(schema, &value) {
+    if let Err(errors) = crate::schema::output::validate(&script.output_schema, &value) {
         panic!("{name}: {errors:?} in {value}");
     }
     value

@@ -56,7 +56,7 @@ fn a_top_level_auth_providers_key_is_rejected_outright() {
 /// A v1 pack's script `callable` and endpoint `tag_expr` are refused, not ignored.
 #[test]
 fn v1_callable_and_tag_expr_are_rejected() {
-    let yaml = "version: 2\nscripts:\n  s:\n    source: \"1\"\n    callable: {a: b}\nendpoints:\n  e:\n    tag_expr: has(x)\n";
+    let yaml = "version: 2\nscripts:\n  s:\n    source: \"1\"\n    output_schema: {}\n    callable: {a: b}\nendpoints:\n  e:\n    tag_expr: has(x)\n";
     let pack: Pack = serde_norway::from_str(yaml).expect("parses");
     let errors = validate(&pack).unwrap_err();
     let text = format!("{errors:?}");

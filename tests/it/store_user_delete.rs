@@ -78,7 +78,7 @@ async fn deleting_a_user_removes_their_2b_definitions() -> Result<()> {
     sql(&db, &format!("UPDATE instances SET authorization_id = (SELECT id FROM authorizations WHERE slug = 'my-auth') WHERE slug = '{inst}'")).await?;
 
     let script = ScriptDef {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         scope,
         slug: slug("my-script"),
         source: "()".to_owned(),

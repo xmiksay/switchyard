@@ -320,7 +320,7 @@ async fn the_space_never_uses_anything_personal_and_a_listed_instance_stays() ->
         &h,
         Method::POST,
         "/api/scripts",
-        Some(json!({"slug": "space-script", "scope": "space", "source": "()", "instances": ["mine-inst"]})),
+        Some(json!({"slug": "space-script", "scope": "space", "output_schema": {}, "source": "()", "instances": ["mine-inst"]})),
     )
     .await;
     assert!(status.is_client_error(), "{resp:?}");

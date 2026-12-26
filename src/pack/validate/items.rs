@@ -153,9 +153,7 @@ pub(super) fn validate_script(
             message: format!("kind {:?} is not supported (only \"rune\")", script.kind),
         });
     }
-    if let Some(schema) = &script.output_schema
-        && let Err(message) = crate::schema::output::check(schema)
-    {
+    if let Err(message) = crate::schema::output::check(&script.output_schema) {
         errors.push(ValidationError::Script {
             slug: slug.to_owned(),
             message,

@@ -250,7 +250,7 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
         .script()
         .create(
             &ScriptDef {
-                output_schema: None,
+                output_schema: serde_json::json!({}),
                 scope: h.admin_scope(),
                 slug: slug("three-calls"),
                 source: THREE_CALLS_SCRIPT.to_owned(),

@@ -271,10 +271,8 @@ pub struct PackScript {
     pub description: Option<String>,
     #[serde(default)]
     pub tags: BTreeSet<String>,
-    /// The JSON Schema its value must conform to (Fáze 10): optional, left out when absent so the
-    /// hash of a script without one does not change.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<serde_json::Value>,
+    /// The JSON Schema its value must conform to — mandatory (Fáze 11; `{}` accepts anything).
+    pub output_schema: serde_json::Value,
 }
 
 /// One endpoint item: `{instance: x}`, `{script: y}` or `{endpoint: z}` (nested, roadmap 2d).

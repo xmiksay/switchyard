@@ -224,16 +224,15 @@ O2: `verify.challenge`; O3: a `token` in the path (`placement = path_prefix`, on
 **The forge agent (Fáze 10, [Rozhodnutí 10](../docs/roadmap_done.md#rozhodnutí-10)) replaces `agent`.**
 The `github`/`gitlab` plugins (1.1.0) bring only building blocks: comment/list api_calls,
 normalizers with an `output_schema` (`newly_assigned`, `newly_labeled`, comment/note text,
-branches; every plugin script must have one, `plugin::manifest_check`, which also refuses
-`commands`, `agents` and `skills` in a manifest) and GitHub's `github-git` instance for checkouts
+branches; `plugin::manifest_check` refuses `commands`, `agents` and `skills` in a manifest) and GitHub's `github-git` instance for checkouts
 (GitLab's `gitlab` instance serves both). The agent, its skill and the hook handler are the
 example packs `examples/forge/{github,gitlab}-agent.pack.yaml` an admin imports, adapts and
 approves; the handler maps events (assignment, label, `@bot` mention; its own bot ignored) to one
 session per issue in state `forge`. No push, no author filtering. A checkout URL may carry
 `{param}` placeholders in its path only (`setup::url_template`), and an agent's setup instance
-need not travel in its pack (the plan checks it). A script may declare an optional
-`output_schema` (m0012): checked on save, enforced on its value (`output_schema_violation`), MCP
-`outputSchema` + `structuredContent`. Tests: `tests/it/forge_support` (+ `gitlab`: fake GitLab
+need not travel in its pack (the plan checks it). Every script declares an `output_schema`
+(m0012, mandatory since Fáze 11 / m0013; `{}` accepts anything): checked on save, enforced on its
+value (`output_schema_violation`), an object one is MCP `outputSchema` + `structuredContent`. Tests: `tests/it/forge_support` (+ `gitlab`: fake GitLab
 with notes API and dumb-HTTP git; the fake CLI's `mcpjson:` calls a tool with JSON arguments).
 
 **The space changes only by approval** (roadmap 2c, `versioning`, [`approvals.md`](../docs/approvals.md)).
@@ -356,7 +355,7 @@ deployment-specific lives here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s` and Fáze 10 `m0012_script_output_schema` on top instead of editing it (`make migrate` suffices).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` on top instead of editing it (`make migrate` suffices; m0013 refuses a dev database that holds scripts without a schema — `make db-reset`).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

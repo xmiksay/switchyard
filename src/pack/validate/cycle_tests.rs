@@ -21,7 +21,7 @@ fn endpoint(items: Vec<PackEndpointItem>) -> PackEndpoint {
 
 fn script(endpoints: &[&str]) -> PackScript {
     PackScript {
-        output_schema: None,
+        output_schema: serde_json::json!({}),
         kind: "rune".to_owned(),
         source: "()".to_owned(),
         params: Vec::new(),
