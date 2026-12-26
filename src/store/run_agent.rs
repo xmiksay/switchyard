@@ -38,6 +38,11 @@ pub struct AgentLoad {
 }
 
 impl RunStore {
+    /// The sessions over the same connection (a run's end settles its session, Fáze 8).
+    pub fn sessions(&self) -> super::AgentSessionStore {
+        super::AgentSessionStore::new(self.db.clone())
+    }
+
     pub async fn set_run_token(&self, id: Uuid, hash: &str) -> Result<(), StoreError> {
         self.db
             .execute(stmt(
@@ -109,7 +114,9 @@ impl RunStore {
         })
     }
 
-    /// The load of agent `slug` (`initiator`: only the runs that user started, any agent).
+    /// The load of agent `slug` (`initiator`: what that user caused, any agent — the runs they
+    /// started, but a session's spend by the author of each message, Fáze 8: their oneshot runs'
+    /// cost plus their messages' turns today).
     pub async fn agent_load(
         &self,
         slug: Option<&str>,
@@ -121,7 +128,12 @@ impl RunStore {
             .db
             .query_one(stmt(
                 "SELECT count(*) FILTER (WHERE status IN ('queued', 'dispatched', 'running')) AS a, \
-                        COALESCE(SUM(cost_usd) FILTER (WHERE finished_at IS NOT NULL), 0)::float8 AS s \
+                        (COALESCE(SUM(cost_usd) FILTER (WHERE finished_at IS NOT NULL \
+                           AND ($2::uuid IS NULL OR session_id IS NULL)), 0) \
+                         + CASE WHEN $2::uuid IS NULL THEN 0 ELSE COALESCE((SELECT SUM(m.cost_usd) \
+                             FROM agent_messages m WHERE m.author_user_id = $2 \
+                               AND m.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') \
+                                   AT TIME ZONE 'UTC'), 0) END)::float8 AS s \
                  FROM runs WHERE target_kind = 'agent' \
                    AND ($1::text IS NULL OR target_slug = $1) \
                    AND ($2::uuid IS NULL OR initiator_user_id = $2) \
