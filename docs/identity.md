@@ -288,8 +288,8 @@ obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a
 | `endpoint.<slug>.review` | číst všechny runy tools endpointu (vstupy, výstupy, chyby), i cizí, kvůli ladění |
 | `hook.<slug>.review`, `schedule.<slug>.review` | číst runy space hooku / cronu a jeho doručení / spuštění (a přehrát uložené doručení); `approver` bez něj ne (F3) |
 | `agent.<slug>.call` | spustit agenta |
-| `agent.<slug>.read` | číst instance a runy agenta (vždy, i iniciátor) |
-| `agent.<slug>.write` | komunikovat s běžící instancí agenta (vždy, i iniciátor) |
+| `agent.<slug>.read` | číst session a runy agenta (vždy, i iniciátor) |
+| `agent.<slug>.write` | psát do session agenta — zprávy, Stop (vždy, i iniciátor) |
 | `editor` | navrhovat a měnit drafty ve space |
 | `approver` | schválit a volat cokoli ve space (runy jen s výslovným `review`) |
 | `admin` | vše, včetně autorizací a secrets, hooků, cronů, space runnerů (registrace, revokace, F6) a pluginů |

@@ -15,7 +15,7 @@ interaktivní CLI (`--input-format stream-json`), **session** přes řetěz run�
 (`agent_sessions`, `agent_messages`; id session = id prvního runu), zprávy z UI, HTTP API a
 `agent_send()`, idle timeout, Stop, pokračování zprávou (nový run, `--resume`, týž workspace na
 témže runneru), plochý chat (`agent::chat::ChatItem`, streamy `chat` a `input`). Repozitáře
-přijdou ve F10. Kde se text níže liší (pojem „instance“, retence eventů), platí tento odstavec
+přijdou ve F10. Kde se text níže liší (retence eventů), platí tento odstavec
 a Rozhodnutí 8.
 
 ## Workspace
@@ -85,7 +85,7 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
   - `token`: API klíč nebo token předplatného. Runner ho dostane s runem a nastaví env CLI.
   - `runner_login`: CLI použije přihlášení, které na konkrétním runneru už je. Switchyard
     `claude login` **nikdy nevolá** a přihlášení nespravuje. Za jeho stav ručí provozovatel
-    runneru. Token stroj neopustí a instance agenta s tímto účtem se dispatchuje jen na ten
+    runneru. Token stroj neopustí a run agenta s tímto účtem se dispatchuje jen na ten
     runner. Pokud CLI přihlášené není, run skončí `failed` s kindem `runner_not_logged_in`.
 
   Účet jde použít pro cokoli podle běžných práv. Je jedno, zda jde o login, nebo API klíč.

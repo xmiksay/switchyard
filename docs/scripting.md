@@ -185,7 +185,7 @@ hook delivery is retried only before the run's first `write` — `state_*` does 
 
 ## State: `state_get`, `state_set`, `state_delete`, `state_compare`, `state_cas`
 
-A key-value store that keeps values between runs — processed ids, an agent instance id to poll
+A key-value store that keeps values between runs — processed ids, an agent run (or session) id to poll
 later, a PIN to verify. An entry is addressed by **namespace + key** and belongs to the **scope**
 of the endpoint the script runs on — the shared space, or one user's personal space; a script
 cannot name another scope's state, and within one scope every script reads and writes freely. All
