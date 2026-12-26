@@ -35,6 +35,7 @@ use crate::runtime::error_object::refusal;
 /// The script-facing names this module registers.
 pub const BINDING_NAMES: &[&str] = &[
     "agent",
+    "agent_send",
     "agent_status",
     "api",
     "api_many",

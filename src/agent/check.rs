@@ -65,12 +65,7 @@ pub fn check_agent(spec: &AgentSpec, max_budget: f64) -> Vec<String> {
             spec.runtime
         ));
     }
-    if spec.mode != "oneshot" {
-        errors.push(format!(
-            "mode {:?} is not supported (only oneshot)",
-            spec.mode
-        ));
-    }
+    errors.extend(check_mode(spec));
     if spec.model.is_empty() || spec.model.len() > 128 || spec.model.contains(char::is_whitespace) {
         errors.push("model must be 1-128 characters without whitespace".into());
     }
@@ -134,7 +129,9 @@ pub fn check_agent(spec: &AgentSpec, max_budget: f64) -> Vec<String> {
             ));
         }
     }
-    if let Err(e) = crate::schema::output::check(&spec.output_schema) {
+    if !spec.is_session()
+        && let Err(e) = crate::schema::output::check(&spec.output_schema)
+    {
         errors.push(e);
     }
     for (what, set) in [("endpoints", &spec.endpoints), ("skills", &spec.skills)] {
@@ -202,6 +199,57 @@ pub fn check_agent(spec: &AgentSpec, max_budget: f64) -> Vec<String> {
     }
     if !(limits::MIN_OUTPUT_BYTES..=limits::MAX_OUTPUT_BYTES).contains(&spec.max_output_bytes) {
         errors.push("max_output_bytes is out of bounds".into());
+    }
+    errors
+}
+
+/// `mode` and what depends on it (Fáze 8): a oneshot has an `output_schema` and no session
+/// fields; a session has an idle timeout within its `max_duration`, a bounded workspace lifetime
+/// and no `output_schema` of its own (its result is fixed, Rozhodnutí 8/Q2).
+fn check_mode(spec: &AgentSpec) -> Vec<String> {
+    let mut errors = Vec::new();
+    match spec.mode.as_str() {
+        "oneshot" => {
+            if spec.output_schema.is_null() {
+                errors.push("output_schema is required for a oneshot agent".into());
+            }
+            if spec.idle_timeout_ms.is_some() || spec.workspace_ttl_ms.is_some() {
+                errors.push(
+                    "idle_timeout_ms and workspace_ttl_ms are for a session agent only".into(),
+                );
+            }
+        }
+        "session" => {
+            let empty = spec.output_schema.is_null()
+                || spec.output_schema.as_object().is_some_and(|o| o.is_empty());
+            if !empty {
+                errors.push(
+                    "a session agent has no output_schema: its result is \
+                     {last_text, turns, ended_by, cost_usd}"
+                        .into(),
+                );
+            }
+            match spec.idle_timeout_ms {
+                None => errors.push("idle_timeout_ms is required for a session agent".into()),
+                Some(idle) => {
+                    let min = limits::MIN_DURATION.as_millis() as u64;
+                    if idle < min || idle > spec.max_duration_ms {
+                        errors.push(format!(
+                            "idle_timeout_ms must be between {min} and max_duration_ms"
+                        ));
+                    }
+                }
+            }
+            if let Some(ttl) = spec.workspace_ttl_ms
+                && !(limits::MIN_DURATION.as_millis() as u64..=super::spec::MAX_WORKSPACE_TTL_MS)
+                    .contains(&ttl)
+            {
+                errors.push("workspace_ttl_ms must be between 1000 and 604800000 (7 days)".into());
+            }
+        }
+        other => errors.push(format!(
+            "mode {other:?} is not supported (oneshot or session)"
+        )),
     }
     errors
 }

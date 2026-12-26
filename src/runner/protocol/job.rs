@@ -1,4 +1,4 @@
-//! The job half of protocol v2 (roadmap Fáze 7): what a `lease` asks a runner to do — the setup
+//! The job half of protocol v2/v3 (roadmap Fáze 7, 8): what a `lease` asks a runner to do — the setup
 //! steps (`checkout`, `run`) and the main process ([`JobMain`]: a command or an agent) — and what
 //! its `finish` reports back. Pure serde; both sides share it. Every map that may hold a
 //! credential is an `env` and the lease's `mask` names its variables (I4).
@@ -104,6 +104,25 @@ pub struct AgentJob {
     /// `SY_RUN_TOKEN`, `SY_RUN_ID`, `SY_AGENT`.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// An interactive session (Fáze 8): `prompt` is its first stdin message, later ones come as
+    /// `input` frames. `None`: a oneshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionJob>,
+}
+
+/// What makes an agent job a session's run (Fáze 8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionJob {
+    /// The workspace is `{workdir}/sessions/{session_id}` and outlives the run.
+    pub session_id: uuid::Uuid,
+    /// After a turn's end with no new message, stdin is closed and the CLI ends.
+    pub idle_timeout_ms: u64,
+    /// How long the workspace is kept after the run ends.
+    pub workspace_ttl_ms: u64,
+    /// The CLI's session to continue (`--resume`); the workspace must exist then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
 }
 
 /// What the runner saw of an agent's run (from its stream-json), masked.
@@ -135,6 +154,34 @@ pub struct AgentReport {
     /// The CLI said it is not logged in (Rozhodnutí 7/Q2: the operator's job).
     #[serde(default)]
     pub not_logged_in: bool,
+    /// A session's stdin was closed after its idle timeout (Fáze 8): the process ended on it.
+    #[serde(default)]
+    pub idle_closed: bool,
+}
+
+/// One turn of an agent process ended (the CLI's `result`, Fáze 8), masked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnReport {
+    /// 1-based, within this process.
+    pub turn: u32,
+    #[serde(default)]
+    pub subtype: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+    /// The turn's final text, at most 4 KiB.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// What this turn cost (the growth of the process's cumulative total).
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub total_cost_usd: Option<f64>,
+    /// The CLI's own session id (`--resume`).
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub num_turns: Option<u32>,
 }
 
 /// One stream's (or file's) content as a runner reports it: already masked and cut.
@@ -205,6 +252,12 @@ mod tests {
             files: BTreeMap::new(),
             mcp: vec!["e".into()],
             env: BTreeMap::from([("SY_RUN_TOKEN".into(), "t".into())]),
+            session: Some(SessionJob {
+                session_id: uuid::Uuid::nil(),
+                idle_timeout_ms: 10_000,
+                workspace_ttl_ms: 60_000,
+                resume: Some("sess-1".into()),
+            }),
         });
         let text = serde_json::to_string(&main).unwrap();
         assert_eq!(serde_json::from_str::<JobMain>(&text).unwrap(), main);

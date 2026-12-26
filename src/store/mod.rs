@@ -14,6 +14,8 @@
 //! [`StoreError::Malformed`] rather than panicking, is this layer's job, not a caller's.
 
 mod agent;
+mod agent_session;
+mod agent_session_rows;
 mod api_call;
 mod api_call_params;
 mod api_call_projection;
@@ -69,6 +71,7 @@ mod user;
 mod version;
 
 pub use agent::{AgentStore, SkillStore};
+pub use agent_session::AgentSessionStore;
 pub use api_call::{ApiCallStore, TaggedApiCall};
 pub use authorization::{AuthorizationStore, StoredAuthorization};
 pub(crate) use change_set::Audit;

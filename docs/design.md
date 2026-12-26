@@ -71,8 +71,8 @@ fází.
   | `endpoint.<slug>.call` | volat všechny tools endpointu |
   | `endpoint.<slug>.review` | číst runy tools endpointu (ladění) |
   | `agent.<slug>.call` | spustit agenta |
-  | `agent.<slug>.read` | číst instance a runy agenta |
-  | `agent.<slug>.write` | komunikovat s běžící instancí agenta |
+  | `agent.<slug>.read` | číst session a runy agenta |
+  | `agent.<slug>.write` | psát do session agenta (zprávy, Stop) |
   | `editor` | navrhovat a měnit drafty ve space |
   | `approver` | schválit a volat cokoli ve space (runy čte jen s výslovným `review`) |
   | `admin` | vše, včetně autorizací a secrets, hooků, cronů, runnerů a pluginů |
@@ -93,7 +93,7 @@ fází.
   je nikdy neukáže.
 - **Runy** čte jejich iniciátor, `endpoint.<slug>.review` / `agent.<slug>.read` a `admin`.
   `approver` jen s výslovným `review`.
-  Do běžící instance agenta píše jen držitel `agent.<slug>.write` (sekce 9, Agenti).
+  Do session agenta píše jen držitel `agent.<slug>.write` (sekce 9, Agenti).
 - Snapshot má TTL (`SY_PERMS_TTL`, default 7 dní bez loginu i bez obnovy grantu → prázdná práva) a jde zneplatnit
   přes `switchyard user disable`.
 
@@ -112,10 +112,14 @@ fází.
 ## 4. Runy
 
 Jedna tabulka `runs` pro všechny druhy. `parent_run_id` tvoří strom hook → skript →
-command/agent → pokračování session. UI ho ukazuje jako odsazený seznam.
+command/agent. UI ho ukazuje jako odsazený seznam. Runy jedné session agenta spojuje
+`runs.session_id` (pokračování nemá `parent_run_id`, Rozhodnutí 8).
 
-Stavy: `queued → dispatched → running ⇄ waiting_input → succeeded | failed | timed_out |
-cancelled | interrupted | expired`.
+Stavy: `queued → dispatched → running → succeeded | failed | timed_out | cancelled |
+interrupted | expired`. **`waiting_input` není stav runu, ale fáze session**
+(`agent_sessions.phase`: `starting → working ⇄ waiting_input → ended`): run čekající na zprávu
+zůstává `running` — drží lease, run token, slot runneru i rezervaci rozpočtu. API,
+`agent_status()` a UI ho ukazují jako `status: "waiting_input"`.
 
 Každý run vždy skončí v terminálním stavu:
 
@@ -128,13 +132,14 @@ Každý run vždy skončí v terminálním stavu:
 - **Vynucení na runneru.** Runner zabíjí procesní skupinu (`setsid`, `SIGTERM`, po grace
   `SIGKILL`) při `max_duration` nebo `idle_timeout`, na Stop ze serveru a při vlastním
   ukončení.
-- **Restart serveru** ve F6 run na runneru ukončí `interrupted` a runner po připojení dostane
-  `cancel` (Rozhodnutí 6/O2; pokračování až s F8). Rune skripty běží na serveru, i ty `interrupted`.
+- **Restart serveru** run na runneru ukončí `interrupted` a runner po připojení dostane
+  `cancel` (Rozhodnutí 6/O2). Session agenta pak pokračuje zprávou jako nový run s `--resume`
+  (F8). Rune skripty běží na serveru, i ty `interrupted`.
 
 **Stav ve 2d:** run vzniká při startu (`running`) a končí terminálním stavem; `status` je
 životní cyklus, `outcome` jemný výsledek (`ok | partial | error | denied | budget_exceeded |
 timeout`; `ok` / `partial` → `succeeded`, `error` / `denied` / `budget_exceeded` → `failed`,
-`timeout` → `timed_out`). `dispatched` je ve F6 (lease odeslán), `waiting_input` přijde s F8. Každý run
+`timeout` → `timed_out`). `dispatched` je ve F6 (lease odeslán), fáze session `waiting_input` ve F8. Každý run
 běží v úloze registru serveru (přežije odpojení klienta); watchdog `max_duration` =
 `min(wall_clock, SY_RUN_MAX_DURATION)` (výchozí 300 s), podřízený run navíc nepřežije deadline
 rodiče.
@@ -161,9 +166,9 @@ fronta) je v `runs.exec`, živý výstup v `run_events`, nikdy ne secret. Stop (
 | `api(instance, metoda, args)`, `api_many`, `api_try` | volání metody (api_call) instance API, např. `api("cyberscore", "tasklist", args)` |
 | `endpoint(name, tool, args)` | volání toolu přes endpoint, např. `endpoint("cyberscore", "tasklist", args)`: platí jeho právo, strop, aliasy, limity a audit |
 | `command(slug, args)` | podřízený run commandu z manifestu `commands` (command ve scope skriptu, běží na runneru; stojí 1 volání rozpočtu). `Ok(#{exit_code, signal, stdout, stderr, duration_ms, truncated: #{stdout, stderr}, run_id})` pro každý doběhnutý proces (i exit ≠ 0), jinak `Err(#{kind, message, run_id?})`: `not_declared`, `invalid_args` (+ `param`), `draft_call_denied`, `credential`, `write_not_marked`, `expired`, `interrupted`, `timeout` (s výstupem dosud), `spawn_failed`, `runners_disabled`, `budget_exceeded`. Viz [`scripting_commands.md`](scripting_commands.md) |
-| `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space) a **nečeká**. Vrátí id instance (string, jde uložit a použít v jiném běhu). Právo `agent.<slug>.call` |
+| `agent(name, #{prompt?, skill?, vars})` | spustí agenta (vlastního nebo space) a **nečeká**. Vrátí id runu (u session agenta je to zároveň id session; string, jde uložit a použít v jiném běhu). Právo `agent.<slug>.call` |
 | `agent_status(id)` | neblokující dotaz: stav (`queued`/`running`/`waiting_input`/terminální), poslední odpověď, u oneshot výsledek validovaný proti `output_schema`. Právo `agent.<slug>.read` |
-| `agent_send(id, text)` | pošle zprávu do běžící instance, nečeká. Právo `agent.<slug>.write` |
+| `agent_send(id, text)` | pošle zprávu do session agenta, nečeká. Právo `agent.<slug>.write` |
 | `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas` | stavová DB (sekce 5, Stav) |
 | `event()` | doručení webhooku: `#{type, delivery_id, received_at, headers, body}`; `headers` jen allowlist presetu (nikdy secret), `body` zparsovaný JSON nebo text. U cronu `#{type: "schedule", delivery_id, received_at, scheduled_for, headers: #{}, body: ()}`, mimo trigger `()`; vnořený tool ho dědí, `endpoint()` ne |
 | `now()`, `execution_start()`, json/yaml/regex/text/date | stdlib |

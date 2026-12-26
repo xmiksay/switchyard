@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// New/edit form for an agent (Fáze 7). Scalars are fields; the output schema, setup steps and
-// subagents are JSON (`lib/agents`). A space agent is a draft until approved — the approval shows
+// New/edit form for an agent (Fáze 7, 8). Scalars are fields; the output schema, setup steps and
+// subagents are JSON (`lib/agents`). A session agent (Fáze 8) has an idle timeout and a
+// workspace lifetime instead of an output schema (its result is fixed). A space agent is a draft until approved — the approval shows
 // what it may reach (endpoints, tools, runner labels).
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -39,7 +40,7 @@ const placeholderProblems = computed(() =>
 );
 
 function load(a: AgentSpec): void {
-  form.value = { ...a };
+  form.value = { ...a, mode: a.mode ?? "oneshot" };
   json.value = {
     schema: JSON.stringify(a.output_schema ?? {}, null, 2),
     setup: JSON.stringify(a.setup ?? [], null, 2),
@@ -68,7 +69,10 @@ onMounted(async () => {
 });
 
 function collect(): string[] {
-  const schema = parseJsonField<Record<string, unknown>>("output schema", json.value.schema, "object");
+  const session = form.value.mode === "session";
+  const schema = session
+    ? { value: null }
+    : parseJsonField<Record<string, unknown>>("output schema", json.value.schema, "object");
   const setup = parseJsonField<SetupStep[]>("setup", json.value.setup, "array");
   const subagents = parseJsonField<Record<string, SubagentSpec>>("subagents", json.value.subagents, "object");
   const problems = [schema, setup, subagents].flatMap((r) => ("error" in r ? [r.error] : []));
@@ -77,6 +81,8 @@ function collect(): string[] {
   form.value = {
     ...form.value,
     output_schema: "value" in schema ? schema.value : {},
+    idle_timeout_ms: session ? form.value.idle_timeout_ms : undefined,
+    workspace_ttl_ms: session ? form.value.workspace_ttl_ms : undefined,
     setup: "value" in setup ? setup.value : [],
     subagents: "value" in subagents ? subagents.value : {},
     endpoints: clean(lists.value.endpoints),
@@ -131,6 +137,20 @@ async function submit(apply = false): Promise<void> {
             </select>
           </FormField>
           <FormField label="model" required><input v-model="form.model" class="font-mono" :class="fieldClass" /></FormField>
+          <FormField label="mode">
+            <select v-model="form.mode" :class="fieldClass">
+              <option value="oneshot">oneshot (a result against its schema)</option>
+              <option value="session">session (a chat; messages continue it)</option>
+            </select>
+          </FormField>
+          <template v-if="form.mode === 'session'">
+            <FormField label="idle timeout (ms) — ends the run after a turn with no message" required>
+              <input v-model.number="form.idle_timeout_ms" type="number" placeholder="600000" :class="fieldClass" />
+            </FormField>
+            <FormField label="workspace kept (ms) — a message continues it until then">
+              <input v-model.number="form.workspace_ttl_ms" type="number" placeholder="86400000" :class="fieldClass" />
+            </FormField>
+          </template>
           <FormField label="effort">
             <select v-model="form.effort" :class="fieldClass">
               <option :value="undefined">—</option>
@@ -155,7 +175,7 @@ async function submit(apply = false): Promise<void> {
         <p v-if="placeholderProblems.length" class="text-xs text-error">no param named {{ placeholderProblems.join(", ") }}</p>
         <div class="mt-3"><CommandParamEditor v-model="form.params" /></div>
       </DetailSection>
-      <DetailSection title="result (output schema, JSON Schema)">
+      <DetailSection v-if="form.mode !== 'session'" title="result (output schema, JSON Schema)">
         <textarea v-model="json.schema" rows="6" class="font-mono" :class="textareaClass" />
       </DetailSection>
       <DetailSection title="reach">

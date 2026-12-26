@@ -62,6 +62,10 @@ impl Stores {
         RunStore::new(self.db.clone())
     }
 
+    pub fn agent_session(&self) -> super::AgentSessionStore {
+        super::AgentSessionStore::new(self.db.clone())
+    }
+
     pub fn user(&self) -> UserStore {
         UserStore::new(self.db.clone())
     }

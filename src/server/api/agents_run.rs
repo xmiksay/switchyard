@@ -4,7 +4,9 @@
 //! steps (credentials as `***`), the tools, the endpoints and the runner. A test run hands the
 //! job to a runner like a command's: an approved space agent takes `approver`/`admin`; a pending
 //! one runs only for its draft's author, and only when that author is an `approver`/`admin`
-//! (R6/O6) — an `editor` has the preview. A personal agent is its owner's to test.
+//! (R6/O6) — an `editor` has the preview. A personal agent is its owner's to test. A session
+//! agent's test (Fáze 8) starts a session and answers `{session_id, run_id}` at once; a draft's
+//! session never continues.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -176,6 +178,25 @@ pub(super) async fn test(
         Value::Null => json!({}),
         v => v,
     };
+    let session = plan
+        .agents
+        .get(&parsed)
+        .is_some_and(|a| a.def.spec.is_session());
+    if session {
+        // A session is a conversation, not a call: it answers at once (Fáze 8).
+        let spec = super::test_run::spec(&caller, Arc::new(plan), parsed.as_str(), args);
+        let handle = state
+            .runs
+            .launch(state.executor(), spec)
+            .await
+            .map_err(|_| ApiError::Internal)?;
+        super::agent_sessions_core::await_session(&state, handle.id()).await;
+        return Ok(Json(json!({
+            "session_id": handle.id(),
+            "run_id": handle.id(),
+            "draft": is_draft,
+        })));
+    }
     let result =
         super::test_run::run_test(&state, &caller, Arc::new(plan), parsed.as_str(), args, None)
             .await?;

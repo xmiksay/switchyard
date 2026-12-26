@@ -30,6 +30,11 @@ mod trigger_support;
 #[path = "oauth_support/wire.rs"]
 mod wire;
 
+mod agent_sessions;
+mod agent_sessions_api;
+mod agent_sessions_resume;
+mod agent_sessions_script;
+mod agent_sessions_store;
 mod agents_api;
 mod agents_authz;
 mod agents_packs;
@@ -58,6 +63,7 @@ mod credential_path_prefix;
 mod delegation;
 mod draft_runs;
 mod draft_runs_closure;
+mod exec_session;
 mod grant_refresh;
 mod health;
 mod hooks_challenge;

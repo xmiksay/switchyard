@@ -17,7 +17,7 @@ use crate::exec::{Job, Placement};
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::agent::PlannedAgent;
-use crate::runner::protocol::{AgentJob, JobMain};
+use crate::runner::protocol::{AgentJob, JobMain, SessionJob};
 use crate::store::RunOutcome;
 
 use super::Executor;
@@ -25,6 +25,7 @@ use super::body::{Body, WRITE_NOT_MARKED};
 use super::credentials::RunCredentials;
 use super::job_result::{self, refused};
 use super::run::{RunLink, RunSpec, Started};
+use super::setup::RenderedSetup;
 
 /// Slack on top of an agent's window for recording its end.
 const SLACK: Duration = Duration::from_secs(5);
@@ -155,6 +156,49 @@ impl Executor {
         Ok(())
     }
 
+    /// A first run's start: its arguments, its limits, its prompt and its setup — all before
+    /// anything is written, so a hook may retry a refusal.
+    async fn agent_start(
+        &self,
+        spec: &RunSpec,
+        link: &RunLink<'_>,
+        credentials: &RunCredentials,
+        agent: &PlannedAgent,
+    ) -> Result<(String, RenderedSetup), Box<Body>> {
+        let a = &agent.def.spec;
+        let refuse =
+            |kind: &str, message: &str| Box::new(refused(kind, RunOutcome::Error, message));
+        let args = parse_args(&spec.args).map_err(|e| refuse("invalid_args", &e))?;
+        if let Some(s) = &args.skill
+            && !agent.skills.contains_key(s)
+        {
+            let message = format!("skill {s:?} is not one of the agent's skills");
+            return Err(refuse("invalid_args", &message));
+        }
+        let params_env =
+            crate::command::render::render_params(&agent.params, &args.vars).map_err(|e| {
+                let mut body = refuse("invalid_args", &e.to_string());
+                if let (Some(exec), Some(param)) = (body.exec.as_mut(), e.param()) {
+                    exec["param"] = json!(param);
+                }
+                body
+            })?;
+        self.agent_limits(agent, spec.caller.user_id, Some(link.run_id))
+            .await
+            .map_err(|(kind, message)| refuse(kind, &message))?;
+        let vars: BTreeMap<String, Value> = args
+            .vars
+            .as_object()
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        let prompt =
+            crate::agent::prompt::render(a, &vars, args.prompt.as_deref(), args.skill.as_deref());
+        let setup = super::setup::render(&a.setup, &agent.setup, &params_env, credentials)
+            .await
+            .map_err(|(kind, message)| refuse(kind, &message))?;
+        Ok((prompt, setup))
+    }
+
     pub(super) async fn agent_tool(
         &self,
         spec: &RunSpec,
@@ -172,44 +216,36 @@ impl Executor {
             );
         };
         let a = &agent.def.spec;
-        let args = match parse_args(&spec.args) {
-            Ok(a) => a,
-            Err(e) => return refused("invalid_args", RunOutcome::Error, &e),
+        // A session's continuation was attached to its session before it started (Fáze 8).
+        let continuing = if a.is_session() {
+            match self.stores.agent_session().of_run(link.run_id).await {
+                Ok(s) => s,
+                Err(e) => return refused("internal", RunOutcome::Error, &e.to_string()),
+            }
+        } else {
+            None
         };
-        if let Some(s) = &args.skill
-            && !agent.skills.contains_key(s)
-        {
-            let message = format!("skill {s:?} is not one of the agent's skills");
-            return refused("invalid_args", RunOutcome::Error, &message);
-        }
-        let params_env = match crate::command::render::render_params(&agent.params, &args.vars) {
-            Ok(env) => env,
-            Err(e) => {
-                let mut body = refused("invalid_args", RunOutcome::Error, &e.to_string());
-                if let (Some(exec), Some(param)) = (body.exec.as_mut(), e.param()) {
-                    exec["param"] = json!(param);
-                }
-                return body;
+        let (prompt, setup, session) = match continuing {
+            Some(existing) => match self.resume_session(existing, link.run_id).await {
+                Ok(s) => (s.first.text.clone(), RenderedSetup::default(), Some(s)),
+                Err(body) => return *body,
+            },
+            None => {
+                let (prompt, setup) = match self.agent_start(spec, link, credentials, agent).await {
+                    Ok(p) => p,
+                    Err(body) => return *body,
+                };
+                let session = if a.is_session() {
+                    match self.open_session(spec, link.run_id, agent, &prompt).await {
+                        Ok(s) => Some(s),
+                        Err(body) => return *body,
+                    }
+                } else {
+                    None
+                };
+                (prompt, setup, session)
             }
         };
-        if let Err((kind, message)) = self
-            .agent_limits(agent, spec.caller.user_id, Some(link.run_id))
-            .await
-        {
-            return refused(kind, RunOutcome::Error, &message);
-        }
-        let vars: BTreeMap<String, Value> = args
-            .vars
-            .as_object()
-            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-            .unwrap_or_default();
-        let prompt =
-            crate::agent::prompt::render(a, &vars, args.prompt.as_deref(), args.skill.as_deref());
-        let setup =
-            match super::setup::render(&a.setup, &agent.setup, &params_env, credentials).await {
-                Ok(s) => s,
-                Err((kind, message)) => return refused(kind, RunOutcome::Error, &message),
-            };
         let token = mint_run_token();
         let hash = crate::store::sha256_hex(token.as_bytes());
         if let Err(e) = self.stores.run().set_run_token(link.run_id, &hash).await {
@@ -246,6 +282,12 @@ impl Executor {
                 ("SY_RUN_ID".to_owned(), link.run_id.to_string()),
                 ("SY_AGENT".to_owned(), slug.as_str().to_owned()),
             ]),
+            session: session.as_ref().map(|s| SessionJob {
+                session_id: s.id,
+                idle_timeout_ms: s.idle_timeout_ms,
+                workspace_ttl_ms: s.workspace_ttl_ms,
+                resume: s.resume.clone(),
+            }),
         };
         let (lines_tx, lines_rx) = tokio::sync::mpsc::channel(1024);
         let job = Job {
@@ -260,12 +302,45 @@ impl Executor {
             placement: Placement {
                 scope: agent.def.scope,
                 labels: a.runner.labels.clone(),
+                runner: session.as_ref().and_then(|s| s.runner),
             },
             lines: Some(lines_tx),
+            session: None,
         };
-        let (outcome, events_cut) = self
-            .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
-            .await;
+        let (outcome, events_cut) = match &session {
+            Some(s) => {
+                self.dispatch_session(job, lines_rx, link, secrets.clone(), max_duration, s)
+                    .await
+            }
+            None => {
+                self.dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
+                    .await
+            }
+        };
+        if let Some(s) = &session {
+            let (mut body, ended_by) = match job_result::not_finished(outcome, &secrets, max_output)
+            {
+                Ok(f) => super::agent_result::session_finished(&f, &secrets, max_output),
+                Err(body) => {
+                    let mut body = *body;
+                    let gone = body
+                        .error
+                        .as_deref()
+                        .is_some_and(|e| e.contains(crate::exec::SESSION_GONE));
+                    if let (true, Some(exec)) = (gone, body.exec.as_mut()) {
+                        exec["error_kind"] = json!("session_gone");
+                    }
+                    let kind = if gone { "session_gone" } else { "not_started" };
+                    (body, kind)
+                }
+            };
+            job_result::events_truncated(&mut body, events_cut);
+            // `not_started`: the run's own state says why (settled from it).
+            if ended_by != "not_started" {
+                self.end_session(s, &mut body, ended_by).await;
+            }
+            return body;
+        }
         let f = match job_result::not_finished(outcome, &secrets, max_output) {
             Ok(f) => f,
             Err(mut body) => {

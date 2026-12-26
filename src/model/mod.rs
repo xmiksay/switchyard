@@ -4,6 +4,7 @@
 //! Every map/set in this module is `BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet` — iteration
 //! order here is observable downstream (generated JSON Schema, fan-out slot assignment).
 
+pub mod agent_session;
 mod api_call;
 mod authorization;
 mod budget;
@@ -25,6 +26,9 @@ mod tag;
 pub mod trigger;
 mod version;
 
+pub use agent_session::{
+    AgentMessage, AgentSession, MessageAuthor, NewSession, Posted, SessionPhase,
+};
 pub use api_call::{Access, ApiCall, Pagination};
 pub use authorization::{
     Authorization, AuthorizationKind, AuthorizationStatus, ClientAuth, CredentialPlacement,

@@ -13,16 +13,25 @@ use tokio::task::AbortHandle;
 use uuid::Uuid;
 
 use crate::command::{Captured, output};
-use crate::exec::{ExecOutcome, Job, JobExecutor, LocalExecutor, Placement};
+use crate::exec::{ExecOutcome, Job, JobExecutor, LocalExecutor, Placement, SessionIo};
 use crate::model::Scope;
 use crate::runner::protocol::{
-    AgentReport, JobMain, JobResult, RunnerFrame, SetupStep, StreamResult,
+    AgentReport, JobMain, JobResult, RunnerFrame, SetupStep, StreamResult, TurnReport,
 };
 
 use super::queue::Queue;
 
+/// A lease this daemon runs: its task, and a session's stdin messages (Fáze 8).
+pub struct RunningJob {
+    task: AbortHandle,
+    input: Option<mpsc::Sender<String>>,
+}
+
 /// The leases this daemon runs right now.
-pub type Running = Arc<Mutex<BTreeMap<Uuid, AbortHandle>>>;
+pub type Running = Arc<Mutex<BTreeMap<Uuid, RunningJob>>>;
+
+/// How many messages a session may have on their way to its stdin.
+const INPUT_QUEUE: usize = 16;
 
 pub struct Lease {
     pub lease: Uuid,
@@ -50,13 +59,43 @@ pub fn start(exec: Arc<LocalExecutor>, running: Running, out: Arc<Queue>, lease:
         return;
     }
     let done = Arc::clone(&running);
+    let is_session = matches!(&lease.main, JobMain::Agent(a) if a.session.is_some());
+    let (input_tx, session) = if is_session {
+        let (tx, rx) = mpsc::channel(INPUT_QUEUE);
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
     let task = tokio::spawn(async move {
-        run(&exec, &out, lease).await;
+        run(&exec, &out, lease, session).await;
         if let Ok(mut r) = done.lock() {
             r.remove(&id);
         }
     });
-    r.insert(id, task.abort_handle());
+    r.insert(
+        id,
+        RunningJob {
+            task: task.abort_handle(),
+            input: input_tx,
+        },
+    );
+}
+
+/// Hands one message to a session lease's stdin; a lease that is not a running session here
+/// drops it (the server learns from its `finish`).
+pub fn input(running: &Running, lease: Uuid, seq: u64, text: String) {
+    let tx = running
+        .lock()
+        .ok()
+        .and_then(|r| r.get(&lease).and_then(|j| j.input.clone()));
+    match tx {
+        Some(tx) => {
+            if tx.try_send(text).is_err() {
+                tracing::warn!(%lease, seq, "runner: a session message could not be queued");
+            }
+        }
+        None => tracing::warn!(%lease, seq, "runner: input for a lease that is not a session here"),
+    }
 }
 
 /// Stops a lease's job; `false` when it does not run here.
@@ -64,7 +103,7 @@ pub fn cancel(running: &Running, lease: Uuid) -> bool {
     let handle = running.lock().ok().and_then(|mut r| r.remove(&lease));
     match handle {
         Some(h) => {
-            h.abort();
+            h.task.abort();
             true
         }
         None => false,
@@ -79,8 +118,13 @@ fn stream_result(o: output::Output) -> StreamResult {
     }
 }
 
-async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
+async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Receiver<String>>) {
     let (lines_tx, mut lines_rx) = mpsc::channel(1024);
+    let (turns_tx, mut turns_rx) = mpsc::channel::<TurnReport>(16);
+    let session = input.map(|input| SessionIo {
+        input,
+        turns: turns_tx,
+    });
     let job = Job {
         run_id: l.run_id,
         name: l.name,
@@ -94,8 +138,10 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
         placement: Placement {
             scope: Scope::Space,
             labels: BTreeSet::new(),
+            runner: None,
         },
         lines: Some(lines_tx),
+        session,
     };
     // The lease's own credentials; the executor masks what it adds (a git header, the
     // operator's Claude login) itself before anything leaves it.
@@ -119,7 +165,15 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
             });
         }
     };
-    let (outcome, (), ()) = tokio::join!(exec.execute(job, started_tx), notify, forward);
+    let turns = async {
+        while let Some(report) = turns_rx.recv().await {
+            out.push(RunnerFrame::Turn {
+                lease,
+                report: mask_turn(report, &secrets),
+            });
+        }
+    };
+    let (outcome, (), (), ()) = tokio::join!(exec.execute(job, started_tx), notify, forward, turns);
     let max = l.max_output_bytes;
     let stream = |c: &Captured| stream_result(output::finish(c, max, &secrets));
     let result = match outcome {
@@ -157,6 +211,12 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease) {
         },
     };
     out.push(RunnerFrame::Finish { lease, result });
+}
+
+/// The lease's credentials out of a turn's text.
+fn mask_turn(mut r: TurnReport, secrets: &[String]) -> TurnReport {
+    r.text = r.text.map(|t| output::mask_text(&t, secrets));
+    r
 }
 
 /// The lease's credentials out of the report's free text (the runtime already saw masked lines;

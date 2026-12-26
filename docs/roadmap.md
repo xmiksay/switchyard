@@ -12,8 +12,9 @@ Fáze 0, Fáze 1 (Rune a stav), celá **Fáze 2** (2a identita a práva, 2b auto
 2c schvalování a verze, 2d endpointy, HTTP API a runy), **Fáze 3** (hooky a cron), **Fáze 4**
 (commandy), **Fáze 5** (pluginy GitHub, GitLab, Slack, Telegram), **Fáze 6** (runnery;
 commandy od ní běží jen na runnerech) a **Fáze 7** (agent oneshot, skills, subagenti, setup,
-`$SY_RESULT`; [Rozhodnutí 7](#rozhodnutí-7)) a **Fáze H** (hardening,
-[Rozhodnutí H](roadmap_done.md#rozhodnutí-h)) jsou hotové. Další krok je **Fáze 8**. Po Fázi 10
+`$SY_RESULT`; [Rozhodnutí 7](#rozhodnutí-7)), **Fáze H** (hardening,
+[Rozhodnutí H](roadmap_done.md#rozhodnutí-h)) a **Fáze 8** (session a chat UI,
+[Rozhodnutí 8](roadmap_done.md#rozhodnutí-8)) jsou hotové. Další krok je **Fáze 9**. Po Fázi 10
 přijde **Fáze 11** (review celého kódu).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
@@ -46,13 +47,13 @@ agenti, skills a runnery.
 | Exekuce | Od Fáze 6 server nic nespouští: commandy běží jen na runnerech (daemon s odchozím WS, později k8s Job). Fáze 4 je spouštěla na serveru. |
 | Nasazení | Server v k8s, 1 replika ve v1 (`strategy: Recreate`); jedinou instanci hlídá leader lock v Postgresu (Fáze H, [`operations.md`](operations.md)). |
 | Runnery | Space runner registruje `admin` a spouští jen schválené space věci. Osobní runner registruje kdokoli a spouští jen osobní definice vlastníka. Runner a provozovatel jsou důvěryhodní. |
-| Claude účet | Autorizace (`token` = API klíč / token předplatného, `runner_login` = existující přihlášení CLI na konkrétním runneru, za které ručí jeho provozovatel; switchyard `claude login` nikdy nevolá), povinná v instanci agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
+| Claude účet | Autorizace (`token` = API klíč / token předplatného, `runner_login` = existující přihlášení CLI na konkrétním runneru, za které ručí jeho provozovatel; switchyard `claude login` nikdy nevolá), povinná pro run agenta. Použitelná pro cokoli podle práv. Za podmínky Anthropic ručí provozovatel. Osobní předplatné na k8s se neplánuje. |
 | Bez runneru | Fronta do `queue_ttl`, pak `expired`. |
 | Agent runtime | Trait `AgentRuntime`. Ve v1 jen Claude Code, další CLI (entanglement, Codex…) později. |
 | Agent definice | system prompt, runtime, model, effort, budget, skills, subagenti, setup kroky (checkouty jako v GH Actions), allowlist nástrojů. |
 | Agent režimy | `oneshot` s JSON schema a interaktivní `session` s plochým chatem. |
 | Agent ↔ API | Jen přes MCP endpoint s run tokenem. Výjimky z I4 (Claude token, token externího MCP, git token) jsou vyjmenované v design §12. |
-| Restart serveru | Rune skripty na serveru → `interrupted`. Runy na runnerech ve F6 také `interrupted` a runner dostane `cancel` (Rozhodnutí 6/O2); pokračování přes restart až s F8. |
+| Restart serveru | Rune skripty na serveru → `interrupted`. Runy na runnerech také `interrupted` a runner dostane `cancel` (Rozhodnutí 6/O2); session agenta pak pokračuje zprávou jako nový run s `--resume` (F8). |
 | Cron | Trigger `schedule` vedle hooku, cílem schválený balíček, bez uživatele (jen aplikační instance). Bez dohánění zmeškaných běhů, překrývající se běh se přeskočí. |
 | Endpointy | Space objekt s explicitním seznamem toolů a vnořených endpointů, volatelný i ze skriptů vlastní funkcí (`endpoint("<endpoint>", "<tool>", args)`), zveřejněný přes MCP (`/mcp/{endpoint}`) i HTTP API (`/api/v1/{endpoint}/{tool}`, OpenAPI). Endpoint je jednotka přístupu (`endpoint.<slug>.call`, `.review`). HTTP čeká do `wait`, pak vrátí `run_id`. |
 | Stav | Key-value DB pro skripty, oddělená per space a uživatel, klíč = namespace + klíč, volný přístup v rámci prostoru, TTL, režimy `value` a `hash` (write/compare), CAS přes verzi. UI: editor čte, approver a admin čtou a upravují. |
@@ -174,13 +175,6 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
 - **Odchylky od cíleného návrhu:** agent a skill mají celou definici v `spec` (jsonb) místo
   sloupců a `agent_params`; skript smí jen agenty vlastního scope; `agent()` z draftového runu je
   `draft_call_denied`; draft agent vidí schválené (ne draftové) endpointy.
-
-### Fáze 8 — Session a chat UI
-`agent_send()`, `agent_status()` (polling, Rune nečeká), právo `agent.<slug>.write`, HTTP API instancí
-(`/instances/{id}/messages`, SSE), stdin přes WS, `waiting_input`, idle timeout, „Pokračovat“ jako
-nový run s novým resolve, plochý chat se sbalenými subagenty.
-**Hotovo:** fake-claude testy multi-turnu, idle timeoutu, Stopu a pádu uprostřed turnu. Vue
-testy sbalování podle `parent_tool_use_id`.
 
 ### Fáze 9 — k8s Job runner
 Server zakládá Job (image z allowlistu, init container s runnerem, jednorázový token

@@ -14,6 +14,7 @@
 pub mod checkout;
 mod config;
 mod local;
+pub mod local_session;
 mod local_steps;
 mod process;
 mod reader;
@@ -30,20 +31,22 @@ use uuid::Uuid;
 
 use crate::command::Captured;
 use crate::model::Scope;
-use crate::runner::protocol::{AgentReport, JobMain, SetupStep};
+use crate::runner::protocol::{AgentReport, JobMain, SetupStep, TurnReport};
 
 pub use config::CommandConfig;
 pub use local::LocalExecutor;
 pub(crate) use reader::charge;
 pub use reader::{MAX_LINE_BYTES, MAX_RECEIVED_LINE_BYTES};
 pub use runner::RunnerExecutor;
-pub use workspace::Workspace;
+pub use workspace::{SESSION_GONE, Workspace};
 
 /// Where a job may run (a runner backend reads it): the package's scope and its selector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     pub scope: Scope,
     pub labels: BTreeSet<String>,
+    /// Only this runner (a session's continuation, where its workspace lies — Fáze 8).
+    pub runner: Option<Uuid>,
 }
 
 /// One stream of a process.
@@ -54,6 +57,10 @@ pub enum Stream {
     Stderr,
     /// One stream-json line of an agent's CLI (Fáze 7).
     Agent,
+    /// One `agent::chat::ChatItem` of an agent's run (Fáze 8, the runner maps it).
+    Chat,
+    /// One message into a session, as a `ChatItem::User` — written by the server only.
+    Input,
 }
 
 impl Stream {
@@ -63,6 +70,8 @@ impl Stream {
             Stream::Stdout => "stdout",
             Stream::Stderr => "stderr",
             Stream::Agent => "agent",
+            Stream::Chat => "chat",
+            Stream::Input => "input",
         }
     }
 }
@@ -93,6 +102,16 @@ pub struct Job {
     pub placement: Placement,
     /// Live output, line by line, if someone shows it.
     pub lines: Option<mpsc::Sender<OutputLine>>,
+    /// A session agent's messages in and turns out (Fáze 8).
+    pub session: Option<SessionIo>,
+}
+
+/// The two channels of a running session (Fáze 8).
+pub struct SessionIo {
+    /// Messages for the process's stdin, one at a time.
+    pub input: mpsc::Receiver<String>,
+    /// Each turn's end.
+    pub turns: mpsc::Sender<TurnReport>,
 }
 
 impl Job {

@@ -69,6 +69,9 @@ pub struct InstanceContent {
     pub bound_origin: String,
 }
 
+// A version's content lives for one decode; boxing the agent (Fáze 8's session fields made it
+// the largest) would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     Service(ServiceContent),

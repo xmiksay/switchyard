@@ -21,7 +21,8 @@ pub const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 /// query that errors once (a network blip) is retried on the next tick, never more.
 const LOCK_CHECK_FAILURES: u32 = 2;
 
-/// Marks every run a previous process left `queued`/`running` as `interrupted`.
+/// Marks every run a previous process left `queued`/`running` as `interrupted`, and ends their
+/// sessions (they may continue, Fáze 8).
 pub async fn interrupt_leftovers(runs: &RunStore) {
     match runs.interrupt_running().await {
         Ok(0) => {}
@@ -33,6 +34,15 @@ pub async fn interrupt_leftovers(runs: &RunStore) {
             tracing::error!(error = %e, "interrupting leftover runs failed");
             crate::observe::sweep_error(crate::observe::Sweep::Runs);
         }
+    }
+    settle_sessions(runs).await;
+}
+
+/// Ends every session whose run ended without settling it (a crash between the two).
+pub async fn settle_sessions(runs: &RunStore) {
+    if let Err(e) = runs.sessions().settle(None).await {
+        tracing::error!(error = %e, "settling agent sessions failed");
+        crate::observe::sweep_error(crate::observe::Sweep::Runs);
     }
 }
 
@@ -83,6 +93,7 @@ pub fn spawn(state: AppState, acting: Vec<AbortHandle>) -> JoinHandle<()> {
                 }
             }
             sweep_once(&runs, &registry).await;
+            settle_sessions(&runs).await;
             super::runners::supervisor::sweep(&state, chrono::Utc::now()).await;
         }
     })

@@ -85,6 +85,10 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
     let exec = Arc::new(LocalExecutor::new(cfg.exec.clone()).with_agents(Arc::new(claude)));
     exec.clean_workdir()
         .with_context(|| format!("cleaning {}", cfg.exec.workdir.display()))?;
+    let sweeper = tokio::spawn(sweep_sessions(
+        cfg.exec.workdir.clone(),
+        cfg.claude.config_dir.clone(),
+    ));
     let d = Daemon {
         cfg,
         exec,
@@ -111,8 +115,28 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
             () = tokio::time::sleep(wait) => {}
         }
     };
+    sweeper.abort();
     d.exec.shutdown().await;
     result
+}
+
+/// Removes expired session workspaces at start and every `SWEEP_EVERY` (Fáze 8).
+async fn sweep_sessions(workdir: std::path::PathBuf, config_dir: Option<std::path::PathBuf>) {
+    let mut tick = tokio::time::interval(crate::exec::local_session::SWEEP_EVERY);
+    loop {
+        tick.tick().await;
+        let (w, c) = (workdir.clone(), config_dir.clone());
+        let swept = tokio::task::spawn_blocking(move || {
+            crate::exec::local_session::sweep(&w, c.as_deref(), std::time::SystemTime::now())
+        })
+        .await;
+        match swept {
+            Ok(Ok(0)) => {}
+            Ok(Ok(n)) => tracing::info!(sessions = n, "runner: expired session workspaces removed"),
+            Ok(Err(e)) => tracing::warn!(error = %e, "runner: sweeping session workspaces failed"),
+            Err(e) => tracing::warn!(error = %e, "runner: the session sweep panicked"),
+        }
+    }
 }
 
 fn hostname() -> String {
@@ -210,6 +234,9 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
                     }
                     ServerFrame::Cancel { lease } => {
                         jobs::cancel(&d.running, lease);
+                    }
+                    ServerFrame::Input { lease, seq, text } => {
+                        jobs::input(&d.running, lease, seq, text);
                     }
                     ServerFrame::Token { token, expires_at } => {
                         token_file::write(&d.cfg.token_file, &token)?;

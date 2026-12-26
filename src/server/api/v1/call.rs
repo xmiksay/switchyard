@@ -103,7 +103,7 @@ pub(super) async fn answer(
 }
 
 /// The requested wait, capped at the operator's maximum.
-fn wait_for(requested: Option<u64>, max: Duration) -> Duration {
+pub(super) fn wait_for(requested: Option<u64>, max: Duration) -> Duration {
     requested
         .map(Duration::from_secs)
         .unwrap_or(DEFAULT_WAIT)

@@ -10,6 +10,7 @@ use crate::runner::protocol as wire;
 
 use super::credentials::RunCredentials;
 
+#[derive(Default)]
 pub(crate) struct RenderedSetup {
     pub steps: Vec<wire::SetupStep>,
     pub mask: BTreeSet<String>,

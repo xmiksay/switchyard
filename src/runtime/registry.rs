@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Notify, broadcast, watch};
 use uuid::Uuid;
 
 use crate::store::{RunOutcome, RunState};
@@ -155,6 +155,33 @@ impl RunHandle {
 #[derive(Default)]
 pub struct RunRegistry {
     runs: Mutex<BTreeMap<Uuid, Entry>>,
+    /// Sessions whose run lives here: session id → its run's wake-up for new messages.
+    sessions: Mutex<BTreeMap<Uuid, Arc<Notify>>>,
+}
+
+/// A session run's ear for new messages ([`RunRegistry::listen_session`]).
+pub struct SessionListener {
+    registry: Arc<RunRegistry>,
+    session: Uuid,
+    notify: Arc<Notify>,
+}
+
+impl SessionListener {
+    /// Resolves at the next nudge (or one that came since the last call).
+    pub async fn notified(&self) {
+        self.notify.notified().await;
+    }
+}
+
+impl Drop for SessionListener {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.registry.sessions.lock()
+            && s.get(&self.session)
+                .is_some_and(|n| Arc::ptr_eq(n, &self.notify))
+        {
+            s.remove(&self.session);
+        }
+    }
 }
 
 impl RunRegistry {
@@ -179,6 +206,17 @@ impl RunRegistry {
         spec: RunSpec,
     ) -> Result<RunHandle, ExecutorError> {
         let started = exec.start(&spec).await?;
+        Ok(self.launch_started(exec, spec, started))
+    }
+
+    /// Runs a run already started ([`Executor::start`]) in its own task — for a caller that
+    /// records something about the run before its body begins (a session's continuation).
+    pub fn launch_started(
+        self: &Arc<Self>,
+        exec: Arc<Executor>,
+        spec: RunSpec,
+        started: super::run::Started,
+    ) -> RunHandle {
         let id = started.id;
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (done_tx, done_rx) = watch::channel(None);
@@ -207,7 +245,31 @@ impl RunRegistry {
                 runs.remove(&id);
             }
         });
-        Ok(RunHandle { id, done: done_rx })
+        RunHandle { id, done: done_rx }
+    }
+
+    /// Listens for a session's new messages while its run lives here (Fáze 8): [`Self::nudge`]
+    /// wakes the returned listener; dropping it stops listening.
+    pub fn listen_session(self: &Arc<Self>, session: Uuid) -> SessionListener {
+        let notify = Arc::new(Notify::new());
+        if let Ok(mut s) = self.sessions.lock() {
+            s.insert(session, Arc::clone(&notify));
+        }
+        SessionListener {
+            registry: Arc::clone(self),
+            session,
+            notify,
+        }
+    }
+
+    /// A message was queued for `session`: its run, if it lives here, looks at once.
+    pub fn nudge(&self, session: Uuid) -> bool {
+        let notify = self
+            .sessions
+            .lock()
+            .ok()
+            .and_then(|s| s.get(&session).cloned());
+        notify.map(|n| n.notify_one()).is_some()
     }
 
     /// Signals the run `id` (a root) to stop. `false`: it is not running here.

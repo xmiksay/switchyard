@@ -1,9 +1,11 @@
-//! [`ClaudeCode`]: the `claude` CLI as an oneshot agent (roadmap Fáze 7, design §8).
+//! [`ClaudeCode`]: the `claude` CLI as an agent (roadmap Fáze 7, 8, design §8).
 //!
 //! - **argv:** `SY_RUNNER_CLAUDE -p <prompt> --output-format stream-json --verbose --model …
 //!   --max-budget-usd … --json-schema … --mcp-config .mcp.json --strict-mcp-config
 //!   --setting-sources project --permission-mode … [--allowedTools …] [--disallowedTools …]`;
-//!   the prompt is an argument, stdin `/dev/null`.
+//!   the prompt is an argument, stdin `/dev/null`. A session (Fáze 8) has `-p --input-format
+//!   stream-json` instead of the prompt (every message comes on stdin), no `--json-schema`,
+//!   `--session-id <session id>` in its first run and `--resume <id>` when it continues.
 //! - **env:** the runner's minimal base (`HOME` = the run's own `home/`), the job's `SY_*`, no
 //!   autoupdater or nonessential traffic, `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` or
 //!   `home/.claude` — so the host's `~/.claude` is never read — and an allowlist of the
@@ -18,7 +20,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::{AgentRuntime, Observed, Prepared, stream};
+use super::{AgentRuntime, Observed, Prepared, Seen, stream};
 use crate::exec::Workspace;
 use crate::runner::protocol::{AgentJob, AgentReport};
 
@@ -63,16 +65,20 @@ impl ClaudeCode {
     }
 
     fn argv(&self, job: &AgentJob) -> Vec<String> {
-        let mut a = vec![
-            self.cfg.program.display().to_string(),
-            "-p".into(),
-            job.prompt.clone(),
+        let mut a = vec![self.cfg.program.display().to_string(), "-p".into()];
+        match &job.session {
+            // Oneshot: the prompt is an argument, stdin `/dev/null`.
+            None => a.push(job.prompt.clone()),
+            // A session: every message, the first too, comes on stdin.
+            Some(_) => a.extend(["--input-format".into(), "stream-json".into()]),
+        }
+        a.extend([
             "--output-format".into(),
             "stream-json".into(),
             "--verbose".into(),
             "--model".into(),
             job.model.clone(),
-        ];
+        ]);
         if let Some(e) = &job.effort {
             a.extend(["--effort".into(), e.clone()]);
         }
@@ -80,9 +86,19 @@ impl ClaudeCode {
         if let Some(s) = &job.system_prompt {
             a.extend(["--append-system-prompt".into(), s.clone()]);
         }
+        // A session's result is fixed by the server (Rozhodnutí 8/Q2): no schema for the CLI.
+        if job.session.is_none() {
+            a.extend(["--json-schema".into(), job.output_schema.to_string()]);
+        }
+        // A session's first run names the CLI's session after it, so a continuation finds it
+        // even when no turn ended; a continuation resumes it.
+        if let Some(s) = &job.session {
+            match &s.resume {
+                Some(id) => a.extend(["--resume".into(), id.clone()]),
+                None => a.extend(["--session-id".into(), s.session_id.to_string()]),
+            }
+        }
         a.extend([
-            "--json-schema".into(),
-            job.output_schema.to_string(),
             "--mcp-config".into(),
             ".mcp.json".into(),
             "--strict-mcp-config".into(),
@@ -164,8 +180,17 @@ impl AgentRuntime for ClaudeCode {
         })
     }
 
-    fn observe(&self, state: &mut Observed, line: &str) {
-        stream::observe(state, line);
+    fn observe(&self, state: &mut Observed, line: &str) -> Seen {
+        stream::observe(state, line)
+    }
+
+    /// A user message of `--input-format stream-json`.
+    fn input_line(&self, text: &str) -> String {
+        json!({
+            "type": "user",
+            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+        })
+        .to_string()
     }
 
     fn report(&self, state: Observed, stderr: &str) -> AgentReport {
@@ -192,6 +217,7 @@ mod tests {
             files: BTreeMap::from([(".claude/agents/r.md".into(), "x".into())]),
             mcp: vec!["e".into()],
             env: BTreeMap::from([("SY_RUN_TOKEN".into(), "sy_run_x".into())]),
+            session: None,
         }
     }
 
@@ -222,6 +248,36 @@ mod tests {
         ] {
             assert!(argv.contains(needle), "{needle}");
         }
+        assert!(argv.contains("--json-schema") && argv.contains("do it"));
+        let mut session = job();
+        session.session = Some(crate::runner::protocol::SessionJob {
+            session_id: uuid::Uuid::new_v4(),
+            idle_timeout_ms: 1000,
+            workspace_ttl_ms: 1000,
+            resume: Some("sess-1".into()),
+        });
+        let argv = rt
+            .prepare(&session, &ws, BTreeMap::new())
+            .unwrap()
+            .argv
+            .join(" ");
+        assert!(argv.contains("-p --input-format stream-json --output-format stream-json"));
+        assert!(argv.contains("--resume sess-1") && !argv.contains("--session-id"));
+        if let Some(s) = session.session.as_mut() {
+            s.resume = None;
+        }
+        let first = rt
+            .prepare(&session, &ws, BTreeMap::new())
+            .unwrap()
+            .argv
+            .join(" ");
+        assert!(first.contains("--session-id") && !first.contains("--resume"));
+        assert!(!argv.contains("--json-schema") && !argv.contains("do it"));
+        let line: serde_json::Value = serde_json::from_str(&rt.input_line("hi")).unwrap();
+        assert_eq!(
+            line,
+            json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}})
+        );
         let mut bad = job();
         bad.files.insert("../x".into(), "y".into());
         assert!(rt.prepare(&bad, &ws, BTreeMap::new()).is_err());

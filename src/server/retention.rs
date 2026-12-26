@@ -60,6 +60,18 @@ pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
         }
     }
 
+    match crate::store::AgentSessionStore::new(db.clone())
+        .purge(retention_days)
+        .await
+    {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged ended agent sessions"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge agent sessions");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
+    }
+
     match SessionStore::new(db.clone()).purge_expired().await {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged expired sessions"),

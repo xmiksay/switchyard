@@ -59,6 +59,22 @@ async fn the_scenarios_end_as_designed() -> Result<()> {
         lines.iter().any(|l| l.contains("\"type\":\"result\"")),
         "{lines:?}"
     );
+    // The same run as chat items (Fáze 8): every line whole JSON, the tool call and the turn.
+    let chat = agent_support::stream_lines(&w, body["run_id"].as_str().unwrap_or_default(), "chat")
+        .await?;
+    let kinds: Vec<String> = chat
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).map(|v| v["kind"].to_string()))
+        .collect::<Result<_, _>>()?;
+    for kind in [
+        "\"system\"",
+        "\"tool_use\"",
+        "\"tool_result\"",
+        "\"text\"",
+        "\"turn\"",
+    ] {
+        assert!(kinds.iter().any(|k| k == kind), "{kind} not in {kinds:?}");
+    }
 
     let body = run(&w, "schema_violation").await;
     assert_eq!(body["status"], json!("failed"), "{body:?}");

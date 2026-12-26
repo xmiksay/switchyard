@@ -236,6 +236,13 @@ impl Executor {
         if let Err(e) = self.stores.run().finish(started.id, &finish, &rows).await {
             tracing::error!(error = %e, run_id = %started.id, "finishing the run failed");
         }
+        // A session's run ended: so did the session, for now (Fáze 8).
+        let agent = spec.plan.tool(&spec.tool).map(|t| &t.target);
+        if matches!(agent, Some(crate::resolve::plan::ToolTarget::Agent(_)))
+            && let Err(e) = self.stores.agent_session().settle(Some(started.id)).await
+        {
+            tracing::error!(error = %e, run_id = %started.id, "settling the run's session failed");
+        }
         let (error, failure) = match body {
             Some(b) => (b.error, b.failure),
             None => (

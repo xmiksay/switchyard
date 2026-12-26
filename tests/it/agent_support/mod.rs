@@ -1,7 +1,10 @@
 //! The Fáze 7 agent world: the command world (`command_support`: a served router and the real
 //! runner daemon, whose `SY_RUNNER_CLAUDE` is the fake `tests/fixtures/fake_claude/claude`) plus
 //! the space skill `review-pr` and the space agent `reviewer` (label `test`, endpoint `cmds`,
-//! output `{verdict}`, the prompt template choosing the fake CLI's scenario from `vars.scenario`).
+//! output `{verdict}`, the prompt template choosing the fake CLI's scenario from `vars.scenario`)
+//! and the space session agent `chatty` (Fáze 8: idle timeout 2 s; [`session`]).
+
+pub mod session;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
@@ -60,6 +63,7 @@ pub async fn world() -> Result<World> {
         vec![
             versions::skill("review-pr", &skill()),
             versions::agent("reviewer", &reviewer()),
+            versions::agent("chatty", &session::chatty()),
         ],
     )
     .await?;
@@ -78,12 +82,17 @@ pub async fn test_run(w: &World, cookie: &str, slug: &str, args: Value) -> (Stat
     .await
 }
 
-/// The run's `agent` stream lines and its stderr (from `runs.exec`).
+/// The run's `agent` stream lines.
 pub async fn agent_lines(w: &World, run_id: &str) -> Result<Vec<String>> {
+    stream_lines(w, run_id, "agent").await
+}
+
+/// The run's lines of one stream (`agent`, `chat`, `input`), oldest first.
+pub async fn stream_lines(w: &World, run_id: &str, stream: &str) -> Result<Vec<String>> {
     let events = w.stores.run().events(run_id.parse()?, 0, 10_000).await?;
     Ok(events
         .into_iter()
-        .filter(|(_, stream, _)| stream == "agent")
+        .filter(|(_, s, _)| s == stream)
         .map(|(_, _, line)| line)
         .collect())
 }

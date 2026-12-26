@@ -7,7 +7,8 @@
 //! 3. The run goes `queued → dispatched` on the lease (`RunStore::lease`), the `lease` frame is
 //!    sent — the only frame a credential travels in (I4).
 //! 4. `started` → `running` (the caller's `started`), `event` → live output, `finish` → the
-//!    result, a lost lease → `Interrupted`.
+//!    result, a lost lease → `Interrupted`; a session's messages go out as `input` frames to the
+//!    lease's runner and its `turn` frames come back (Fáze 8).
 //! 5. Dropping the future (Stop, the watchdog, a parent) sends `cancel` and frees the slot
 //!    ([`LeaseGuard`]); a late frame for the lease is then `unknown_lease`.
 
@@ -188,7 +189,36 @@ impl JobExecutor for RunnerExecutor {
             };
         }
         let mut started = Some(started);
-        while let Some(msg) = assigned.msgs.recv().await {
+        let mut job = job;
+        let (mut input, turns) = match job.session.take() {
+            Some(io) => (Some(io.input), Some(io.turns)),
+            None => (None, None),
+        };
+        let mut input_seq = 0;
+        loop {
+            let next = async {
+                match input.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let msg = tokio::select! {
+                msg = assigned.msgs.recv() => msg,
+                text = next => {
+                    match text {
+                        // Only to the runner holding the lease (`Hub::send_input`).
+                        Some(text) => {
+                            input_seq += 1;
+                            if !self.hub.send_input(runner.lease, input_seq, text) {
+                                tracing::warn!(run_id = %job.run_id, "a session message found no runner");
+                            }
+                        }
+                        None => input = None,
+                    }
+                    continue;
+                }
+            };
+            let Some(msg) = msg else { break };
             match msg {
                 LeaseMsg::Started => {
                     if let Some(tx) = started.take() {
@@ -197,7 +227,12 @@ impl JobExecutor for RunnerExecutor {
                 }
                 LeaseMsg::Event { stream, line } => {
                     if let Some(lines) = &job.lines {
-                        let _ = lines.try_send(OutputLine { stream, line });
+                        forward(lines, OutputLine { stream, line }).await;
+                    }
+                }
+                LeaseMsg::Turn(report) => {
+                    if let Some(tx) = &turns {
+                        let _ = tx.send(report).await;
                     }
                 }
                 LeaseMsg::Finish(result) => {
@@ -221,5 +256,45 @@ impl JobExecutor for RunnerExecutor {
 
     async fn shutdown(&self) {
         self.hub.cancel_all();
+    }
+}
+
+/// Hands one output line to the run's writer. The chat (and its input) is the session's record:
+/// it waits for the writer, as the daemon's own send does; raw output may drop under a burst.
+async fn forward(lines: &tokio::sync::mpsc::Sender<OutputLine>, out: OutputLine) {
+    if matches!(out.stream, super::Stream::Chat | super::Stream::Input) {
+        let _ = lines.send(out).await;
+    } else {
+        let _ = lines.try_send(out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::Stream;
+
+    fn line(stream: Stream, text: &str) -> OutputLine {
+        OutputLine {
+            stream,
+            line: text.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_waits_for_the_writer_and_raw_output_drops() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        forward(&tx, line(Stream::Stdout, "a")).await;
+        forward(&tx, line(Stream::Stderr, "dropped")).await;
+        let chat = tokio::spawn(async move {
+            forward(&tx, line(Stream::Chat, "c")).await;
+            forward(&tx, line(Stream::Input, "i")).await;
+        });
+        let mut got = Vec::new();
+        while let Some(l) = rx.recv().await {
+            got.push(l.line);
+        }
+        assert!(chat.await.is_ok());
+        assert_eq!(got, ["a", "c", "i"]);
     }
 }

@@ -10,11 +10,14 @@
 //! | `GET` | `/api/v1/runs/{id}/events` | SSE: `call`, `child`, `done` |
 //! | `POST` | `/api/v1/runs/{id}/cancel` | its initiator or an admin, `202` |
 //! | `GET` | `/api/v1/{endpoint}/openapi.json` | OpenAPI 3.1 of the tools the caller sees |
+//! | `POST` | `/api/v1/agents/{agent}?wait=<s>` | starts an agent (`agents.rs`) |
+//! | `*` | `/api/v1/agents/{agent}/sessions/{id}[/messages\|/events\|/stop]` | a session (`agent_sessions.rs`, Fáze 8) |
 //!
 //! An unknown endpoint, a missing right, a token's grant miss and an unknown (or hidden) tool all
 //! answer the same `404 {"error": "not_found"}`. A finished run is a `200` whatever its outcome
 //! (R2d/T12) — `4xx` only before a run exists.
 
+mod agent_sessions;
 mod agents;
 mod call;
 mod openapi;
@@ -53,6 +56,22 @@ pub fn router() -> Router<AppState> {
             get(openapi::document).fallback(fallback),
         )
         .route("/v1/agents/{agent}", post(agents::start).fallback(fallback))
+        .route(
+            "/v1/agents/{agent}/sessions/{id}",
+            get(agent_sessions::get_session).fallback(fallback),
+        )
+        .route(
+            "/v1/agents/{agent}/sessions/{id}/messages",
+            post(agent_sessions::message).fallback(fallback),
+        )
+        .route(
+            "/v1/agents/{agent}/sessions/{id}/events",
+            get(agent_sessions::events).fallback(fallback),
+        )
+        .route(
+            "/v1/agents/{agent}/sessions/{id}/stop",
+            post(agent_sessions::stop).fallback(fallback),
+        )
         .route("/v1/{endpoint}/{tool}", post(call::call).fallback(fallback))
         .route("/v1", any(fallback))
         .route("/v1/", any(fallback))

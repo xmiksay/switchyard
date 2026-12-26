@@ -15,6 +15,7 @@ import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import RunChildren from "@/components/RunChildren.vue";
 import RunOutputPanel from "@/components/RunOutputPanel.vue";
+import RunChatPanel from "@/components/chat/RunChatPanel.vue";
 import { runIsLive, runTone } from "@/lib/tone";
 import { formatBytes, formatDateTime, formatMillis } from "@/lib/format";
 
@@ -69,6 +70,7 @@ const targetPath = computed(() => {
   if (!r) return "#";
   if (r.target_kind === "endpoint") return `/endpoints/${r.target_slug}`;
   if (r.target_kind === "command") return `/commands/${r.target_slug}`;
+  if (r.target_kind === "agent") return `/agents/${r.target_slug}`;
   return r.target_kind === "api_call" ? `/api-calls/${r.target_slug}` : `/scripts/${r.target_slug}`;
 });
 
@@ -175,7 +177,8 @@ const showSnapshot = ref(false);
       <JsonViewer v-if="showSnapshot" :value="run.definition_snapshot" />
     </DetailSection>
 
-    <RunOutputPanel :run-id="run.id" :live="live" />
+    <RunChatPanel v-if="run.target_kind === 'agent'" :run-id="run.id" :live="live" />
+    <RunOutputPanel v-else :run-id="run.id" :live="live" />
 
     <DetailSection v-if="run.exec" title="process">
       <p class="mb-2 text-xs text-ink-faint">

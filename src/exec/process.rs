@@ -1,5 +1,6 @@
 //! One process of a job (split from `local.rs`, Fáze 7): this binary's `__exec` shim (limits,
-//! `no_new_privs`, `execve` by absolute path) in a process group of its own, stdin `/dev/null`,
+//! `no_new_privs`, `execve` by absolute path) in a process group of its own, stdin `/dev/null` —
+//! or, for a session agent (Fáze 8), a pipe fed line by line until its sender goes —
 //! an environment cleared down to the given one, in the given directory. At `max_duration` the
 //! group gets SIGTERM, then SIGKILL after the grace period; whatever the leader leaves behind is
 //! killed when it exits; a dropped future (a cancel, the run's watchdog) does the same from
@@ -15,6 +16,8 @@ use std::time::Duration;
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc;
 
 use super::reader::{Tap, reader};
 use super::shim::Limits;
@@ -35,6 +38,8 @@ pub(super) struct Spawn<'a> {
     pub keep: usize,
     pub stdout_tap: Option<Tap>,
     pub stderr_tap: Option<Tap>,
+    /// Lines for stdin (each gets its newline); dropping the sender closes it. `None`: `/dev/null`.
+    pub stdin: Option<mpsc::Receiver<String>>,
 }
 
 pub(super) struct Ran {
@@ -53,7 +58,11 @@ pub(super) async fn spawn(s: Spawn<'_>, live: &Live) -> Result<Ran, String> {
         .env_clear()
         .envs(s.env)
         .current_dir(s.cwd)
-        .stdin(Stdio::null())
+        .stdin(if s.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
@@ -64,6 +73,10 @@ pub(super) async fn spawn(s: Spawn<'_>, live: &Live) -> Result<Ran, String> {
     let pid = child.id().ok_or("the process has no pid")?;
     // From here on, however this future ends, the group is killed.
     let group = Group::new(pid as i32, Arc::clone(live), s.grace);
+    let writer = match (s.stdin, child.stdin.take()) {
+        (Some(rx), Some(pipe)) => Some(tokio::spawn(write_lines(rx, pipe))),
+        _ => None,
+    };
     let stdout = reader(child.stdout.take(), s.keep, s.stdout_tap);
     let stderr = reader(child.stderr.take(), s.keep, s.stderr_tap);
     let (status, timed_out) = tokio::select! {
@@ -81,6 +94,9 @@ pub(super) async fn spawn(s: Spawn<'_>, live: &Live) -> Result<Ran, String> {
         }
     };
     group.signal(Signal::SIGKILL);
+    if let Some(w) = writer {
+        w.abort();
+    }
     // An escaped process (its own `setsid`) may hold a pipe open: wait a grace period at most.
     let stdout = stdout.collect(s.grace).await;
     let stderr = stderr.collect(s.grace).await;
@@ -93,6 +109,20 @@ pub(super) async fn spawn(s: Spawn<'_>, live: &Live) -> Result<Ran, String> {
         stdout,
         stderr,
     })
+}
+
+/// Feeds stdin until the sender goes or the process stops reading; then the pipe closes.
+async fn write_lines(mut rx: mpsc::Receiver<String>, mut pipe: tokio::process::ChildStdin) {
+    while let Some(line) = rx.recv().await {
+        let sent = async {
+            pipe.write_all(line.as_bytes()).await?;
+            pipe.write_all(b"\n").await?;
+            pipe.flush().await
+        };
+        if sent.await.is_err() {
+            return;
+        }
+    }
 }
 
 /// The base environment of every process: nothing of the runner's own is passed on.

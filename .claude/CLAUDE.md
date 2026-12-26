@@ -18,9 +18,9 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
-(hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners), Fáze 7 (agents, skills, setup, `$SY_RESULT`) and Fáze H (hardening: space-only
+(hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners), Fáze 7 (agents, skills, setup, `$SY_RESULT`), Fáze H (hardening: space-only
 triggers and external apps, save and approve, leader lock, `/healthz` + `/metrics`, one test
-binary) have landed.
+binary) and Fáze 8 (agent sessions and the chat UI) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
@@ -78,7 +78,7 @@ blocks service tokens; `enable` reverses the block.
 
 **Authorization lives in `src/authz` and nowhere else** — pure, unit-tested as a claim × scope
 matrix. Claims (`member`, `editor`, `approver`, `admin`, `endpoint.<slug>.call|review`,
-`agent.<slug>.call|read|write`, and F3's `hook.<slug>.review`, `schedule.<slug>.review`)
+`agent.<slug>.call|read|write` (`write`: sending into a session, F8), and F3's `hook.<slug>.review`, `schedule.<slug>.review`)
 match **exactly**. Space objects: every `member` reads (drafts
 too), `editor` and `admin` write — as drafts only — while external apps, authorizations and
 credentials stay `admin`'s; `approver`/`admin` decide change sets; calling a space endpoint takes
@@ -185,7 +185,9 @@ and deliveries of a space trigger are read by `admin` and the trigger's `review`
 (`/api/hooks/{slug}/replay`) runs the script's draft for its author, a stored delivery only for
 its readers.
 
-**Agents and skills (Fáze 7, [Rozhodnutí 7](../docs/roadmap.md#rozhodnutí-7), [`scripting_agents.md`](../docs/scripting_agents.md)).** Versioned packages (`agent::spec`, the whole definition in the `spec` jsonb, m0009). An agent plans as a package (`resolve::agent`, `PlanKind::Agent`, `ToolTarget::Agent`; endpoints as `nested`, refused if anything reachable is delegated — on save, approval and start); `runtime::agent` checks args/limits (`max_concurrent`, `daily_budget_usd`, `SY_AGENT_USER_DAILY_USD`) before any write, mints a run token (`sy_run_…`, sha256 in `runs.run_token_hash`, valid only while `dispatched`/`running`, only `/mcp/{its endpoints}`) and hands a `JobMain::Agent` to a runner, where `agent::runtime::ClaudeCode` writes `.claude/` + `.mcp.json` and observes stream-json; the value is `structured_output` checked against `output_schema`, cost in `runs.cost_usd`. switchyard never holds a Claude credential (the runner operator logs the CLI in, Q2). Skills on an endpoint are MCP prompts. `agent()` starts a detached run (`RunRegistry::launch_detached`) that is a task root of its own — cancelled, swept and streamed by its own id (`RunStore::root_of`) —, `agent_status()` reads it; agent runs are read only with `agent.<slug>.read`/admin/owner. Commands gained `setup` (checkout with an instance token only in git's env, I5 on the URL), a mandatory `output_schema` (`$SY_RESULT` strict JSON = the value for every caller; exit/stdout only in `runs.exec`) and `state` (`SY_STATE_*` in, `$SY_STATE` out, applied atomically with CAS). Runner protocol is v2. Agent tests share `tests/it/agent_support` (fake `tests/fixtures/fake_claude/claude`, scenario from the prompt) and `tests/it/exec_support` (dumb-HTTP git).
+**Agents and skills (Fáze 7, [Rozhodnutí 7](../docs/roadmap.md#rozhodnutí-7), [`scripting_agents.md`](../docs/scripting_agents.md)).** Versioned packages (`agent::spec`, the whole definition in the `spec` jsonb, m0009). An agent plans as a package (`resolve::agent`, `PlanKind::Agent`, `ToolTarget::Agent`; endpoints as `nested`, refused if anything reachable is delegated — on save, approval and start); `runtime::agent` checks args/limits (`max_concurrent`, `daily_budget_usd`, `SY_AGENT_USER_DAILY_USD`) before any write, mints a run token (`sy_run_…`, sha256 in `runs.run_token_hash`, valid only while `dispatched`/`running`, only `/mcp/{its endpoints}`) and hands a `JobMain::Agent` to a runner, where `agent::runtime::ClaudeCode` writes `.claude/` + `.mcp.json` and observes stream-json; the value is `structured_output` checked against `output_schema`, cost in `runs.cost_usd`. switchyard never holds a Claude credential (the runner operator logs the CLI in, Q2). Skills on an endpoint are MCP prompts. `agent()` starts a detached run (`RunRegistry::launch_detached`) that is a task root of its own — cancelled, swept and streamed by its own id (`RunStore::root_of`) —, `agent_status()` reads it; agent runs are read only with `agent.<slug>.read`/admin/owner. Commands gained `setup` (checkout with an instance token only in git's env, I5 on the URL), a mandatory `output_schema` (`$SY_RESULT` strict JSON = the value for every caller; exit/stdout only in `runs.exec`) and `state` (`SY_STATE_*` in, `$SY_STATE` out, applied atomically with CAS). Agent tests share `tests/it/agent_support` (fake `tests/fixtures/fake_claude/claude`, scenario from the prompt; `agent_support::session` drives the session agent `chatty`) and `tests/it/exec_support` (dumb-HTTP git).
+
+**Sessions (Fáze 8, [Rozhodnutí 8](../docs/roadmap_done.md#rozhodnutí-8)).** A `mode: session` agent (required `idle_timeout_ms`, `workspace_ttl_ms` default 24 h, no `output_schema`: its value is `{last_text, turns, ended_by, cost_usd}`) runs the CLI with `--input-format stream-json`; a **session** (`agent_sessions`, `agent_messages`, m0010; id = its first run's) spans its runs (`runs.session_id`). `waiting_input` is the session's `phase`, never a `runs.status` (the run stays `running`). `runtime::agent_session` opens or resumes the session in `agent_tool` and converses beside the job: each `turn` frame is recorded (cost on the session, the run and the message that opened it — the author's daily load), queued messages go in one at a time after a turn (stream `input` = the server's `ChatItem::User`, then an `input` frame to the lease's runner only). `runtime::agent_session_send::send` is the one way a message gets in (UI, `/api/v1/agents/{agent}/sessions/{id}/messages`, Rune `agent_send`): a live session queues (max 10, `429 session_busy`) and nudges the run (`RunRegistry::nudge`); an ended one **continues** — new run, new resolve, digest check (`409 session_definition_changed`), the author's limits, `--resume` on the runner that holds `{workdir}/sessions/{id}` (`Placement::runner`), no setup. The run's end settles the session (`AgentSessionStore::settle`, also swept by the runs supervisor): `ended_by` (`idle`, `exited`, `stop`, `crash`, `budget`, `timeout`, `interrupted`, `session_gone`, …) and `resumable_until`. Rights: `authz::can_write_agent_session` (`agent.<slug>.write`/admin/owner) to send and Stop, `can_read_agent_run` to read — neither implies the other; `agent_send` only from the script that started it. The runner maps stream-json to `agent::chat::ChatItem` (stream `chat`, every run); the SPA's chat reads `/api/runs/{id}/output?stream=chat,input` (`web/src/lib/chat.ts` folds subagents by `parent_tool_use_id`). Runner protocol is v3 (`input`, `turn`).
 
 **Commands and runners (Fáze 4, 6; [`runners.md`](../docs/runners.md),
 [`scripting_commands.md`](../docs/scripting_commands.md), [Rozhodnutí 6](../docs/approvals.md#rozhodnutí-6)).**
@@ -200,7 +202,7 @@ mask. Runs: `queued → dispatched → running`, `expired` (no runner within `qu
 approver/admin author runs one (O6). `runners` (m0008) are not versioned (space: `admin`;
 personal: owner, `SY_PERSONAL_RUNNERS`), token `sy_runner_…` shown once, sha256, sliding TTL
 renewed over the WS (pending until `token_ack`). `GET /runner/connect` (`server::runners`): header
-token checked before the upgrade (`trusted`), `hello` protocol 1, one connection per runner, every
+token checked before the upgrade (`trusted`), `hello` with the current protocol (v3, F8; anything older gets `protocol_unsupported`), one connection per runner, every
 lease frame authorized by `runner::hub::Hub` against (runner, lease). The 5 s sweep
 (`server::runners::supervisor`) ends expired leases and untrusted runners; a restart interrupts
 runner runs (O2). The daemon is `switchyard-runner daemon` (`runner::daemon`, second `[[bin]]`,
@@ -309,7 +311,7 @@ deployment-specific lives here.
   the `rune-modules` crate.
 - **The host API is `api` / `api_many` / `api_try` (`(instance, method, args)`, roadmap 2b),
   `endpoint(name, tool, args)` (2d: a child run, only endpoints of the script's `endpoints`
-  manifest), `command(slug, args)` (F4: a child run, only commands of its `commands` manifest), `agent(name, args)` / `agent_status(id)` (F7: a detached run of its `agents` manifest), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
+  manifest), `command(slug, args)` (F4: a child run, only commands of its `commands` manifest), `agent(name, args)` / `agent_status(id)` (F7: a detached run of its `agents` manifest), `agent_send(id, text)` (F8: only into a session the script started), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
   `async`, all returning a Rune `Result` (`api("crm", "get-item", #{..}).await?`). It is a contract
   (architecture: replaceable layers); `bindings::BINDING_NAMES` lists it. The engine itself sits
   behind `script::ScriptEngine` (`RuneEngine`). See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
@@ -333,6 +335,7 @@ deployment-specific lives here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
+  Fáze 8 added `m0010_agent_sessions` on top instead of editing it (`make migrate` suffices).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

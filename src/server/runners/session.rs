@@ -1,4 +1,4 @@
-//! One runner's WebSocket session (roadmap Fáze 6): `hello` within 10 s (protocol 1 only), one
+//! One runner's WebSocket session (roadmap Fáze 6): `hello` within 10 s (the current protocol only), one
 //! live connection per runner (a second one is refused `already_connected`), `welcome`, then
 //! frames both ways until either side closes or the runner is silent for a lease TTL. Every frame
 //! about a lease is authorized against (this runner, that lease) by the hub (R6/T12): anything else
@@ -17,6 +17,7 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::exec::Stream;
 use crate::model::Runner;
 use crate::runner::hub::{ConnInfo, ConnMsg, LeaseMsg, Route};
 use crate::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame};
@@ -245,6 +246,19 @@ async fn handle(
             return true;
         }
         RunnerFrame::Started { lease } => (lease, LeaseMsg::Started),
+        // The `input` stream is the server's own record of the messages it sent (Fáze 8).
+        RunnerFrame::Event {
+            lease,
+            stream: Stream::Input,
+            ..
+        } => {
+            let refused = ServerFrame::Error {
+                code: ErrorCode::BadFrame,
+                lease: Some(lease),
+                message: "the input stream is written by the server only".into(),
+            };
+            return send(sink, &refused).await;
+        }
         // Uncut: the server masks it once more and only then cuts it (`command_output`).
         RunnerFrame::Event {
             lease,
@@ -253,6 +267,7 @@ async fn handle(
             ..
         } => (lease, LeaseMsg::Event { stream, line }),
         RunnerFrame::Finish { lease, result } => (lease, LeaseMsg::Finish(result)),
+        RunnerFrame::Turn { lease, report } => (lease, LeaseMsg::Turn(report)),
     };
     match state.hub.route(runner.id, lease, msg) {
         // Not the runner's fault, and possibly many (a chatty command): not a refusal.

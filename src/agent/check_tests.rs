@@ -28,7 +28,7 @@ fn a_plain_agent_is_valid_and_defaults_apply() {
 #[test]
 fn every_rule_is_reported() {
     let mut s = spec();
-    s.mode = "session".into();
+    s.mode = "chat".into();
     s.effort = Some("extreme".into());
     s.max_budget_usd = 50.0;
     s.prompt_template = "{{missing}}".into();
@@ -46,7 +46,7 @@ fn every_rule_is_reported() {
     s.output_schema = json!(1);
     let all = check_agent(&s, 10.0).join("\n");
     for needle in [
-        "only oneshot",
+        "oneshot or session",
         "effort",
         "SY_AGENT_MAX_BUDGET_USD",
         "{{missing}}",
@@ -77,4 +77,34 @@ fn skills_are_bounded() {
         .into(),
     };
     assert_eq!(check_skill(&bad).len(), 3);
+}
+
+#[test]
+fn a_session_has_an_idle_timeout_and_no_schema_of_its_own() {
+    let mut s = spec();
+    s.mode = "session".into();
+    let all = check_agent(&s, 10.0).join("\n");
+    assert!(all.contains("no output_schema"), "{all}");
+    assert!(all.contains("idle_timeout_ms is required"), "{all}");
+    s.output_schema = serde_json::Value::Null;
+    s.idle_timeout_ms = Some(2000);
+    assert_eq!(check_agent(&s, 10.0), Vec::<String>::new());
+    s.output_schema = json!({});
+    s.workspace_ttl_ms = Some(60_000);
+    assert_eq!(check_agent(&s, 10.0), Vec::<String>::new());
+    s.idle_timeout_ms = Some(s.max_duration_ms + 1);
+    s.workspace_ttl_ms = Some(30 * 24 * 3600 * 1000);
+    let all = check_agent(&s, 10.0).join("\n");
+    assert!(
+        all.contains("idle_timeout_ms must be") && all.contains("workspace_ttl_ms"),
+        "{all}"
+    );
+    let mut o = spec();
+    o.idle_timeout_ms = Some(2000);
+    o.output_schema = serde_json::Value::Null;
+    let all = check_agent(&o, 10.0).join("\n");
+    assert!(
+        all.contains("session agent only") && all.contains("required for a oneshot"),
+        "{all}"
+    );
 }

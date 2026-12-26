@@ -11,6 +11,7 @@ const PROBES: &[&str] = &[
     // host API (bindings::BINDING_NAMES)
     "agent(\"a\", #{})",
     "agent_status(\"id\")",
+    "agent_send(\"id\", \"t\")",
     "api(\"a\", #{})",
     "api_many(\"a\", [])",
     "api_try(\"a\", #{})",
