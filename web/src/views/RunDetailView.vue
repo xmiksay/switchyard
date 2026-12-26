@@ -77,6 +77,9 @@ const targetPath = computed(() => {
 // The definition snapshot is the thing you go looking for occasionally and never want in your
 // way the rest of the time (see this view's brief) — collapsed until asked for, every time.
 const showSnapshot = ref(false);
+
+// An agent run shows its chat; the stream-json and stderr behind it stay one click away.
+const RAW_STREAMS = ["agent", "stderr"];
 </script>
 
 <template>
@@ -177,7 +180,10 @@ const showSnapshot = ref(false);
       <JsonViewer v-if="showSnapshot" :value="run.definition_snapshot" />
     </DetailSection>
 
-    <RunChatPanel v-if="run.target_kind === 'agent'" :run-id="run.id" :live="live" />
+    <template v-if="run.target_kind === 'agent'">
+      <RunChatPanel :run-id="run.id" :live="live" />
+      <RunOutputPanel :run-id="run.id" :live="live" :streams="RAW_STREAMS" title="Surový výstup" collapsed />
+    </template>
     <RunOutputPanel v-else :run-id="run.id" :live="live" />
 
     <DetailSection v-if="run.exec" title="process">

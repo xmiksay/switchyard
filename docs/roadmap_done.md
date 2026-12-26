@@ -329,6 +329,8 @@ session spustil (`not_found` jinak, `draft_call_denied` z draftu); runner v2 →
 - **Draft session (po review):** do živé session draftu (test run čekající verze) smí psát jen
   ten, kdo ji spustil (`started_by`); komukoli jinému, i `admin`, odpoví stejné `404` jako
   neexistující session.
+- **Surový výstup v UI (po review):** detail runu agenta ukazuje chat a pod ním sbalenou sekci
+  „Surový výstup“ se streamy `agent` a `stderr` (ladění).
 - **Odchylky od návrhu:** `waiting_input` není hodnota `runs.status`, ale fáze session
   (`agent_sessions.phase`; navenek `status: "waiting_input"`). Id session = id jejího prvního
   runu. Zprávy jdou do procesu přes `Job.input` (rámec `input` protokolu v3), konce turnů zpět
