@@ -176,8 +176,14 @@ impl JobExecutor for RunnerExecutor {
             max_output_bytes: job.max_output_bytes as u64,
         };
         if !self.hub.send(runner.id, frame) {
+            // The runner was ended while the lease was being recorded (a revoke kicks it before
+            // the run row says `dispatched`): the hub queued the reason; report that one.
+            let kind = match assigned.msgs.try_recv() {
+                Ok(LeaseMsg::Lost(kind)) => kind,
+                _ => "runner_lost",
+            };
             return ExecOutcome::Interrupted {
-                kind: "runner_lost",
+                kind,
                 runner: Some(runner),
             };
         }
