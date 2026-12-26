@@ -253,6 +253,7 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
         .script()
         .create(
             &ScriptDef {
+                output_schema: None,
                 scope: h.admin_scope(),
                 slug: slug("item-summary"),
                 source: SUMMARY_SCRIPT_SOURCE.to_owned(),
@@ -329,6 +330,7 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
         .script()
         .create(
             &ScriptDef {
+                output_schema: None,
                 scope: h.admin_scope(),
                 slug: slug("broken-script"),
                 // A syntax error on a real line: no network, and `snippet_with_caret` quotes it.

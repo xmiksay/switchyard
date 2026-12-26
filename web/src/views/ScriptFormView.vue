@@ -22,6 +22,7 @@ import BudgetsEditor from "@/components/form/BudgetsEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import { parseJsonField } from "@/lib/agents";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { ScopeKind } from "@/api";
 
@@ -66,12 +67,26 @@ onMounted(async () => {
     if (existing) {
       form.value = { ...existing };
       scope.value = existing.scope;
+      schemaText.value = existing.output_schema ? JSON.stringify(existing.output_schema, null, 2) : "";
     }
     loading.value = false;
   } else {
     form.value = blank();
   }
 });
+
+// Fáze 10: an optional output contract; empty = none.
+const schemaText = ref("");
+function applySchema(): string[] {
+  if (!schemaText.value.trim()) {
+    delete form.value.output_schema;
+    return [];
+  }
+  const schema = parseJsonField<Record<string, unknown>>("output schema", schemaText.value, "object");
+  if ("error" in schema) return [schema.error];
+  form.value.output_schema = schema.value;
+  return [];
+}
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 
@@ -80,8 +95,9 @@ const canApply = computed(() => Boolean(session.me?.can_apply) && scope.value ==
 
 async function submit(apply = false): Promise<void> {
   if (slugProblem.value) return;
+  errors.value = applySchema();
+  if (errors.value.length) return;
   submitting.value = true;
-  errors.value = [];
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
@@ -207,6 +223,14 @@ async function submit(apply = false): Promise<void> {
 
       <DetailSection title="generated input schema">
         <InputSchemaPreview :params="form.params" />
+      </DetailSection>
+
+      <DetailSection title="output schema (optional)">
+        <p class="mb-3 text-xs text-ink-dim">
+          A JSON Schema the script's value must conform to at the end of a run — a mismatch fails the run
+          (`output_schema_violation`). An object schema becomes the tool's MCP `outputSchema`. Leave empty for no contract.
+        </p>
+        <textarea v-model="schemaText" rows="6" spellcheck="false" class="font-mono" :class="textareaClass" />
       </DetailSection>
 
       <DetailSection title="own budget">

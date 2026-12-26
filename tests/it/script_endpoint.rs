@@ -168,6 +168,7 @@ async fn a_draft_calls_an_approved_endpoint_only_as_its_author_could() -> Result
 /// script `via-bm-<max>` — `endpoint("bm", "three", ..)` under `max_calls = max`.
 async fn shared_budget_world(w: &World, maxes: &[u32]) -> Result<()> {
     let three = ScriptDef {
+        output_schema: None,
         scope: Scope::Space,
         slug: slug("three"),
         source: "api(\"svc-inst\", \"get-item\", #{ id: id }).await?;\n\

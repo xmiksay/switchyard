@@ -156,6 +156,7 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         max_concurrency: Some(1),
     };
     let script = switchyard::model::ScriptDef {
+        output_schema: None,
         scope: Scope::User(owner_id),
         slug: slug("aggregate"),
         source: "let r = api(\"script-svc-inst\", \"call-a\", #{}); r".to_owned(),

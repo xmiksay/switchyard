@@ -57,6 +57,7 @@ fn call(service: &str, name: &str) -> ApiCall {
 
 fn script(name: &str, instance: &Slug) -> ScriptDef {
     ScriptDef {
+        output_schema: None,
         scope: Scope::Space,
         slug: slug(name),
         source: "pub async fn main(args) { 1 }".to_owned(),

@@ -47,6 +47,7 @@ pub fn script(
     endpoints: &[&str],
 ) -> ScriptDef {
     ScriptDef {
+        output_schema: None,
         scope,
         slug: slug(name),
         source: source.to_owned(),

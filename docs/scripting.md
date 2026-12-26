@@ -49,6 +49,12 @@ declares:
 - **`budgets`** — a script's own `max_calls`/`max_bytes`/`wall_clock`/`max_pages`/
   `max_concurrency`, folded with its endpoint's via `Budgets::fold` (element-wise `min`), so a
   script can only *narrow* what its endpoint allows (I6).
+- **`output_schema`** (optional, Fáze 10) — a JSON Schema (draft 2020-12, local `$ref` only, at
+  most 64 KiB; checked on save) the script's value must conform to. A value that does not fails
+  the run with `output_schema_violation` (the error and the test run's `failure`), whoever
+  called it — MCP, `/api/v1`, a hook, `endpoint()`. An object schema is the tool's MCP
+  `outputSchema`, and its result carries `structuredContent`. Absent, nothing is checked (and the
+  hash of an older script is unchanged). A plugin's scripts must have one.
 
 ### Errors are values: `Result` and `?`
 

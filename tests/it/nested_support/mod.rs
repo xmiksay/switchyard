@@ -171,6 +171,7 @@ pub fn calls() -> Vec<(ApiCall, BTreeSet<switchyard::model::Tag>)> {
 /// A script calling `endpoint(target, tool, #{id})`.
 pub fn endpoint_script(scope: Scope, name: &str, target: &str) -> ScriptDef {
     ScriptDef {
+        output_schema: None,
         scope,
         slug: slug(name),
         source: format!(

@@ -35,6 +35,7 @@ fn reports_every_failure_at_once() {
     pack.scripts.insert(
         "script-a".to_owned(),
         PackScript {
+            output_schema: None,
             kind: "rune".to_owned(),
             source: "()".to_owned(),
             params: Vec::new(),
@@ -202,4 +203,29 @@ fn a_script_kind_other_than_rune_is_refused() {
     pack.scripts.insert("s".to_owned(), script);
     let errors = crate::pack::validate(&pack).unwrap_err();
     assert!(format!("{errors:?}").contains("kind"), "{errors:?}");
+}
+
+/// Fáze 10: an optional `output_schema`; absent, it stays out of the serialized script (the hash
+/// of an older script does not change); present, it must be a valid schema.
+#[test]
+fn a_script_output_schema_is_optional_and_checked() {
+    let script: PackScript =
+        serde_norway::from_str("source: '1'\n").expect("a minimal script parses");
+    let text = serde_json::to_string(&script).expect("serializes");
+    assert!(!text.contains("output_schema"), "{text}");
+
+    let mut pack = empty_pack();
+    let mut bad = script.clone();
+    bad.output_schema = Some(serde_json::json!({"type": "nonsense"}));
+    pack.scripts.insert("s".to_owned(), bad);
+    let errors = crate::pack::validate(&pack).unwrap_err();
+    assert!(
+        format!("{errors:?}").contains("output_schema"),
+        "{errors:?}"
+    );
+
+    let mut good = script;
+    good.output_schema = Some(serde_json::json!({"type": "object"}));
+    pack.scripts.insert("s".to_owned(), good);
+    assert!(crate::pack::validate(&pack).is_ok());
 }

@@ -108,6 +108,10 @@ async function remove(apply = false): Promise<void> {
       <CodeBlock :code="script.source" />
     </DetailSection>
 
+    <DetailSection v-if="script.output_schema" title="output schema">
+      <CodeBlock :code="JSON.stringify(script.output_schema, null, 2)" />
+    </DetailSection>
+
     <DetailSection title="exposed as a tool on">
       <LoadingState v-if="exposureLoading && exposures.length === 0" label="resolving endpoint plans" />
       <p v-else-if="exposures.length === 0" class="text-xs text-ink-faint italic">

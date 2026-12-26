@@ -31,4 +31,7 @@ pub struct ScriptDef {
     /// via `Budgets::fold` (I6), so it can only narrow, never widen, what the endpoint allows.
     pub budgets: Budgets,
     pub description: Option<String>,
+    /// The JSON Schema its value must conform to at the end of a run (Fáze 10); `None` = no
+    /// contract. Checked by `schema::output::check` on every write.
+    pub output_schema: Option<serde_json::Value>,
 }

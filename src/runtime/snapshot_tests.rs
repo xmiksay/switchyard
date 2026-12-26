@@ -110,6 +110,7 @@ fn script_snapshot_includes_its_manifest_instances_and_their_methods() {
     };
     let script_slug: Slug = "script-a".parse().unwrap();
     let script = ScriptDef {
+        output_schema: None,
         scope: crate::model::Scope::Space,
         slug: script_slug.clone(),
         source: "()".to_owned(),

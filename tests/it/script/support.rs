@@ -109,6 +109,7 @@ pub fn plan_with_script(fixture: &Fixture, script_slug: &Slug) -> EndpointPlan {
 
 pub fn script_def(source: &str) -> ScriptDef {
     ScriptDef {
+        output_schema: None,
         scope: Scope::Space,
         slug: slug("demo-script"),
         source: source.to_owned(),

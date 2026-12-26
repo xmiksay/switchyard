@@ -28,6 +28,8 @@ pub struct Model {
     pub wall_clock_ms: Option<i32>,
     pub max_pages: Option<i32>,
     pub max_concurrency: Option<i32>,
+    /// The JSON Schema the script's value must conform to (m0012); `NULL` = no contract.
+    pub output_schema: Option<Json>,
     /// The approved version this space row was materialized from; `NULL` for a personal row.
     pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,

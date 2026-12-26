@@ -85,6 +85,7 @@ pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript 
         description: s.description.clone(),
         tags: tags.iter().map(|t| t.0.as_str().to_owned()).collect(),
         v1: Default::default(),
+        output_schema: s.output_schema.clone(),
     }
 }
 
@@ -120,6 +121,7 @@ pub(crate) fn script_from_pack(
         instances,
         budgets: budgets_from_pack(&s.budgets),
         description: s.description.clone(),
+        output_schema: s.output_schema.clone(),
         endpoints,
         commands,
         agents: s

@@ -127,6 +127,7 @@ mod tests {
 
     fn script(name: &str, required: bool) -> ScriptDef {
         ScriptDef {
+            output_schema: None,
             scope: Scope::Space,
             slug: slug(name),
             source: "1".into(),

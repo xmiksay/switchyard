@@ -138,6 +138,7 @@ mod scope_authz;
 mod script;
 mod script_agent;
 mod script_endpoint;
+mod scripts_output_schema;
 mod secrets_rotate;
 mod shutdown;
 mod space_credentials;

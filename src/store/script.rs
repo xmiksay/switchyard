@@ -274,6 +274,7 @@ fn to_active_model(script: &ScriptDef, id: Uuid, version_id: Option<Uuid>) -> sc
             .map(|d| d.as_millis().min(i32::MAX as u128) as i32)),
         max_pages: Set(b.max_pages.map(|v| v as i32)),
         max_concurrency: Set(b.max_concurrency.map(|v| v as i32)),
+        output_schema: Set(script.output_schema.clone()),
         ..Default::default()
     }
 }
@@ -299,6 +300,7 @@ fn to_model(
             max_concurrency: row.max_concurrency.map(|v| v.max(0) as u32),
         },
         description: row.description,
+        output_schema: row.output_schema,
         endpoints: Default::default(),
         commands: Default::default(),
         agents: Default::default(),

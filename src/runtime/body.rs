@@ -89,10 +89,18 @@ impl Executor {
                 };
                 let run = run_script(&host, script_slug, script, spec.args.clone()).await;
                 match run.outcome {
-                    Ok(value) => Body {
-                        outcome: RunOutcome::Ok,
-                        value: Some(value),
-                        ..Body::default()
+                    Ok(value) => match script_output_violation(script, &value) {
+                        None => Body {
+                            outcome: RunOutcome::Ok,
+                            value: Some(value),
+                            ..Body::default()
+                        },
+                        Some(error) => Body {
+                            outcome: RunOutcome::Error,
+                            failure: Some(crate::script::ScriptFailure::runtime(error.clone())),
+                            error: Some(error),
+                            ..Body::default()
+                        },
                     },
                     Err(e) => Body {
                         outcome: RunOutcome::Error,
@@ -173,6 +181,18 @@ impl Body {
             ..Body::default()
         }
     }
+}
+
+/// A script's value against its optional `output_schema` (Fáze 10): `Some(error)` when it does
+/// not conform — the run fails `output_schema_violation`, like a command's.
+pub(crate) fn script_output_violation(
+    script: &crate::model::ScriptDef,
+    value: &Value,
+) -> Option<String> {
+    let schema = script.output_schema.as_ref()?;
+    crate::schema::output::validate(schema, value)
+        .err()
+        .map(|errs| format!("output_schema_violation: {}", errs.join("; ")))
 }
 
 fn script_failure(err: RunScriptError) -> crate::script::ScriptFailure {
