@@ -146,7 +146,8 @@ prostor). Žádná DB, žádná konfigurace serveru, **žádný Claude credentia
 - Image `ghcr.io/xmiksay/switchyard` obsahuje i `/usr/local/bin/switchyard-runner`; nástroje
   pro commandy přidá odvozený image (`examples/Dockerfile.commands`), git, Node a Claude CLI pro
   agenty `examples/Dockerfile.agents`. Statický image jen s runnerem je
-  `ghcr.io/xmiksay/switchyard-runner` (F9, `Dockerfile.runner`).
+  `ghcr.io/xmiksay/switchyard-runner` (F9, `Dockerfile.runner`), zatím jen x86_64 (musl):
+  k8s Joby proto běží jen na amd64 nodech; multi-arch až bude potřeba.
 - **Session agenta (F8):** proces dostává zprávy na stdin (`--input-format stream-json`, první
   je `prompt` leasu, další rámce `input`). Po každém `result` runner pošle `turn` a spustí idle
   časovač; nová zpráva ho zruší, jeho vypršení zavře stdin a CLI skončí samo (`idle_closed`).
