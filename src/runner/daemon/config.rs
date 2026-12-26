@@ -30,27 +30,11 @@ pub fn connect_url(server: &str) -> Result<url::Url> {
         .with_context(|| format!("SY_RUNNER_SERVER {server:?} is not a URL"))?;
     let scheme = match base.scheme() {
         "https" => "wss",
-        "http" => {
-            let loopback = match base.host() {
-                Some(url::Host::Domain(d)) => d == "localhost",
-                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-                None => false,
-            };
-            if !loopback {
-                bail!("SY_RUNNER_SERVER must be https:// (http:// only for a loopback server)");
-            }
-            "ws"
-        }
+        "http" if crate::config::is_tls_or_loopback(base.as_str()) => "ws",
+        "http" => bail!("SY_RUNNER_SERVER must be https:// (http:// only for a loopback server)"),
         other => bail!("SY_RUNNER_SERVER: unsupported scheme {other:?}"),
     };
-    let mut url = base.clone();
-    url.set_scheme(scheme)
-        .map_err(|()| anyhow::anyhow!("SY_RUNNER_SERVER: cannot switch to {scheme}"))?;
-    let path = format!("{}/runner/connect", base.path().trim_end_matches('/'));
-    url.set_path(&path);
-    url.set_query(None);
-    Ok(url)
+    ws_url(&base, scheme)
 }
 
 /// The connect URL of a k8s Job's runner (`switchyard-runner job`, Rozhodnutí 9): like
@@ -65,9 +49,14 @@ pub fn job_connect_url(server: &str) -> Result<url::Url> {
     if !in_cluster {
         return connect_url(server);
     }
+    ws_url(&base, "ws")
+}
+
+/// `base` with `scheme` and `{path}/runner/connect`, no query.
+fn ws_url(base: &url::Url, scheme: &str) -> Result<url::Url> {
     let mut url = base.clone();
-    url.set_scheme("ws")
-        .map_err(|()| anyhow::anyhow!("cannot switch {server:?} to ws"))?;
+    url.set_scheme(scheme)
+        .map_err(|()| anyhow::anyhow!("cannot switch {base} to {scheme}"))?;
     url.set_path(&format!(
         "{}/runner/connect",
         base.path().trim_end_matches('/')

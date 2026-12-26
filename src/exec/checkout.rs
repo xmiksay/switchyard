@@ -30,18 +30,8 @@ pub fn check_url(url: &str) -> Result<(String, bool), String> {
     }
     let http = match u.scheme() {
         "https" => false,
-        "http" => {
-            let loopback = match u.host() {
-                Some(url::Host::Domain(d)) => d == "localhost",
-                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-                None => false,
-            };
-            if !loopback {
-                return Err("checkout url must be https (http only to loopback)".into());
-            }
-            true
-        }
+        "http" if crate::config::is_tls_or_loopback(url) => true,
+        "http" => return Err("checkout url must be https (http only to loopback)".into()),
         other => return Err(format!("checkout url scheme {other:?} is not allowed")),
     };
     Ok((u.origin().ascii_serialization(), http))
