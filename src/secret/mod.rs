@@ -28,6 +28,13 @@ pub const TEST_SECRET_KEYS: &str = "test:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc
 
 use std::fmt;
 
+/// What `client_secret_basic` encodes: everything but the unreserved characters.
+const BASIC_AUTH_ENCODE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde::Serialize;
@@ -157,12 +164,14 @@ impl Secret {
     /// authentication. Chosen over `client_secret_post` (the secret as a form field) because a
     /// header value has an established sensitive-marking mechanism here
     /// ([`::http::HeaderValue::set_sensitive`]); a request body does not. `client_id` is not
-    /// itself secret, only ever this method's other half.
+    /// itself secret, only ever this method's other half. Both halves are form-urlencoded first,
+    /// as §2.3.1 requires, so a `:`, `+` or `%` in either survives a server that decodes them.
     pub(crate) fn into_basic_auth_header(
         self,
         client_id: &str,
     ) -> Result<::http::HeaderValue, CredError> {
-        let raw = format!("{client_id}:{}", self.0.as_str());
+        let enc = |s: &str| percent_encoding::utf8_percent_encode(s, BASIC_AUTH_ENCODE).to_string();
+        let raw = format!("{}:{}", enc(client_id), enc(self.0.as_str()));
         let encoded = BASE64_STANDARD.encode(raw.as_bytes());
         let mut value = ::http::HeaderValue::from_str(&format!("Basic {encoded}"))
             .map_err(|_| CredError::InvalidHeaderValue)?;
@@ -224,6 +233,18 @@ mod tests {
             .expect("valid header");
         assert!(header.is_sensitive());
         let expected = format!("Basic {}", BASE64_STANDARD.encode(b"client-1:s3cr3t"));
+        assert_eq!(header.to_str().expect("ascii"), expected);
+    }
+
+    #[test]
+    fn basic_auth_header_form_encodes_reserved_characters() {
+        let header = Secret::from_raw("a+b%c:d~e".to_owned())
+            .into_basic_auth_header("app:1")
+            .expect("valid header");
+        let expected = format!(
+            "Basic {}",
+            BASE64_STANDARD.encode(b"app%3A1:a%2Bb%25c%3Ad~e")
+        );
         assert_eq!(header.to_str().expect("ascii"), expected);
     }
 
