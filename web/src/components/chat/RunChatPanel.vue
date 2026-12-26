@@ -4,7 +4,7 @@
 import { onUnmounted, ref, watch } from "vue";
 import { runsApi } from "@/api";
 import type { ChatItem } from "@/api";
-import { parseChatLines } from "@/lib/chat";
+import { parseChatLines, readAllPages } from "@/lib/chat";
 import DetailSection from "@/components/DetailSection.vue";
 import ChatTranscript from "./ChatTranscript.vue";
 
@@ -12,10 +12,19 @@ const props = defineProps<{ runId: string; live: boolean }>();
 const items = ref<ChatItem[]>([]);
 let seq = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
+const PAGE = 1000;
 
-async function fetchMore(): Promise<void> {
+// Every page, one read at a time (see `RunOutputPanel`).
+let inFlight: Promise<void> | null = null;
+function fetchMore(): Promise<void> {
+  inFlight ??= readMore().finally(() => (inFlight = null));
+  return inFlight;
+}
+
+async function readMore(): Promise<void> {
   try {
-    const more = await runsApi.output(props.runId, seq, ["chat", "input"]);
+    const page = (after: number, limit: number) => runsApi.output(props.runId, after, ["chat", "input"], limit);
+    const more = await readAllPages(page, seq, PAGE);
     if (more.length) {
       seq = more[more.length - 1].seq;
       items.value = [...items.value, ...parseChatLines(more.map((l) => l.line))];

@@ -24,7 +24,7 @@ describe("RunOutputPanel", () => {
     (details.element as HTMLDetailsElement).open = true;
     await details.trigger("toggle");
     await flushPromises();
-    expect(output).toHaveBeenCalledWith("r1", 0, ["agent", "stderr"]);
+    expect(output).toHaveBeenCalledWith("r1", 0, ["agent", "stderr"], 1000);
     expect(w.find("pre").text()).toContain('{"type":"system"}');
   });
 
@@ -32,7 +32,7 @@ describe("RunOutputPanel", () => {
     const output = vi.spyOn(runsApi, "output").mockResolvedValue([]);
     const w = mount(RunOutputPanel, { props: { runId: "r2", live: false } });
     await flushPromises();
-    expect(output).toHaveBeenCalledWith("r2", 0, undefined);
+    expect(output).toHaveBeenCalledWith("r2", 0, undefined, 1000);
     expect(w.html()).not.toContain("live output");
   });
 });

@@ -6,6 +6,7 @@
 import { onUnmounted, ref, watch } from "vue";
 import { runsApi } from "@/api";
 import type { RunOutputLine } from "@/api";
+import { readAllPages } from "@/lib/chat";
 import DetailSection from "@/components/DetailSection.vue";
 
 const props = withDefaults(
@@ -15,11 +16,21 @@ const props = withDefaults(
 const lines = ref<RunOutputLine[]>([]);
 const open = ref(!props.collapsed);
 let timer: ReturnType<typeof setInterval> | null = null;
+const PAGE = 1000;
 
-async function fetchMore(): Promise<void> {
+// Every page (a finished run's output can be longer than one), one read at a time (two from the
+// same seq would show its lines twice).
+let inFlight: Promise<void> | null = null;
+function fetchMore(): Promise<void> {
+  inFlight ??= readMore().finally(() => (inFlight = null));
+  return inFlight;
+}
+
+async function readMore(): Promise<void> {
   const after = lines.value.length ? lines.value[lines.value.length - 1].seq : 0;
   try {
-    const more = await runsApi.output(props.runId, after, props.streams);
+    const page = (seq: number, limit: number) => runsApi.output(props.runId, seq, props.streams, limit);
+    const more = await readAllPages(page, after, PAGE);
     if (more.length) lines.value = [...lines.value, ...more];
   } catch {
     // Output is a convenience; the run's result is the record.

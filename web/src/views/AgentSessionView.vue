@@ -3,7 +3,7 @@
 // Stop), the flat chat of all its runs, and the message box. While it is not ended, the session
 // and its current run's transcript are polled once a second.
 import { computed, onUnmounted, ref, watch } from "vue";
-import { errorMessages, agentSessionsApi, runsApi } from "@/api";
+import { errorMessage, errorMessages, agentSessionsApi, runsApi } from "@/api";
 import type { ChatItem, SessionView } from "@/api";
 import { parseChatLines, readAllPages } from "@/lib/chat";
 import PageHeader from "@/components/PageHeader.vue";
@@ -45,21 +45,32 @@ async function readRun(run: string): Promise<void> {
   };
 }
 
-async function refresh(): Promise<void> {
+// One refresh at a time: two would read the same run from the same `seq` and append its lines
+// twice. A call while one runs waits for it.
+let inFlight: Promise<void> | null = null;
+
+function refresh(): Promise<void> {
+  inFlight ??= load().finally(() => (inFlight = null));
+  return inFlight;
+}
+
+async function load(): Promise<void> {
   now.value = Date.now();
   try {
     const s = await agentSessionsApi.get(props.slug, props.id);
     const fresh = !session.value;
     const ended = session.value?.phase === "ended";
+    // The run that was current last time may have written its last lines since.
+    const previous = session.value?.current_run_id;
     session.value = s;
     loadError.value = null;
-    // Every run once, the current one while it may still write.
+    // Every run once, the current one (and the one just before it) while it may still write.
     for (const run of s.runs) {
-      if (fresh || !lines.value[run] || run === s.current_run_id) await readRun(run);
+      if (fresh || !lines.value[run] || run === s.current_run_id || run === previous) await readRun(run);
     }
     if (s.phase === "ended" && ended) stopPolling();
   } catch (e) {
-    loadError.value = e instanceof Error ? e.message : "request failed";
+    loadError.value = errorMessage(e);
   }
 }
 
