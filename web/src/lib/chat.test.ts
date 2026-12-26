@@ -22,6 +22,17 @@ describe("chat lib", () => {
     expect(rows[1]).toMatchObject({ text: "answer" });
   });
 
+  it("shows a message requeued into the next run once", () => {
+    const rows = groupChat([
+      { kind: "user", message_id: "m", seq: 0, author, part: 0, text: "hello" },
+      { kind: "turn", turn: 1, is_error: false, cost_usd: 0.01, subtype: "success" },
+      { kind: "user", message_id: "m", seq: 0, author, part: 0, text: "hello" },
+      { kind: "text", id: "t", part: 0, text: "hi" },
+    ]);
+    expect(rows.map((r) => r.kind)).toEqual(["user", "turn", "text"]);
+    expect(rows[0]).toMatchObject({ text: "hello" });
+  });
+
   it("pairs a tool call with its result", () => {
     const rows = groupChat([
       { kind: "tool_use", id: "c1", name: "Read", input_preview: '{"file_path":"a"}' },

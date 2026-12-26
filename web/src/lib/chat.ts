@@ -86,6 +86,8 @@ export function groupChat(items: ChatItem[]): ChatRow[] {
   const rows: ChatRow[] = [];
   const texts = new Map<string, TextRow>();
   const users = new Map<string, Extract<ChatRow, { kind: "user" }>>();
+  // A message requeued after the idle race is written again to the next run's `input` stream.
+  const userParts = new Set<string>();
   const tools = new Map<string, ToolRow>();
   const subagents = new Map<string, Extract<ChatRow, { kind: "subagent" }>>();
   const place = (row: ToolRow | TextRow, parent: string | undefined): void => {
@@ -96,6 +98,9 @@ export function groupChat(items: ChatItem[]): ChatRow[] {
   items.forEach((i, n) => {
     switch (i.kind) {
       case "user": {
+        const partKey = `${i.message_id}:${i.part}`;
+        if (userParts.has(partKey)) break;
+        userParts.add(partKey);
         const known = users.get(i.message_id);
         if (known) known.text += i.text;
         else {
