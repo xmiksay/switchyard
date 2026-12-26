@@ -10,15 +10,16 @@
 //!
 //! An unknown `kid`, or a key set older than an hour (so a key the IdP retired stops being
 //! trusted), refetches the JWKS — at most one attempt a minute, failed or not, so a stream of
-//! forged tokens cannot turn into a stream of requests to the IdP. The fetch runs outside the
-//! lock: a token with a known key never waits for it. The `jwks_uri` must be https (plain http
-//! only to a loopback host), like every other endpoint discovered from the IdP.
+//! forged tokens cannot turn into a stream of requests to the IdP. One fetch at a time, outside
+//! the key lock: a token with a known key never waits for it, one with an unknown key waits for
+//! the fetch in flight and then looks again (cold start, key rotation). The `jwks_uri` must be
+//! https (plain http only to a loopback host), like every other endpoint discovered from the IdP.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, TimeZone, Utc};
-use jsonwebtoken::jwk::JwkSet;
+use jsonwebtoken::jwk::{Jwk, JwkSet};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -69,6 +70,13 @@ pub struct JwksValidator {
     http: reqwest::Client,
     policy: AccessTokenPolicy,
     keys: Mutex<Keys>,
+    /// Held across a fetch: concurrent refetches are one.
+    fetching: Mutex<()>,
+}
+
+fn decoding(jwk: Option<&Jwk>) -> Result<DecodingKey, TokenRejected> {
+    let jwk = jwk.ok_or_else(|| reject("unknown signing key"))?;
+    DecodingKey::from_jwk(jwk).map_err(|_| reject("unusable signing key"))
 }
 
 impl JwksValidator {
@@ -81,6 +89,7 @@ impl JwksValidator {
                 fetched_at: None,
                 tried_at: None,
             }),
+            fetching: Mutex::new(()),
         }
     }
 
@@ -125,14 +134,32 @@ impl JwksValidator {
             None if set.keys.len() == 1 => set.keys.first().cloned(),
             None => None,
         };
+        let (cached, seen) = {
+            let keys = self.keys.lock().await;
+            let cached = find(&keys.set);
+            let old = keys.fetched_at.is_none_or(|at| at.elapsed() >= MAX_AGE);
+            if cached.is_some() && !old {
+                return decoding(cached.as_ref());
+            }
+            (cached, keys.fetched_at)
+        };
+        // A known key of an old set is used while another caller refreshes it; an unknown one
+        // waits for that fetch.
+        let _gate = match &cached {
+            Some(jwk) => match self.fetching.try_lock() {
+                Ok(gate) => gate,
+                Err(_) => return decoding(Some(jwk)),
+            },
+            None => self.fetching.lock().await,
+        };
         let cached = {
             let mut keys = self.keys.lock().await;
             let cached = find(&keys.set);
-            let old = keys.fetched_at.is_none_or(|at| at.elapsed() >= MAX_AGE);
             let may_try = keys.tried_at.is_none_or(|at| at.elapsed() >= REFETCH_EVERY);
-            if !may_try || (cached.is_some() && !old) {
-                let jwk = cached.ok_or_else(|| reject("unknown signing key"))?;
-                return DecodingKey::from_jwk(&jwk).map_err(|_| reject("unusable signing key"));
+            // A fetch landed while this caller waited (its set is the answer), or one was tried
+            // within the minute.
+            if keys.fetched_at != seen || !may_try {
+                return decoding(cached.as_ref());
             }
             keys.tried_at = Some(Instant::now());
             cached
@@ -151,8 +178,7 @@ impl JwksValidator {
                 cached
             }
         };
-        let jwk = jwk.ok_or_else(|| reject("unknown signing key"))?;
-        DecodingKey::from_jwk(&jwk).map_err(|_| reject("unusable signing key"))
+        decoding(jwk.as_ref())
     }
 }
 
@@ -257,6 +283,53 @@ mod tests {
     fn token() -> Value {
         json!({"sub": "u1", "azp": "claude", "tid": "t1", "scp": "mcp", "exp": 4_000_000_000i64,
                "roles": ["member"]})
+    }
+
+    /// A fake IdP whose discovery answers slowly; returns its issuer and the discovery count.
+    async fn slow_idp() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let (uri, count) = (format!("{issuer}/jwks"), hits.clone());
+        let app = axum::Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                axum::routing::get(move || {
+                    let (uri, count) = (uri.clone(), count.clone());
+                    async move {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        axum::Json(json!({"jwks_uri": uri}))
+                    }
+                }),
+            )
+            .route(
+                "/jwks",
+                axum::routing::get(|| async {
+                    axum::Json(json!({"keys": [{"kty": "RSA", "kid": "k1", "alg": "RS256",
+                        "use": "sig", "n": "sXchDaQebHnPiGvyDOAT4saGEUetSyo9MKLOoWFsueri23bOdgWp4Dy1Wl\
+UzewbgBHod5pcM9H95GQRV3JDXboIRROSBigeC5yjU1hGzHHyXss8UDprecbAYxknTcQkhslANGRUZmdTOQ5qTRsLAt\
+6BTYuyvVRdhS8exSZEy_c4gs_7svlJJQ4H9_NxsiIoLwAEk7-Q3UXERGYw_75IDrGA84-lA_-Ct4eTlXHBIY2EaV7t7L\
+jJaynVJCpkv4LKjTTAumiGUIuQhrNhZLuF_RJLqHpM2kgWFLU7-VTdL1VbC2tejvcI2BlMkEpk1BzBZI0KQB0GaDWFLN\
+-aEAw3vRw", "e": "AQAB"}]}))
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (issuer, hits)
+    }
+
+    #[tokio::test]
+    async fn concurrent_callers_share_one_fetch_of_an_unknown_key() {
+        let (issuer, hits) = slow_idp().await;
+        let mut p = policy();
+        p.issuer = issuer;
+        let v = JwksValidator::new(reqwest::Client::new(), p);
+        let (a, b) = tokio::join!(v.key(Some("k1")), v.key(Some("k1")));
+        assert!(a.is_ok() && b.is_ok(), "both wait for the one fetch");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(v.key(Some("k2")).await.is_err(), "rate-limited, unknown");
     }
 
     #[test]
