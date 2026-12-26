@@ -21,6 +21,7 @@ mod origins;
 mod package;
 pub mod plan;
 mod setup;
+pub(crate) mod slice;
 mod tools;
 
 pub use cache::PlanCache;
