@@ -129,9 +129,11 @@ async fn only_its_starter_writes_into_a_draft_session() -> Result<()> {
     use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 
     let w = agent_support::world().await?;
+    let (_, writer) = w.cookie(&["member", "agent.chatty.write"]).await?;
+    let (_, admin) = w.cookie(&["member", "admin"]).await?;
     let id = session::start(&w, &w.admin_cookie, "turn", "").await?;
-    session::wait(&w, &id, session::turns(1)).await?;
-    // A test run of a pending version: what a draft's session looks like.
+    // A test run of a pending version: what a draft's session looks like. Marked while its
+    // first turn runs, so the starter's message is queued before the idle timeout can end it.
     w.db.conn
         .execute(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -139,8 +141,6 @@ async fn only_its_starter_writes_into_a_draft_session() -> Result<()> {
             [id.parse::<uuid::Uuid>()?.into()],
         ))
         .await?;
-    let (_, writer) = w.cookie(&["member", "agent.chatty.write"]).await?;
-    let (_, admin) = w.cookie(&["member", "admin"]).await?;
     for other in [&writer, &admin] {
         let (status, body) = session::send(&w, other, &id, "not yours").await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body:?}");

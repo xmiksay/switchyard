@@ -21,7 +21,7 @@ async fn the_bearer_api_starts_reads_and_writes_a_session() -> Result<()> {
             "agent.chatty.write",
         ])
         .await?;
-    let start = |wait: u64| {
+    let start = |wait: u64, scenario: &'static str| {
         let w = &w;
         let token = token.clone();
         async move {
@@ -30,21 +30,22 @@ async fn the_bearer_api_starts_reads_and_writes_a_session() -> Result<()> {
                 &format!("/api/v1/agents/chatty?wait={wait}"),
                 Some(&token),
                 None,
-                Some(json!({"vars": {"scenario": "turn"}})),
+                Some(json!({"vars": {"scenario": scenario}})),
             )
             .await
         }
     };
     // Waiting: the session after its first turn.
-    let (status, _, body) = start(20).await;
+    let (status, _, body) = start(20, "turn").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let v: Value = serde_json::from_str(&body)?;
     assert_eq!(v["status"], json!("waiting_input"), "{v:#}");
     assert_eq!(v["turns"], json!(1));
     assert_eq!(v["can_write"], json!(true));
     let id = v["session_id"].as_str().context("session_id")?.to_owned();
-    // Not waiting: `202` and where to find it.
-    let (status, headers, body) = start(0).await;
+    // Not waiting: `202` and where to find it (a slow first turn: a fast one may already have
+    // settled, and a settled session answers `200` even without waiting).
+    let (status, headers, body) = start(0, "slow").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let other: Value = serde_json::from_str(&body)?;
     let location = headers
@@ -125,7 +126,10 @@ async fn the_bearer_api_starts_reads_and_writes_a_session() -> Result<()> {
         streams.iter().all(|s| matches!(*s, "chat" | "input")),
         "{streams:?}"
     );
-    assert!(streams.contains(&"input") && streams.contains(&"chat"));
+    assert!(
+        streams.contains(&"input") && streams.contains(&"chat"),
+        "{streams:?}"
+    );
     w.state
         .runs
         .cancel(other["run_id"].as_str().unwrap_or("").parse()?);
