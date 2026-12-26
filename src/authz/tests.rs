@@ -282,14 +282,8 @@ fn run_visibility() {
     let reviewer = principal(me, &["member", "endpoint.a.review"]);
     assert!(can_read_run(&reviewer, space_run(someone)));
     let no_endpoint = RunRef {
-        scope: &Scope::Space,
-        initiator: Some(someone),
-        initiator_token: None,
         endpoint_slug: None,
-        ancestor_endpoints: &[],
-        trigger: None,
-        agent: None,
-        session: false,
+        ..space_run(someone)
     };
     assert!(!can_read_run(&reviewer, no_endpoint));
     let admin = principal(me, &["member", "admin"]);
@@ -343,14 +337,9 @@ fn run_visibility_flows_up_the_tree() {
         session: false,
     };
     let parent = RunRef {
-        scope: &Scope::Space,
-        initiator: Some(someone),
-        initiator_token: None,
         endpoint_slug: Some(&a),
         ancestor_endpoints: &[],
-        trigger: None,
-        agent: None,
-        session: false,
+        ..child
     };
     let review_a = principal(me, &["member", "endpoint.a.review"]);
     let review_b = principal(me, &["member", "endpoint.b.review"]);
