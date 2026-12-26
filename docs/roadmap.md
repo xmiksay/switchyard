@@ -177,9 +177,45 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
   `draft_call_denied`; draft agent vidí schválené (ne draftové) endpointy.
 
 ### Fáze 9 — k8s Job runner
-Server zakládá Job (image z allowlistu, init container s runnerem, jednorázový token
+Server zakládá Job (image z definice, init container s runnerem, jednorázový token
 spotřebovaný prvním `hello`), ServiceAccount a RBAC, úklid Jobů.
 **Hotovo:** test proti `kind` clusteru v CI (nebo dokumentovaný ruční test, uvést v PR).
+
+#### Rozhodnutí 9
+
+- **Image (Q1):** `runner.image` je plná reference image přímo v definici commandu i agenta
+  (v hashi verze, `skip_serializing_if` — hash definic bez image se nemění). **Žádný allowlist**:
+  kontrolou je schválení verze (čtyři oči). Server kontroluje jen formát reference (save,
+  approve, start). Pin `@sha256:` se doporučuje jen v dokumentaci.
+- **Image ⇔ k8s (Q7):** definice s `image` běží jen na k8s poolu, bez `image` jen na daemonech
+  (`placement::eligible`). Žádný výchozí image. S `image` musí být `runner.labels` prázdné
+  (pool labely nemá). Daemon lease s `image` odmítne (`spawn_failed`), obrana do hloubky.
+- **Scope (Q3):** k8s jen ve space; osobní command nebo agent s `image` → `422`.
+- **Session (Q2 b):** session agent na k8s smí, ale bez pokračování: workspace zanikne s podem,
+  takže `resumable_until = NULL` a další zpráva → `409 session_not_resumable`.
+- **Připojení podu (Q4):** výchozí `SY_BASE_URL` (https). Opt-in in-cluster
+  `http://<svc>.<ns>.svc[.cluster.local]` přes `SY_K8S_SERVER_URL`, jen v režimu
+  `switchyard-runner job`; daemon pustí `http` dál jen na loopback.
+- **Jeden globální pool z env (Q5 b):** k8s se zapne `SY_K8S_NAMESPACE`; kapacita a zdroje podu
+  jsou `SY_K8S_CAPACITY`, `SY_K8S_CPU`, `SY_K8S_MEMORY`, `SY_K8S_EPHEMERAL_STORAGE`. Admin pooly
+  neregistruje a UI pro ně není. Vazba na `runs.runner_id`: server při startu založí (a udržuje)
+  **jeden systémový řádek `runners` s `kind = k8s`** (space, bez tokenu, bez labelů, jméno `k8s`
+  rezervované pro daemony). Hub ho vede jako trvale „připojený“ runner s kapacitou
+  `SY_K8S_CAPACITY`; místo WebSocketu jeho rámce dostane launcher (`k8s::pool`), který pro každý
+  lease založí Job. Konkrétní Job je v `runs.exec.runner.job`. Řádek nejde přejmenovat ani
+  přelabelovat (`422`); revoke ho zastaví (runy `interrupted`, Joby smazané) do jeho smazání,
+  `DELETE` ho zastaví a příští start ho založí znovu.
+- **Job token:** `sy_job_…`, 32 B, jen v paměti serveru (sha256), jen pro jeden lease, platí do
+  `SY_K8S_START_TIMEOUT` a spotřebuje ho první `hello`. Job session přijímá rámce jen k tomu
+  leasu (`unknown_lease`), `token_refresh` je `bad_frame`. Do podu jde přes Secret
+  s `ownerReference` na Job.
+- **Úklid:** Job se maže po každém konci runu (úspěch, Stop, chyba startu, smrt podu, revoke);
+  `reconcile` při startu a každých 60 s smaže Joby vlastního poolu, jejichž lease hub nedrží.
+  Backstopy: `activeDeadlineSeconds`, `ttlSecondsAfterFinished`, `backoffLimit: 0`.
+- **kind test (Q6 c):** jen ručně (`make test-kind`, testy `#[ignore]`), žádný CI job; výsledek
+  ručního běhu se uvede v PR.
+- **Bez závislosti na `kube`:** pět volání k8s API přes `reqwest` za traitem `k8s::K8sApi`
+  (`RestK8s`, v testech `FakeK8s`).
 
 ### Fáze 10 — Náhrada `agent`
 Plugin GitHub/GitLab: hook → balíček → session agent se setup checkoutem → komentář přes
@@ -260,7 +296,7 @@ Přijato po review:
 - **Runner a jeho provozovatel jsou důvěryhodní.** Výsledky, `exit_code` a cenu hlášené
   runnerem server přijímá.
 - **Runy na jednom space runneru nejsou izolované** (stejný OS uživatel, sdílená cache).
-  Větší nasazení řeší oddělenými pody (k8s Job per run).
+  Větší nasazení řeší oddělenými pody (k8s Job per run, Fáze 9: definice s `runner.image`).
 - **Server je důvěryhodný celek.** Tagy jsou jen štítky pro hledání, obsah endpointu je
   explicitní seznam a je součástí schválení.
 

@@ -10,9 +10,11 @@ k8s). Rozhodnutí v [`approvals.md`](approvals.md#rozhodnutí-6) a
 
 - **daemon**: dlouho běží (PC vývojáře, VPS) a sám se připojí odchozím WebSocketem na
   `/runner/connect`, takže funguje i za NATem. Autentizuje se runner tokenem.
-- **k8s** (Fáze 9): server přes k8s API založí Job s `image` z definice. Binárku runneru dodá
-  init container do sdíleného volume. Job dostane **job token** (`sy_job_…`), který se spotřebuje
-  prvním `hello`. Provede jeden run a skončí.
+- **k8s** (Fáze 9, [Rozhodnutí 9](roadmap.md#rozhodnutí-9)): definice s `runner.image` běží
+  v k8s Jobu. Server přes k8s API založí Job s `image` z definice; binárku runneru dodá init
+  container (`switchyard-runner install`) do sdíleného volume. Job dostane **job token**
+  (`sy_job_…`), který se spotřebuje prvním `hello`. Pod (`switchyard-runner job`) provede jeden
+  lease a skončí. Pool je jeden, globální, z env (`SY_K8S_*`).
 
 ## Registrace a důvěra
 
