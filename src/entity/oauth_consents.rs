@@ -1,5 +1,5 @@
-//! `oauth_consents` — a user's standing grant of `scope` to a client, so a repeat
-//! `/oauth/authorize` for the same client+scope skips the consent screen.
+//! `oauth_consents` — a user's standing grant of `scope` (and `resource`) to a client, so a
+//! repeat `/oauth/authorize` for the same client, scope and resource skips the consent screen.
 
 use sea_orm::entity::prelude::*;
 
@@ -11,6 +11,8 @@ pub struct Model {
     pub user_id: Uuid,
     pub client_id: Uuid,
     pub scope: String,
+    /// The RFC 8707 resource approved (m0014); `None`: all of `/mcp`.
+    pub resource: Option<String>,
     /// The MCP grant (2b) this row delegates through, if any.
     pub grant_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,

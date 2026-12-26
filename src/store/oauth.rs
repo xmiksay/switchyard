@@ -216,11 +216,17 @@ impl OauthStore {
         user_id: Uuid,
         client_id: Uuid,
         scope: &str,
+        resource: Option<&str>,
     ) -> Result<bool, StoreError> {
+        let resource = match resource {
+            Some(r) => oauth_consents::Column::Resource.eq(r),
+            None => oauth_consents::Column::Resource.is_null(),
+        };
         let existing = oauth_consents::Entity::find()
             .filter(oauth_consents::Column::UserId.eq(user_id))
             .filter(oauth_consents::Column::ClientId.eq(client_id))
             .filter(oauth_consents::Column::Scope.eq(scope))
+            .filter(resource)
             .one(&self.db)
             .await
             .map_err(db_err("oauth::has_consent"))?;
@@ -234,6 +240,7 @@ impl OauthStore {
         user_id: Uuid,
         client_id: Uuid,
         scope: &str,
+        resource: Option<&str>,
         grant_id: Option<Uuid>,
     ) -> Result<(), StoreError> {
         oauth_consents::Entity::delete_many()
@@ -247,6 +254,7 @@ impl OauthStore {
             user_id: Set(user_id),
             client_id: Set(client_id),
             scope: Set(scope.to_owned()),
+            resource: Set(resource.map(str::to_owned)),
             grant_id: Set(grant_id),
             ..Default::default()
         }

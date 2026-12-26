@@ -96,8 +96,10 @@ pub async fn authorize(
 
     let scope = q.scope.clone().unwrap_or_else(|| SCOPE_MCP.to_owned());
 
-    // A prior approval of this exact (user, client, scope) triple skips the consent screen —
-    // this is what keeps re-auth a one-shot approval rather than nagging on every sign-in. An
+    // A prior approval of this exact (user, client, scope, resource) skips the consent screen —
+    // the resource is part of it, or a client approved for one endpoint could come back for all
+    // of `/mcp` (and its control plane) unasked. This is what keeps re-auth a one-shot approval
+    // rather than nagging on every sign-in. An
     // OIDC user's remembered consent reuses its live MCP grant (R2b/T7); with none left (revoked,
     // expired) the consent screen runs again and starts a new grant round.
     let delegates = super::consent::delegates(&state, &caller).await?;
@@ -111,7 +113,10 @@ pub async fn authorize(
         }
         false => None,
     };
-    if store.has_consent(caller.id(), client_id, &scope).await? && (!delegates || grant.is_some()) {
+    let remembered = store
+        .has_consent(caller.id(), client_id, &scope, q.resource.as_deref())
+        .await?;
+    if remembered && (!delegates || grant.is_some()) {
         return issue_code_and_redirect(
             &state,
             client_id,

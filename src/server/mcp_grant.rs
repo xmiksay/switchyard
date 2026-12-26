@@ -175,7 +175,13 @@ pub(super) async fn callback(
         Ok(grant_id) => {
             let scope = req.scope.clone().unwrap_or_else(|| SCOPE_MCP.to_owned());
             if let Err(e) = oauth
-                .grant_consent(round.user_id, req.client_id, &scope, Some(grant_id))
+                .grant_consent(
+                    round.user_id,
+                    req.client_id,
+                    &scope,
+                    req.resource.as_deref(),
+                    Some(grant_id),
+                )
                 .await
             {
                 tracing::error!(error = %e, "mcp grant: remembering the consent failed");
