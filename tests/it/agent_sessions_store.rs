@@ -120,6 +120,14 @@ async fn a_session_from_start_to_purge() -> Result<()> {
     // One of them reaches the process just as the idle timeout closes its stdin.
     let caught = sessions.next_pending(run).await?.expect("pending");
     sessions.deliver(run, caught.id, run).await?;
+    // A message the process never got goes back to the queue (then reaches it after all).
+    sessions.undeliver(caught.id).await?;
+    assert_eq!(
+        sessions.next_pending(run).await?.map(|m| m.id),
+        Some(caught.id),
+        "undelivered"
+    );
+    sessions.deliver(run, caught.id, run).await?;
     sessions.set_ended_by(run, "idle").await?;
     let (runner, _) = stores
         .runner()

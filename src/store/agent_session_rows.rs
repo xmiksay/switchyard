@@ -164,6 +164,20 @@ impl AgentSessionStore {
         txn.commit().await.map_err(db_err(ctx))
     }
 
+    /// A message its process never got (the stdin was closed already): queued again, as if
+    /// never delivered, for the session's next run.
+    pub async fn undeliver(&self, message: Uuid) -> Result<(), StoreError> {
+        self.db
+            .execute(stmt(
+                "UPDATE agent_messages SET delivered_at = NULL, answered_turn = NULL, \
+                   run_id = NULL WHERE id = $1",
+                vec![message.into()],
+            ))
+            .await
+            .map_err(db_err("agent_session::undeliver"))?;
+        Ok(())
+    }
+
     /// Why the session's run ended, as its body saw it (kept unless already set).
     pub async fn set_ended_by(&self, session_id: Uuid, ended_by: &str) -> Result<(), StoreError> {
         self.db

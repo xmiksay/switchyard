@@ -180,7 +180,14 @@ impl Executor {
                 return false;
             }
             push_message(lines, &next).await;
-            input_tx.send(next.text).await.is_ok()
+            if input_tx.send(next.text).await.is_ok() {
+                return true;
+            }
+            // The process is gone: the message waits for the session's next run.
+            if let Err(e) = sessions.undeliver(next.id).await {
+                tracing::error!(error = %e, session = %s.id, "re-queueing a message failed");
+            }
+            false
         };
         let converse = async {
             let mut waiting = false;
