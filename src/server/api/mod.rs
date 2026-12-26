@@ -10,8 +10,8 @@
 //! inspects `Authorization`, so a bearer token cannot reach a handler here at all. The one
 //! exception is `/api/v1/*` ([`v1`]), the 2d endpoint API: bearer only, never the cookie.
 //!
-//! Module layout: [`dto`] (wire shapes, reusing `pack::Pack*` types), [`convert`]/
-//! [`convert_items`] (`model::` <-> those shapes), [`validate_write`] (the pre-write
+//! Module layout: [`dto`] (wire shapes, reusing `pack::Pack*` types), [`convert`]
+//! (`model::` <-> those shapes, `pack::convert` with plain-message errors), [`validate_write`] (the pre-write
 //! `pack::validate` gate), [`test_run`] (shared plumbing for the two test-run routes), [`packs`]
 //! (`GET /api/endpoints/{slug}/pack`, `POST /api/packs/import` — export/import over HTTP,
 //! sharing `pack::` with the CLI), then one file per resource.
@@ -31,7 +31,6 @@ mod changes;
 mod commands;
 mod commands_run;
 pub(crate) mod convert;
-pub(crate) mod convert_items;
 mod draft_command;
 mod draft_run;
 pub(crate) mod drafts;

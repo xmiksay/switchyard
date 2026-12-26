@@ -16,6 +16,8 @@
 
 mod command;
 mod items;
+#[cfg(test)]
+mod round_trip_tests;
 
 pub(crate) use command::{command_from_pack, command_params_from_pack, command_to_pack};
 pub(crate) use items::{

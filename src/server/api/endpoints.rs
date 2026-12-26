@@ -17,7 +17,7 @@ use crate::server::state::AppState;
 
 use super::access::{self, Kind, ScopeQuery};
 use super::convert::{access_to_str, parse_slug};
-use super::convert_items::{endpoint_from_pack, endpoint_to_pack};
+use super::convert::{endpoint_from_pack, endpoint_to_pack};
 use super::dto::{EndpointCreate, EndpointView};
 use super::test_run::resolve_plan;
 use super::validate_write::{PendingChange, validate_change};

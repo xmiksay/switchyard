@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use super::access::{self, Kind, ScopeQuery};
 use super::convert::{parse_slug, tags_from_pack};
-use super::convert_items::{script_from_pack, script_to_pack};
+use super::convert::{script_from_pack, script_to_pack};
 use super::dto::{ScriptCreate, ScriptView};
 use super::test_run::{ScriptTestResult, run_script_test};
 use super::validate_write::{PendingChange, validate_change};

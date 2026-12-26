@@ -4,8 +4,7 @@
 //! [`crate::model::Pagination`] each appear inside more than one tool's arguments (an
 //! api_call's `params`, a script's `params` and `budgets`, an endpoint's `budgets`), and a model
 //! filling one must see the identical shape every time it appears — factored out here rather
-//! than repeated per tool, the same reasoning [`crate::server::api::convert`] gives for sharing
-//! the `model` <-> `pack` conversions across resources.
+//! than repeated per tool.
 
 use serde_json::{Value, json};
 
