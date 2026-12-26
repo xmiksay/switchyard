@@ -3,11 +3,12 @@
 // sending something the server would only refuse. The server is the authority.
 import type { AgentSpec } from "@/api";
 
-/** `text` as JSON of the wanted shape, or the problem. */
+/** `text` as JSON of the wanted shape, or the problem. A `schema` is a JSON Schema: an object or a
+ * boolean (`true` accepts anything, `false` nothing). */
 export function parseJsonField<T>(
   label: string,
   text: string,
-  shape: "object" | "array",
+  shape: "object" | "array" | "schema",
 ): { value: T } | { error: string } {
   let value: unknown;
   try {
@@ -15,8 +16,10 @@ export function parseJsonField<T>(
   } catch (e) {
     return { error: `${label}: not valid JSON (${e instanceof Error ? e.message : "parse error"})` };
   }
-  const ok = shape === "array" ? Array.isArray(value) : typeof value === "object" && value !== null && !Array.isArray(value);
-  return ok ? { value: value as T } : { error: `${label}: must be a JSON ${shape}` };
+  const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
+  const ok = shape === "array" ? Array.isArray(value) : isObject || (shape === "schema" && typeof value === "boolean");
+  const wanted = shape === "schema" ? "object or boolean" : shape;
+  return ok ? { value: value as T } : { error: `${label}: must be a JSON ${wanted}` };
 }
 
 /** A new agent's starting point: valid once a model and runner labels are filled in. */

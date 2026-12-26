@@ -76,10 +76,10 @@ onMounted(async () => {
   }
 });
 
-// The output contract is mandatory (Fáze 11); `{}` accepts any value.
+// The output contract is mandatory (Fáze 11); `{}` (or `true`) accepts any value.
 const schemaText = ref("{}");
 function applySchema(): string[] {
-  const schema = parseJsonField<Record<string, unknown>>("output schema", schemaText.value, "object");
+  const schema = parseJsonField<PackScript["output_schema"]>("output schema", schemaText.value, "schema");
   if ("error" in schema) return [schema.error];
   form.value.output_schema = schema.value;
   return [];

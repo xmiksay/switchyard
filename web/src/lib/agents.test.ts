@@ -7,6 +7,15 @@ describe("agents lib", () => {
     expect(parseJsonField("setup", "[]", "array")).toEqual({ value: [] });
     expect("error" in parseJsonField("schema", "[]", "object")).toBe(true);
     expect("error" in parseJsonField("schema", "{", "object")).toBe(true);
+    expect("error" in parseJsonField("schema", "true", "object")).toBe(true);
+  });
+
+  it("accepts a boolean JSON Schema", () => {
+    expect(parseJsonField("schema", "true", "schema")).toEqual({ value: true });
+    expect(parseJsonField("schema", "false", "schema")).toEqual({ value: false });
+    expect(parseJsonField("schema", "{}", "schema")).toEqual({ value: {} });
+    expect(parseJsonField("schema", "[]", "schema")).toEqual({ error: "schema: must be a JSON object or boolean" });
+    expect("error" in parseJsonField("schema", "null", "schema")).toBe(true);
   });
 
   it("finds placeholders without a param", () => {

@@ -181,8 +181,9 @@ export interface PackScript {
   budgets: PackBudgets;
   description?: string;
   tags: string[];
-  /** The JSON Schema the script's value must conform to (mandatory since Fáze 11; `{}` = any). */
-  output_schema: Record<string, unknown>;
+  /** The JSON Schema the script's value must conform to (mandatory since Fáze 11; `{}` or `true`
+   * = any, `false` = none). */
+  output_schema: Record<string, unknown> | boolean;
 }
 export interface ScriptView extends PackScript, ScopeFields {
   slug: string;
