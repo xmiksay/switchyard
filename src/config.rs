@@ -104,6 +104,13 @@ impl Config {
 
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let get = |k: &str| get(k).filter(|v| !v.trim().is_empty());
+        // Fáze H merged these into one; ignoring one silently would let the retention sweep
+        // delete what an operator meant to keep.
+        for old in ["SY_RUN_RETENTION_DAYS", "SY_TRIGGER_RETENTION_DAYS"] {
+            if get(old).is_some() {
+                bail!("{old} is no longer read: set SY_RETENTION_DAYS instead (0 keeps forever)");
+            }
+        }
         let host = get("SY_HOST").unwrap_or_else(|| "127.0.0.1".into());
         let port = parse_or(get("SY_PORT"), 8080, "SY_PORT")?;
         let base_url = get("SY_BASE_URL")

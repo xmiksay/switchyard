@@ -294,3 +294,23 @@ fn a_zero_run_max_duration_is_refused() {
     .unwrap();
     assert_eq!(c.run_max_duration, Duration::from_secs(1));
 }
+
+#[test]
+fn the_old_retention_variables_are_refused() {
+    for old in ["SY_RUN_RETENTION_DAYS", "SY_TRIGGER_RETENTION_DAYS"] {
+        let e = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y"), (old, "0")]))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(
+            e.contains(old) && e.contains("SY_RETENTION_DAYS"),
+            "{old}: {e:?}"
+        );
+    }
+    let c = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("SY_RETENTION_DAYS", "0"),
+    ]))
+    .unwrap();
+    assert_eq!(c.retention_days, 0);
+}
