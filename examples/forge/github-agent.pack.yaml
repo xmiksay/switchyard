@@ -109,7 +109,11 @@ scripts:
           return #{ "action": "forgotten", "session_id": () };
       }
       let comment = match e.comment { () => "", c => c };
-      let mentioned = comment.contains(`@${BOT}`);
+      // `@BOT` as a whole handle: not `@BOT2`, `@BOT-old`, `@BOT.old` or `me@BOT`.
+      let handle = "(^|[^A-Za-z0-9_-])@" + BOT.replace(".", "\\.")
+          + "($|[^A-Za-z0-9_.-]|\\.($|[^A-Za-z0-9_-]))";
+      // Only a new comment or review counts: an edited or deleted one still carries its body.
+      let mentioned = (same(e.action, "created") || same(e.action, "submitted")) && regex_is_match(handle, comment.clone())?;
       let assigned = has(e.newly_assigned, BOT);
       let labeled = has(e.newly_labeled, TRIGGER_LABEL);
       // Not `!(a || b)`: in Rune 0.14 that writes the result into `a`.
@@ -133,7 +137,10 @@ scripts:
               }
           }
       }
-      let git_ref = match e.head_ref { () => match e.default_branch { () => "main", b => b }, r => r };
+      // A pull request's head ref lives in the base repository, also for a fork and for a comment
+      // (`issue_comment` carries no branch); `head_ref` names a branch that may be in a fork.
+      let git_ref = if e.is_pull { `refs/pull/${e.number}/head` }
+          else { match e.default_branch { () => "main", b => b } };
       let vars = #{
           "owner": e.owner, "name": e.name, "number": e.number, "ref": git_ref,
           "kind": if e.is_pull { "pull request" } else { "issue" },

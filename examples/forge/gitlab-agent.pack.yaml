@@ -115,7 +115,10 @@ scripts:
           return #{ "action": "forgotten", "session_id": () };
       }
       let note = match e.note { () => "", n => n };
-      let mentioned = note.contains(`@${BOT}`);
+      // `@BOT` as a whole handle: not `@BOT2`, `@BOT-old`, `@BOT.old` or `me@BOT`.
+      let handle = "(^|[^A-Za-z0-9_-])@" + BOT.replace(".", "\\.")
+          + "($|[^A-Za-z0-9_.-]|\\.($|[^A-Za-z0-9_-]))";
+      let mentioned = regex_is_match(handle, note.clone())?;
       let assigned = has(e.newly_assigned, BOT);
       let labeled = has(e.newly_labeled, TRIGGER_LABEL);
       // Not `!(a || b)`: in Rune 0.14 that writes the result into `a`.
@@ -139,7 +142,10 @@ scripts:
               }
           }
       }
-      let git_ref = match e.source_branch { () => match e.default_branch { () => "main", b => b }, r => r };
+      // A merge request's head ref lives in the target project, also for a fork;
+      // `source_branch` names a branch that may be in the fork.
+      let git_ref = if e.is_merge_request { `refs/merge-requests/${e.iid}/head` }
+          else { match e.default_branch { () => "main", b => b } };
       let vars = #{
           "project": e.project, "iid": e.iid, "ref": git_ref,
           "kind": if e.is_merge_request { "merge request" } else { "issue" },
