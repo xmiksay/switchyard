@@ -49,12 +49,12 @@ declares:
 - **`budgets`** — a script's own `max_calls`/`max_bytes`/`wall_clock`/`max_pages`/
   `max_concurrency`, folded with its endpoint's via `Budgets::fold` (element-wise `min`), so a
   script can only *narrow* what its endpoint allows (I6).
-- **`output_schema`** (mandatory since Fáze 11; `{}` accepts any value) — a JSON Schema (draft 2020-12, local `$ref` only, at
-  most 64 KiB; checked on save) the script's value must conform to. A value that does not fails
-  the run with `output_schema_violation` (the error and the test run's `failure`), whoever
-  called it — MCP, `/api/v1`, a hook, `endpoint()`. An object schema is the tool's MCP
-  `outputSchema`, and its result carries `structuredContent`. A script without one does not parse
-  (API `422`, pack import and plugin manifests alike).
+- **`output_schema`** (mandatory since Fáze 11; `{}` accepts any value) — a JSON Schema (draft
+  2020-12, local `$ref` only, at most 64 KiB; checked on save) the script's value must conform to.
+  A value that does not fails the run with `output_schema_violation` (the error and the test run's
+  `failure`), whoever called it — MCP, `/api/v1`, a hook, `endpoint()`. An object schema is the
+  tool's MCP `outputSchema`, and its result carries `structuredContent`. A script without one
+  does not parse (API `422`, pack import and plugin manifests alike).
 
 ### Errors are values: `Result` and `?`
 
@@ -316,8 +316,7 @@ key-sorted.
 | `regex_split(pattern, text)` | `Result<array, String>` | |
 
 The `regex` crate is linear-time (no backtracking). Compiled patterns are cached for the run (at
-most 64). An invalid pattern, or one compiling to more than 1 MiB, is `Err` with the parser's own
-message.
+most 64). An invalid pattern, or one compiling past 1 MiB, is `Err` with the parser's message.
 
 ```rune
 match regex_captures("(?P<year>\\d{4})-(?P<month>\\d{2})", item.date)? {
