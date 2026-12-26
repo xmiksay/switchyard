@@ -40,6 +40,8 @@ pub use config::DaemonConfig;
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const WELCOME_WITHIN: Duration = Duration::from_secs(10);
+/// A token refresh the server did not answer (its renew failed) is asked for again after this.
+const REFRESH_RETRY: Duration = Duration::from_secs(60);
 
 struct Daemon {
     cfg: DaemonConfig,
@@ -184,7 +186,7 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
         send_or_keep(&mut sink, &mut out.pending, frame).await?;
     }
     let mut tick = tokio::time::interval(heartbeat);
-    let mut refreshing = false;
+    let mut refreshing: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
             frame = d.queue.pop() => {
@@ -194,8 +196,8 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
                 let leases = jobs::ids(&d.running);
                 sink.send(send(&RunnerFrame::Heartbeat { leases })?).await?;
                 let half_gone = expires.is_some_and(|e| e - chrono::Utc::now() < ttl / 2);
-                if half_gone && !refreshing {
-                    refreshing = true;
+                if half_gone && refreshing.is_none_or(|at| at.elapsed() >= REFRESH_RETRY) {
+                    refreshing = Some(tokio::time::Instant::now());
                     sink.send(send(&RunnerFrame::TokenRefresh {})?).await?;
                 }
             }
@@ -229,7 +231,7 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
                     ServerFrame::Token { token, expires_at } => {
                         token_file::write(&d.cfg.token_file, &token)?;
                         expires = expires_at;
-                        refreshing = false;
+                        refreshing = None;
                         sink.send(send(&RunnerFrame::TokenAck {})?).await?;
                         tracing::info!("runner: token renewed");
                     }
