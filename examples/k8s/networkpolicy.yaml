@@ -1,0 +1,45 @@
+# The Jobs' network (roadmap Fáze 9): nothing reaches a pod; a pod reaches DNS, the switchyard
+# server (its WebSocket and the agent's MCP) and HTTPS outside the cluster — never the cloud's
+# metadata endpoint nor other in-cluster addresses. Adjust the server's labels and port, and the
+# cluster's pod/service CIDRs (here the usual private ranges), to your installation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: switchyard-jobs
+  namespace: switchyard-jobs
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: switchyard
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: switchyard
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: switchyard
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - {protocol: TCP, port: 443}

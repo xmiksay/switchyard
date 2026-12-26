@@ -80,6 +80,7 @@ mod idp_token;
 mod k8s_agents;
 mod k8s_definitions;
 mod k8s_jobs;
+mod k8s_kind;
 mod k8s_lifecycle;
 mod k8s_pool;
 mod k8s_protocol;

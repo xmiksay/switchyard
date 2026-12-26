@@ -21,7 +21,7 @@ NOUI := SKIP_UI_BUILD=1
 
 .DEFAULT_GOAL := help
 .PHONY: help deps ui build run runner dev check fmt lint test test-unit test-int test-ui \
-        coverage test-db-clean db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image image-runner clean
+        coverage test-db-clean db-create db-reset migrate migrate-status seed dev-user demo-upstream verify image image-runner test-kind clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
@@ -146,6 +146,11 @@ image-runner: ## Build the static runner image as switchyard-runner:dev
 	  --build-arg RUST_VERSION=$$(sed -n 's/^channel = "\(.*\)"$$/\1/p' rust-toolchain.toml) \
 	  --build-arg GIT_COMMIT=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown) \
 	  -t switchyard-runner:dev .
+
+# The k8s Job runner against a real `kind` cluster (Fáze 9; manual, not in CI): needs kind, kubectl,
+# docker and TEST_DATABASE_URL; KEEP=1 keeps the cluster `sy-test`.
+test-kind: ## Manual k8s test against a kind cluster (needs kind, kubectl, docker, TEST_DATABASE_URL)
+	tests/kind/run.sh
 
 clean: ## Remove build artifacts
 	cargo clean

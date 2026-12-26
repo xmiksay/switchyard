@@ -1,0 +1,47 @@
+# The server's rights over the Jobs namespace (roadmap Fáze 9): create and delete Jobs, list them
+# (reconcile), create their token Secrets, read pods (why a start failed). Nothing else: no
+# `watch`, no `pods/exec`, no `pods/log`, no reading Secrets, no ClusterRole. The server's own
+# pod mounts its ServiceAccount token (`automountServiceAccountToken: true` on its Deployment).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: switchyard
+  namespace: switchyard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: switchyard-jobs
+  namespace: switchyard-jobs
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "delete", "get", "list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: switchyard-jobs
+  namespace: switchyard-jobs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: switchyard-jobs
+subjects:
+  - kind: ServiceAccount
+    name: switchyard
+    namespace: switchyard
+---
+# The Jobs' pods (SY_K8S_JOB_SERVICE_ACCOUNT): no binding, no mounted token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: switchyard-job
+  namespace: switchyard-jobs
+automountServiceAccountToken: false

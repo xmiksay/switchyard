@@ -1,0 +1,17 @@
+# The k8s Job runner's namespaces (roadmap Fáze 9). The server runs in `switchyard`; Jobs run in
+# their own `switchyard-jobs`, which holds nothing but the Jobs, their token Secrets and the
+# optional Claude login Secret: whoever may create pods in a namespace can read its Secrets.
+# Pod Security `restricted` is enforced there; the Job spec is built to pass it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: switchyard
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: switchyard-jobs
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted

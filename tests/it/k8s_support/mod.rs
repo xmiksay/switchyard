@@ -21,6 +21,7 @@ use uuid::Uuid;
 use switchyard::config::Config;
 use switchyard::exec::{CommandConfig, RunnerExecutor};
 use switchyard::k8s::K8sConfig;
+use switchyard::k8s::api::K8sApi;
 use switchyard::model::{Access, CommandDef, EndpointItem, Scope};
 use switchyard::server::build_router;
 
@@ -96,7 +97,7 @@ pub async fn ended(k: &K8sWorld, run_id: &str) -> Value {
     crate::command_support::wait_run(&k.w, &k.token, run_id, Duration::from_secs(10)).await
 }
 
-/// Serves `w` with the k8s pool on a new loopback port and attaches the pool.
+/// Serves `w` with the k8s pool over a [`FakeK8s`] on a new loopback port and attaches the pool.
 pub async fn serve(
     w: &mut World,
     capacity: usize,
@@ -105,6 +106,21 @@ pub async fn serve(
     let mut k8s = K8sConfig::for_tests(capacity);
     k8s.start_timeout = START_TIMEOUT;
     k8s.claude_secret = Some("claude-login".into());
+    let fake = Arc::new(FakeK8s::new(knobs));
+    let (pool, addr) = serve_api(w, k8s, fake.clone(), "127.0.0.1:0").await?;
+    // No lease exists yet: the pods it starts later connect here.
+    fake.set_server(addr);
+    Ok((fake, pool, addr))
+}
+
+/// Serves `w` with the k8s pool `k8s` over `api` on `bind` and attaches the pool; the pool's
+/// runner row and the address served.
+pub async fn serve_api(
+    w: &mut World,
+    k8s: K8sConfig,
+    api: Arc<dyn K8sApi>,
+    bind: &str,
+) -> Result<(Uuid, SocketAddr)> {
     let mut runners = runner::fast();
     runners.k8s = Some(k8s);
     let cfg = Config {
@@ -115,18 +131,16 @@ pub async fn serve(
         },
         ..(*w.state.cfg).clone()
     };
-    let fake = Arc::new(FakeK8s::new(knobs));
     w.state.cfg = Arc::new(cfg);
     w.state.commands = Arc::new(RunnerExecutor::new(
         w.state.hub.clone(),
         w.stores.run(),
         &runners,
     ));
-    w.state = w.state.clone().with_k8s(fake.clone());
+    w.state = w.state.clone().with_k8s(api);
     w.router = build_router(w.state.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let listener = tokio::net::TcpListener::bind(bind).await?;
     let addr: SocketAddr = listener.local_addr()?;
-    fake.set_server(addr);
     let router = w.router.clone();
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
@@ -136,7 +150,7 @@ pub async fn serve(
     };
     std::mem::forget(task);
     let pool = w.stores.runner().ensure_k8s_pool().await?.id;
-    Ok((fake, pool, addr))
+    Ok((pool, addr))
 }
 
 /// Waits until `check` holds (or `within` passes); returns whether it did.
