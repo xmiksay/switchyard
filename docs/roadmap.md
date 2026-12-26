@@ -15,9 +15,10 @@ commandy od ní běží jen na runnerech) a **Fáze 7** (agent oneshot, skills, 
 `$SY_RESULT`; [Rozhodnutí 7](#rozhodnutí-7)), **Fáze H** (hardening,
 [Rozhodnutí H](roadmap_done.md#rozhodnutí-h)) a **Fáze 8** (session a chat UI,
 [Rozhodnutí 8](roadmap_done.md#rozhodnutí-8)), **Fáze 9** (k8s Job runner,
-[Rozhodnutí 9](roadmap_done.md#rozhodnutí-9)) a **Fáze 10** (náhrada `agent`,
-[Rozhodnutí 10](roadmap_done.md#rozhodnutí-10)) jsou hotové. Další krok je **Fáze 11** (review
-celého kódu).
+[Rozhodnutí 9](roadmap_done.md#rozhodnutí-9)), **Fáze 10** (náhrada `agent`,
+[Rozhodnutí 10](roadmap_done.md#rozhodnutí-10)) a **Fáze 11** (review celého kódu) jsou hotové.
+Další krok je **první nasazení** (služba zatím nasazená není): ruční přepnutí webhooků z `agent`
+podle runbooku v [`operations.md`](operations.md) §8, odložené z Fáze 10.
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 
@@ -80,7 +81,8 @@ potřeba (`agent` běží, dokud ho poslední fáze nenahradí).
 Každá fáze je jeden issue, jedna větev a jedno PR. Musí projít `make verify` a ve stejném PR
 aktualizovat `.claude/CLAUDE.md`, `docs/architecture.md`, `README` a `.env.example`.
 
-Hotové fáze 0–6 (zadání a splněná kritéria) jsou v [`roadmap_done.md`](roadmap_done.md).
+Hotové fáze (zadání a splněná kritéria) jsou v [`roadmap_done.md`](roadmap_done.md)
+(Fáze 0–2 v [`roadmap_done_0-2.md`](roadmap_done_0-2.md)).
 
 **Rozhodnutí 5** (pluginy, podrobně [`approvals.md`](approvals.md#rozhodnutí-5) a
 [`plugins.md`](plugins.md)): **O1** jen instalace do space, instaluje `admin` (osobní odložená);
@@ -177,13 +179,6 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
 - **Odchylky od cíleného návrhu:** agent a skill mají celou definici v `spec` (jsonb) místo
   sloupců a `agent_params`; skript smí jen agenty vlastního scope; `agent()` z draftového runu je
   `draft_call_denied`; draft agent vidí schválené (ne draftové) endpointy.
-
-### Fáze 11 — Review (security, KISS, DRY)
-Celkové review celého kódu se zaměřením na bezpečnost, jednoduchost (KISS) a duplicity (DRY).
-Nálezy se opravují, dokud review není čisté. Běží **lokálně** (žádné cloud ultra review),
-agenti klidně na modelu Fable, nástroje `/security-review`, `/simplify` a `/code-review`.
-**Hotovo:** poslední kolo všech tří nástrojů bez nálezu, který by stál za opravu; odmítnuté
-nálezy zapsané s důvodem v PR.
 
 ### Později
 Otázky agenta a odpovědi (`AskUserQuestion`, [`agents.md`](agents.md)), napojení pluginů (Slack, Telegram)

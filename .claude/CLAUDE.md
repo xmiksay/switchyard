@@ -20,14 +20,14 @@ Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifec
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
 (hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners), Fáze 7 (agents, skills, setup, `$SY_RESULT`), Fáze H (hardening: space-only
 triggers and external apps, save and approve, leader lock, `/healthz` + `/metrics`, one test
-binary), Fáze 8 (agent sessions and the chat UI), Fáze 9 (the k8s Job runner) and Fáze 10 (the
-`agent` replacement: forge plugins 1.1.0, example forge packs) have landed.
+binary), Fáze 8 (agent sessions and the chat UI), Fáze 9 (the k8s Job runner), Fáze 10 (the
+`agent` replacement: forge plugins 1.1.0, example forge packs) and Fáze 11 (whole-code review) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
 [`../docs/operations.md`](../docs/operations.md); phases and
 decisions: [`../docs/roadmap.md`](../docs/roadmap.md) (finished phases:
-[`../docs/roadmap_done.md`](../docs/roadmap_done.md)). The layers and contracts that must stay
+[`../docs/roadmap_done.md`](../docs/roadmap_done.md), 0–2 in [`roadmap_done_0-2.md`](../docs/roadmap_done_0-2.md)). The layers and contracts that must stay
 replaceable are in [`architecture.md`](../docs/architecture.md#replaceable-layers-and-contracts).
 Until a phase lands, this brief and `architecture.md` describe the current code, not the target.
 
