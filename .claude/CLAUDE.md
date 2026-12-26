@@ -202,7 +202,7 @@ mask. Runs: `queued → dispatched → running`, `expired` (no runner within `qu
 approver/admin author runs one (O6). `runners` (m0008) are not versioned (space: `admin`;
 personal: owner, `SY_PERSONAL_RUNNERS`), token `sy_runner_…` shown once, sha256, sliding TTL
 renewed over the WS (pending until `token_ack`). `GET /runner/connect` (`server::runners`): header
-token checked before the upgrade (`trusted`), `hello` protocol 1, one connection per runner, every
+token checked before the upgrade (`trusted`), `hello` with the current protocol (v3, F8; anything older gets `protocol_unsupported`), one connection per runner, every
 lease frame authorized by `runner::hub::Hub` against (runner, lease). The 5 s sweep
 (`server::runners::supervisor`) ends expired leases and untrusted runners; a restart interrupts
 runner runs (O2). The daemon is `switchyard-runner daemon` (`runner::daemon`, second `[[bin]]`,
@@ -311,7 +311,7 @@ deployment-specific lives here.
   the `rune-modules` crate.
 - **The host API is `api` / `api_many` / `api_try` (`(instance, method, args)`, roadmap 2b),
   `endpoint(name, tool, args)` (2d: a child run, only endpoints of the script's `endpoints`
-  manifest), `command(slug, args)` (F4: a child run, only commands of its `commands` manifest), `agent(name, args)` / `agent_status(id)` (F7: a detached run of its `agents` manifest), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
+  manifest), `command(slug, args)` (F4: a child run, only commands of its `commands` manifest), `agent(name, args)` / `agent_status(id)` (F7: a detached run of its `agents` manifest), `agent_send(id, text)` (F8: only into a session the script started), `event()` (F3: synchronous, the trigger's delivery or firing, `()` otherwise) and `state_get` / `state_set` / `state_delete` / `state_compare` / `state_cas`** — all
   `async`, all returning a Rune `Result` (`api("crm", "get-item", #{..}).await?`). It is a contract
   (architecture: replaceable layers); `bindings::BINDING_NAMES` lists it. The engine itself sits
   behind `script::ScriptEngine` (`RuneEngine`). See [`docs/scripting.md`](../docs/scripting.md) for the full script-callable surface.
