@@ -21,6 +21,9 @@ the SPA's; `make verify` runs all of them after the linters.
   drops templates and leftover scratch databases. Not every test tears its database down (a
   failed one never does), and a Postgres with thousands of databases slows every test: run
   `make test-db-clean` now and then.
+- **Measured (Fáze H, warm build, same machine, `CARGO_BUILD_JOBS=4`):** `make test-int` took
+  572 s on master before the merge into one binary (103 test binaries) and 155 s after it
+  (`it` 433 tests + `http_upstream` + `compile_fail`).
 
 ## Shared worlds
 
