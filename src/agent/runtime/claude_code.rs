@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::{AgentRuntime, Observed, Prepared, stream};
+use super::{AgentRuntime, Observed, Prepared, Seen, stream};
 use crate::exec::Workspace;
 use crate::runner::protocol::{AgentJob, AgentReport};
 
@@ -164,8 +164,17 @@ impl AgentRuntime for ClaudeCode {
         })
     }
 
-    fn observe(&self, state: &mut Observed, line: &str) {
-        stream::observe(state, line);
+    fn observe(&self, state: &mut Observed, line: &str) -> Seen {
+        stream::observe(state, line)
+    }
+
+    /// A user message of `--input-format stream-json`.
+    fn input_line(&self, text: &str) -> String {
+        json!({
+            "type": "user",
+            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+        })
+        .to_string()
     }
 
     fn report(&self, state: Observed, stderr: &str) -> AgentReport {

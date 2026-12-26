@@ -5,6 +5,7 @@
 
 mod claude_code;
 pub mod stream;
+mod stream_chat;
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,8 @@ pub use claude_code::{ClaudeCode, ClaudeConfig};
 pub fn claude_code_passthrough() -> &'static [&'static str] {
     claude_code::PASSTHROUGH
 }
-pub use stream::Observed;
+pub use stream::{Observed, Seen};
+pub use stream_chat::ChatState;
 
 use crate::exec::Workspace;
 use crate::runner::protocol::{AgentJob, AgentReport};
@@ -38,8 +40,12 @@ pub trait AgentRuntime: Send + Sync {
         base: BTreeMap<String, String>,
     ) -> Result<Prepared, String>;
 
-    /// One (masked) line of stdout. Tolerant: an unknown or broken line is ignored.
-    fn observe(&self, state: &mut Observed, line: &str);
+    /// One (masked) line of stdout: the turn it ended, if any, and its chat items. Tolerant: an
+    /// unknown or broken line shows nothing.
+    fn observe(&self, state: &mut Observed, line: &str) -> Seen;
+
+    /// One message for a session process's stdin (one line, without its newline).
+    fn input_line(&self, text: &str) -> String;
 
     /// The report once the process ended, from what was observed and its (masked) stderr.
     fn report(&self, state: Observed, stderr: &str) -> AgentReport;

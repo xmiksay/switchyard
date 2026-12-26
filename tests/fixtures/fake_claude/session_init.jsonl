@@ -1,0 +1,1 @@
+{"type":"system","subtype":"init","cwd":"/ws","session_id":"sess-1","tools":["Read","Task"],"mcp_servers":[{"name":"sy-cmds","status":"connected"}],"model":"claude-fake","permissionMode":"default","claude_code_version":"2.1.0-fake","uuid":"u0"}

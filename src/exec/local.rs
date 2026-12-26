@@ -256,7 +256,7 @@ impl LocalExecutor {
             while let Some(line) = obs_rx.recv().await {
                 let masked = output::mask_text(&line.line, &secrets);
                 if let (Some(rt), Ok(mut st)) = (&agent, observed.lock()) {
-                    rt.observe(&mut st, &masked);
+                    let _ = rt.observe(&mut st, &masked);
                 }
                 if let Some(tx) = &job.lines
                     && budget > 0

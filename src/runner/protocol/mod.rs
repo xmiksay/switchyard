@@ -17,7 +17,7 @@ use crate::exec::Stream;
 
 pub const PROTOCOL: u32 = 2;
 
-pub use job::{AgentJob, AgentReport, JobMain, JobResult, SetupStep, StreamResult};
+pub use job::{AgentJob, AgentReport, JobMain, JobResult, SetupStep, StreamResult, TurnReport};
 
 /// Runner → server.
 // A wire frame lives for one send; boxing its big variant would only add noise to every match.

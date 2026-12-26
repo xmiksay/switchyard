@@ -135,6 +135,34 @@ pub struct AgentReport {
     /// The CLI said it is not logged in (Rozhodnutí 7/Q2: the operator's job).
     #[serde(default)]
     pub not_logged_in: bool,
+    /// A session's stdin was closed after its idle timeout (Fáze 8): the process ended on it.
+    #[serde(default)]
+    pub idle_closed: bool,
+}
+
+/// One turn of an agent process ended (the CLI's `result`, Fáze 8), masked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnReport {
+    /// 1-based, within this process.
+    pub turn: u32,
+    #[serde(default)]
+    pub subtype: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+    /// The turn's final text, at most 4 KiB.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// What this turn cost (the growth of the process's cumulative total).
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub total_cost_usd: Option<f64>,
+    /// The CLI's own session id (`--resume`).
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub num_turns: Option<u32>,
 }
 
 /// One stream's (or file's) content as a runner reports it: already masked and cut.

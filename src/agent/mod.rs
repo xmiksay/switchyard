@@ -4,6 +4,7 @@
 //! (the [`runtime::AgentRuntime`] seam and its one implementation, Claude Code); the rest is the
 //! server's pure half.
 
+pub mod chat;
 pub mod check;
 pub mod config;
 pub mod prompt;
