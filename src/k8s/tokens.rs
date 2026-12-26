@@ -117,6 +117,17 @@ impl JobTokens {
             .any(|s| s.lease == lease && s.handover.is_none())
     }
 
+    /// Takes `lease`'s token back unless a pod already spent it, in one step with [`Self::claim`]:
+    /// `true` when a pod holds the lease (it must not be failed), `false` when none can claim it
+    /// any more.
+    pub fn withdraw(&self, lease: Uuid) -> bool {
+        let mut spent = false;
+        for slot in self.lock().values_mut().filter(|s| s.lease == lease) {
+            spent |= slot.handover.take().is_none();
+        }
+        spent
+    }
+
     /// Forgets `lease`'s token (its job is over).
     pub fn remove(&self, lease: Uuid) {
         self.lock().retain(|_, s| s.lease != lease);
@@ -168,5 +179,22 @@ mod tests {
         tokens.insert(&token, Uuid::new_v4(), Instant::now(), h);
         assert_eq!(tokens.peek(&token), None);
         assert!(tokens.claim(&token).is_none());
+    }
+
+    #[test]
+    fn a_withdrawn_token_cannot_be_claimed_and_a_spent_one_is_reported() {
+        let tokens = JobTokens::default();
+        let later = Instant::now() + Duration::from_secs(60);
+        let (unspent, spent) = (Uuid::new_v4(), Uuid::new_v4());
+        let (a, b) = (mint(), mint());
+        tokens.insert(&a, unspent, later, handover().0);
+        tokens.insert(&b, spent, later, handover().0);
+        let _claim = tokens.claim(&b).expect("the pod connected");
+        assert!(!tokens.withdraw(unspent), "nobody held it");
+        assert!(tokens.claim(&a).is_none(), "and nobody can now");
+        assert!(
+            tokens.withdraw(spent),
+            "a pod holds it: do not fail the lease"
+        );
     }
 }

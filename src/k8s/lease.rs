@@ -170,7 +170,13 @@ pub async fn run(pool: Arc<Pool>, frame: ServerFrame, mut ctl: mpsc::UnboundedRe
                 if let Err(e) = pool.runs.extend_leases(pool.id, &[lease], expires).await {
                     tracing::error!(error = %e, "k8s: renewing a starting lease failed");
                 }
+                // A pod may spend its token during the awaits above: only an unspent one is
+                // taken back and failed, a spent one is a pod that connected after all.
                 if Instant::now() >= deadline {
+                    if pool.k8s.tokens.withdraw(lease) {
+                        connected = true;
+                        continue;
+                    }
                     let waited = last_reason.map(|r| format!(" (last: {r})")).unwrap_or_default();
                     let message = format!(
                         "k8s_start_timeout: the pod did not connect within {} s{waited}",
@@ -180,7 +186,9 @@ pub async fn run(pool: Arc<Pool>, frame: ServerFrame, mut ctl: mpsc::UnboundedRe
                 }
                 match pool.k8s.api.job_pods(&owner.name).await {
                     Ok(pods) => {
-                        if let Some(reason) = start_failure(&pods) {
+                        if let Some(reason) = start_failure(&pods)
+                            && !pool.k8s.tokens.withdraw(lease)
+                        {
                             let message = format!("k8s_start_failed: {reason}");
                             return fail(&pool, lease, StartFailure::Pod, message);
                         }
