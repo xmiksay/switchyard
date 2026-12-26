@@ -35,7 +35,7 @@ export interface AgentSpec {
   prompt_template: string;
   params: PackCommandParam[];
   /** JSON Schema of the structured result (mandatory for a oneshot; a session has none). */
-  output_schema?: Record<string, unknown> | null;
+  output_schema?: Record<string, unknown> | boolean | null;
   endpoints?: string[];
   skills?: string[];
   subagents?: Record<string, SubagentSpec>;

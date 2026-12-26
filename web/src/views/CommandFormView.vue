@@ -113,7 +113,7 @@ function loadContract(c: PackCommand): void {
   stateWrite.value = [...(c.state?.write ?? [])];
 }
 function applyContract(): string[] {
-  const schema = parseJsonField<Record<string, unknown>>("output schema", schemaText.value, "object");
+  const schema = parseJsonField<PackCommand["output_schema"]>("output schema", schemaText.value, "schema");
   const setup = parseJsonField<SetupStep[]>("setup", setupText.value, "array");
   const problems = ["error" in schema ? schema.error : "", "error" in setup ? setup.error : ""].filter(Boolean);
   if ("value" in schema) form.value.output_schema = schema.value;

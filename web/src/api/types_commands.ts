@@ -31,7 +31,7 @@ export interface PackCommand {
   /** Steps run in the workspace before the script (Fáze 7). */
   setup?: SetupStep[];
   /** JSON Schema of `$SY_RESULT` (mandatory; `{}` accepts anything, `null` when not written). */
-  output_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown> | boolean;
   /** State keys read as `SY_STATE_*` variables and written through `$SY_STATE`. */
   state?: { read?: string[]; write?: string[] };
 }

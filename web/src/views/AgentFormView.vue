@@ -76,7 +76,7 @@ function collect(): string[] {
   const session = form.value.mode === "session";
   const schema = session
     ? { value: null }
-    : parseJsonField<Record<string, unknown>>("output schema", json.value.schema, "object");
+    : parseJsonField<Record<string, unknown> | boolean>("output schema", json.value.schema, "schema");
   const setup = parseJsonField<SetupStep[]>("setup", json.value.setup, "array");
   const subagents = parseJsonField<Record<string, SubagentSpec>>("subagents", json.value.subagents, "object");
   const problems = [schema, setup, subagents].flatMap((r) => ("error" in r ? [r.error] : []));
