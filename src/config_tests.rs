@@ -39,7 +39,7 @@ fn defaults_apply_and_base_url_is_derived() {
     let c = Config::from_lookup(lookup(&[("DATABASE_URL", "postgres://x/y")])).unwrap();
     assert_eq!(c.port, 8080);
     assert_eq!(c.base_url, "http://127.0.0.1:8080");
-    assert_eq!(c.run_retention_days, 30);
+    assert_eq!(c.retention_days, 30);
     assert!(!c.allow_loopback_upstream);
 }
 

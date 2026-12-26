@@ -408,7 +408,7 @@ Otevřená a přijatá rizika:
 ## Otevřené otázky
 
 Otázky k Fázi 3 jsou uzavřené ([`approvals.md`](approvals.md#rozhodnutí-3)): 1 → O3, 2 →
-retence `SY_TRIGGER_RETENTION_DAYS` + `max_pending` / `max_concurrent` per hook, 3 → O2,
+retence (od Fáze H společná `SY_RETENTION_DAYS`) + `max_pending` / `max_concurrent` per hook, 3 → O2,
 4 → O4, 5 → `type_header`, jinak `type_pointer`.
 
 Otázky k Fázi 5 jsou uzavřené ([Rozhodnutí 5](#2-fáze), O1–O4), k Fázi 6 také

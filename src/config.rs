@@ -53,10 +53,9 @@ pub struct Config {
     /// `.well-known` metadata documents, so a wrong value breaks discovery rather than
     /// degrading it gracefully.
     pub base_url: String,
-    pub run_retention_days: u32,
-    /// `SY_TRIGGER_RETENTION_DAYS` (default 7, `0` keeps forever): finished hook deliveries and
-    /// schedule firings older than this are deleted — and with a delivery its dedupe (Fáze 3).
-    pub trigger_retention_days: u32,
+    /// `SY_RETENTION_DAYS` (default 30, `0` keeps forever): runs, finished hook deliveries and
+    /// schedule firings older than this are deleted (`server::retention`).
+    pub retention_days: u32,
     /// `SY_RUN_MAX_DURATION` (seconds, default 300): the server's watchdog — no run lives
     /// longer, whatever its `wall_clock` (design §4, roadmap 2d T8).
     pub run_max_duration: Duration,
@@ -116,16 +115,7 @@ impl Config {
             base_url,
             host,
             port,
-            run_retention_days: parse_or(
-                get("SY_RUN_RETENTION_DAYS"),
-                30,
-                "SY_RUN_RETENTION_DAYS",
-            )?,
-            trigger_retention_days: parse_or(
-                get("SY_TRIGGER_RETENTION_DAYS"),
-                7,
-                "SY_TRIGGER_RETENTION_DAYS",
-            )?,
+            retention_days: parse_or(get("SY_RETENTION_DAYS"), 30, "SY_RETENTION_DAYS")?,
             run_max_duration: run_max_duration(get("SY_RUN_MAX_DURATION"))?,
             api_max_wait: Duration::from_secs(parse_or(
                 get("SY_API_MAX_WAIT"),
@@ -188,8 +178,7 @@ impl Config {
             host: "127.0.0.1".into(),
             port: 8080,
             base_url: "http://127.0.0.1:8080".into(),
-            run_retention_days: 30,
-            trigger_retention_days: 7,
+            retention_days: 30,
             run_max_duration: Duration::from_secs(300),
             api_max_wait: Duration::from_secs(120),
             allow_loopback_upstream: false,
@@ -223,8 +212,7 @@ impl Config {
             password_login = self.password_login,
             oidc_configured = self.oidc.is_some(),
             active_secret_key = self.keyring.active_kid(),
-            run_retention_days = self.run_retention_days,
-            trigger_retention_days = self.trigger_retention_days,
+            retention_days = self.retention_days,
             run_max_duration_s = self.run_max_duration.as_secs(),
             api_max_wait_s = self.api_max_wait.as_secs(),
             allow_loopback_upstream = self.allow_loopback_upstream,

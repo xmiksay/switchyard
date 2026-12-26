@@ -197,13 +197,13 @@ async fn zero_retention_days_deletes_nothing_end_to_end() -> Result<()> {
         .run()
         .create(&sample_run(owner_id), &finished(), &[sample_call()])
         .await?;
-    // Absurdly old — if `run_retention_days == 0` were ever misread as "delete everything"
+    // Absurdly old — if `retention_days == 0` were ever misread as "delete everything"
     // instead of "keep forever", this row would be the first one gone.
     backdate(&db.conn, run_id, Utc::now() - ChronoDuration::days(3650)).await?;
 
     // Through the actual wiring `cli::serve::run` uses, not just `RunStore::purge_expired`
     // directly — this is the "test the wiring end to end" case.
-    retention::sweep_once(&db.conn, 0).await;
+    retention::sweep(&db.conn, 0).await;
 
     assert!(
         stores
@@ -211,7 +211,7 @@ async fn zero_retention_days_deletes_nothing_end_to_end() -> Result<()> {
             .get(&switchyard::store::RunVisibility::All, run_id)
             .await?
             .is_some(),
-        "run_retention_days == 0 must keep every run, however old"
+        "retention_days == 0 must keep every run, however old"
     );
 
     db.teardown().await
@@ -306,7 +306,7 @@ async fn sweep_deletes_grants_of_expired_sessions_and_old_orphans() -> Result<()
         session_grant(&db.conn, owner_id, Utc::now() - ChronoDuration::hours(2)).await?;
     let fresh_orphan = session_grant(&db.conn, owner_id, Utc::now()).await?;
 
-    retention::sweep_once(&db.conn, 0).await;
+    retention::sweep(&db.conn, 0).await;
 
     let grants = stores.grant();
     assert!(

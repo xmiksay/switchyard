@@ -1,5 +1,6 @@
-//! Background data-retention sweep: deletes `runs` older than `Config::run_retention_days`
-//! (its `run_calls` cascade automatically, see `RunStore::purge_expired`'s own doc) and purges
+//! Background data-retention sweep: deletes `runs`, finished hook deliveries and schedule
+//! firings older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
+//! automatically, see `RunStore::purge_expired`'s own doc) and purges
 //! expired `sessions` and their grants via `SessionStore::purge_expired`, orphaned `session`
 //! grants via `SessionStore::purge_orphaned_grants`, and expired script state entries via
 //! `StateStore::purge_expired` (reads already ignore them; this only reclaims the rows). Started by `cli::serve::run` and
@@ -32,8 +33,7 @@ pub fn spawn(db: DatabaseConnection, cfg: Arc<Config>) -> JoinHandle<()> {
         let mut interval = tokio::time::interval(SWEEP_INTERVAL);
         loop {
             interval.tick().await;
-            sweep_once(&db, cfg.run_retention_days).await;
-            sweep_triggers(&db, cfg.trigger_retention_days).await;
+            sweep(&db, cfg.retention_days).await;
         }
     })
 }
@@ -46,9 +46,10 @@ pub fn spawn(db: DatabaseConnection, cfg: Arc<Config>) -> JoinHandle<()> {
 /// silently stopping retention for the rest of the process's life. Only a non-zero deletion is
 /// logged: a "deleted 0" every hour is noise, and the count is the only evidence anyone gets
 /// that this is working at all.
-pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
+pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
+    sweep_triggers(db, retention_days).await;
     match RunStore::new(db.clone())
-        .purge_expired(run_retention_days, RUN_PURGE_BATCH_SIZE)
+        .purge_expired(retention_days, RUN_PURGE_BATCH_SIZE)
         .await
     {
         Ok(0) => {}
@@ -102,7 +103,7 @@ pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
 /// Deletes finished hook deliveries and schedule firings older than `days` (`0`: keep). A
 /// delivery's id dedupe ends with it, its body fingerprint does not (`hook_seen_bodies`, kept by
 /// `DeliveryStore::purge`); an `hmac` preset with a timestamp refuses an old replay by its window.
-pub async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
+async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
     if days == 0 {
         return;
     }

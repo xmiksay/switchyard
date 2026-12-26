@@ -55,7 +55,7 @@ async fn an_mcp_grant_goes_an_hour_after_its_last_token() -> Result<()> {
             )).await?;
         }
     }
-    retention::sweep_once(&db.conn, 30).await;
+    retention::sweep(&db.conn, 30).await;
     assert_eq!(
         count(&db, "SELECT count(*) AS n FROM grants WHERE kind = 'mcp'").await?,
         2

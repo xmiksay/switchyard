@@ -206,8 +206,8 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_RUNNER_GIT` / `SY_RUNNER_CLAUDE` | **daemon (F7):** absolute paths of `git` for setup checkouts (`/usr/bin/git`) and of the Claude Code CLI for agents (`/usr/local/bin/claude`) |
 | `SY_RUNNER_CLAUDE_CONFIG_DIR` / `SY_RUNNER_AGENT_MEMORY_BYTES` | **daemon (F7):** where the operator logged the CLI in (unset: the run's own empty `home/.claude`; or pass `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` to the daemon — switchyard holds no Claude credential) / `RLIMIT_AS` of an agent's CLI (`0` = none, the default: Node reserves a large address space) |
 | `SY_AGENT_MAX_DURATION` / `SY_AGENT_MAX_BUDGET_USD` / `SY_AGENT_USER_DAILY_USD` | **server (F7):** ceiling over an agent's `max_duration_ms` (3600 s) / the highest `max_budget_usd` an agent may have (10) / optional spend per user and UTC day across the agents they start |
-| `SY_TRIGGER_RETENTION_DAYS` | finished hook deliveries (and their dedupe) and schedule firings are kept this many days (7; `0` keeps) |
-| `SY_RUN_RETENTION_DAYS`, `RUST_LOG`, `NO_COLOR` | optional |
+| `SY_RETENTION_DAYS` | runs, finished hook deliveries and schedule firings are kept this many days (30; `0` keeps); a delivery's body dedupe outlives it |
+| `RUST_LOG`, `NO_COLOR` | optional |
 
 **Releasing:** bump `version` in `Cargo.toml`, merge, then push a tag `vX.Y.Z` matching it.
 `.github/workflows/release.yml` reruns the CI gate, refuses a tag that differs from `Cargo.toml`,
