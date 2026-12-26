@@ -20,17 +20,18 @@ pub enum Unchecked {
     Store(String),
 }
 
-/// Every problem of a trigger of `kind` targeting `target`.
+/// Every problem of a trigger of `kind` targeting `target`. A failed read is an error, never a
+/// problem: it says nothing about the trigger and must not be stored or shown as one.
 pub async fn problems<C: Conn>(
     stores: &Stores<C>,
     kind: TriggerKind,
     target: Option<&TriggerTarget>,
     args: &Value,
-) -> Vec<String> {
+) -> Result<Vec<String>, StoreError> {
     match checked_plan(stores, kind, target, args).await {
-        Ok(_) => Vec::new(),
-        Err(Unchecked::Problems(problems)) => problems,
-        Err(Unchecked::Store(e)) => vec![e],
+        Ok(_) => Ok(Vec::new()),
+        Err(Unchecked::Problems(problems)) => Ok(problems),
+        Err(Unchecked::Store(e)) => Err(StoreError::Internal(e)),
     }
 }
 
@@ -74,7 +75,7 @@ pub async fn recheck_all<C: Conn>(stores: &Stores<C>) -> Result<usize, StoreErro
             hook.target.as_ref(),
             &Value::Null,
         )
-        .await;
+        .await?;
         broken += usize::from(!found.is_empty());
         if found != hook.problems {
             stores.hook().set_problems(hook.id, &found).await?;
@@ -87,7 +88,7 @@ pub async fn recheck_all<C: Conn>(stores: &Stores<C>) -> Result<usize, StoreErro
             schedule.target.as_ref(),
             &schedule.args,
         )
-        .await;
+        .await?;
         broken += usize::from(!found.is_empty());
         if found != schedule.problems {
             stores.schedule().set_problems(schedule.id, &found).await?;

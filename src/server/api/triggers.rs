@@ -78,7 +78,12 @@ pub(crate) struct Proposed<'a> {
 
 /// The static check of a trigger about to be saved; `422` when it is to be enabled and fails.
 pub(crate) async fn check(state: &AppState, p: Proposed<'_>) -> Result<Vec<String>, ApiError> {
-    let problems = crate::trigger::problems(&state.stores(), p.kind, p.target, p.args).await;
+    let problems = crate::trigger::problems(&state.stores(), p.kind, p.target, p.args)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "checking a trigger failed");
+            ApiError::from_store(e)
+        })?;
     if p.enabled && !problems.is_empty() {
         return Err(ApiError::Unprocessable(problems));
     }
