@@ -93,7 +93,10 @@ pub(super) fn message(r: &QueryResult) -> Result<AgentMessage, StoreError> {
 /// if it gave one, else the run's state. It may continue — for `workspace_ttl` — when the CLI
 /// named its session and a runner holds the workspace, unless it is a draft's, never got a
 /// working process (`setup_failed`, `runner_not_logged_in`, `session_gone`) or ran on the k8s pool
-/// (Rozhodnutí 9: the workspace went with the pod).
+/// (Rozhodnutí 9: the workspace went with the pod). A session claimed for a continuation
+/// (`starting` with its old run and window, `AgentSessionStore::post`) is left alone for two
+/// minutes; past them nothing will attach a run, and it ends again with the reason and window
+/// it had.
 const SETTLE: &str = "UPDATE agent_sessions s SET \
        phase = 'ended', \
        ended_by = COALESCE(s.ended_by, CASE r.status \
@@ -103,7 +106,9 @@ const SETTLE: &str = "UPDATE agent_sessions s SET \
          ELSE COALESCE(r.exec->>'error_kind', 'failed') END), \
        runner_id = COALESCE(r.runner_id, s.runner_id), \
        idle_deadline_at = NULL, \
-       resumable_until = CASE WHEN NOT s.draft AND s.cli_session_id IS NOT NULL \
+       resumable_until = CASE WHEN s.phase = 'starting' AND s.resumable_until IS NOT NULL \
+           THEN s.resumable_until \
+         WHEN NOT s.draft AND s.cli_session_id IS NOT NULL \
            AND COALESCE(r.runner_id, s.runner_id) IS NOT NULL \
            AND NOT EXISTS (SELECT 1 FROM runners k \
                  WHERE k.id = COALESCE(r.runner_id, s.runner_id) AND k.kind = 'k8s') \
@@ -115,6 +120,8 @@ const SETTLE: &str = "UPDATE agent_sessions s SET \
      WHERE r.id = s.current_run_id AND s.phase <> 'ended' \
        AND r.status NOT IN ('queued', 'dispatched', 'running') \
        AND ($1::uuid IS NULL OR r.id = $1) \
+       AND NOT (s.phase = 'starting' AND s.resumable_until IS NOT NULL \
+                AND s.updated_at > now() - interval '2 minutes') \
      RETURNING s.id";
 
 impl AgentSessionStore {

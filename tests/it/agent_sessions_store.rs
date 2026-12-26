@@ -178,8 +178,6 @@ async fn a_session_from_start_to_purge() -> Result<()> {
     let window = before.resumable_until;
     let Posted::Continue {
         message,
-        ended_by,
-        resumable_until,
         previous_run,
         ..
     } = sessions
@@ -188,8 +186,6 @@ async fn a_session_from_start_to_purge() -> Result<()> {
     else {
         panic!("continue")
     };
-    assert_eq!(ended_by.as_deref(), Some("idle"));
-    assert_eq!(resumable_until, window);
     assert_eq!(previous_run, before.current_run_id, "the locked row's run");
     assert!(previous_run.is_some());
     assert!(
@@ -206,16 +202,49 @@ async fn a_session_from_start_to_purge() -> Result<()> {
             .await?,
         Posted::Queued { .. }
     ));
-    sessions
-        .undo_continue(run, message, (ended_by, resumable_until), previous_run)
-        .await?;
+    sessions.undo_continue(run, message, previous_run).await?;
     let s = sessions.get(run).await?.expect("session");
     assert_eq!(s.phase, SessionPhase::Ended);
-    assert_eq!(s.current_run_id, Some(run), "its run is put back");
+    assert_eq!(s.ended_by.as_deref(), Some("idle"));
+    assert_eq!(s.current_run_id, Some(run), "its run stays");
     assert_eq!(
         s.resumable_until, window,
         "the window is put back as it was"
     );
+
+    // A claim nothing attaches a run to or undoes (a crash in between) is ended again by the
+    // sweep once its grace is over, with the reason and window it had.
+    exec(
+        &db,
+        "DELETE FROM agent_messages WHERE session_id = $1 AND delivered_at IS NULL",
+        vec![run.into()],
+    )
+    .await?;
+    assert!(matches!(
+        sessions
+            .post(run, &MessageAuthor::user(Some(bob)), "orphan")
+            .await?,
+        Posted::Continue { .. }
+    ));
+    exec(
+        &db,
+        "UPDATE agent_sessions SET updated_at = now() - interval '3 minutes' WHERE id = $1",
+        vec![run.into()],
+    )
+    .await?;
+    assert_eq!(sessions.settle(None).await?, vec![run]);
+    let s = sessions.get(run).await?.expect("session");
+    assert_eq!(s.phase, SessionPhase::Ended);
+    assert_eq!(s.ended_by.as_deref(), Some("idle"));
+    assert_eq!(s.current_run_id, Some(run));
+    assert_eq!(s.resumable_until, window, "the window is not stretched");
+    let Posted::Continue { message, .. } = sessions
+        .post(run, &MessageAuthor::user(Some(alice)), "later")
+        .await?
+    else {
+        panic!("it may continue again")
+    };
+    sessions.undo_continue(run, message, previous_run).await?;
 
     // Retention never takes a session that may still continue.
     exec(

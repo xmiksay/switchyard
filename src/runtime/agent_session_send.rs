@@ -143,8 +143,6 @@ pub async fn send(
         Posted::Continue {
             message,
             seq,
-            ended_by,
-            resumable_until,
             previous_run,
         } => match continue_run(exec.clone(), session, from).await {
             Ok(run_id) => Ok(Sent {
@@ -155,12 +153,7 @@ pub async fn send(
             }),
             Err(e) => {
                 if let Err(undo) = sessions
-                    .undo_continue(
-                        session.id,
-                        message,
-                        (ended_by, resumable_until),
-                        previous_run,
-                    )
+                    .undo_continue(session.id, message, previous_run)
                     .await
                 {
                     tracing::error!(error = %undo, session = %session.id, "undoing a continuation failed");

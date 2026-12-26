@@ -147,15 +147,15 @@ pub struct NewSession {
 pub enum Posted {
     /// The live run gets it after its current turn.
     Queued { message: Uuid, seq: i32 },
-    /// The session had ended: it was claimed for a continuation (phase `starting`), which the
-    /// caller starts — or undoes with `AgentSessionStore::undo_continue`.
+    /// The session had ended: it was claimed for a continuation (phase `starting`, keeping its
+    /// run, `ended_by` and window until the new run attaches), which the caller starts — or
+    /// undoes with `AgentSessionStore::undo_continue`. A claim nothing attaches or undoes is
+    /// ended again by the settle sweep after two minutes.
     Continue {
         message: Uuid,
         seq: i32,
-        ended_by: Option<String>,
-        /// Its window before the claim, which a refused continuation puts back as it was.
-        resumable_until: Option<DateTime<Utc>>,
-        /// The run it ended on, as the locked row had it: a refused continuation puts it back.
+        /// The run it ended on, as the locked row had it: the undo applies only while it is
+        /// still the session's run.
         previous_run: Option<Uuid>,
     },
     /// Too many undelivered messages, or its run just ended and the session is not settled yet.

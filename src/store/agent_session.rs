@@ -211,37 +211,34 @@ impl AgentSessionStore {
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         let row = txn
             .query_one(stmt(
-                "SELECT phase, ended_by, draft, resumable_until AS until, current_run_id, \
+                "SELECT phase, draft, current_run_id, \
                         (resumable_until IS NOT NULL AND resumable_until > now()) AS resumable, \
                         (SELECT count(*) FROM agent_messages m \
                           WHERE m.session_id = s.id AND m.delivered_at IS NULL) AS queued, \
                         (SELECT COALESCE(max(seq), -1) + 1 FROM agent_messages m \
                           WHERE m.session_id = s.id) AS next_seq, \
                         EXISTS (SELECT 1 FROM runs r WHERE r.id = s.current_run_id \
-                          AND r.status NOT IN ('queued', 'dispatched', 'running')) AS run_over \
+                          AND r.status NOT IN ('queued', 'dispatched', 'running')) AS run_over, \
+                        (phase = 'starting' AND resumable_until IS NOT NULL) AS claimed \
                  FROM agent_sessions s WHERE id = $1 FOR UPDATE",
                 vec![session_id.into()],
             ))
             .await
             .map_err(db_err(ctx))?
             .ok_or(StoreError::NotFound)?;
-        let get = |c: &str| row.try_get::<Option<String>>("", c).map_err(db_err(ctx));
-        let phase = get("phase")?.unwrap_or_default();
-        let ended_by = get("ended_by")?;
-        let resumable_until = row
-            .try_get::<Option<chrono::DateTime<chrono::FixedOffset>>>("", "until")
-            .map_err(db_err(ctx))?
-            .map(|t| t.with_timezone(&chrono::Utc));
+        let phase: String = row.try_get("", "phase").map_err(db_err(ctx))?;
         let draft: bool = row.try_get("", "draft").map_err(db_err(ctx))?;
         let resumable: bool = row.try_get("", "resumable").map_err(db_err(ctx))?;
         let queued: i64 = row.try_get("", "queued").map_err(db_err(ctx))?;
         let seq: i32 = row.try_get("", "next_seq").map_err(db_err(ctx))?;
         let run_over: bool = row.try_get("", "run_over").map_err(db_err(ctx))?;
+        let claimed: bool = row.try_get("", "claimed").map_err(db_err(ctx))?;
         let previous_run: Option<Uuid> = row.try_get("", "current_run_id").map_err(db_err(ctx))?;
         let ended = phase == "ended";
         // Its run is over but the session not settled yet: nothing would deliver a queued
-        // message. Busy, so the sender retries once it settled (and continues it).
-        if !ended && run_over {
+        // message. Busy, so the sender retries once it settled (and continues it). A claimed
+        // session's run is the old one: its message waits for the continuation's run.
+        if !ended && run_over && !claimed {
             return Ok(Posted::Busy);
         }
         if ended && (draft || !resumable) {
@@ -250,13 +247,12 @@ impl AgentSessionStore {
         if !ended && queued >= MAX_QUEUED_MESSAGES {
             return Ok(Posted::Busy);
         }
-        // The old run leaves `current_run_id` with the claim: it is terminal, and the settle
-        // sweep would otherwise end the session again before the continuation's run attaches.
+        // The claim keeps the old run, `ended_by` and the window in the row: the settle sweep
+        // leaves it alone for two minutes, then ends it again with them if nothing attached a
+        // run or undid it (a crash in between, a failed undo).
         if ended {
             txn.execute(stmt(
-                "UPDATE agent_sessions SET phase = 'starting', ended_by = NULL, \
-                   resumable_until = NULL, current_run_id = NULL, updated_at = now() \
-                 WHERE id = $1",
+                "UPDATE agent_sessions SET phase = 'starting', updated_at = now() WHERE id = $1",
                 vec![session_id.into()],
             ))
             .await
@@ -276,8 +272,6 @@ impl AgentSessionStore {
             Posted::Continue {
                 message,
                 seq,
-                ended_by,
-                resumable_until,
                 previous_run,
             }
         } else {
@@ -285,14 +279,13 @@ impl AgentSessionStore {
         })
     }
 
-    /// A continuation that did not start: the message goes and the session is ended again, with
-    /// the window and run it had ([`Posted::Continue`], the locked row's) — the workspace's own
-    /// expiry did not move, so a refusal must not stretch it.
+    /// A continuation that did not start: the message goes and the session is ended again —
+    /// its `ended_by` and window are still the row's, so a refusal does not stretch the
+    /// workspace's expiry — unless a run attached meanwhile (`previous_run` is not its run).
     pub async fn undo_continue(
         &self,
         session_id: Uuid,
         message: Uuid,
-        (ended_by, resumable_until): (Option<String>, Option<chrono::DateTime<chrono::Utc>>),
         previous_run: Option<Uuid>,
     ) -> Result<(), StoreError> {
         let ctx = "agent_session::undo_continue";
@@ -304,15 +297,10 @@ impl AgentSessionStore {
         .await
         .map_err(db_err(ctx))?;
         txn.execute(stmt(
-            "UPDATE agent_sessions SET phase = 'ended', ended_by = $2, updated_at = now(), \
-               resumable_until = $3, current_run_id = $4 \
-             WHERE id = $1 AND phase = 'starting' AND current_run_id IS NULL",
-            vec![
-                session_id.into(),
-                ended_by.into(),
-                resumable_until.into(),
-                previous_run.into(),
-            ],
+            "UPDATE agent_sessions SET phase = 'ended', updated_at = now() \
+             WHERE id = $1 AND phase = 'starting' AND resumable_until IS NOT NULL \
+               AND current_run_id IS NOT DISTINCT FROM $2",
+            vec![session_id.into(), previous_run.into()],
         ))
         .await
         .map_err(db_err(ctx))?;
