@@ -127,13 +127,19 @@ pub(super) async fn handle(
                 lease: Some(lease),
                 message: "no such lease on this runner".into(),
             };
+            if !send(sink, &refused).await {
+                return false;
+            }
+            // Only another runner's lease counts against the connection: frames a runner queued
+            // for a lease this server forgot (a restart, a long outage) are stale, not hostile,
+            // and closing on them would make it flap until its queue drained.
+            if !foreign {
+                return true;
+            }
             let now = Instant::now();
             let refusals = &mut tally.refusals;
             refusals.retain(|t| now.duration_since(*t) < REFUSAL_WINDOW);
             refusals.push(now);
-            if !send(sink, &refused).await {
-                return false;
-            }
             if refusals.len() >= MAX_REFUSALS {
                 close(
                     sink,

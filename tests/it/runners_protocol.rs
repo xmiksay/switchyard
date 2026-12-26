@@ -2,7 +2,8 @@
 //! another runner's lease is refused `unknown_lease` and never reaches the run, a second
 //! connection is refused, an unknown or revoked token gets `401` without an upgrade, protocols 1
 //! and 2 are unsupported (v3 is Fáze 8's), a runner may not write the server's `input` stream, a lease no heartbeat renews ends `interrupted` (`runner_lost`), a lease the
-//! server does not know (a restart, O2) is cancelled on `hello`, and a renewed token replaces the
+//! server does not know (a restart, O2) is cancelled on `hello` and its stale frames never close
+//! the connection, and a renewed token replaces the
 //! old one only once acked (O3).
 
 use crate::command_support;
@@ -22,6 +23,41 @@ use switchyard::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame
 use command_support::raw::{Raw, exited, raw_world, refused_status, start_held, take_lease};
 use command_support::runner::{LEASE_TTL, register};
 use command_support::wait_run;
+
+/// Frames a runner queued for a lease the server forgot (a restart, a long outage) are refused
+/// one by one but never close the connection — only another runner's lease counts.
+#[tokio::test]
+async fn stale_frames_for_a_forgotten_lease_do_not_close_the_connection() -> Result<()> {
+    let (w, addr, _) = raw_world().await?;
+    let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
+    let (mut a, _) = Raw::hello(addr, &a_token, PROTOCOL).await?;
+    let lease = Uuid::new_v4();
+    for seq in 1..=5 {
+        a.send(&RunnerFrame::Event {
+            lease,
+            seq,
+            stream: Stream::Stdout,
+            line: "queued before the restart".into(),
+        })
+        .await?;
+        let reply = a.recv().await?;
+        assert!(
+            matches!(
+                reply,
+                ServerFrame::Error {
+                    code: ErrorCode::UnknownLease,
+                    ..
+                }
+            ),
+            "{reply:?}"
+        );
+    }
+    a.send(&RunnerFrame::Heartbeat {
+        leases: BTreeSet::new(),
+    })
+    .await?;
+    w.db.teardown().await
+}
 
 #[tokio::test]
 async fn a_frame_about_another_runners_lease_is_refused() -> Result<()> {
