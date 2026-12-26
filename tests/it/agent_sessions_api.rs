@@ -257,3 +257,86 @@ async fn a_caller_who_may_only_start_gets_the_session_id() -> Result<()> {
     session::wait(&w, &id, session::ended).await?;
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_reused_slug_does_not_list_the_old_agents_sessions() -> Result<()> {
+    use switchyard::model::{MessageAuthor, NewSession, Scope};
+    use switchyard::store::{NewRun, RunFinish, RunOutcome};
+
+    let w = agent_support::world().await?;
+    let mut body = serde_json::to_value(agent_support::reviewer())?;
+    body["slug"] = json!("helper");
+    body["endpoints"] = json!([]);
+    body["skills"] = json!([]);
+    body["allowed_tools"] = json!(["Read"]);
+    let (alice, alice_cookie) = w.cookie(&["member"]).await?;
+    let (_, bob_cookie) = w.cookie(&["member"]).await?;
+    let create = |cookie: String| {
+        let (w, body) = (&w, body.clone());
+        async move {
+            w.json(Method::POST, "/api/agents", None, Some(&cookie), Some(body))
+                .await
+        }
+    };
+    let list = |cookie: String| {
+        let w = &w;
+        async move {
+            w.json(
+                Method::GET,
+                "/api/agents/helper/sessions",
+                None,
+                Some(&cookie),
+                None,
+            )
+            .await
+        }
+    };
+    let (status, created) = create(alice_cookie.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let scope = Scope::User(alice);
+    let run = w
+        .stores
+        .run()
+        .create(
+            &NewRun::for_tests(scope, Some(alice), "ep"),
+            &RunFinish::for_tests(RunOutcome::Ok),
+            &[],
+        )
+        .await?;
+    w.stores
+        .agent_session()
+        .create(&NewSession {
+            id: run,
+            scope,
+            agent_slug: "helper".into(),
+            definition_digest: "d1".into(),
+            draft: false,
+            started_by: Some(alice),
+            started_by_script: None,
+            idle_timeout_ms: 2000,
+            workspace_ttl_ms: 3_600_000,
+            prompt: "secret".into(),
+            author: MessageAuthor::user(Some(alice)),
+        })
+        .await?;
+    let (status, v) = list(alice_cookie.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v.as_array().map(Vec::len), Some(1), "{v:?}");
+
+    let (status, _) = w
+        .json(
+            Method::DELETE,
+            "/api/agents/helper",
+            None,
+            Some(&alice_cookie),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{status}");
+    let (status, created) = create(bob_cookie.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let (status, v) = list(bob_cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v, json!([]));
+    w.db.teardown().await
+}

@@ -62,7 +62,7 @@ async fn list(
     let sessions = state
         .stores()
         .agent_session()
-        .list(parsed.as_str(), q.limit.unwrap_or(50).min(200))
+        .list(parsed.as_str(), scope, q.limit.unwrap_or(50).min(200))
         .await
         .map_err(ApiError::from_store)?;
     Ok(Json(json!(sessions)))

@@ -136,17 +136,30 @@ impl AgentSessionStore {
         row.map(|r| session(&r)).transpose()
     }
 
-    /// An agent's sessions, newest first.
-    pub async fn list(&self, agent: &str, limit: u64) -> Result<Vec<AgentSession>, StoreError> {
+    /// An agent's sessions in `scope`, newest first. The scope matters: a slug is unique only
+    /// among existing objects, so a deleted agent's sessions must not show under a new agent of
+    /// the same slug in another scope.
+    pub async fn list(
+        &self,
+        agent: &str,
+        scope: crate::model::Scope,
+        limit: u64,
+    ) -> Result<Vec<AgentSession>, StoreError> {
         let ctx = "agent_session::list";
         let rows = self
             .db
             .query_all(stmt(
                 &format!(
                     "SELECT {SESSION_COLS} FROM agent_sessions WHERE agent_slug = $1 \
-                     ORDER BY created_at DESC LIMIT $2"
+                       AND scope_kind = $2 AND owner_id IS NOT DISTINCT FROM $3 \
+                     ORDER BY created_at DESC LIMIT $4"
                 ),
-                vec![agent.to_owned().into(), (limit as i64).into()],
+                vec![
+                    agent.to_owned().into(),
+                    scope.kind().as_db().into(),
+                    scope.owner_id().into(),
+                    (limit as i64).into(),
+                ],
             ))
             .await
             .map_err(db_err(ctx))?;
