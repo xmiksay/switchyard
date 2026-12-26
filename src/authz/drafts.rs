@@ -67,6 +67,15 @@ pub fn can_write_credentials(caller: &Principal, scope: &Scope) -> Result<(), De
     }
 }
 
+/// External apps are space-only (Fáze H) and `admin`'s: a personal one is refused outright,
+/// whoever asks — there is nothing of the caller's to hide.
+pub fn can_write_external_app(caller: &Principal, scope: &Scope) -> Result<(), Denied> {
+    match scope {
+        Scope::User(_) => Err(Denied::Forbidden),
+        Scope::Space => can_write_credentials(caller, scope),
+    }
+}
+
 /// A draft runs only for the author of its current version, with the author's own rights
 /// (approvals.md). A CLI-authored draft (`None`) runs for nobody until someone edits it.
 pub fn can_run_draft(caller: &Principal, author: Option<Uuid>) -> Result<(), Denied> {

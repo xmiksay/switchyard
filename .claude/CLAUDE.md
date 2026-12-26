@@ -121,7 +121,8 @@ lists).
 instance over its service; the instance, not the api_call, decides the credential. Authorization
 kinds: `delegated` (`obo` / `token_exchange` over the built-in `login` app — `SY_OIDC_*`, no secret
 in the DB; a user may own one, O2), `app` (`client_credentials` of an external app, minted through
-the SSRF-guarded client), `token` (a sealed value with expiry and revoke). `none` is an instance
+the SSRF-guarded client; external apps and `app` authorizations are **space-only**, Fáze H — DB
+`CHECK`s, API `403`), `token` (a sealed value with expiry and revoke). `none` is an instance
 with `authorization_id NULL`; `oauth` and `runner_login` are reserved (O4). `resolve::instance_bind`
 enforces I5 (the instance's `bound_origin` must be the service's origin). An admin deleting a
 space service detaches users' personal instances over it (`service_id` `ON DELETE SET NULL`):

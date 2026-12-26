@@ -181,9 +181,9 @@ Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je d
 
 App registrace v IdP nebo forge. Obsahuje issuer (OIDC discovery) nebo typ forge, `client_id`,
 autentizaci klienta (`secret` / `private_key_jwt` / `federated` = k8s workload identity vůči
-Entra / GitHub App private key) a povolené toky. Patří space nebo uživateli. **`federated`**
-(a cokoli dalšího, co se opírá o identitu procesu serveru) smí mít jen space externí aplikace
-a zakládá ji jen `admin`. Druhy: `oidc` (Entra, Keycloak, xmiksay/oauth),
+Entra / GitHub App private key) a povolené toky. **Patří jen space** (Fáze H) a zakládá ji jen
+`admin`; stejně tak autorizace `app` (a rezervovaná `oauth`) nad ní. Osobní prostor nemá
+vlastní aplikační identitu a space app si půjčit nesmí. Druhy: `oidc` (Entra, Keycloak, xmiksay/oauth),
 `github`, `gitlab`, `forgejo`, `generic_token` (služba bez OAuth, jen token).
 
 ### Toky

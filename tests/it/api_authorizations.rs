@@ -146,15 +146,15 @@ async fn reserved_kinds_and_a_delegated_app_other_than_login_are_refused() -> Re
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    // Federated client auth is space-only.
+    // External apps are space-only (Fáze H): a personal one is refused outright.
     let (status, _) = admin(
         &h,
         Method::POST,
         "/api/external_apps",
-        Some(json!({"slug": "fed", "issuer": "https://idp.example.com", "client_id": "x", "client_auth": "federated"})),
+        Some(json!({"slug": "fed", "scope": "personal", "issuer": "https://idp.example.com", "client_id": "x"})),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, app) = admin(
         &h,
         Method::POST,
@@ -222,7 +222,7 @@ async fn a_personal_instance_never_uses_a_space_or_foreign_authorization() -> Re
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // A personal app authorization over the space's external app is refused too.
+    // A personal app authorization is refused: `app` authorizations are space-only (Fáze H).
     let (status, _) = as_cookie(
         &h,
         &alice_cookie,
@@ -231,7 +231,7 @@ async fn a_personal_instance_never_uses_a_space_or_foreign_authorization() -> Re
         Some(json!({"slug": "alice-cc", "kind": "app", "app": "space-app"})),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Bob's own authorization is invisible to Alice: exactly "not found".
     let (status, _) = as_cookie(

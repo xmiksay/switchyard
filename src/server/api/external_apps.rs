@@ -3,10 +3,11 @@
 //! can neither create nor change one (I4, I5). The client secret is write-only: a view reports
 //! `has_client_secret`, and an update without `client_secret` keeps the stored one.
 //!
-//! Space apps are admin-only (identity §7) and change as drafts (`space_bindings`); `federated`
-//! client auth is a space-only setting.
+//! External apps are **space-only** (Fáze H) and admin-only (identity §7); they change as drafts
+//! (`space_bindings`). A personal one is refused with `403`, and the database refuses it too
+//! (`ck_external_apps_space_only`).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -16,8 +17,8 @@ use crate::model::{ClientAuth, ExternalApp, Scope, ScopeKind, Slug};
 use crate::secret::Secret;
 use crate::server::state::AppState;
 
-use super::access::{self, Kind, ScopeQuery, ScopeView};
-use super::convert::{parse_slug, parse_url};
+use super::access::{self, Kind, ScopeView};
+use super::convert::parse_url;
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -52,7 +53,8 @@ pub struct ExternalAppBody {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ExternalAppCreate {
     pub slug: String,
-    #[serde(default)]
+    /// Only `space`; there is no personal external app.
+    #[serde(default = "space")]
     pub scope: ScopeKind,
     #[serde(flatten)]
     pub def: ExternalAppBody,
@@ -106,26 +108,20 @@ pub(crate) fn from_body(
     })
 }
 
+fn space() -> ScopeKind {
+    ScopeKind::Space
+}
+
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
 ) -> Result<Json<Vec<ExternalAppView>>, ApiError> {
-    let mut out = Vec::new();
-    for scope in access::visible_scopes(&state, &caller, q.scope).await? {
-        if scope.is_space() {
-            out.extend(super::space_bindings::list_external_apps(&state).await?);
-            continue;
-        }
-        let apps = state
-            .stores()
-            .external_app()
-            .list(scope)
-            .await
-            .map_err(ApiError::from_store)?;
-        out.extend(apps.iter().map(to_view));
+    if !crate::authz::can_read(&caller.principal, &Scope::Space) {
+        return Ok(Json(Vec::new()));
     }
-    Ok(Json(out))
+    Ok(Json(
+        super::space_bindings::list_external_apps(&state).await?,
+    ))
 }
 
 async fn get_one(
@@ -133,21 +129,10 @@ async fn get_one(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<Json<ExternalAppView>, ApiError> {
-    let scope = access::readable(&state, &caller, Kind::ExternalApp, &slug).await?;
-    if scope.is_space() {
-        return Ok(Json(
-            super::space_bindings::get_external_app(&state, &slug).await?,
-        ));
-    }
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let app = state
-        .stores()
-        .external_app()
-        .get(scope, &parsed)
-        .await
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::NotFound(format!("external app {slug:?} not found")))?;
-    Ok(Json(to_view(&app)))
+    access::readable(&state, &caller, Kind::ExternalApp, &slug).await?;
+    Ok(Json(
+        super::space_bindings::get_external_app(&state, &slug).await?,
+    ))
 }
 
 async fn create(
@@ -155,22 +140,10 @@ async fn create(
     caller: Caller,
     Json(body): Json<ExternalAppCreate>,
 ) -> Result<(StatusCode, Json<ExternalAppView>), ApiError> {
-    let scope = access::create_scope(&caller, Kind::ExternalApp, body.scope)?;
-    if scope.is_space() {
-        let view =
-            super::space_bindings::put_external_app(&state, &caller, &body.slug, body.def, true)
-                .await?;
-        return Ok((StatusCode::CREATED, Json(view)));
-    }
-    let slug = parse_slug(&body.slug).map_err(ApiError::BadRequest)?;
-    let app = from_body(scope, slug, body.def)?;
-    state
-        .stores()
-        .external_app()
-        .create(&app)
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok((StatusCode::CREATED, Json(to_view(&app))))
+    access::create_scope(&caller, Kind::ExternalApp, body.scope)?;
+    let view = super::space_bindings::put_external_app(&state, &caller, &body.slug, body.def, true)
+        .await?;
+    Ok((StatusCode::CREATED, Json(view)))
 }
 
 async fn update(
@@ -179,29 +152,10 @@ async fn update(
     Path(slug): Path<String>,
     Json(body): Json<ExternalAppBody>,
 ) -> Result<Json<ExternalAppView>, ApiError> {
-    let scope = access::writable(&state, &caller, Kind::ExternalApp, &slug).await?;
-    if scope.is_space() {
-        return Ok(Json(
-            super::space_bindings::put_external_app(&state, &caller, &slug, body, false).await?,
-        ));
-    }
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let app = from_body(scope, parsed.clone(), body)?;
-    let stores = state.stores();
-    stores
-        .external_app()
-        .update(&app)
-        .await
-        .map_err(ApiError::from_store)?;
-    // Tokens minted with the old secret or issuer must not outlive the change.
-    state.tokens.clear();
-    let stored = stores
-        .external_app()
-        .get(scope, &parsed)
-        .await
-        .map_err(ApiError::from_store)?
-        .ok_or(ApiError::Internal)?;
-    Ok(Json(to_view(&stored)))
+    access::writable(&state, &caller, Kind::ExternalApp, &slug).await?;
+    Ok(Json(
+        super::space_bindings::put_external_app(&state, &caller, &slug, body, false).await?,
+    ))
 }
 
 async fn remove(
@@ -209,23 +163,12 @@ async fn remove(
     caller: Caller,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let scope = access::writable(&state, &caller, Kind::ExternalApp, &slug).await?;
-    if scope.is_space() {
-        return super::space_bindings::delete(
-            &state,
-            &caller,
-            crate::model::ObjectKind::ExternalApp,
-            &slug,
-        )
-        .await;
-    }
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    state
-        .stores()
-        .external_app()
-        .delete(scope, &parsed)
-        .await
-        .map_err(ApiError::from_store)?;
-    state.tokens.clear();
-    Ok(StatusCode::NO_CONTENT)
+    access::writable(&state, &caller, Kind::ExternalApp, &slug).await?;
+    super::space_bindings::delete(
+        &state,
+        &caller,
+        crate::model::ObjectKind::ExternalApp,
+        &slug,
+    )
+    .await
 }

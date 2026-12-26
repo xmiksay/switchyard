@@ -83,7 +83,8 @@ async fn token(db: &ScratchDb, keys: &[(&str, u8)], user: uuid::Uuid, slug: &str
 async fn setup() -> Result<(ScratchDb, uuid::Uuid)> {
     let db = ScratchDb::create().await?;
     db.migrate_up().await?;
-    let user = db.create_user().await?;
+    // An admin: external apps are space-only (Fáze H).
+    let user = db.create_user_with(&["member", "admin"]).await?;
     Ok((db, user))
 }
 
@@ -100,6 +101,7 @@ async fn rotate_moves_every_sealed_value_to_the_active_key() -> Result<()> {
         json!({"slug": "app-rot", "issuer": "https://idp.example.com", "client_id": "c", "client_secret": "rot-app"}),
     )
     .await?;
+    common::versions::approve_all(&stores_with(&db, &k1), user).await?;
 
     let both = stores_with(&db, &[("k2", 2), ("k1", 1)]);
     let before = both.sealed().status().await?;
@@ -134,7 +136,7 @@ async fn rotate_moves_every_sealed_value_to_the_active_key() -> Result<()> {
     assert!(auth.credential.is_some());
     let app = only_new
         .external_app()
-        .get(Scope::User(user), &"app-rot".parse()?)
+        .get(Scope::Space, &"app-rot".parse()?)
         .await?
         .expect("app opens");
     assert!(app.client_secret.is_some());

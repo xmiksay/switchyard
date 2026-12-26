@@ -195,6 +195,27 @@ fn editor_and_admin_write_the_space() {
 }
 
 #[test]
+fn external_apps_are_space_only_and_admins() {
+    let me = Uuid::new_v4();
+    let admin = principal(me, &["member", "admin"]);
+    let editor = principal(me, &["member", "editor"]);
+    assert_eq!(can_write_external_app(&admin, &Scope::Space), Ok(()));
+    assert_eq!(
+        can_write_external_app(&editor, &Scope::Space),
+        Err(Denied::Forbidden)
+    );
+    // Not even its own owner or an admin gets a personal one.
+    assert_eq!(
+        can_write_external_app(&admin, &Scope::User(me)),
+        Err(Denied::Forbidden)
+    );
+    assert_eq!(
+        can_write_external_app(&editor, &Scope::User(me)),
+        Err(Denied::Forbidden)
+    );
+}
+
+#[test]
 fn space_test_runs_take_approver_or_admin() {
     let me = Uuid::new_v4();
     assert_eq!(

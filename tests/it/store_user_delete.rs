@@ -66,20 +66,12 @@ async fn deleting_a_user_removes_their_2b_definitions() -> Result<()> {
     stores.service().create(&svc).await?;
     let inst = common::instance_for(&stores, &svc).await?;
 
+    // A personal `token` authorization (external apps and `app` ones are space-only, Fáze H).
     sql(
         &db,
         &format!(
-            "INSERT INTO external_apps (id, scope_kind, owner_id, slug, kind, issuer, client_id, client_auth) \
-             VALUES (gen_random_uuid(), 'user', '{owner}', 'my-app', 'oidc', 'https://idp.example.com', 'c', 'secret')"
-        ),
-    )
-    .await?;
-    sql(
-        &db,
-        &format!(
-            "INSERT INTO authorizations (id, scope_kind, owner_id, slug, kind, flow, external_app_id) \
-             SELECT gen_random_uuid(), 'user', '{owner}', 'my-auth', 'app', 'client_credentials', id \
-             FROM external_apps WHERE slug = 'my-app'"
+            "INSERT INTO authorizations (id, scope_kind, owner_id, slug, kind) \
+             VALUES (gen_random_uuid(), 'user', '{owner}', 'my-auth', 'token')"
         ),
     )
     .await?;

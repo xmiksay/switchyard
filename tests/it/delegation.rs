@@ -266,12 +266,13 @@ async fn an_app_authorization_uses_client_credentials() -> Result<()> {
         &d.router,
         &alice,
         "/api/authorizations",
-        json!({"slug": "crm-cc", "kind": "app", "app": "crm-app"}),
+        json!({"slug": "crm-cc", "scope": "space", "kind": "app", "app": "crm-app"}),
     )
     .await;
+    // External apps and `app` authorizations are space-only (Fáze H).
     d.instance_and_endpoint(
         &alice,
-        "personal",
+        "space",
         "crm-app-inst",
         "crm-cc",
         &["crm/.default"],

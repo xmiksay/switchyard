@@ -108,6 +108,9 @@ fn denied(denied: Denied, kind: Kind, slug: &str) -> ApiError {
     match denied {
         Denied::NotFound => not_found(kind, slug),
         Denied::Forbidden => ApiError::Forbidden(match kind {
+            Kind::ExternalApp if slug.is_empty() => {
+                "external apps are space-only and an admin's".to_owned()
+            }
             Kind::ExternalApp | Kind::Authorization => {
                 format!("only an admin may change space {}s", kind.noun())
             }
@@ -176,9 +179,8 @@ pub async fn writable(
 
 fn write_check(caller: &Caller, kind: Kind, scope: &Scope) -> Result<(), Denied> {
     match kind {
-        Kind::ExternalApp | Kind::Authorization => {
-            authz::can_write_credentials(&caller.principal, scope)
-        }
+        Kind::ExternalApp => authz::can_write_external_app(&caller.principal, scope),
+        Kind::Authorization => authz::can_write_credentials(&caller.principal, scope),
         _ => authz::can_write(&caller.principal, scope),
     }
 }

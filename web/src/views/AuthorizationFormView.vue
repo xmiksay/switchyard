@@ -123,7 +123,7 @@ async function act(action: "revoke" | "remove"): Promise<void> {
           <FormField label="kind" required>
             <select v-model="form.kind" :class="fieldClass + ' max-w-64'">
               <option value="delegated">delegated — on behalf of the caller</option>
-              <option value="app">app — client credentials</option>
+              <option value="app" :disabled="scope !== 'space'">app — client credentials (space only)</option>
               <option value="token">token — a stored value</option>
             </select>
           </FormField>

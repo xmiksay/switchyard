@@ -22,8 +22,10 @@
 //! first, so those keep the old cascade (and the `RESTRICT` of an endpoint that lists them).
 //!
 //! **External apps.** `login` is reserved: the built-in app synthesised from `SY_OIDC_*`, which a
-//! `delegated` authorization always uses (`external_app_id IS NULL`). `federated` client auth is
-//! a space-only setting. `private_key_jwt`, the forge kinds, `oauth` and `runner_login` are
+//! `delegated` authorization always uses (`external_app_id IS NULL`). External apps, and the
+//! `app` (and reserved `oauth`) authorizations over them, are **space-only** (Fáze H,
+//! `ck_external_apps_space_only`, `ck_authorizations_space_kinds`); the scope columns stay for the
+//! generic scoped machinery (`store::in_scope`, `Writes::stamp`). `private_key_jwt`, the forge kinds, `oauth` and `runner_login` are
 //! reserved values that validation refuses in 2b.
 //!
 //! **Sealed columns** (`{kid, nonce, ct}` JSONB, AAD `table\0column\0id`, `COMMENT … 'sealed'`):
@@ -108,8 +110,7 @@ const UP: &[&str] = &[
         updated_at       timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT ck_external_apps_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),
         CONSTRAINT ck_external_apps_login_reserved CHECK (slug <> 'login'),
-        CONSTRAINT ck_external_apps_federated_space
-            CHECK (client_auth <> 'federated' OR scope_kind = 'space')
+        CONSTRAINT ck_external_apps_space_only CHECK (scope_kind = 'space')
     )",
     "CREATE UNIQUE INDEX ux_external_apps_slug ON external_apps (slug)",
     "COMMENT ON COLUMN external_apps.client_secret IS 'sealed'",
@@ -143,7 +144,9 @@ const UP: &[&str] = &[
         CONSTRAINT ck_authorizations_token CHECK (kind <> 'token' OR flow IS NULL),
         CONSTRAINT ck_authorizations_placement CHECK (placement = 'header' OR kind = 'token'),
         CONSTRAINT ck_authorizations_credential
-            CHECK (credential IS NULL OR kind IN ('token', 'oauth'))
+            CHECK (credential IS NULL OR kind IN ('token', 'oauth')),
+        CONSTRAINT ck_authorizations_space_kinds
+            CHECK (kind NOT IN ('app', 'oauth') OR scope_kind = 'space')
     )",
     "CREATE UNIQUE INDEX ux_authorizations_slug ON authorizations (slug)",
     "COMMENT ON COLUMN authorizations.credential IS 'sealed'",

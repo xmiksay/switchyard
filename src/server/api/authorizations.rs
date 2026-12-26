@@ -160,6 +160,13 @@ pub(crate) fn from_body(
     body: AuthorizationBody,
 ) -> Result<Authorization, ApiError> {
     let kind = kind_from_body(&body)?;
+    // Fáze H: an `app` authorization needs an external app of its own scope, and those are
+    // space-only (`ck_authorizations_space_kinds`).
+    if matches!(kind, AuthorizationKind::App { .. }) && !scope.is_space() {
+        return Err(ApiError::Forbidden(
+            "app authorizations are space-only".into(),
+        ));
+    }
     if matches!(kind, AuthorizationKind::Delegated(_))
         && body.app.as_deref().is_some_and(|a| a != LOGIN_APP)
     {

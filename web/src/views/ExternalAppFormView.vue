@@ -1,17 +1,16 @@
 <script setup lang="ts">
-// New/edit form for an external app. `federated` (workload identity) is a space-only setting;
-// the client secret is write-only (a blank field keeps the stored one).
+// New/edit form for an external app. External apps are space-only (Fáze H) and an admin's; the
+// client secret is write-only (a blank field keeps the stored one).
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError } from "@/api";
-import type { ExternalAppWrite, ScopeKind } from "@/api";
+import type { ExternalAppWrite } from "@/api";
 import { useExternalAppsStore } from "@/stores/externalApps";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import ScopeSelect from "@/components/ScopeSelect.vue";
 import { dangerButtonClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
 
@@ -20,7 +19,6 @@ const router = useRouter();
 const store = useExternalAppsStore();
 
 const slugInput = ref(props.slug ?? "");
-const scope = ref<ScopeKind>("personal");
 const form = ref<ExternalAppWrite>({ issuer: "", client_id: "", client_auth: "secret" });
 const secret = ref("");
 const hasSecret = ref(false);
@@ -33,7 +31,6 @@ onMounted(async () => {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
       form.value = { issuer: existing.issuer, client_id: existing.client_id, client_auth: existing.client_auth };
-      scope.value = existing.scope;
       hasSecret.value = existing.has_client_secret;
     }
     loading.value = false;
@@ -48,7 +45,7 @@ async function submit(): Promise<void> {
   errors.value = [];
   const payload: ExternalAppWrite = { ...form.value, client_secret: secret.value || undefined };
   try {
-    if (props.mode === "create") await store.create(slugInput.value, { ...payload, scope: scope.value });
+    if (props.mode === "create") await store.create(slugInput.value, { ...payload, scope: "space" });
     else if (props.slug) await store.update(props.slug, payload);
     router.push("/external-apps");
   } catch (e) {
@@ -85,9 +82,6 @@ async function remove(): Promise<void> {
             <input v-model="slugInput" class="max-w-64 font-mono" :class="fieldClass" placeholder="crm-app" />
           </FormField>
           <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
-          <FormField v-if="mode === 'create'" label="scope" required>
-            <ScopeSelect v-model="scope" />
-          </FormField>
           <FormField label="issuer" required help="Its discovery document names the token endpoint.">
             <input v-model="form.issuer" :class="fieldClass + ' font-mono'" placeholder="https://login.example.com/tenant/v2.0" />
           </FormField>
@@ -97,7 +91,7 @@ async function remove(): Promise<void> {
           <FormField label="client authentication" required>
             <select v-model="form.client_auth" :class="fieldClass + ' max-w-64'">
               <option value="secret">client secret</option>
-              <option value="federated" :disabled="scope !== 'space'">federated (workload identity, space only)</option>
+              <option value="federated" >federated (workload identity)</option>
             </select>
           </FormField>
           <FormField v-if="form.client_auth === 'secret'" label="client secret" :help="hasSecret ? 'A secret is stored. Leave blank to keep it.' : 'Sealed in the database and never shown again.'">

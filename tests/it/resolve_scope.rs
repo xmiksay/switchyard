@@ -291,12 +291,12 @@ async fn a_forged_authorization_binding_fails_the_plan() -> Result<()> {
     db.teardown().await
 }
 
-/// "An authorization uses an external app of its own scope": a personal `app` authorization
-/// forged to point at a space external app never plans (and so never mints with its identity).
+/// "An authorization uses an external app of its own scope", and external apps are space-only
+/// (Fáze H): the database refuses a personal `app` authorization outright, so none can be forged
+/// to borrow the space's application identity.
 #[tokio::test]
-async fn a_forged_authorization_over_a_foreign_scope_app_fails_the_plan() -> Result<()> {
+async fn the_database_refuses_a_personal_app_authorization() -> Result<()> {
     let (db, stores, owner) = setup().await?;
-    let mine = seeded(&stores, Scope::User(owner), "svc-app-x", true).await?;
     common::versions::put(
         &stores,
         owner,
@@ -312,7 +312,7 @@ async fn a_forged_authorization_over_a_foreign_scope_app_fails_the_plan() -> Res
         )],
     )
     .await?;
-    sql(
+    let forged = sql(
         &db,
         &format!(
             "INSERT INTO authorizations (id, scope_kind, owner_id, slug, kind, flow, external_app_id) \
@@ -320,17 +320,16 @@ async fn a_forged_authorization_over_a_foreign_scope_app_fails_the_plan() -> Res
              FROM external_apps WHERE slug = 'space-app'"
         ),
     )
-    .await?;
-    sql(&db, &format!("UPDATE instances SET authorization_id = (SELECT id FROM authorizations WHERE slug = 'my-app-auth') WHERE slug = '{mine}'")).await?;
-    let ep = endpoint(
-        Scope::User(owner),
-        "ep-forged-app",
-        vec![EndpointItem::Instance(mine)],
-    );
-    stores.endpoint().create(&ep).await?;
-    let err = build_plan(&stores, Scope::User(owner), &ep.slug)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, ResolveError::ScopeRule { .. }), "{err:?}");
+    .await;
+    assert!(forged.is_err(), "a personal app authorization was stored");
+    let personal_app = sql(
+        &db,
+        &format!(
+            "INSERT INTO external_apps (id, scope_kind, owner_id, slug, kind, issuer, client_id, client_auth) \
+             VALUES (gen_random_uuid(), 'user', '{owner}', 'my-app', 'oidc', 'https://idp.example.com', 'c', 'secret')"
+        ),
+    )
+    .await;
+    assert!(personal_app.is_err(), "a personal external app was stored");
     db.teardown().await
 }
