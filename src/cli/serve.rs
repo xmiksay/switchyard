@@ -4,7 +4,9 @@
 //! (`server::runs_supervisor`: leftover runs `interrupted`, cancels swept) and the trigger loops
 //! (`server::triggers`: deliveries and firings recovered, the hook dispatcher, the scheduler),
 //! binds, and serves until ctrl-c, SIGTERM or the loss of the leader lock (the runs supervisor
-//! watches it every 5 s). It runs no process itself: commands go to runners
+//! watches it every 5 s). On any of them the loops that act for the leader stop first, then
+//! in-flight requests drain for at most [`DRAIN_TIMEOUT`]; a lost lock ends the process with an
+//! error, so the orchestrator restarts it as a waiting instance. It runs no process itself: commands go to runners
 //! (`/runner/connect`, Rozhodnutí 6/O1); a restart interrupts their runs (R6/O2), and on shutdown
 //! every runner is told to cancel its leases. It still turns itself non-dumpable.
 //!
@@ -12,6 +14,7 @@
 //! password form (`SY_PASSWORD_LOGIN=true`).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tokio::net::TcpListener;
@@ -21,6 +24,10 @@ use crate::db;
 use crate::http::{HickoryDns, SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
 use crate::server::{AppState, build_router, retention, runs_supervisor, triggers};
+
+/// How long in-flight requests may finish after a shutdown signal. SSE streams and `?wait=`
+/// long-polls have no limit of their own, and a lost leader must not linger.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn run() -> Result<()> {
     let cfg = Config::from_env()?;
@@ -60,9 +67,15 @@ pub async fn run() -> Result<()> {
     runs_supervisor::interrupt_leftovers(&runs).await;
     triggers::recover(&state.stores()).await;
     drop(runs);
-    let supervisor_task = runs_supervisor::spawn(state.clone());
     let dispatcher_task = triggers::dispatcher::spawn(state.clone());
     let scheduler_task = triggers::scheduler::spawn(state.clone());
+    // What acts for the leader; stopped before draining, on any shutdown.
+    let acting = vec![
+        retention_task.abort_handle(),
+        dispatcher_task.abort_handle(),
+        scheduler_task.abort_handle(),
+    ];
+    let supervisor_task = runs_supervisor::spawn(state.clone(), acting.clone());
 
     let commands = state.commands.clone();
     let hub = state.hub.clone();
@@ -88,15 +101,31 @@ pub async fn run() -> Result<()> {
         cfg.base_url
     );
 
-    axum::serve(listener, router)
+    let (draining, drain_started) = tokio::sync::oneshot::channel::<()>();
+    let serving = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             shutdown_signal(&shutdown).await;
+            for task in &acting {
+                task.abort();
+            }
             // While the runners' sessions still run: every lease is cancelled (R6/O2).
             hub.cancel_all();
+            let _ = draining.send(());
         })
-        .await
-        .context("serving")?;
+        .into_future();
+    let drain_cap = async {
+        if drain_started.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(DRAIN_TIMEOUT).await;
+    };
+    tokio::select! {
+        served = serving => served.context("serving")?,
+        () = drain_cap => tracing::warn!("in-flight requests did not finish in time; stopping"),
+    }
 
+    // The supervisor returns on its own only when the lock was lost.
+    let leader_lost = supervisor_task.is_finished();
     // The sweep loop never returns on its own (it only exits via cancellation), so it must be
     // stopped explicitly here rather than left running past the server it belongs to.
     retention_task.abort();
@@ -106,6 +135,9 @@ pub async fn run() -> Result<()> {
     // Every runner is told to cancel what it runs for this server (R6/O2).
     commands.shutdown().await;
 
+    if leader_lost {
+        bail!("the leader lock was lost; exiting so a restart waits for it again");
+    }
     Ok(())
 }
 

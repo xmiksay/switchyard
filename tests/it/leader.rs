@@ -1,6 +1,6 @@
 //! The leader lock (Fáze H): one `serve` per database. A second instance does not get the lock
 //! while the first holds it, gets it once the first is gone, and a leader whose session died
-//! knows it lost the lock.
+//! knows it lost the lock — and stops its dispatcher and scheduler at once.
 
 use crate::common::ScratchDb;
 
@@ -63,7 +63,12 @@ async fn losing_the_lock_shuts_the_server_down() -> Result<()> {
         .app_state(switchyard::config::Config::for_tests())
         .with_leader(leader.clone());
     let stop = state.shutdown.clone();
-    let supervisor = switchyard::server::runs_supervisor::spawn(state);
+    let dispatcher = switchyard::server::triggers::dispatcher::spawn(state.clone());
+    let scheduler = switchyard::server::triggers::scheduler::spawn(state.clone());
+    let supervisor = switchyard::server::runs_supervisor::spawn(
+        state,
+        vec![dispatcher.abort_handle(), scheduler.abort_handle()],
+    );
     db.conn
         .execute(Statement::from_string(
             DatabaseBackend::Postgres,
@@ -75,8 +80,20 @@ async fn losing_the_lock_shuts_the_server_down() -> Result<()> {
             ),
         ))
         .await?;
-    tokio::time::timeout(std::time::Duration::from_secs(15), stop.notified()).await?;
+    tokio::time::timeout(std::time::Duration::from_secs(20), stop.notified()).await?;
     supervisor.await?;
+    // Stopped by the supervisor itself, before `serve` drains a single request.
+    let wait = std::time::Duration::from_secs(1);
+    let dispatched = tokio::time::timeout(wait, dispatcher).await?;
+    assert!(
+        dispatched.is_err_and(|e| e.is_cancelled()),
+        "the dispatcher stopped"
+    );
+    let scheduled = tokio::time::timeout(wait, scheduler).await?;
+    assert!(
+        scheduled.is_err_and(|e| e.is_cancelled()),
+        "the scheduler stopped"
+    );
     drop(leader);
     db.teardown().await
 }

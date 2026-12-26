@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::runtime::RunRegistry;
 use crate::store::RunStore;
@@ -16,6 +16,10 @@ use super::state::AppState;
 
 /// How often the database is asked which runs to stop. Enough for a security cancel; cheap.
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Failed lock checks in a row that count as a loss. A definite "not held" is a loss at once; a
+/// query that errors once (a network blip) is retried on the next tick, never more.
+const LOCK_CHECK_FAILURES: u32 = 2;
 
 /// Marks every run a previous process left `queued`/`running` as `interrupted`.
 pub async fn interrupt_leftovers(runs: &RunStore) {
@@ -45,21 +49,38 @@ pub async fn sweep_once(runs: &RunStore, registry: &RunRegistry) -> usize {
 }
 
 /// Spawns the sweep loop — runs, then runners' leases and trust (Fáze 6); the caller aborts it
-/// at shutdown.
-pub fn spawn(state: AppState) -> JoinHandle<()> {
+/// at shutdown. `acting` are the loops that act for the leader (hook dispatcher, scheduler,
+/// retention): losing the lock aborts them here, before `serve` starts draining requests, so a
+/// new leader never shares the work with this instance.
+pub fn spawn(state: AppState, acting: Vec<AbortHandle>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SWEEP_INTERVAL);
         let runs = state.stores().run();
         let registry: Arc<RunRegistry> = state.runs.clone();
+        let mut failures = 0;
         loop {
             interval.tick().await;
-            if let Some(leader) = &state.leader
-                && !leader.held().await
-            {
-                // Another instance may take over now; this one must stop acting at once.
-                tracing::error!("the leader lock was lost; shutting down");
-                state.shutdown.notify_one();
-                return;
+            if let Some(leader) = &state.leader {
+                let lost = match leader.check().await {
+                    Ok(held) => {
+                        failures = 0;
+                        !held
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        tracing::error!(error = %e, failures, "checking the leader lock failed");
+                        failures >= LOCK_CHECK_FAILURES
+                    }
+                };
+                if lost {
+                    // Another instance may take over now; this one must stop acting at once.
+                    tracing::error!("the leader lock was lost; shutting down");
+                    for task in &acting {
+                        task.abort();
+                    }
+                    state.shutdown.notify_one();
+                    return;
+                }
             }
             sweep_once(&runs, &registry).await;
             super::runners::supervisor::sweep(&state, chrono::Utc::now()).await;
