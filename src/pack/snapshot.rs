@@ -80,6 +80,8 @@ pub async fn build_full_pack<C: Conn>(
     // join the snapshot so references to it validate, without being written anywhere.
     let mut instances_map = BTreeMap::new();
     let mut broken = BTreeSet::new();
+    // Read once, on the first space service a personal instance uses.
+    let mut space_calls = None;
     for i in &instances {
         let (Some(packed), Some(service_slug)) =
             (convert::instance_to_pack(i), i.service_slug.as_ref())
@@ -98,7 +100,10 @@ pub async fn build_full_pack<C: Conn>(
             .await?
         {
             services_map.insert(service_key, convert::service_to_pack(&svc));
-            for t in stores.api_call().list_all(Scope::Space).await? {
+            if space_calls.is_none() {
+                space_calls = Some(stores.api_call().list_all(Scope::Space).await?);
+            }
+            for t in space_calls.iter().flatten() {
                 if &t.api_call.service_slug == service_slug {
                     api_calls.insert(
                         t.api_call.slug.as_str().to_owned(),
