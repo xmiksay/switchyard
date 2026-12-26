@@ -112,10 +112,14 @@ fází.
 ## 4. Runy
 
 Jedna tabulka `runs` pro všechny druhy. `parent_run_id` tvoří strom hook → skript →
-command/agent → pokračování session. UI ho ukazuje jako odsazený seznam.
+command/agent. UI ho ukazuje jako odsazený seznam. Runy jedné session agenta spojuje
+`runs.session_id` (pokračování nemá `parent_run_id`, Rozhodnutí 8).
 
-Stavy: `queued → dispatched → running ⇄ waiting_input → succeeded | failed | timed_out |
-cancelled | interrupted | expired`.
+Stavy: `queued → dispatched → running → succeeded | failed | timed_out | cancelled |
+interrupted | expired`. **`waiting_input` není stav runu, ale fáze session**
+(`agent_sessions.phase`: `starting → working ⇄ waiting_input → ended`): run čekající na zprávu
+zůstává `running` — drží lease, run token, slot runneru i rezervaci rozpočtu. API,
+`agent_status()` a UI ho ukazují jako `status: "waiting_input"`.
 
 Každý run vždy skončí v terminálním stavu:
 
@@ -128,13 +132,14 @@ Každý run vždy skončí v terminálním stavu:
 - **Vynucení na runneru.** Runner zabíjí procesní skupinu (`setsid`, `SIGTERM`, po grace
   `SIGKILL`) při `max_duration` nebo `idle_timeout`, na Stop ze serveru a při vlastním
   ukončení.
-- **Restart serveru** ve F6 run na runneru ukončí `interrupted` a runner po připojení dostane
-  `cancel` (Rozhodnutí 6/O2; pokračování až s F8). Rune skripty běží na serveru, i ty `interrupted`.
+- **Restart serveru** run na runneru ukončí `interrupted` a runner po připojení dostane
+  `cancel` (Rozhodnutí 6/O2). Session agenta pak pokračuje zprávou jako nový run s `--resume`
+  (F8). Rune skripty běží na serveru, i ty `interrupted`.
 
 **Stav ve 2d:** run vzniká při startu (`running`) a končí terminálním stavem; `status` je
 životní cyklus, `outcome` jemný výsledek (`ok | partial | error | denied | budget_exceeded |
 timeout`; `ok` / `partial` → `succeeded`, `error` / `denied` / `budget_exceeded` → `failed`,
-`timeout` → `timed_out`). `dispatched` je ve F6 (lease odeslán), `waiting_input` přijde s F8. Každý run
+`timeout` → `timed_out`). `dispatched` je ve F6 (lease odeslán), fáze session `waiting_input` ve F8. Každý run
 běží v úloze registru serveru (přežije odpojení klienta); watchdog `max_duration` =
 `min(wall_clock, SY_RUN_MAX_DURATION)` (výchozí 300 s), podřízený run navíc nepřežije deadline
 rodiče.

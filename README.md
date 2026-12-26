@@ -23,6 +23,10 @@ Three levels of use:
 5. **Triggered** — a **hook** (`POST /hooks/{slug}`, verified by an `hmac` signature or a
    `token`) or a **schedule** (cron in a time zone) starts an approved script on its own; the
    script reads what started it with `event()`.
+6. **Agents** — a Claude Code agent runs on a runner with a prepared workspace, reaching only its
+   endpoints over MCP: `oneshot` returns a value checked against its schema; `session` is a chat
+   (in the UI, over `/api/v1/agents/{agent}/sessions/{id}/messages`, or a script's `agent_send`)
+   that ends after an idle timeout and continues with the next message.
 
 It is explicitly **not** an aggregator of existing MCP servers, not a generic OpenAPI→MCP
 generator, and not a host for anyone else's credentials.
@@ -211,7 +215,7 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_RUNNER_GIT` / `SY_RUNNER_CLAUDE` | **daemon (F7):** absolute paths of `git` for setup checkouts (`/usr/bin/git`) and of the Claude Code CLI for agents (`/usr/local/bin/claude`) |
 | `SY_RUNNER_CLAUDE_CONFIG_DIR` / `SY_RUNNER_AGENT_MEMORY_BYTES` | **daemon (F7):** where the operator logged the CLI in (unset: the run's own empty `home/.claude`; or pass `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` to the daemon — switchyard holds no Claude credential) / `RLIMIT_AS` of an agent's CLI (`0` = none, the default: Node reserves a large address space) |
 | `SY_AGENT_MAX_DURATION` / `SY_AGENT_MAX_BUDGET_USD` / `SY_AGENT_USER_DAILY_USD` | **server (F7):** ceiling over an agent's `max_duration_ms` (3600 s) / the highest `max_budget_usd` an agent may have (10) / optional spend per user and UTC day across the agents they start |
-| `SY_RETENTION_DAYS` | runs, finished hook deliveries and schedule firings are kept this many days (30; `0` keeps); a delivery's body dedupe outlives it |
+| `SY_RETENTION_DAYS` | runs, finished hook deliveries, schedule firings and ended agent sessions are kept this many days (30; `0` keeps); a delivery's body dedupe outlives it. Session agents (F8) add no variable: their runner workspaces live under `SY_RUNNER_WORKDIR/sessions/` for each agent's `workspace_ttl_ms` |
 | `RUST_LOG`, `NO_COLOR` | optional |
 
 **Releasing:** bump `version` in `Cargo.toml`, merge, then push a tag `vX.Y.Z` matching it.

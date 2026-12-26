@@ -8,8 +8,15 @@
 (`checkout`, `run`), `ClaudeCode` runtime, výsledek = `structured_output` proti `output_schema`,
 cena a limity, `agent()` / `agent_status()`, `/api/v1/agents/{agent}`, skills jako MCP prompty.
 **Účet se liší od textu níže:** switchyard Claude credential nedrží ani `runner_login`
-nezavádí — CLI přihlásí provozovatel runneru ([`runners.md`](runners.md#daemon)). Session,
-chat a repozitáře přijdou ve F8 a F10.
+nezavádí — CLI přihlásí provozovatel runneru ([`runners.md`](runners.md#daemon)).
+
+**Stav po Fázi 8** ([Rozhodnutí 8](roadmap_done.md#rozhodnutí-8)): hotový je `mode: session` —
+interaktivní CLI (`--input-format stream-json`), **session** přes řetěz runů
+(`agent_sessions`, `agent_messages`; id session = id prvního runu), zprávy z UI, HTTP API a
+`agent_send()`, idle timeout, Stop, pokračování zprávou (nový run, `--resume`, týž workspace na
+témže runneru), plochý chat (`agent::chat::ChatItem`, streamy `chat` a `input`). Repozitáře
+přijdou ve F10. Kde se text níže liší (pojem „instance“, retence eventů), platí tento odstavec
+a Rozhodnutí 8.
 
 ## Workspace
 
@@ -61,12 +68,18 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
 
 - **oneshot:** prompt = `prompt_template` + prompt volání (případně `/<skill> …`),
   `--json-schema`, výsledek se navíc validuje na serveru (`schema_violation`).
-- **session:** `--input-format stream-json`. Zprávy z UI jdou přes server na stdin runneru.
-  `waiting_input` po eventu `result`. Konec: Stop, `idle_timeout`, `max_duration` nebo konec
-  procesu. Session se po pádu nikdy neobnovuje sama. „Pokračovat“ vytvoří nový run
-  s `--resume` ve stejném workspace, ale s **novým resolve**: znovu ověří schválení a hash,
-  a pokud nesedí, odmítne. `.mcp.json` se na konci runu maže a při pokračování generuje
-  znovu.
+- **session:** `-p --input-format stream-json` (první run `--session-id <id session>`), bez
+  `--json-schema`; výsledek je pevný `{last_text, turns, ended_by, cost_usd}` a agent
+  `output_schema` nemá (Rozhodnutí 8/Q2). Zprávy jdou přes server rámcem `input` na stdin
+  procesu, po jedné a vždy až po konci turnu (fronta nejvýš 10, jinak `session_busy`).
+  `waiting_input` po eventu `result` je **fáze session**, run zůstává `running`. Konec: Stop,
+  `idle_timeout_ms` (runner zavře stdin a CLI skončí samo, run `succeeded`, `ended_by: idle`),
+  `max_duration` nebo konec procesu (`crash`). Session se po pádu nikdy neobnovuje sama.
+  Zpráva do ukončené session ji **pokračuje**: nový run s `--resume` ve stejném workspace
+  (`{workdir}/sessions/{id}`) na témže runneru, bez setupu, ale s **novým resolve** — znovu
+  ověří schválení a digest, a pokud nesedí, odmítne (`session_definition_changed`). Okno
+  pokračování je `workspace_ttl_ms` (výchozí 24 h); pak runner workspace i transkript CLI smaže.
+  `.mcp.json` se na konci runu maže a při pokračování generuje znovu.
 - **Účet:** `account` je autorizace s Claude účtem a je povinný, nic se nedědí ze
   stroje. Druhy:
   - `token`: API klíč nebo token předplatného. Runner ho dostane s runem a nastaví env CLI.
@@ -89,8 +102,9 @@ Session agenta má jedno obecné rozhraní: **přijmi zprávu** a **odešli zpr�
 čas, vazba na turn). Kdo se na něj napojí, řeší systém, ne agent. Agent ani runner nevědí,
 odkud zpráva přišla.
 
-- v1: chat v UI a `agent_send` ze skriptu. Obojí jde přes HTTP API agentů
-  (`/api/v1/agents/{agent}/instances/{id}/messages`) a vyžaduje `agent.<slug>.write`.
+- v1: chat v UI a `agent_send` ze skriptu. Obojí jde přes jednu funkci serveru
+  (`runtime::agent_session_send`); UI a HTTP API (`/api/v1/agents/{agent}/sessions/{id}/messages`)
+  vyžadují `agent.<slug>.write`, skript smí psát jen do session, kterou sám spustil.
 - Později: plugin (Slack, Telegram…) jako další napojení. Systém zajistí, že externí
   identita (Slack user) je svázaná s uživatelem switchyardu, a uplatní stejná pravidla jako
   u UI (`agent.<slug>.read|write`).
@@ -112,11 +126,14 @@ odkud zpráva přišla.
 - Eventy s `parent_tool_use_id` se sbalí do jedné položky subagenta (`▸ Subagent "x" (14 tools)
   ✓ 1m`), rozbalitelné o jednu úroveň.
 - Hlavička: stav, délka, turn, zbývající idle a max čas, cena a Stop.
-- Do instance píše a pokračuje v ní ten, kdo má `agent.<slug>.write`, číst ji smí
-  `agent.<slug>.read` a `admin`. Obojí platí **i pro iniciátora**. Agent jede jen na
-  systémových právech, takže zápis do instance nikdy nejedná za konkrétního uživatele.
-  Každá zpráva nese autora a náklady se počítají autorovi zprávy. Surové eventy se ukládají jen pro debug a mají retenci
-  (`SY_EVENTS_RETENTION`, default 30 dní). Souhrn runu zůstává navždy.
+- Do session píše a pokračuje v ní ten, kdo má `agent.<slug>.write` (nebo `admin`), číst ji
+  smí `agent.<slug>.read` a `admin`. Obojí platí **i pro iniciátora**. Agent jede jen na
+  systémových právech, takže zápis do session nikdy nejedná za konkrétního uživatele.
+  Každá zpráva nese autora a cena turnu se počítá autorovi zprávy, která ho otevřela.
+  Surové eventy (`agent`) i chat (`chat`, `input`) mizí s runem a ukončené session se
+  zprávami po `SY_RETENTION_DAYS` (jeden retention knob, Fáze H).
+- **Riziko:** `write` u agenta s Bashem na space runneru je role na úrovni approvera — zpráva
+  je instrukce pro agenta, který na runneru spouští příkazy.
 
 ## Repozitáře
 
@@ -164,16 +181,17 @@ běhu se zapíše do `.mcp.json` runu.
 
 | Akce | HTTP | Rune | Právo |
 |---|---|---|---|
-| spustit | `POST /api/v1/agents/{agent}` (`202` s id instance, volitelně `wait` jako u endpointu) | `agent(name, args)` | `agent.<slug>.call` |
-| stav, přepis | `GET /api/v1/agents/{agent}/instances/{id}` | `agent_status(id)` | `agent.<slug>.read` |
-| komunikovat | `POST /api/v1/agents/{agent}/instances/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
+| spustit | `POST /api/v1/agents/{agent}` (session: `202` s id session, volitelně `wait` do prvního `waiting_input`) | `agent(name, args)` | `agent.<slug>.call` |
+| stav, přepis | `GET /api/v1/agents/{agent}/sessions/{id}` | `agent_status(id)` | `agent.<slug>.read` |
+| komunikovat | `POST /api/v1/agents/{agent}/sessions/{id}/messages`, SSE `…/events` | `agent_send(id, text)` | `agent.<slug>.write` |
+| zastavit | `POST /api/v1/agents/{agent}/sessions/{id}/stop` | — | `agent.<slug>.write` |
 
 - **Agent je autonomní a nemá žádná práva uživatele.** Používá jen systémové (aplikační)
   instance a autorizace space: žádné OBO, token exchange ani osobní
   autorizace toho, kdo ho spustil. Validace odmítne agenta s delegovanou nebo osobní
   instancí v manifestu (API, externí MCP, repozitáře, Claude účet). Kdo agenta spustí, mu
   tedy své oprávnění nikdy nepůjčí.
-- `read` a `write` jsou potřeba **vždy, i pro toho, kdo instanci spustil**. Agenta často
+- `read` a `write` jsou potřeba **vždy, i pro toho, kdo session spustil**. Agenta často
   spustí automaticky schválený skript a člověk do něj pak zasahuje.
 - Schválený skript, který agenta spustil, s ním komunikuje na své schválení (definer
   rights), `write` volajícího nepotřebuje.

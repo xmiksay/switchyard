@@ -285,3 +285,51 @@ slabá místa a úklid zbytečné abstrakce. Žádná nová funkce pro koncové 
   ruční popis `location` (řetězec nebo `{"body": …}`) a hlavně ~90 popisů psaných pro model
   (`server::mcp::control`), které se od vývojářských doc-komentářů pack typů liší. Ruční
   `json!` schémata zůstávají; sdílené fragmenty jsou v `server::mcp::control::schema`.
+
+### Fáze 8 — Session a chat UI
+Agent `mode: session` (interaktivní Claude Code, `--input-format stream-json`), entita
+**session** přes řetěz runů (`agent_sessions`, `agent_messages`, m0010), protokol runneru v3
+(`input`, `turn`, streamy `chat` a `input`), trvalý workspace session na runneru se sweepem,
+`agent_send()` a session v `agent_status()`, právo `agent.<slug>.write`, HTTP API session
+(`/api/v1/agents/{agent}/sessions/{id}[/messages|/events|/stop]`) a jeho cookie zrcadlo, idle
+timeout, Stop, pokračování zprávou (nový run, nový resolve, `--resume`, pin na runner),
+společný model chatu (`agent::chat::ChatItem`) a plochý chat v UI se sbalenými subagenty.
+**Hotovo:** fake `claude` (`tests/fixtures/fake_claude`, režim session čte stdin): multi-turn
+(`waiting_input`, zpráva od držitele `write`, idle → run `succeeded`, `ended_by: idle`,
+transkript `chat` + `input` ve správném pořadí, cena rozdělená po autorech zpráv); idle timeout
+ukončí run bez zásahu serveru a nastaví `resumable_until`; Stop uprostřed turnu → `cancelled`,
+skupina procesů mrtvá, pokračování je nový run s novým run tokenem, `--resume` a týmž
+workspace; pád uprostřed turnu → `failed agent_failed`, částečný chat uložený, pokračování
+funguje; restart serveru → `interrupted` a pokračování funguje; změněná definice → `409`,
+ztracený workspace → `session_gone`, pokračování jen na runneru s workspace; `404` bez práv,
+`read` bez `write` a naopak, `413`, `429 session_busy`, SSE; `agent_send` jen ze skriptu, který
+session spustil (`not_found` jinak, `draft_call_denied` z draftu); runner v2 →
+`protocol_unsupported`; Vue testy sbalování podle `parent_tool_use_id` (`web/src/lib/chat.test.ts`).
+
+#### Rozhodnutí 8
+- **Pojmenování (Q1):** interaktivní běh agenta je **session** všude — API
+  (`/api/v1/agents/{agent}/sessions/{id}/…`), UI i Rune (`agent_send`). Slovo „instance“ zůstává
+  službě + autorizaci; `agents.md` se opraví.
+- **Výsledek session (Q2):** pevné systémové schéma `{last_text, turns, ended_by, cost_usd}`.
+  Session agent `output_schema` nevyplňuje (`null` nebo `{}`); neprázdné schéma `check` odmítne.
+  `--json-schema` se session procesu nepředává.
+- **Zpráva do ukončené session (Q3):** session automaticky pokračuje — nový run, nový resolve,
+  kontrola digestu (`409 session_definition_changed`) a startovní limity za autora zprávy.
+  Žádné zvláštní `continue` API ani `agent_continue`.
+- **Zpráva během práce (Q4):** jde do fronty (nejvýš 10 nedoručených, jinak `429
+  session_busy`). Server doručuje zprávy po jedné, vždy až po konci turnu; cenu turnu nese
+  zpráva, která ho otevřela.
+- **Rozpočet (Q5):** `max_budget_usd` platí na každý run zvlášť, celkovou útratu hlídají denní
+  limity agenta a uživatele.
+- **Odchylky od návrhu:** `waiting_input` není hodnota `runs.status`, ale fáze session
+  (`agent_sessions.phase`; navenek `status: "waiting_input"`). Id session = id jejího prvního
+  runu. Zprávy jdou do procesu přes `Job.input` (rámec `input` protokolu v3), konce turnů zpět
+  přes `turn`. Pokračování nemá `parent_run_id` (run ho spojuje přes `runs.session_id`).
+- **Další odchylky (implementace):** první run pojmenuje session CLI `--session-id <id
+  session>`, takže jde pokračovat i po Stopu před prvním turnem (pak `--resume` posledního id,
+  které CLI ohlásilo). `idle_timeout_ms` je 1 s až `max_duration_ms` (ne 10 s: kratší idle drží
+  testy rychlé, limit `max_duration` zůstává). Session nemá entity v `src/entity/` (raw SQL jako
+  `run_agent`), SPA nemá zvláštní Pinia store (pohled volá API přímo) a řádek subagenta neukazuje
+  délku (chat nenese časy). Zpráva, kterou runner dostal právě ve chvíli, kdy idle zavřel stdin,
+  se při uzavření session vrátí do fronty a doručí se s další zprávou.
+
