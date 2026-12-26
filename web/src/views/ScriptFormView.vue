@@ -224,7 +224,7 @@ async function submit(apply = false): Promise<void> {
       <DetailSection title="output schema">
         <p class="mb-3 text-xs text-ink-dim">
           A JSON Schema the script's value must conform to at the end of a run — a mismatch fails the run
-          (`output_schema_violation`). An object schema becomes the tool's MCP `outputSchema`. `{}` accepts any value.
+          (`output_schema_violation`). A schema with `"type": "object"` becomes the tool's MCP `outputSchema`. `{}` accepts any value.
         </p>
         <textarea v-model="schemaText" rows="6" spellcheck="false" class="font-mono" :class="textareaClass" />
       </DetailSection>

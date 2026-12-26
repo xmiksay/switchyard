@@ -3,7 +3,7 @@
 //! Every script declares the shape of its value ("everything has a defined input and output");
 //! `{}` accepts any value. The service was never deployed with m0012's nullable column and the
 //! database is recreated on switch-over, so there is no backfill: a dev database holding scripts
-//! without one needs `make db-reset`.
+//! (or script versions) without one needs `make db-reset`.
 
 use sea_orm_migration::prelude::*;
 

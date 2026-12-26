@@ -355,7 +355,7 @@ deployment-specific lives here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` on top instead of editing it (`make migrate` suffices; m0013 refuses a dev database that holds scripts without a schema — `make db-reset`).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

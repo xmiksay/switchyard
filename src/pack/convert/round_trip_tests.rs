@@ -93,3 +93,11 @@ fn service_round_trips_through_pack_shape() {
     let back = service_from_pack(scope, service.slug.clone(), &pack).unwrap();
     assert_eq!(back, service);
 }
+
+#[test]
+fn tags_round_trip_and_a_bad_one_is_refused() {
+    let tags = BTreeSet::from([Tag("read".parse().unwrap()), Tag("write".parse().unwrap())]);
+    let pack: BTreeSet<String> = tags.iter().map(|t| t.0.as_str().to_owned()).collect();
+    assert_eq!(tags_from_pack(&pack).unwrap(), tags);
+    assert!(tags_from_pack(&BTreeSet::from(["Not A Slug".to_owned()])).is_err());
+}

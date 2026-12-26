@@ -58,11 +58,11 @@ fn pack_script_schema() -> Value {
             },
             "tags": tags_schema(),
             "output_schema": {
-                "type": "object",
+                "type": ["object", "boolean"],
                 "description": "Mandatory JSON Schema (draft 2020-12) the script's value must \
                     conform to; a run whose value does not fails `output_schema_violation`. \
-                    `{}` accepts any value; an object schema becomes the tool's MCP \
-                    `outputSchema`."
+                    `{}` accepts any value; a schema with `\"type\": \"object\"` becomes \
+                    the tool's MCP `outputSchema`."
             }
         },
         "required": ["source", "output_schema"]
