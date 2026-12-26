@@ -184,7 +184,8 @@ async fn load_live_request(
     Ok(req)
 }
 
-fn deny_redirect(req: &ConsentRequest) -> Response {
+/// The client's redirect for a denied request: `error=access_denied` and its `state`.
+pub(crate) fn deny_redirect(req: &ConsentRequest) -> Response {
     let sep = if req.redirect_uri.contains('?') {
         '&'
     } else {

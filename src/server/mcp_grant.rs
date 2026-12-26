@@ -294,19 +294,7 @@ pub(super) async fn user_email(state: &AppState, user_id: Uuid) -> Option<String
 /// `access_denied` to the client (RFC 6749 §4.1.2.1); the request is consumed.
 async fn finish_denied(state: &AppState, req: &ConsentRequest) -> Response {
     let _ = state.stores().oauth().delete_consent_request(req.id).await;
-    let sep = if req.redirect_uri.contains('?') {
-        '&'
-    } else {
-        '?'
-    };
-    let mut target = format!("{}{sep}error=access_denied", req.redirect_uri);
-    if let Some(st) = req.state.as_deref().filter(|s| !s.is_empty()) {
-        target.push_str(&format!(
-            "&state={}",
-            percent_encoding::utf8_percent_encode(st, percent_encoding::NON_ALPHANUMERIC)
-        ));
-    }
-    with_cleared_flow(state, Redirect::to(&target).into_response())
+    with_cleared_flow(state, crate::server::oauth::consent::deny_redirect(req))
 }
 
 pub(super) fn with_cleared_flow(state: &AppState, mut response: Response) -> Response {

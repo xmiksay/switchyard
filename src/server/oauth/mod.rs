@@ -18,7 +18,7 @@
 
 mod authorize;
 pub(crate) use authorize::issue_code_and_redirect;
-mod consent;
+pub(crate) mod consent;
 mod discovery;
 mod refresh;
 mod register;
