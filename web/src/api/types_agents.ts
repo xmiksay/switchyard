@@ -34,8 +34,8 @@ export interface AgentSpec {
   system_prompt?: string;
   prompt_template: string;
   params: PackCommandParam[];
-  /** JSON Schema of the structured result (mandatory). */
-  output_schema: Record<string, unknown>;
+  /** JSON Schema of the structured result (mandatory for a oneshot; a session has none). */
+  output_schema?: Record<string, unknown> | null;
   endpoints?: string[];
   skills?: string[];
   subagents?: Record<string, SubagentSpec>;
@@ -47,6 +47,10 @@ export interface AgentSpec {
   max_duration_ms: number;
   queue_ttl_ms: number;
   max_output_bytes?: number;
+  /** A session (Fáze 8): its process ends this long after a turn with no new message. */
+  idle_timeout_ms?: number;
+  /** A session: how long the runner keeps its workspace (default 24 h). */
+  workspace_ttl_ms?: number;
 }
 
 export interface AgentView extends AgentSpec, ScopeFields {
@@ -76,6 +80,8 @@ export type AgentPreview =
 
 export interface AgentTestResult {
   run_id: string;
+  /** A session agent's test started this session (Fáze 8); the rest is then absent. */
+  session_id?: string;
   status: RunStatus;
   outcome: RunOutcome | null;
   value: unknown;

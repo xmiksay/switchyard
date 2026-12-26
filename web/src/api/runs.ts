@@ -18,9 +18,12 @@ export const runsApi = {
   list: (params: RunFilterParams = {}): Promise<RunSummaryView[]> =>
     api.get(`/api/runs${query(params)}`),
   get: (id: string): Promise<RunDetailView> => api.get(`/api/runs/${encodeURIComponent(id)}`),
-  /** A command run's live output after `afterSeq` (Fáze 6). */
-  output: (id: string, afterSeq = 0): Promise<RunOutputLine[]> =>
-    api.get(`/api/runs/${encodeURIComponent(id)}/output?after_seq=${afterSeq}`),
+  /** A run's live output after `afterSeq` (Fáze 6); `streams` keeps only those (Fáze 8). */
+  output: (id: string, afterSeq = 0, streams?: string[]): Promise<RunOutputLine[]> =>
+    api.get(
+      `/api/runs/${encodeURIComponent(id)}/output?after_seq=${afterSeq}` +
+        (streams?.length ? `&stream=${streams.map(encodeURIComponent).join(",")}` : ""),
+    ),
   /** Stops the run's tree (its initiator or an admin). */
   cancel: (id: string): Promise<void> => api.post(`/api/runs/${encodeURIComponent(id)}/cancel`, {}),
 };

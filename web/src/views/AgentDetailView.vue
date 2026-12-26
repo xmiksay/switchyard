@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // An agent (Fáze 7): what it is, a preview of its prompt and workspace (every reader's), and a
-// test run (approved: approver/admin; draft: its approver/admin author; personal: the owner).
+// test run (approved: approver/admin; draft: its approver/admin author; personal: the owner). A
+// session agent (Fáze 8) lists its sessions and starts new ones; its test opens a session.
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError, agentsApi } from "@/api";
@@ -20,6 +21,7 @@ import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
+import AgentSessionsPanel from "@/components/chat/AgentSessionsPanel.vue";
 import { fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 
 const props = defineProps<{ slug: string }>();
@@ -45,8 +47,12 @@ async function call(test: boolean): Promise<void> {
   errors.value = [];
   running.value = test;
   try {
-    if (test) result.value = await agentsApi.test(props.slug, args());
-    else preview.value = await agentsApi.preview(props.slug, args());
+    if (test) {
+      const r = await agentsApi.test(props.slug, args());
+      // A session agent's test starts a session: its chat is its own page (Fáze 8).
+      if (r.session_id) router.push(`/agents/${props.slug}/sessions/${r.session_id}`);
+      else result.value = r;
+    } else preview.value = await agentsApi.preview(props.slug, args());
   } catch (e) {
     errors.value = e instanceof ApiError ? e.messages : [e instanceof Error ? e.message : "request failed"];
   } finally {
@@ -91,9 +97,15 @@ async function remove(apply = false): Promise<void> {
           <span class="text-xs">{{ formatCost(agent.max_budget_usd) }} per run · daily {{ formatCost(agent.daily_budget_usd) }} · max concurrent {{ agent.max_concurrent ?? "—" }}</span>
         </FieldRow>
         <FieldRow label="skills"><span class="font-mono text-xs">{{ (agent.skills ?? []).join(", ") || "—" }}</span></FieldRow>
-        <FieldRow label="output schema"><JsonViewer :value="agent.output_schema" /></FieldRow>
+        <FieldRow label="mode">
+          <span class="text-xs">{{ agent.mode ?? "oneshot" }}<template v-if="agent.mode === 'session'"> — idle {{ (agent.idle_timeout_ms ?? 0) / 1000 }} s, workspace kept {{ ((agent.workspace_ttl_ms ?? 86400000) / 3600000).toFixed(1) }} h</template></span>
+        </FieldRow>
+        <FieldRow v-if="agent.mode !== 'session'" label="output schema"><JsonViewer :value="agent.output_schema ?? null" /></FieldRow>
         <FieldRow v-if="agent.setup?.length" label="setup"><JsonViewer :value="agent.setup" /></FieldRow>
       </dl>
+    </DetailSection>
+    <DetailSection v-if="agent.mode === 'session'" title="sessions">
+      <AgentSessionsPanel :slug="agent.slug" />
     </DetailSection>
     <DetailSection title="preview and test run">
       <div class="flex flex-col gap-3">

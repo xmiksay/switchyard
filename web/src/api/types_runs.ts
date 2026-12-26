@@ -18,7 +18,7 @@ export type RunStatus =
   | "interrupted"
   | "expired";
 export type RunChannel = "mcp" | "http" | "test" | "cli" | "nested" | "script" | "hook" | "schedule";
-export type RunTargetKind = "api_call" | "script" | "endpoint" | "command";
+export type RunTargetKind = "api_call" | "script" | "endpoint" | "command" | "agent";
 
 export interface RunSummaryView extends ScopeFields {
   id: string;
@@ -147,6 +147,6 @@ export interface RunFilterParams {
 /** One line of a command run's live output (`GET /api/runs/{id}/output`, Fáze 6), masked. */
 export interface RunOutputLine {
   seq: number;
-  stream: "stdout" | "stderr" | "agent";
+  stream: "stdout" | "stderr" | "agent" | "chat" | "input";
   line: string;
 }

@@ -151,6 +151,12 @@ const routes: RouteRecordRaw[] = [
   { path: '/agents/new', name: 'agent-new', component: () => import('@/views/AgentFormView.vue'), props: { mode: 'create' } },
   { path: '/agents/:slug', name: 'agent-detail', component: () => import('@/views/AgentDetailView.vue'), props: true },
   {
+    path: '/agents/:slug/sessions/:id',
+    name: 'agent-session',
+    component: () => import('@/views/AgentSessionView.vue'),
+    props: true,
+  },
+  {
     path: '/agents/:slug/edit',
     name: 'agent-edit',
     component: () => import('@/views/AgentFormView.vue'),
