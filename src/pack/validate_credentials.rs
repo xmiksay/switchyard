@@ -1,6 +1,6 @@
 //! Heuristic detection of credential-shaped values in fields a pack author fully controls — every
 //! free-form string reachable from a param's `default`/`fixed`, an api_call's
-//! `query_fixed`/`body_template`, or a service's `default_headers`. This is the backstop
+//! `query_fixed`/`body_template`, a service's `default_headers`, or a command's `env`. This is the backstop
 //! `plan.md` §6 calls for ("a pack never contains a credential, nor a reference to one"): the
 //! *type* already rules out an actual secret-value field, or even an authorization reference,
 //! existing anywhere in [`super::Pack`] (a pack carries no authorization at all — see `pack`'s
@@ -37,8 +37,12 @@ const KNOWN_PREFIXES: &[&str] = &[
     "eyJ",  // a base64url JWT always starts with its header's `{"alg":` encoded this way
 ];
 
+/// Whether `s`, or any word of it (a pasted `Bearer <token>` header value), is credential-shaped.
 pub(crate) fn looks_like_credential(s: &str) -> bool {
-    let trimmed = s.trim();
+    s.split_whitespace().any(looks_like_token)
+}
+
+fn looks_like_token(trimmed: &str) -> bool {
     if trimmed.len() < 12 {
         return false;
     }
@@ -48,7 +52,7 @@ pub(crate) fn looks_like_credential(s: &str) -> bool {
     // A generic high-entropy fallback: long, unspaced, mixing letters and digits, and not
     // obviously a URL or a `{placeholder}` template — both legitimately look long and unspaced
     // too, so ruling them out first keeps this from flagging ordinary `value_template` strings.
-    if trimmed.contains(' ') || trimmed.contains("://") || trimmed.contains('{') {
+    if trimmed.contains("://") || trimmed.contains('{') {
         return false;
     }
     let long_enough = trimmed.len() >= 24;
@@ -112,6 +116,12 @@ pub(super) fn scan(pack: &super::Pack, errors: &mut Vec<ValidationError>) {
             }
         }
     }
+    for (slug, command) in &pack.commands {
+        let location = format!("commands.{slug}");
+        for v in command.env.values() {
+            check(errors, &location, "env", v);
+        }
+    }
     for (slug, script) in &pack.scripts {
         let location = format!("scripts.{slug}");
         for p in &script.params {
@@ -147,6 +157,13 @@ mod tests {
         assert!(!looks_like_credential("Bearer {token}"));
         assert!(!looks_like_credential("https://example.com/api/v1"));
         assert!(!looks_like_credential("SY_CRED_DEMO_TOKEN"));
+    }
+
+    #[test]
+    fn recognises_a_pasted_header_value() {
+        assert!(looks_like_credential("Bearer ghp_aBcDeFgHiJkLmNoPqRsT1234567890"));
+        assert!(looks_like_credential("token aB3dE9fG2hJ4kL6mN8pQ0rS2tU4vW6x"));
+        assert!(!looks_like_credential("Bearer {token}"));
     }
 
     #[test]
