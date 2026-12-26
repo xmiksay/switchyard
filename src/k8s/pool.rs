@@ -85,6 +85,9 @@ pub async fn attach(state: &AppState) -> Option<JoinHandle<()>> {
 pub async fn run(pool: Arc<Pool>, mut rx: mpsc::UnboundedReceiver<ConnMsg>) {
     let mut leases: BTreeMap<Uuid, mpsc::UnboundedSender<ConnMsg>> = BTreeMap::new();
     let mut reconcile = tokio::time::interval(RECONCILE_EVERY);
+    // Reconciling (a list and a delete per orphan, each against the API) runs beside the loop,
+    // never in it: leases, cancels and input keep flowing. One at a time.
+    let mut sweeping: Option<tokio::task::JoinHandle<usize>> = None;
     loop {
         tokio::select! {
             msg = rx.recv() => {
@@ -104,7 +107,10 @@ pub async fn run(pool: Arc<Pool>, mut rx: mpsc::UnboundedReceiver<ConnMsg>) {
                 return;
             }
             _ = reconcile.tick() => {
-                super::reconcile::once(&pool).await;
+                if sweeping.as_ref().is_none_or(|h| h.is_finished()) {
+                    let pool = Arc::clone(&pool);
+                    sweeping = Some(tokio::spawn(async move { super::reconcile::once(&pool).await }));
+                }
             }
         }
     }
