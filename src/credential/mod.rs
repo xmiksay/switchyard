@@ -111,6 +111,24 @@ pub enum DelegationError {
     Transient { message: String },
 }
 
+impl DelegationError {
+    /// Its `kind` tag — wildcard-free, so a new variant does not compile without one.
+    pub fn kind(&self) -> &'static str {
+        use DelegationError::*;
+        match self {
+            NoUserAssertion => "no_user_assertion",
+            DelegationExpired => "delegation_expired",
+            InteractionRequired { .. } => "interaction_required",
+            ConsentRequired { .. } => "consent_required",
+            AuthorizationExpired { .. } => "authorization_expired",
+            AuthorizationRevoked { .. } => "authorization_revoked",
+            AuthorizationMissingCredential { .. } => "authorization_missing_credential",
+            LoginNotConfigured => "login_not_configured",
+            Transient { .. } => "transient",
+        }
+    }
+}
+
 /// A token a token endpoint issued. The token stays a [`Secret`].
 #[derive(Debug, Clone)]
 pub struct IssuedToken {

@@ -112,6 +112,30 @@ pub enum DispatchError {
 }
 
 impl DispatchError {
+    /// The `kind` of its error object — the serde tag, or a delegation's own kind (it replaces
+    /// `delegation`, `runtime::error_object`). Wildcard-free: a new variant needs an arm, and the
+    /// error object falls back to this when a nested field does not serialize.
+    pub fn kind(&self) -> &'static str {
+        use DispatchError::*;
+        match self {
+            NotDeclared { .. } => "not_declared",
+            NotAnApiCall { .. } => "not_an_api_call",
+            ServiceDeleted { .. } => "service_deleted",
+            UnapprovedInstance { .. } => "unapproved_instance",
+            DraftCallDenied { .. } => "draft_call_denied",
+            Delegation { error } => error.kind(),
+            Args(_) => "args",
+            Bind(_) => "bind",
+            Send(_) => "send",
+            Client { .. } => "client",
+            HttpStatus { .. } => "http_status",
+            ResponseNotJson { .. } => "response_not_json",
+            Projection { .. } => "projection",
+        }
+    }
+}
+
+impl DispatchError {
     /// Whether this error is a budget trip wearing a per-item error's clothes — see the module
     /// docs on `runtime::budget` for why a wall-clock timeout and a page-cap hit collapse onto
     /// [`BudgetAxis`] rather than surfacing as an ordinary per-item failure a script's

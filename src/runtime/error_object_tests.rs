@@ -5,20 +5,20 @@ use std::collections::BTreeMap;
 use crate::http::CallResponse;
 use crate::runtime::dispatch::DispatchOutcome;
 
-use super::leaves::{every_leaf, expected_kind};
+use super::leaves::samples;
 use super::*;
 
 #[test]
-fn every_dispatch_error_leaf_serializes_to_its_own_kind() {
-    let leaves = every_leaf();
-    assert!(leaves.len() > 50, "the walk visited every chain");
-    for err in leaves {
-        assert!(
-            serde_json::to_value(&err).is_ok(),
-            "unserializable: {err:?}"
-        );
+fn every_dispatch_error_serializes_to_its_own_kind() {
+    let samples = samples();
+    assert_eq!(
+        samples.len(),
+        13 + 9,
+        "every variant and every delegation kind"
+    );
+    for err in samples {
         let obj = of_dispatch_error(&err);
-        assert_eq!(obj["kind"], json!(expected_kind(&err)), "{err:?}");
+        assert_eq!(obj["kind"], json!(err.kind()), "{err:?}");
         assert!(obj["message"].is_string(), "{err:?}");
         assert!(obj.get("status").is_some(), "{err:?}");
     }

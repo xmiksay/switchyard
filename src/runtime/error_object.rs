@@ -32,14 +32,15 @@ pub fn of_outcome(outcome: &ItemOutcome) -> Option<Value> {
 
 /// Serializes a [`DispatchError`] — `kind` and any variant-specific fields come from its own
 /// `#[serde(tag = "kind")]` derive. `message` is `redact_message`d because this object is
-/// persisted in `runs.errors` and returned to scripts (I4); serialization falling back to
-/// `internal` still leaves `kind`, `message` and `status` present.
+/// persisted in `runs.errors` and returned to scripts (I4); serialization falling back
+/// to `{"kind": e.kind()}` (a nested field that does not serialize) loses only the details:
+/// `kind`, `message` and `status` stay right.
 pub fn of_dispatch_error(e: &DispatchError) -> Value {
     let mut obj = match e {
         DispatchError::Delegation { error } => serde_json::to_value(error),
         e => serde_json::to_value(e),
     }
-    .unwrap_or_else(|_| json!({"kind": "internal"}));
+    .unwrap_or_else(|_| json!({"kind": e.kind()}));
     if let Some(map) = obj.as_object_mut() {
         map.insert(
             "message".into(),
