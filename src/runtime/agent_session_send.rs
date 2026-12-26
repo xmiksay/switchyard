@@ -197,14 +197,14 @@ async fn continue_run(
         .get(&slug)
         .cloned()
         .ok_or(SendError::DefinitionChanged)?;
-    let limits = |kind: &'static str, message: String| match kind {
+    let limits = |(kind, message): (&'static str, String)| match kind {
         "internal" => SendError::Internal(message),
         kind => SendError::Limit(kind, message),
     };
     let author = from.author.user_id;
     exec.agent_limits(&planned, author, None)
         .await
-        .map_err(|(kind, message)| limits(kind, message))?;
+        .map_err(limits)?;
     let spec = RunSpec {
         plan: Arc::new(plan),
         tool: slug.as_str().to_owned(),
@@ -223,9 +223,9 @@ async fn continue_run(
     let run_id = started.id;
     // Again now its row exists, like a first run's start: racing continuations count each
     // other, so a race refuses rather than overruns `max_concurrent` or a budget.
-    if let Err((kind, message)) = exec.agent_limits(&planned, author, Some(run_id)).await {
-        fail_unlaunched(&exec, &started, &message).await;
-        return Err(limits(kind, message));
+    if let Err(refusal) = exec.agent_limits(&planned, author, Some(run_id)).await {
+        fail_unlaunched(&exec, &started, &refusal.1).await;
+        return Err(limits(refusal));
     }
     // Not attached, the run would open a session of its own (as a first run, under the
     // message's author) and the message would never reach this one: it ends here, failed, and

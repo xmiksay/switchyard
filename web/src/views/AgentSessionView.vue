@@ -6,6 +6,7 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import { errorMessage, errorMessages, agentSessionsApi, runsApi } from "@/api";
 import type { ChatItem, SessionView } from "@/api";
 import { parseChatLines, readAllPages } from "@/lib/chat";
+import { singleFlight } from "@/lib/singleFlight";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -45,14 +46,8 @@ async function readRun(run: string): Promise<void> {
   };
 }
 
-// One refresh at a time: two would read the same run from the same `seq` and append its lines
-// twice. A call while one runs waits for it.
-let inFlight: Promise<void> | null = null;
-
-function refresh(): Promise<void> {
-  inFlight ??= load().finally(() => (inFlight = null));
-  return inFlight;
-}
+// One refresh at a time; a call while one runs waits for it.
+const refresh = singleFlight(load);
 
 async function load(): Promise<void> {
   now.value = Date.now();

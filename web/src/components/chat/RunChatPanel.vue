@@ -5,6 +5,7 @@ import { onUnmounted, ref, watch } from "vue";
 import { runsApi } from "@/api";
 import type { ChatItem } from "@/api";
 import { parseChatLines, readAllPages } from "@/lib/chat";
+import { singleFlight } from "@/lib/singleFlight";
 import DetailSection from "@/components/DetailSection.vue";
 import ChatTranscript from "./ChatTranscript.vue";
 
@@ -14,12 +15,8 @@ let seq = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 const PAGE = 1000;
 
-// Every page, one read at a time (see `RunOutputPanel`).
-let inFlight: Promise<void> | null = null;
-function fetchMore(): Promise<void> {
-  inFlight ??= readMore().finally(() => (inFlight = null));
-  return inFlight;
-}
+// Every page, one read at a time.
+const fetchMore = singleFlight(readMore);
 
 async function readMore(): Promise<void> {
   try {

@@ -7,6 +7,7 @@ import { onUnmounted, ref, watch } from "vue";
 import { runsApi } from "@/api";
 import type { RunOutputLine } from "@/api";
 import { readAllPages } from "@/lib/chat";
+import { singleFlight } from "@/lib/singleFlight";
 import DetailSection from "@/components/DetailSection.vue";
 
 const props = withDefaults(
@@ -18,13 +19,8 @@ const open = ref(!props.collapsed);
 let timer: ReturnType<typeof setInterval> | null = null;
 const PAGE = 1000;
 
-// Every page (a finished run's output can be longer than one), one read at a time (two from the
-// same seq would show its lines twice).
-let inFlight: Promise<void> | null = null;
-function fetchMore(): Promise<void> {
-  inFlight ??= readMore().finally(() => (inFlight = null));
-  return inFlight;
-}
+// Every page (a finished run's output can be longer than one), one read at a time.
+const fetchMore = singleFlight(readMore);
 
 async function readMore(): Promise<void> {
   const after = lines.value.length ? lines.value[lines.value.length - 1].seq : 0;
