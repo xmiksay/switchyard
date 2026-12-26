@@ -49,6 +49,14 @@ pub fn spawn(state: AppState) -> JoinHandle<()> {
         let registry: Arc<RunRegistry> = state.runs.clone();
         loop {
             interval.tick().await;
+            if let Some(leader) = &state.leader
+                && !leader.held().await
+            {
+                // Another instance may take over now; this one must stop acting at once.
+                tracing::error!("the leader lock was lost; shutting down");
+                state.shutdown.notify_one();
+                return;
+            }
             sweep_once(&runs, &registry).await;
             super::runners::supervisor::sweep(&state, chrono::Utc::now()).await;
         }

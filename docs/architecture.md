@@ -62,7 +62,7 @@ fast and the integration suite small, and it is worth defending against convenie
 | Module | Responsibility |
 |---|---|
 | `config` | Resolved process config. `from_env` → `from_lookup` seam so parsing is testable without touching the process environment. |
-| `db` | Connection, and migrations run under a Postgres advisory lock (SeaORM takes none of its own, so two replicas would race). |
+| `db` | Connection; `connect_session` (one backend that is never recycled, for session advisory locks); migrations under a Postgres advisory lock on such a session; `Leader` — the leader lock (`pg_try_advisory_lock`, Fáze H): `serve` waits for it before migrating or binding, the runs supervisor checks it every 5 s (`pg_locks` for its own backend) and a lost lock shuts the server down (as SIGTERM does), so only one instance ever serves a database. |
 | `observe` | Tracing setup and the request span. Records no headers, ever. |
 | `model` | Domain types. No `sea_orm`, no clock, no I/O. |
 | `schema` | Generates the MCP `inputSchema` from the typed param list, and binds caller arguments against that list — never against the generated schema. |

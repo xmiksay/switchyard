@@ -69,6 +69,7 @@ mod http_status;
 mod http_upstream_pagination;
 mod http_upstream_timeouts;
 mod idp_token;
+mod leader;
 mod mcp;
 mod mcp_authz;
 mod mcp_control_plane;

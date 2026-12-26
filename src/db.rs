@@ -15,6 +15,82 @@ use crate::migration::Migrator;
 /// schema. Any process running migrations must use this exact key.
 pub const MIGRATION_LOCK_KEY: i64 = 0x0A2C_0DE0_0001;
 
+/// The leader lock: one `serve` per database (roadmap Fáze H). Hooks, schedules, runs and the
+/// runner queue live partly in the process's memory, so a second instance would split them.
+pub const LEADER_LOCK_KEY: i64 = 0x0A2C_0DE0_0002;
+
+/// How long a waiting instance sleeps between attempts at the leader lock.
+const LEADER_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The leader lock, held on its own session for the life of the process.
+pub struct Leader {
+    /// The session holding the lock ([`connect_session`]); migrations run on it too.
+    pub conn: DatabaseConnection,
+}
+
+impl Leader {
+    /// Waits until this process holds the leader lock: another instance holding it is logged
+    /// and retried every few seconds. The server binds nothing before this returns.
+    pub async fn acquire(database_url: &str) -> Result<Self> {
+        loop {
+            if let Some(leader) = Self::try_acquire(database_url).await? {
+                return Ok(leader);
+            }
+            tracing::warn!("another switchyard instance holds the leader lock; waiting");
+            tokio::time::sleep(LEADER_RETRY).await;
+        }
+    }
+
+    /// The lock if it is free right now.
+    pub async fn try_acquire(database_url: &str) -> Result<Option<Self>> {
+        let conn = connect_session(database_url).await?;
+        let row = conn
+            .query_one(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Postgres,
+                format!("SELECT pg_try_advisory_lock({LEADER_LOCK_KEY}) AS got"),
+            ))
+            .await
+            .context("trying the leader lock")?;
+        let got = row
+            .map(|r| r.try_get::<bool>("", "got"))
+            .transpose()
+            .context("reading the leader lock")?
+            .unwrap_or(false);
+        if got {
+            Ok(Some(Self { conn }))
+        } else {
+            conn.close().await.context("closing a session")?;
+            Ok(None)
+        }
+    }
+
+    /// Whether this process still holds the lock. Asked of `pg_locks` for this very backend: a
+    /// session that died was replaced by the pool with a fresh one that holds nothing.
+    pub async fn held(&self) -> bool {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted \
+             AND pid = pg_backend_pid() AND classid = {} AND objid = {} AND objsubid = 1) AS held",
+            LEADER_LOCK_KEY >> 32,
+            LEADER_LOCK_KEY & 0xffff_ffff
+        );
+        match self
+            .conn
+            .query_one(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Postgres,
+                sql,
+            ))
+            .await
+        {
+            Ok(Some(row)) => row.try_get::<bool>("", "held").unwrap_or(false),
+            Ok(None) => false,
+            Err(e) => {
+                tracing::error!(error = %e, "checking the leader lock failed");
+                false
+            }
+        }
+    }
+}
+
 pub async fn connect(database_url: &str) -> Result<DatabaseConnection> {
     let mut opt = ConnectOptions::new(database_url.to_owned());
     opt.sqlx_logging_level(tracing::log::LevelFilter::Debug);

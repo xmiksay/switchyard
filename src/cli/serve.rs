@@ -1,8 +1,10 @@
-//! `switchyard serve` — connects, migrates under the advisory lock, builds [`AppState`], starts
+//! `switchyard serve` — waits for the leader lock (one instance per database, `db::Leader`),
+//! migrates on the leader's session, builds [`AppState`], starts
 //! the background retention sweep (`server::retention`), the runs supervisor
 //! (`server::runs_supervisor`: leftover runs `interrupted`, cancels swept) and the trigger loops
 //! (`server::triggers`: deliveries and firings recovered, the hook dispatcher, the scheduler),
-//! binds, and serves until ctrl-c. It runs no process itself: commands go to runners
+//! binds, and serves until ctrl-c, SIGTERM or the loss of the leader lock (the runs supervisor
+//! watches it every 5 s). It runs no process itself: commands go to runners
 //! (`/runner/connect`, Rozhodnutí 6/O1); a restart interrupts their runs (O2), and on shutdown
 //! every runner is told to cancel its leases. It still turns itself non-dumpable.
 //!
@@ -35,8 +37,9 @@ pub async fn run() -> Result<()> {
         );
     }
 
-    let session = db::connect_session(&cfg.database_url).await?;
-    db::run_migrations_locked(&session)
+    let leader = Arc::new(db::Leader::acquire(&cfg.database_url).await?);
+    tracing::info!("holding the leader lock");
+    db::run_migrations_locked(&leader.conn)
         .await
         .context("running startup migrations")?;
     let conn = db::connect(&cfg.database_url).await?;
@@ -50,7 +53,8 @@ pub async fn run() -> Result<()> {
     ));
     let plans = Arc::new(PlanCache::new());
     let state = AppState::new(conn.clone(), cfg.clone(), upstream, plans)
-        .context("building the external-app token client")?;
+        .context("building the external-app token client")?
+        .with_leader(leader);
     let retention_task = retention::spawn(conn.clone(), cfg.clone());
     let runs = crate::store::RunStore::new(conn);
     runs_supervisor::interrupt_leftovers(&runs).await;
@@ -62,6 +66,7 @@ pub async fn run() -> Result<()> {
 
     let commands = state.commands.clone();
     let hub = state.hub.clone();
+    let shutdown = state.shutdown.clone();
     let router = build_router(state);
     let listener = TcpListener::bind(cfg.bind_addr())
         .await
@@ -85,7 +90,7 @@ pub async fn run() -> Result<()> {
 
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
+            shutdown_signal(&shutdown).await;
             // While the runners' sessions still run: every lease is cancelled (O2).
             hub.cancel_all();
         })
@@ -104,10 +109,30 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
-/// Waits for ctrl-c so `axum::serve` shuts down gracefully (finishing in-flight requests)
-/// instead of being killed mid-response.
-async fn shutdown_signal() {
-    if let Err(e) = tokio::signal::ctrl_c().await {
-        tracing::error!(error = %e, "failed to install ctrl-c handler; shutting down anyway");
+/// Waits for ctrl-c, SIGTERM (what k8s sends) or `shutdown` (the leader lock was lost) so
+/// `axum::serve` shuts down gracefully (finishing in-flight requests) instead of being killed
+/// mid-response.
+async fn shutdown_signal(shutdown: &tokio::sync::Notify) {
+    let ctrl_c = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::error!(error = %e, "failed to install ctrl-c handler");
+            std::future::pending::<()>().await;
+        }
+    };
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "failed to install the SIGTERM handler");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    tokio::select! {
+        () = ctrl_c => tracing::info!("ctrl-c: shutting down"),
+        () = term => tracing::info!("SIGTERM: shutting down"),
+        () = shutdown.notified() => {}
     }
 }

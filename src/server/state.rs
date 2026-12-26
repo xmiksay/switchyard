@@ -55,6 +55,10 @@ pub struct AppState {
     /// Where commands' processes run: a runner (Fáze 6, `exec::RunnerExecutor`); the server
     /// spawns no process itself (Rozhodnutí 6/O1).
     pub commands: Arc<dyn crate::exec::JobExecutor>,
+    /// The leader lock this process holds (`serve`); `None` where nothing serves (tests).
+    pub leader: Option<Arc<crate::db::Leader>>,
+    /// Ends `serve` gracefully, as SIGTERM would — the leader lock was lost.
+    pub shutdown: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -130,7 +134,15 @@ impl AppState {
             triggers: Arc::default(),
             hub,
             commands,
+            leader: None,
+            shutdown: Arc::default(),
         })
+    }
+
+    /// This state as the leader's: the supervisor watches the lock and `/healthz` reports it.
+    pub fn with_leader(mut self, leader: Arc<crate::db::Leader>) -> Self {
+        self.leader = Some(leader);
+        self
     }
 
     /// The executor every run of this process goes through, configured from `cfg`.
