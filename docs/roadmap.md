@@ -181,6 +181,30 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
 Plugin GitHub/GitLab: hook → balíček → session agent se setup checkoutem → komentář přes
 api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 
+#### Rozhodnutí 10
+
+- **Push (Q1): ne.** Switchyard nestaví žádný push mechanismus (žádný protokol v4, příznak
+  `push` na checkoutu, helper ani api_calls na otevření PR/MR kvůli pushi). Co agent s kódem
+  udělá, je věc LLM, ne deterministické vrstvy. Protokol runneru zůstává v3.
+- **Vlastnictví (Q2):** agenti a skills jsou obecné samostatné definice (runner, model, prompt,
+  skills), **ne součást pluginu**. Plugin dodá jen stavební kameny: api_calls, normalizaci
+  událostí se `output_schema` a instanci `github-git` pro checkout. Agent, skill a handler jsou
+  vzorový pack v `examples/forge/`, který admin naimportuje, upraví a schválí. Manifest pluginu
+  s `agents` nebo `skills` je odmítnutý (dřív se tiše zahodily).
+- **Spouštění (Q3):** agenta spouští namapovaný hook, ne uživatel. Žádné filtrování autorů
+  (`author_association`, členství, forky, seznamy). Co agenta spustí, rozhoduje handler skript
+  (které události mapuje). Smí ignorovat události vlastního bota (konstanta, ochrana proti
+  smyčce).
+- **Co z `agent` odpadne (Q4):** tool approvals v chatu, per-task Postgres, NVM, statistiky
+  a GitHub App / label-mode se nestaví ani nepopisují jako náhrada.
+- **Výstupní schéma skriptů:** `output_schema` skriptu je volitelné (validuje se na konci runu,
+  MCP `outputSchema` a `structuredContent`); skripty pluginů ho mít musí. Povinnost pro všechny
+  skripty rozhodne Fáze 11.
+- **Checkout libovolného repa:** URL kroku `checkout` smí mít placeholdery `{param}` jen
+  v cestě (origin zůstává statický, I5), každý parametr musí mít `pattern` a hodnota projde
+  pravidly refu.
+- **Setup instance agenta** nemusí být v packu: ověří ji plán (jako endpointy agenta).
+
 ### Fáze 11 — Review (security, KISS, DRY)
 Celkové review celého kódu se zaměřením na bezpečnost, jednoduchost (KISS) a duplicity (DRY).
 Nálezy se opravují, dokud review není čisté. Běží **lokálně** (žádné cloud ultra review),
