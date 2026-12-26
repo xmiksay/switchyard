@@ -36,9 +36,14 @@ impl AgentConfig {
                 },
             }
         };
-        let secs = num("SY_AGENT_MAX_DURATION")?.map(|s| s as u64);
+        // Fractions are kept (0.5 is half a second, never a zero ceiling).
+        let max_duration = match num("SY_AGENT_MAX_DURATION")? {
+            None => d.max_duration,
+            Some(s) => Duration::try_from_secs_f64(s)
+                .map_err(|_| anyhow::anyhow!("SY_AGENT_MAX_DURATION is out of range"))?,
+        };
         Ok(Self {
-            max_duration: secs.map(Duration::from_secs).unwrap_or(d.max_duration),
+            max_duration,
             max_budget_usd: num("SY_AGENT_MAX_BUDGET_USD")?.unwrap_or(d.max_budget_usd),
             user_daily_usd: num("SY_AGENT_USER_DAILY_USD")?,
         })
@@ -67,5 +72,8 @@ mod tests {
         assert_eq!(c.user_daily_usd, Some(25.0));
         assert_eq!(c.max_duration, Duration::from_secs(60));
         assert!(parse(&[("SY_AGENT_MAX_BUDGET_USD", "-1")]).is_err());
+        let half = parse(&[("SY_AGENT_MAX_DURATION", "0.5")]).unwrap();
+        assert_eq!(half.max_duration, Duration::from_millis(500));
+        assert!(parse(&[("SY_AGENT_MAX_DURATION", "1e300")]).is_err());
     }
 }
