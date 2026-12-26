@@ -122,6 +122,7 @@ mod script;
 mod script_agent;
 mod script_endpoint;
 mod secrets_rotate;
+mod shutdown;
 mod space_credentials;
 mod space_tokens;
 mod state_layer;

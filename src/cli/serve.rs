@@ -17,12 +17,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use axum::Router;
 use tokio::net::TcpListener;
+use tokio::task::AbortHandle;
 
 use crate::config::Config;
 use crate::db;
 use crate::http::{HickoryDns, SsrfPolicy, UpstreamPool};
 use crate::resolve::PlanCache;
+use crate::runner::Hub;
 use crate::server::{AppState, build_router, retention, runs_supervisor, triggers};
 
 /// How long in-flight requests may finish after a shutdown signal. SSE streams and `?wait=`
@@ -101,28 +104,12 @@ pub async fn run() -> Result<()> {
         cfg.base_url
     );
 
-    let (draining, drain_started) = tokio::sync::oneshot::channel::<()>();
-    let serving = axum::serve(listener, router)
-        .with_graceful_shutdown(async move {
-            shutdown_signal(&shutdown).await;
-            for task in &acting {
-                task.abort();
-            }
-            // While the runners' sessions still run: every lease is cancelled (R6/O2).
-            hub.cancel_all();
-            let _ = draining.send(());
-        })
-        .into_future();
-    let drain_cap = async {
-        if drain_started.await.is_err() {
-            std::future::pending::<()>().await;
-        }
-        tokio::time::sleep(DRAIN_TIMEOUT).await;
+    let stopping = Stopping {
+        acting,
+        hub,
+        drain: DRAIN_TIMEOUT,
     };
-    tokio::select! {
-        served = serving => served.context("serving")?,
-        () = drain_cap => tracing::warn!("in-flight requests did not finish in time; stopping"),
-    }
+    serve_until(listener, router, shutdown_signal(shutdown), stopping).await?;
 
     // The supervisor returns on its own only when the lock was lost.
     let leader_lost = supervisor_task.is_finished();
@@ -141,10 +128,53 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
+/// What a shutdown stops before the server drains.
+pub struct Stopping {
+    /// The tasks that act for the leader: aborted first.
+    pub acting: Vec<AbortHandle>,
+    /// Every runner is told to cancel every lease while its session still runs (R6/O2).
+    pub hub: Arc<Hub>,
+    /// How long in-flight requests may still finish.
+    pub drain: Duration,
+}
+
+/// Serves `router` until `signal` resolves; then stops `stopping.acting`, cancels every lease
+/// and lets in-flight requests drain for at most `stopping.drain`.
+pub async fn serve_until(
+    listener: TcpListener,
+    router: Router,
+    signal: impl Future<Output = ()> + Send + 'static,
+    stopping: Stopping,
+) -> Result<()> {
+    let Stopping { acting, hub, drain } = stopping;
+    let (draining, drain_started) = tokio::sync::oneshot::channel::<()>();
+    let serving = axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            signal.await;
+            for task in &acting {
+                task.abort();
+            }
+            hub.cancel_all();
+            let _ = draining.send(());
+        })
+        .into_future();
+    let drain_cap = async {
+        if drain_started.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(drain).await;
+    };
+    tokio::select! {
+        served = serving => served.context("serving")?,
+        () = drain_cap => tracing::warn!("in-flight requests did not finish in time; stopping"),
+    }
+    Ok(())
+}
+
 /// Waits for ctrl-c, SIGTERM (what k8s sends) or `shutdown` (the leader lock was lost) so
 /// `axum::serve` shuts down gracefully (finishing in-flight requests) instead of being killed
 /// mid-response.
-async fn shutdown_signal(shutdown: &tokio::sync::Notify) {
+async fn shutdown_signal(shutdown: Arc<tokio::sync::Notify>) {
     let ctrl_c = async {
         if let Err(e) = tokio::signal::ctrl_c().await {
             tracing::error!(error = %e, "failed to install ctrl-c handler");
