@@ -18,7 +18,9 @@ towards webhooks, runners for commands and Claude Code agents, and IdP permissio
 secrets), Fáze 2b (external apps, authorizations, instances, delegation, `secrets rotate`),
 Fáze 2c (versions, drafts, change sets and approval), Fáze 2d (runs as a lifecycle, nested
 endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system tokens), Fáze 3
-(hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners) and Fáze 7 (agents, skills, setup, `$SY_RESULT`) have landed.
+(hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners), Fáze 7 (agents, skills, setup, `$SY_RESULT`) and Fáze H (hardening: space-only
+triggers and external apps, save and approve, leader lock, `/healthz` + `/metrics`, one test
+binary) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
@@ -346,37 +348,12 @@ deployment-specific lives here.
   running are ended with the parent's state (`RunStore::finish_descendants`); their own audit sink
   is dropped with them, so a child's calls are not recorded when its parent stops it. A nested plan is an
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
-- **F5 tests share `tests/it/plugin_support`** (the test-only plugin `tests/fixtures/plugins/example`,
-  applied outside the catalog). A normalizer takes the event as JSON text (no `object` params).
-- **Command tests share `tests/it/command_support`** (2d world + `tok-inst`, commands `echo-tok` /
-  `fail` / `sleepy` on label `test`, endpoint `cmds`, script `uses-cmd`): `world_runner` serves the
-  router on a loopback port (lease TTL 1 s) and runs the **real** daemon as a task (shim
-  `CARGO_BIN_EXE_switchyard`); `command_support::raw` drives the protocol by hand; tests call
-  `server::runners::supervisor::sweep` inline.
-- **Every route has a row in `tests/it/route_table.rs`** (method, path, and why it is public if
-  it is): `route_authz` checks the table equals the `.route("…")` paths under `src/server` and
-  walks it as an anonymous caller (`401`, `WWW-Authenticate` on bearer surfaces), a service token
-  on `/api` (`401`) and a member on another member's objects (`404`).
 - **A `lease` frame carries credentials:** never log a `ServerFrame` (`kind()` is loggable).
-- **F3 tests share `tests/it/trigger_support`** (the 2d world plus endpoint `w` and scripts `echo`,
-  `read-fail`, `write-fail`, `child-write-fail`, `slow`, `needs-n`); `dispatcher::drain` and
-  `scheduler::tick(state, now)` drive the loops inline, without the background tasks.
-- **2d tests share `tests/it/nested_support`** (a space with endpoints `a` nesting `b`, script `via-b`
-  calling `endpoint("b", ..)`, a slow upstream) — `world(&[("SY_RUN_MAX_DURATION", "1")])` overrides
-  config.
-- **Tests:** `Config::for_tests()` (with `password_login: true`, unlike production),
-  `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
-  list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/it/oidc_support/idp.rs`
-  (+ `idp_grants.rs`: RS256 access tokens, `/jwks`, `/authorize`, OBO / token exchange / client
-  credentials); `tests/it/delegation_support` drives the OAuth dance and delegated test runs.
-  `TEST_DATABASE_URL` (e.g. `postgres://switchyard:switchyard@localhost:5432/switchyard`) is
-  **required**: `make test-int` refuses to start without it and `ScratchDb::create` fails.
-  Integration tests are **one binary**, `tests/it` (`main.rs` declares every module; shared
-  helpers are `crate::common`, `crate::fixture`, `crate::*_support`), plus `tests/compile_fail.rs`
-  (trybuild) and `tests/http_upstream.rs` (sets the process-global `HTTP_PROXY`). `make test-int
-  TEST=<module>` runs one module. Each scratch database is a copy of a migrated template
-  `switchyard_tpl_<hash of src/migration>` (`tests/it/common/template.rs`); `make test-db-clean`
-  drops templates and leftover scratch databases.
+
+- **Tests:** `TEST_DATABASE_URL` is **required**; integration tests are one binary (`tests/it`)
+  over scratch databases cloned from a migrated template; every route needs a row in
+  `tests/it/route_table.rs`. The harness, the shared worlds and their fixtures:
+  [`../docs/testing.md`](../docs/testing.md).
 
 ## Conventions & invariants
 

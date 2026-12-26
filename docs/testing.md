@@ -1,0 +1,43 @@
+# switchyard — tests
+
+How the test suite is laid out and which shared worlds exist. `make test-unit` runs the crate's
+unit tests (no database), `make test-int [TEST=<module>]` the integration tests, `make test-ui`
+the SPA's; `make verify` runs all of them after the linters.
+
+## Layout
+
+- **Tests:** `Config::for_tests()` (with `password_login: true`, unlike production),
+  `Stores::for_tests(db)` and `Keyring::for_tests()` (a public key, `secret::TEST_SECRET_KEYS`). Test users are local password users with an explicit perms
+  list (`ScratchDb::create_user_with`); the OIDC flow runs against `tests/it/oidc_support/idp.rs`
+  (+ `idp_grants.rs`: RS256 access tokens, `/jwks`, `/authorize`, OBO / token exchange / client
+  credentials); `tests/it/delegation_support` drives the OAuth dance and delegated test runs.
+  `TEST_DATABASE_URL` (e.g. `postgres://switchyard:switchyard@localhost:5432/switchyard`) is
+  **required**: `make test-int` refuses to start without it and `ScratchDb::create` fails.
+  Integration tests are **one binary**, `tests/it` (`main.rs` declares every module; shared
+  helpers are `crate::common`, `crate::fixture`, `crate::*_support`), plus `tests/compile_fail.rs`
+  (trybuild) and `tests/http_upstream.rs` (sets the process-global `HTTP_PROXY`). `make test-int
+  TEST=<module>` runs one module. Each scratch database is a copy of a migrated template
+  `switchyard_tpl_<hash of src/migration>` (`tests/it/common/template.rs`); `make test-db-clean`
+  drops templates and leftover scratch databases. Not every test tears its database down (a
+  failed one never does), and a Postgres with thousands of databases slows every test: run
+  `make test-db-clean` now and then.
+
+## Shared worlds
+
+- **F5 tests share `tests/it/plugin_support`** (the test-only plugin `tests/fixtures/plugins/example`,
+  applied outside the catalog). A normalizer takes the event as JSON text (no `object` params).
+- **Command tests share `tests/it/command_support`** (2d world + `tok-inst`, commands `echo-tok` /
+  `fail` / `sleepy` on label `test`, endpoint `cmds`, script `uses-cmd`): `world_runner` serves the
+  router on a loopback port (lease TTL 1 s) and runs the **real** daemon as a task (shim
+  `CARGO_BIN_EXE_switchyard`); `command_support::raw` drives the protocol by hand; tests call
+  `server::runners::supervisor::sweep` inline.
+- **Every route has a row in `tests/it/route_table.rs`** (method, path, and why it is public if
+  it is): `route_authz` checks the table equals the `.route("…")` paths under `src/server` and
+  walks it as an anonymous caller (`401`, `WWW-Authenticate` on bearer surfaces), a service token
+  on `/api` (`401`) and a member on another member's objects (`404`).
+- **F3 tests share `tests/it/trigger_support`** (the 2d world plus endpoint `w` and scripts `echo`,
+  `read-fail`, `write-fail`, `child-write-fail`, `slow`, `needs-n`); `dispatcher::drain` and
+  `scheduler::tick(state, now)` drive the loops inline, without the background tasks.
+- **2d tests share `tests/it/nested_support`** (a space with endpoints `a` nesting `b`, script `via-b`
+  calling `endpoint("b", ..)`, a slow upstream) — `world(&[("SY_RUN_MAX_DURATION", "1")])` overrides
+  config.

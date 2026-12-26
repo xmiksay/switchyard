@@ -233,11 +233,11 @@ user's personal space answers "not found". A space row is written only by approv
 every live definition row carries `version_id` and `CHECK ((scope_kind = 'user') = (version_id IS
 NULL))`. `versions` (content, hash, status `pending|approved|superseded|rejected|discarded`,
 tombstone, author, a sealed secret of a not-yet-approved object, `source_plugin_id`), `version_pins` and the audit
-`change_sets` come from `m0005_versions`.
+`change_sets` (with `applied_directly` for a save-and-approve, Fáze H) come from `m0005_versions`.
 
 Identity: `users` (an OIDC identity *or* a dev password — `ck_users_one_login` —, the permission
 snapshot, `disabled_at`), `grants` (sealed IdP refresh tokens: `session`, `mcp` — one per OAuth
-client, `trigger` in Fáze 3), `sessions` (hashed cookies, bound to their grant; the hourly retention
+client; the Fáze 3 `trigger` grant is gone since Fáze H), `sessions` (hashed cookies, bound to their grant; the hourly retention
 sweep deletes an expired session together with its grant, `session` grants left with no session
 after an hour, and an `mcp` grant an hour after its last OAuth token), `service_tokens` +
 `service_token_endpoints`, and the OAuth AS's `oauth_*` tables (codes, tokens and remembered
