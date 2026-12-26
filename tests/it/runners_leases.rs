@@ -106,3 +106,71 @@ async fn a_heartbeat_moves_last_seen() -> Result<()> {
     }
     w.db.teardown().await
 }
+
+/// A runner that ignores its output limit cannot fill `run_events`: the server stores at most the
+/// command's `max_output_bytes` (4096 for `held`) per stream, one marker line past it, and says so
+/// in `exec.truncated.events`; another stream keeps its own budget.
+#[tokio::test]
+async fn the_server_caps_live_output_per_stream() -> Result<()> {
+    let (w, addr, token) = raw_world().await?;
+    let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
+    let (mut a, _) = Raw::hello(addr, &a_token, PROTOCOL).await?;
+    let run_id = start_held(&w, &token).await;
+    let lease = take_lease(&mut a).await?;
+    a.send(&RunnerFrame::Started { lease }).await?;
+    let line = "x".repeat(99);
+    for seq in 1..=100 {
+        a.send(&RunnerFrame::Event {
+            lease,
+            seq,
+            stream: Stream::Stdout,
+            line: line.clone(),
+        })
+        .await?;
+    }
+    a.send(&RunnerFrame::Event {
+        lease,
+        seq: 101,
+        stream: Stream::Stderr,
+        line: "still here".into(),
+    })
+    .await?;
+    a.send(&RunnerFrame::Finish {
+        lease,
+        result: exited(""),
+    })
+    .await?;
+    let done = wait_run(&w, &token, &run_id, Duration::from_secs(5)).await;
+    assert_eq!(done["status"], json!("succeeded"), "{done:?}");
+
+    let id = run_id.parse()?;
+    let events = w.stores.run().events(id, 0, 1000).await?;
+    let stdout: Vec<&String> = events
+        .iter()
+        .filter(|(_, s, _)| s == "stdout")
+        .map(|(_, _, l)| l)
+        .collect();
+    let (kept, marker) = stdout.split_at(stdout.len() - 1);
+    assert_eq!(kept.len(), 40, "4096 bytes of 100-byte lines");
+    assert!(kept.iter().map(|l| l.len() + 1).sum::<usize>() <= 4096);
+    assert_eq!(
+        marker,
+        ["… output truncated by the server after 4096 bytes"]
+    );
+    assert!(
+        events
+            .iter()
+            .any(|(_, s, l)| s == "stderr" && l == "still here")
+    );
+    let (detail, _) = w
+        .stores
+        .run()
+        .get(&switchyard::store::RunVisibility::All, id)
+        .await?
+        .context("run")?;
+    assert_eq!(
+        detail.exec.unwrap_or_default()["truncated"]["events"],
+        json!(true)
+    );
+    w.db.teardown().await
+}

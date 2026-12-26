@@ -34,6 +34,7 @@ use crate::runner::protocol::{AgentReport, JobMain, SetupStep};
 
 pub use config::CommandConfig;
 pub use local::LocalExecutor;
+pub(crate) use reader::charge;
 pub use reader::{MAX_LINE_BYTES, MAX_RECEIVED_LINE_BYTES};
 pub use runner::RunnerExecutor;
 pub use workspace::Workspace;

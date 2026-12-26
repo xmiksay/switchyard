@@ -263,15 +263,19 @@ impl Executor {
             },
             lines: Some(lines_tx),
         };
-        let outcome = self
+        let (outcome, events_cut) = self
             .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
             .await;
         let f = match job_result::not_finished(outcome, &secrets, max_output) {
             Ok(f) => f,
-            Err(body) => return *body,
+            Err(mut body) => {
+                job_result::events_truncated(&mut body, events_cut);
+                return *body;
+            }
         };
-        let (body, cost) =
+        let (mut body, cost) =
             super::agent_result::finished(&f, &a.output_schema, &secrets, max_output);
+        job_result::events_truncated(&mut body, events_cut);
         if let Some(cost) = cost
             && let Err(e) = self.stores.run().set_cost(link.run_id, cost).await
         {

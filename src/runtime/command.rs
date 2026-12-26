@@ -180,15 +180,19 @@ impl Executor {
             },
             lines: Some(lines_tx),
         };
-        let outcome = self
+        let (outcome, events_cut) = self
             .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
             .await;
         let f = match job_result::not_finished(outcome, &secrets, max_output) {
             Ok(f) => f,
-            Err(body) => return *body,
+            Err(mut body) => {
+                job_result::events_truncated(&mut body, events_cut);
+                return *body;
+            }
         };
         let mut body =
             job_result::command_finished(&f, &command.def.output_schema, &secrets, max_output);
+        job_result::events_truncated(&mut body, events_cut);
         if body.outcome == RunOutcome::Ok && !command.def.state.write.is_empty() {
             self.apply_state(
                 &mut body,
@@ -204,7 +208,8 @@ impl Executor {
         body
     }
 
-    /// Hands `job` to the backend: `running` when its first process starts, live output stored.
+    /// Hands `job` to the backend: `running` when its first process starts, live output stored
+    /// up to `job.max_output_bytes` per stream (`true`: a stream was cut).
     pub(super) async fn dispatch_job(
         &self,
         job: Job,
@@ -212,13 +217,14 @@ impl Executor {
         link: &RunLink<'_>,
         secrets: Vec<Vec<u8>>,
         max_duration: Duration,
-    ) -> ExecOutcome {
+    ) -> (ExecOutcome, bool) {
         let live = super::command_output::consume(
             lines_rx,
             link.run_id,
             self.stores.run(),
             link.events.clone(),
             secrets,
+            job.max_output_bytes,
         );
         let (tx, rx) = oneshot::channel();
         let runs = self.stores.run();
@@ -233,8 +239,8 @@ impl Executor {
                 }
             }
         };
-        let (outcome, (), ()) = tokio::join!(self.commands.execute(job, tx), running, live);
-        outcome
+        let (outcome, (), cut) = tokio::join!(self.commands.execute(job, tx), running, live);
+        (outcome, cut)
     }
 
     /// `$SY_STATE` of a successful run, applied all or nothing; a problem fails the run.

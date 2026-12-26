@@ -50,6 +50,14 @@ pub(crate) fn process(exec: &mut Value, f: &Finished, secrets: &[Vec<u8>], max: 
     exec["duration_ms"] = json!(f.duration.as_millis() as u64);
 }
 
+/// Marks `exec.truncated.events` when the server cut a stream's live output
+/// (`command_output::consume`).
+pub(crate) fn events_truncated(body: &mut Body, cut: bool) {
+    if let Some(exec) = body.exec.as_mut().filter(|_| cut) {
+        exec["truncated"]["events"] = json!(true);
+    }
+}
+
 /// A job's end that is not a finished main process: `Ok(finished)` when it is.
 pub(crate) fn not_finished(
     outcome: ExecOutcome,

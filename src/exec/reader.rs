@@ -2,9 +2,9 @@
 //! first `keep` bytes, the rest drained so the process never blocks on a full pipe — and, with a
 //! [`Tap`], line by line to whoever shows live output (Fáze 6). A line is handed on uncut, up to
 //! `keep + 1` bytes: whoever receives it masks first and only then cuts it at [`MAX_LINE_BYTES`]
-//! (`command::output::mask_line`), so a secret straddling the cut is still masked (I4). Once the
-//! stream has sent `budget` bytes of lines no more are sent; a full channel drops the line rather
-//! than slow the process down.
+//! (`command::output::mask_line`), so a secret straddling the cut is still masked (I4). A stream
+//! sends at most `budget` bytes of lines ([`charge`]); a full channel drops the line rather than
+//! slow the process down.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -36,14 +36,29 @@ pub(super) struct Tap {
     pub lossless: bool,
 }
 
+/// Charges a line of `len` bytes and its newline to a stream's `budget`: `true` when it fits.
+/// The first line that does not fit ends the stream, so no later, shorter one slips through. The
+/// runner's tap and the server's store (`runtime::command_output`) count the same way.
+pub(crate) fn charge(budget: &mut usize, len: usize) -> bool {
+    match budget.checked_sub(len + 1) {
+        Some(left) => {
+            *budget = left;
+            true
+        }
+        None => {
+            *budget = 0;
+            false
+        }
+    }
+}
+
 impl Tap {
     async fn send(&mut self, raw: &[u8]) {
-        if self.budget == 0 {
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if !charge(&mut self.budget, raw.len()) {
             return;
         }
-        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
         let line = String::from_utf8_lossy(&raw[..raw.len().min(self.keep + 1)]).into_owned();
-        self.budget = self.budget.saturating_sub(raw.len() + 1);
         let line = OutputLine {
             stream: self.stream,
             line,
@@ -148,7 +163,7 @@ mod tests {
         let tap = Tap {
             tx,
             stream: Stream::Stderr,
-            budget: 5,
+            budget: 7,
             keep: MAX_LINE_BYTES,
             lossless: false,
         };
@@ -163,6 +178,16 @@ mod tests {
             Some("abcdef".to_owned())
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_line_that_does_not_fit_ends_the_stream() {
+        let mut budget = 10;
+        assert!(charge(&mut budget, 4));
+        assert_eq!(budget, 5);
+        assert!(!charge(&mut budget, 5));
+        assert_eq!(budget, 0);
+        assert!(!charge(&mut budget, 0));
     }
 
     #[tokio::test]
