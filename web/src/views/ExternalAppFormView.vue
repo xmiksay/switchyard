@@ -2,6 +2,7 @@
 // New/edit form for an external app. External apps are space-only (Fáze H) and an admin's; the
 // client secret is write-only (a blank field keeps the stored one).
 import { computed, onMounted, ref } from "vue";
+import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
 import { ApiError } from "@/api";
 import type { ExternalAppWrite } from "@/api";
@@ -15,6 +16,7 @@ import { dangerButtonClass, fieldClass, ghostButtonClass, primaryButtonClass } f
 import { slugError } from "@/lib/slug";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
+const session = useSessionStore();
 const router = useRouter();
 const store = useExternalAppsStore();
 
@@ -39,14 +41,17 @@ onMounted(async () => {
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 
-async function submit(): Promise<void> {
+/** "Save and approve" (Fáze H): an approver while four eyes are off, for a space object. */
+const canApply = computed(() => Boolean(session.me?.can_apply));
+
+async function submit(apply = false): Promise<void> {
   if (slugProblem.value) return;
   submitting.value = true;
   errors.value = [];
   const payload: ExternalAppWrite = { ...form.value, client_secret: secret.value || undefined };
   try {
-    if (props.mode === "create") await store.create(slugInput.value, { ...payload, scope: "space" });
-    else if (props.slug) await store.update(props.slug, payload);
+    if (props.mode === "create") await store.create(slugInput.value, { ...payload, scope: "space" }, { apply });
+    else if (props.slug) await store.update(props.slug, payload, { apply });
     router.push("/external-apps");
   } catch (e) {
     errors.value = e instanceof ApiError ? e.messages : ["request failed"];
@@ -75,7 +80,7 @@ async function remove(): Promise<void> {
       :back="{ to: '/external-apps', label: 'external apps' }"
     />
     <ValidationErrors :errors="errors" />
-    <form class="flex flex-col gap-6" @submit.prevent="submit">
+    <form class="flex flex-col gap-6" @submit.prevent="submit(false)">
       <DetailSection title="client">
         <div class="flex flex-col gap-4">
           <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
@@ -101,6 +106,7 @@ async function remove(): Promise<void> {
       </DetailSection>
       <div class="flex items-center gap-3">
         <button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save" }}</button>
+        <button v-if="canApply" type="button" :disabled="submitting" :class="primaryButtonClass" @click="submit(true)">save and approve</button>
         <RouterLink to="/external-apps" :class="ghostButtonClass">cancel</RouterLink>
         <button v-if="mode === 'edit'" type="button" :class="dangerButtonClass" @click="remove">delete</button>
       </div>

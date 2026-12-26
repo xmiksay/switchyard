@@ -5,13 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use sea_orm::TransactionTrait;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::authz::Approver;
 use crate::model::{Decision, VersionRecord};
-use crate::store::{MetaStore, StoreError, Stores};
+use crate::store::{Audit, MetaStore, StoreError, Stores};
 
 use super::hash::set_hash;
 use super::heads::Heads;
@@ -176,17 +176,49 @@ async fn decide(
     by: Uuid,
     four_eyes: bool,
 ) -> Result<Uuid, DecideError> {
-    let db = |e| DecideError::Store(crate::store::db_err("versioning::decide")(e));
     let txn = stores.db().begin().await.map_err(db)?;
-    let tx = stores.in_txn(&txn);
+    let id = decide_in(
+        stores,
+        &txn,
+        any_version,
+        Some(shown_hash),
+        decision,
+        by,
+        Audit {
+            four_eyes,
+            applied_directly: false,
+        },
+    )
+    .await?;
+    txn.commit().await.map_err(db)?;
+    Ok(id)
+}
+
+pub(super) fn db(e: sea_orm::DbErr) -> DecideError {
+    DecideError::Store(crate::store::db_err("versioning::decide")(e))
+}
+
+/// [`decide`] inside the caller's transaction, which it neither begins nor commits. `shown_hash`
+/// `None` skips the stale check: the caller built the set in this same transaction
+/// (`apply::propose_and_apply`). `audit.four_eyes` asks for four eyes on an approval.
+pub(super) async fn decide_in(
+    stores: &Stores,
+    txn: &DatabaseTransaction,
+    any_version: Uuid,
+    shown_hash: Option<&str>,
+    decision: Decision,
+    by: Uuid,
+    audit: Audit,
+) -> Result<Uuid, DecideError> {
+    let tx = stores.in_txn(txn);
     tx.version().lock().await?;
     let heads = Heads::from_versions(tx.version().current().await?);
     let ids = heads.set_of(any_version).ok_or(DecideError::NotFound)?;
     let set = build(&heads, &ids);
-    if set.hash != shown_hash {
+    if shown_hash.is_some_and(|h| h != set.hash) {
         return Err(DecideError::Stale);
     }
-    let enforce_four_eyes = four_eyes && decision == Decision::Approved;
+    let enforce_four_eyes = audit.four_eyes && decision == Decision::Approved;
     if enforce_four_eyes && set.authors().contains(&Some(by)) {
         return Err(DecideError::FourEyes);
     }
@@ -221,14 +253,27 @@ async fn decide(
             decision,
             Some(by),
             &set.hash,
-            enforce_four_eyes,
+            Audit {
+                four_eyes: enforce_four_eyes,
+                ..audit
+            },
         )
         .await?;
     if decision == Decision::Approved {
-        MetaStore::bump_generation_in(&txn).await?;
+        MetaStore::bump_generation_in(txn).await?;
         // An uninstalled plugin's row goes with the last live row pointing at it (Fáze 5).
         tx.plugin().sweep().await?;
     }
-    txn.commit().await.map_err(db)?;
     Ok(id)
+}
+
+/// The authors of the open change set holding `any_version`, as `txn` sees it.
+pub(super) async fn authors_in(
+    stores: &Stores,
+    txn: &DatabaseTransaction,
+    any_version: Uuid,
+) -> Result<BTreeSet<Option<Uuid>>, DecideError> {
+    let heads = Heads::from_versions(stores.in_txn(txn).version().current().await?);
+    let ids = heads.set_of(any_version).ok_or(DecideError::NotFound)?;
+    Ok(build(&heads, &ids).authors())
 }

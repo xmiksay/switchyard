@@ -52,7 +52,8 @@ are unique across both. Every `member` reads the space; an `editor` or `admin` c
 proposing a **pending version** (credentials, authorizations and external apps stay `admin`'s),
 and an `approver` (or `admin`) approves or rejects a whole change set in the UI, by the hash the
 screen showed. Production keeps running the approved versions; a draft runs only for its author,
-in test runs. `SY_APPROVAL_FOUR_EYES=true` keeps the authors of a set from approving it. A personal
+in test runs. `SY_APPROVAL_FOUR_EYES=true` keeps the authors of a set from approving it; with it off an
+approver may **save and approve** their own change at once (audited as `applied_directly`). A personal
 space has no versions — a change applies at once. Hooks, schedules, external apps and `app`
 authorizations are space-only (`admin`).
 

@@ -72,15 +72,39 @@ pub(crate) fn draft_err(e: DraftError) -> ApiError {
     }
 }
 
-/// Proposes `changes` as `caller` (the version's author).
+/// Proposes `changes` as `caller` (the version's author) — and, when the session asked
+/// `?apply=true` without four eyes, approves them in the same transaction (Fáze H).
 pub(crate) async fn propose(
     state: &AppState,
     caller: &Caller,
     changes: Vec<DraftChange>,
 ) -> Result<Vec<VersionRecord>, ApiError> {
-    versioning::propose(&state.stores(), caller.principal.user_id(), changes)
+    if !caller.apply {
+        return versioning::propose(&state.stores(), caller.principal.user_id(), changes)
+            .await
+            .map_err(draft_err);
+    }
+    let who =
+        crate::authz::can_apply(&caller.principal, state.cfg.approval_four_eyes).map_err(|_| {
+            ApiError::Forbidden(
+                "saving and approving at once takes approver or admin, with four eyes off".into(),
+            )
+        })?;
+    let out = versioning::propose_and_apply(&state.stores(), &who, changes)
         .await
-        .map_err(draft_err)
+        .map_err(|e| match e {
+            versioning::ApplyError::Draft(d) => draft_err(d),
+            versioning::ApplyError::OtherAuthors => ApiError::Conflict(e.to_string()),
+            versioning::ApplyError::Decide(d) => super::changes::decide_err(d),
+        })?;
+    after_approval(state);
+    Ok(out)
+}
+
+/// What follows every approval: a switched authorization or app must not keep serving tokens
+/// minted under the old one.
+pub(crate) fn after_approval(state: &AppState) {
+    state.tokens.clear();
 }
 
 pub(crate) async fn object(

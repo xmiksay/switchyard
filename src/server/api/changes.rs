@@ -253,7 +253,7 @@ fn forbidden(d: Denied, what: &str) -> ApiError {
     }
 }
 
-fn decide_err(e: DecideError) -> ApiError {
+pub(super) fn decide_err(e: DecideError) -> ApiError {
     match e {
         DecideError::NotFound => ApiError::NotFound(e.to_string()),
         DecideError::Stale => ApiError::Conflict(e.to_string()),
@@ -299,8 +299,7 @@ async fn decide(
         other => return Err(ApiError::NotFound(format!("no decision {other:?}"))),
     };
     if decision == Decision::Approved {
-        // A switched authorization or app must not keep serving tokens minted under the old one.
-        state.tokens.clear();
+        super::drafts::after_approval(&state);
     }
     Ok(Json(DecidedView {
         change_set_id: id,
@@ -316,6 +315,8 @@ struct HistoryView {
     hash: String,
     author: Option<Uuid>,
     change_set_id: Option<Uuid>,
+    /// Its author saved and approved it at once, without review (Fáze H).
+    applied_directly: bool,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     content: Value,
@@ -331,10 +332,16 @@ async fn history(
     let slug: Slug = slug
         .parse()
         .map_err(|_| ApiError::NotFound("not found".into()))?;
-    let versions = state
-        .stores()
+    let stores = state.stores();
+    let versions = stores
         .version()
         .history(kind, &slug)
+        .await
+        .map_err(ApiError::from_store)?;
+    let sets: Vec<Uuid> = versions.iter().filter_map(|v| v.change_set).collect();
+    let direct = stores
+        .version()
+        .applied_directly(&sets)
         .await
         .map_err(ApiError::from_store)?;
     Ok(Json(
@@ -347,6 +354,7 @@ async fn history(
                 hash: v.hash,
                 author: v.author,
                 change_set_id: v.change_set,
+                applied_directly: v.change_set.is_some_and(|id| direct.contains(&id)),
                 created_at: v.created_at,
                 updated_at: v.updated_at,
                 content: v.content,

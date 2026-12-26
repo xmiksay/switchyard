@@ -9,7 +9,8 @@
 //!
 //! `version_pins` records which version of each dependency a version was made against (the hash
 //! covers them). `change_sets` audits every decision (approve / reject / discard); a version gets
-//! its `change_set_id` when the decision closes it.
+//! its `change_set_id` when the decision closes it. `applied_directly` marks a set its author
+//! proposed and approved at once ("save and approve", Fáze H, only without four eyes).
 //!
 //! `versions.sealed` holds the credential or client secret of an object that has no approved
 //! version yet (AAD `versions\0sealed\0<id>`), re-sealed into the live row on approval;
@@ -53,7 +54,8 @@ const UP: &[&str] = &[
         set_hash   text        NOT NULL,
         decided_by uuid        NULL REFERENCES users(id) ON DELETE SET NULL,
         decided_at timestamptz NOT NULL DEFAULT now(),
-        four_eyes  boolean     NOT NULL
+        four_eyes  boolean     NOT NULL,
+        applied_directly boolean NOT NULL DEFAULT false
     )",
     "CREATE TABLE versions (
         id            uuid        PRIMARY KEY,

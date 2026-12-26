@@ -84,6 +84,10 @@ pub struct Caller {
     pub delegation: Delegation,
     /// The agent run whose run token this is (Fáze 7): a tool call is a child of that run.
     pub agent_run: Option<AgentRun>,
+    /// The session asked `?apply=true` ("save and approve", Fáze H): a space write proposes and
+    /// approves at once (`api::drafts::propose`). Only the session extractor sets it, so the MCP
+    /// control plane, the CLI and plugins only ever propose.
+    pub apply: bool,
 }
 
 /// The agent run behind a run token.
@@ -102,6 +106,7 @@ impl Caller {
             principal,
             delegation: Delegation::None,
             agent_run: None,
+            apply: false,
         }
     }
 
@@ -118,6 +123,7 @@ impl Caller {
             principal: Principal::cli(),
             delegation: Delegation::None,
             agent_run: None,
+            apply: false,
         }
     }
 
@@ -171,8 +177,11 @@ impl FromRequestParts<AppState> for Caller {
         let Some(token) = session_token else {
             return Err((StatusCode::UNAUTHORIZED, "no session cookie"));
         };
+        let apply = parts.uri.query().is_some_and(|q| {
+            url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| k == "apply" && v == "true")
+        });
         match auth::resolve_session(state, token).await {
-            Ok(Some(caller)) => Ok(caller),
+            Ok(Some(caller)) => Ok(Caller { apply, ..caller }),
             Ok(None) => Err((StatusCode::UNAUTHORIZED, "invalid or expired session")),
             Err(e) => {
                 tracing::error!(error = %e, "Caller extractor: session lookup failed");

@@ -79,3 +79,15 @@ export const api = {
   put: <T>(path: string, body?: unknown): Promise<T> => request<T>("PUT", path, body),
   delete: <T = void>(path: string): Promise<T> => request<T>("DELETE", path),
 };
+
+/** Options of a definition write. `apply` asks the server to save and approve a space change at
+ * once (`?apply=true`, roadmap Fáze H) — only offered while `MeView.can_apply`. */
+export interface WriteOpts {
+  apply?: boolean;
+}
+
+/** `path` with `?apply=true` when `opts` asks for it. */
+export function writePath(path: string, opts?: WriteOpts): string {
+  if (!opts?.apply) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}apply=true`;
+}

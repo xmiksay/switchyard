@@ -22,7 +22,8 @@ import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
 const store = useAgentsStore();
-const roles = useSessionStore().me?.roles ?? [];
+const session = useSessionStore();
+const roles = session.me?.roles ?? [];
 const scope = ref<ScopeKind>(roles.includes("editor") || roles.includes("admin") ? "space" : "personal");
 const slugInput = ref(props.slug ?? "");
 const form = ref<AgentSpec>(blankAgent());
@@ -87,15 +88,18 @@ function collect(): string[] {
   return [];
 }
 
-async function submit(): Promise<void> {
+/** "Save and approve" (Fáze H): an approver while four eyes are off, for a space object. */
+const canApply = computed(() => Boolean(session.me?.can_apply) && scope.value === "space");
+
+async function submit(apply = false): Promise<void> {
   if (slugProblem.value) return;
   errors.value = collect();
   if (errors.value.length) return;
   submitting.value = true;
   try {
     const slug = props.mode === "create" ? slugInput.value : props.slug!;
-    if (props.mode === "create") await store.create(slug, { ...form.value, scope: scope.value });
-    else await store.update(slug, form.value);
+    if (props.mode === "create") await store.create(slug, { ...form.value, scope: scope.value }, { apply });
+    else await store.update(slug, form.value, { apply });
     router.push(`/agents/${slug}`);
   } catch (e) {
     errors.value = e instanceof ApiError ? e.messages : ["request failed"];
@@ -114,7 +118,7 @@ async function submit(): Promise<void> {
       :back="{ to: '/agents', label: 'agents' }"
     />
     <ValidationErrors :errors="errors" />
-    <form class="flex flex-col gap-6" @submit.prevent="submit">
+    <form class="flex flex-col gap-6" @submit.prevent="submit(false)">
       <DetailSection title="basics">
         <div class="grid grid-cols-2 gap-4">
           <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
@@ -180,7 +184,8 @@ async function submit(): Promise<void> {
           <FormField label="queue ttl (ms)" required><input v-model.number="form.queue_ttl_ms" type="number" :class="fieldClass" /></FormField>
         </div>
       </DetailSection>
-      <div><button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save draft" }}</button></div>
+      <div><button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save draft" }}</button>
+        <button v-if="canApply" type="button" :disabled="submitting" :class="primaryButtonClass" @click="submit(true)">save and approve</button></div>
     </form>
   </div>
 </template>

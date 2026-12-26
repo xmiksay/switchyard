@@ -271,6 +271,8 @@ export interface MeView {
   /** The raw permission claim, exactly as the IdP (or a dev user) sent it. */
   perms: string[];
   login: "oidc" | "password";
+  /** May "save and approve" a space change at once (`?apply=true`, Fáze H). */
+  can_apply: boolean;
 }
 
 // --- GET /api/grants?kind=mcp ------------------------------------------------------------------

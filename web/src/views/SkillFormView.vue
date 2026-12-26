@@ -19,7 +19,8 @@ import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
 const store = useSkillsStore();
-const roles = useSessionStore().me?.roles ?? [];
+const session = useSessionStore();
+const roles = session.me?.roles ?? [];
 const scope = ref<ScopeKind>(roles.includes("editor") || roles.includes("admin") ? "space" : "personal");
 const slugInput = ref(props.slug ?? "");
 const form = ref<SkillSpec>({ description: "", body: "", files: {} });
@@ -41,7 +42,10 @@ onMounted(async () => {
   }
 });
 
-async function submit(): Promise<void> {
+/** "Save and approve" (Fáze H): an approver while four eyes are off, for a space object. */
+const canApply = computed(() => Boolean(session.me?.can_apply) && scope.value === "space");
+
+async function submit(apply = false): Promise<void> {
   if (slugProblem.value) return;
   const files = parseJsonField<Record<string, string>>("files", filesText.value, "object");
   if ("error" in files) {
@@ -52,8 +56,8 @@ async function submit(): Promise<void> {
   submitting.value = true;
   errors.value = [];
   try {
-    if (props.mode === "create") await store.create(slugInput.value, { ...form.value, scope: scope.value });
-    else if (props.slug) await store.update(props.slug, form.value);
+    if (props.mode === "create") await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
+    else if (props.slug) await store.update(props.slug, form.value, { apply });
     router.push("/skills");
   } catch (e) {
     errors.value = e instanceof ApiError ? e.messages : ["request failed"];
@@ -68,7 +72,7 @@ async function submit(): Promise<void> {
   <div v-else>
     <PageHeader :title="mode === 'create' ? 'New Skill' : `Edit ${props.slug}`" subtitle="skill — SKILL.md and its files" :back="{ to: '/skills', label: 'skills' }" />
     <ValidationErrors :errors="errors" />
-    <form class="flex flex-col gap-6" @submit.prevent="submit">
+    <form class="flex flex-col gap-6" @submit.prevent="submit(false)">
       <DetailSection title="identity">
         <div class="flex flex-col gap-4">
           <FormField v-if="mode === 'create'" label="slug" required :errors="slugProblem ? [slugProblem] : []">
@@ -91,7 +95,8 @@ async function submit(): Promise<void> {
       <DetailSection title="files (JSON: relative path → text)">
         <textarea v-model="filesText" rows="6" class="font-mono" :class="textareaClass" />
       </DetailSection>
-      <div><button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save" }}</button></div>
+      <div><button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save" }}</button>
+        <button v-if="canApply" type="button" :disabled="submitting" :class="primaryButtonClass" @click="submit(true)">save and approve</button></div>
     </form>
   </div>
 </template>

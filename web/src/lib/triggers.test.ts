@@ -3,7 +3,7 @@ import type { HmacVerify, MeView } from "@/api";
 import { canManageTrigger, cronShapeProblem, defaultVerify, signedPreview, verifyProblems } from "./triggers";
 
 function me(roles: MeView["roles"], id = "u1"): MeView {
-  return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc" };
+  return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false };
 }
 
 describe("verifyProblems", () => {

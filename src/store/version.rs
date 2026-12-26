@@ -15,8 +15,8 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::entity::{change_sets, version_pins, versions};
-use crate::model::{Decision, ObjectKind, Slug, VersionRecord, VersionStatus};
+use crate::entity::{version_pins, versions};
+use crate::model::{ObjectKind, Slug, VersionRecord, VersionStatus};
 use crate::secret::{Aad, Sealed, Secret, SecretBackend};
 
 use super::conn::Conn;
@@ -36,7 +36,7 @@ fn aad(id: Uuid) -> Aad<'static> {
 
 #[derive(Clone)]
 pub struct VersionStore<C> {
-    db: C,
+    pub(super) db: C,
     secrets: Arc<dyn SecretBackend>,
 }
 
@@ -198,63 +198,6 @@ impl<C: Conn> VersionStore<C> {
                 "the draft".to_owned(),
             ))?;
         Ok(())
-    }
-
-    /// Closes `pending` with `decision`: writes the audit row and moves every version to the
-    /// decision's status. An approval first supersedes `previous` (the objects' approved
-    /// versions). Returns the change set id.
-    pub(crate) async fn close(
-        &self,
-        pending: &[Uuid],
-        previous: &[Uuid],
-        decision: Decision,
-        by: Option<Uuid>,
-        set_hash: &str,
-        four_eyes: bool,
-    ) -> Result<Uuid, StoreError> {
-        let id = Uuid::new_v4();
-        change_sets::ActiveModel {
-            id: Set(id),
-            decision: Set(decision.as_str().to_owned()),
-            set_hash: Set(set_hash.to_owned()),
-            decided_by: Set(by),
-            decided_at: Set(Utc::now().into()),
-            four_eyes: Set(four_eyes),
-        }
-        .insert(&self.db)
-        .await
-        .map_err(db_err("version::close"))?;
-        if decision == Decision::Approved && !previous.is_empty() {
-            versions::Entity::update_many()
-                .col_expr(versions::Column::Status, "superseded".into())
-                .filter(versions::Column::Id.is_in(previous.iter().copied()))
-                .exec(&self.db)
-                .await
-                .map_err(db_err("version::close"))?;
-        }
-        versions::Entity::update_many()
-            .col_expr(versions::Column::Status, decision.status().as_str().into())
-            .col_expr(versions::Column::ChangeSetId, Some(id).into())
-            .col_expr(
-                versions::Column::Sealed,
-                Option::<serde_json::Value>::None.into(),
-            )
-            .filter(versions::Column::Id.is_in(pending.iter().copied()))
-            .exec(&self.db)
-            .await
-            .map_err(db_err("version::close"))?;
-        // A draft's state layer dies with its version's decision (design §5).
-        for layer in pending {
-            self.db
-                .execute(Statement::from_sql_and_values(
-                    self.db.get_database_backend(),
-                    "DELETE FROM state_entries WHERE layer = $1",
-                    [(*layer).into()],
-                ))
-                .await
-                .map_err(db_err("version::close"))?;
-        }
-        Ok(id)
     }
 
     /// Stores (or clears) the secret riding with a not-yet-approved version.

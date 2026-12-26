@@ -5,7 +5,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
 import { ApiError } from "@/api";
-import type { Creatable } from "@/api";
+import type { Creatable, WriteOpts } from "@/api";
 
 export interface SlugResourceApi<T> {
   list(): Promise<T[]>;
@@ -15,9 +15,9 @@ export interface SlugResourceApi<T> {
 /** The write half — every definition store's API module already shapes up as this. */
 export interface WritableResourceApi<T, D> extends SlugResourceApi<T> {
   /** `scope` picks where a new definition goes; updates never change it. */
-  create(slug: string, def: Creatable<D>): Promise<T>;
-  update(slug: string, def: D): Promise<T>;
-  remove(slug: string): Promise<void>;
+  create(slug: string, def: Creatable<D>, opts?: WriteOpts): Promise<T>;
+  update(slug: string, def: D, opts?: WriteOpts): Promise<T>;
+  remove(slug: string, opts?: WriteOpts): Promise<void>;
 }
 
 function messageOf(e: unknown): string {
@@ -89,21 +89,21 @@ export function createResourceStore<T extends { slug: string }, D>(
     }
 
     /** Throws `ApiError` on failure — see this factory's own doc for why that's deliberate. */
-    async function create(slug: string, def: Creatable<D>): Promise<T> {
-      const item = await resource.create(slug, def);
+    async function create(slug: string, def: Creatable<D>, opts?: WriteOpts): Promise<T> {
+      const item = await resource.create(slug, def, opts);
       items.value = [...items.value, item];
       return item;
     }
 
-    async function update(slug: string, def: D): Promise<T> {
-      const item = await resource.update(slug, def);
+    async function update(slug: string, def: D, opts?: WriteOpts): Promise<T> {
+      const item = await resource.update(slug, def, opts);
       const idx = items.value.findIndex((i) => i.slug === slug);
       items.value = idx >= 0 ? items.value.map((existing, i) => (i === idx ? item : existing)) : [...items.value, item];
       return item;
     }
 
-    async function remove(slug: string): Promise<void> {
-      await resource.remove(slug);
+    async function remove(slug: string, opts?: WriteOpts): Promise<void> {
+      await resource.remove(slug, opts);
       items.value = items.value.filter((i) => i.slug !== slug);
     }
 

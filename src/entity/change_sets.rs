@@ -13,6 +13,8 @@ pub struct Model {
     pub decided_by: Option<Uuid>,
     pub decided_at: DateTimeWithTimeZone,
     pub four_eyes: bool,
+    /// Proposed and approved in one step by its author (Fáze H, without four eyes).
+    pub applied_directly: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

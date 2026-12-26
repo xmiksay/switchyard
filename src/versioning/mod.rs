@@ -13,6 +13,7 @@
 //! validating a draft, previewing a set's tools and planning a draft run materialize into a
 //! transaction that is rolled back.
 
+pub mod apply;
 pub mod approve;
 pub mod content;
 pub mod draft;
@@ -24,6 +25,7 @@ pub mod materialize;
 pub mod preview;
 pub mod read;
 
+pub use apply::{ApplyError, propose_and_apply};
 pub use approve::{
     ChangeEntry, ChangeKind, ChangeSet, DecideError, approve, change_sets, discard, load_set,
     reject,

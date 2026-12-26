@@ -40,6 +40,15 @@ pub fn can_approve(caller: &Principal) -> Result<Approver, Denied> {
     }
 }
 
+/// "Save and approve" (Fáze H): approving one's own change as it is proposed, only while four
+/// eyes are off (`SY_APPROVAL_FOUR_EYES=false`) and only for who may approve at all.
+pub fn can_apply(caller: &Principal, four_eyes: bool) -> Result<Approver, Denied> {
+    if four_eyes {
+        return Err(Denied::Forbidden);
+    }
+    can_approve(caller)
+}
+
 /// Discarding a change set (drafts are shared, T11): anyone who may write or approve the space.
 pub fn can_discard(caller: &Principal) -> Result<Uuid, Denied> {
     let Some(user_id) = caller.user_id() else {
@@ -164,6 +173,20 @@ mod tests {
         let me = p(&["member"]);
         let mine = me.personal_scope().unwrap();
         assert!(can_write_credentials(&me, &mine).is_ok());
+    }
+
+    #[test]
+    fn apply_needs_an_approver_and_no_four_eyes() {
+        assert!(can_apply(&p(&["member", "editor", "approver"]), false).is_ok());
+        assert!(can_apply(&p(&["member", "admin"]), false).is_ok());
+        assert_eq!(
+            can_apply(&p(&["member", "admin"]), true).err(),
+            Some(Denied::Forbidden)
+        );
+        assert_eq!(
+            can_apply(&p(&["member", "editor"]), false).err(),
+            Some(Denied::Forbidden)
+        );
     }
 
     #[test]

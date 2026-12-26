@@ -35,11 +35,11 @@ const endpoint = store.bySlug(props.slug);
 const deleting = ref(false);
 const deleteErrors = ref<string[]>([]);
 
-async function remove(): Promise<void> {
+async function remove(apply = false): Promise<void> {
   deleting.value = true;
   deleteErrors.value = [];
   try {
-    await store.remove(props.slug);
+    await store.remove(props.slug, { apply });
     router.push("/endpoints");
   } catch (e) {
     deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
@@ -77,7 +77,7 @@ function targetLink(t: PackAliasTarget): { to: string; label: string } {
         </RouterLink>
         <template v-if="canWrite(session.me, endpoint)">
           <RouterLink :to="`/endpoints/${endpoint.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
-          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+          <ConfirmButton label="delete" :pending="deleting" :alt="session.me?.can_apply && endpoint?.scope === 'space' ? 'delete now' : undefined" @confirm="remove()" @confirm-alt="remove(true)" />
         </template>
         <ScopeBadge :item="endpoint" />
       </template>

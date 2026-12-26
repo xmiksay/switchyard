@@ -223,7 +223,11 @@ endpoints. Pending versions connected by references form a **change set**, decid
 `409` if it moved; an `editor` discards). Approval materializes the set through the ordinary stores
 in **one transaction** (`Stores::in_txn`, every space row stamped with its `version_id`; `CHECK`
 space ⇒ `version_id`), validates (pack + every space endpoint's plan, `422`) and bumps the generation
-once. `SY_APPROVAL_FOUR_EYES` (default off) bars a set's authors. Credentials, client secrets and
+once. `SY_APPROVAL_FOUR_EYES` (default off) bars a set's authors. With it off, an
+approver/admin session may **save and approve** at once (`?apply=true` → `Caller::apply` →
+`api::drafts::propose` → `versioning::propose_and_apply`: propose + `approve::decide_in` in one
+transaction, `change_sets.applied_directly`; `409` when the set holds someone else's draft;
+`/api/me` `can_apply`). Credentials, client secrets and
 expiry are not versioned: approved objects change at once (admin), new ones carry a sealed secret on
 the draft (`versions.sealed`). Space views show the pending version with a `pending` block. A test
 run over a pending version is a **draft run** (`server::api::draft_run`): author only, plan built

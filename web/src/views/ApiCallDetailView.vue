@@ -48,11 +48,11 @@ const testing = ref(false);
 const deleting = ref(false);
 const deleteErrors = ref<string[]>([]);
 
-async function remove(): Promise<void> {
+async function remove(apply = false): Promise<void> {
   deleting.value = true;
   deleteErrors.value = [];
   try {
-    await store.remove(props.slug);
+    await store.remove(props.slug, { apply });
     router.push("/api-calls");
   } catch (e) {
     deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
@@ -74,7 +74,7 @@ async function remove(): Promise<void> {
         </button>
         <template v-if="canWrite(session.me, call)">
           <RouterLink :to="`/api-calls/${call.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
-          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+          <ConfirmButton label="delete" :pending="deleting" :alt="session.me?.can_apply && call?.scope === 'space' ? 'delete now' : undefined" @confirm="remove()" @confirm-alt="remove(true)" />
         </template>
         <ScopeBadge :item="call" />
       </template>

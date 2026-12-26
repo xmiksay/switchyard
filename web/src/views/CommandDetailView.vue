@@ -32,11 +32,11 @@ function load(): void {
 }
 onMounted(load);
 
-async function remove(): Promise<void> {
+async function remove(apply = false): Promise<void> {
   deleting.value = true;
   deleteErrors.value = [];
   try {
-    await store.remove(props.slug);
+    await store.remove(props.slug, { apply });
     router.push("/commands");
   } catch (e) {
     deleteErrors.value = e instanceof ApiError ? e.messages : ["request failed"];
@@ -57,7 +57,7 @@ async function remove(): Promise<void> {
         </button>
         <template v-if="canWrite(session.me, command)">
           <RouterLink :to="`/commands/${command.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
-          <ConfirmButton label="delete" :pending="deleting" @confirm="remove" />
+          <ConfirmButton label="delete" :pending="deleting" :alt="session.me?.can_apply && command?.scope === 'space' ? 'delete now' : undefined" @confirm="remove()" @confirm-alt="remove(true)" />
         </template>
         <ScopeBadge :item="command" />
       </template>

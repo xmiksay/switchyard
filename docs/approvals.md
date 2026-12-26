@@ -96,6 +96,14 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   (`author = NULL`) nikoho neblokuje. Uložení beze změny (obsah shodný s čekající verzí) je
   no-op: nevznikne nová verze a nezmění se autor ani `updated_at`, takže si autorství nikdo
   nepřevezme opětovným uložením.
+- **Uložit a schválit (Fáze H):** při vypnutých čtyřech očích smí `approver`/`admin` space
+  změnu uložit a rovnou schválit (`?apply=true` na zápisové routě, tlačítko „save and approve“,
+  u mazání „delete now“; `GET /api/me` → `can_apply`). Návrh a rozhodnutí proběhnou v **jedné
+  transakci** stejnou cestou jako běžné schválení (`versioning::propose_and_apply`): verze,
+  piny a hash zůstávají, `change_sets` řádek má `decided_by` = autor a `applied_directly =
+  true` (historie objektu ho ukazuje). Sada s cizí čekající verzí je `409` (schvaluje se
+  v Changes), nevalidní `422`, se zapnutými čtyřmi očima nebo bez práva schvalovat `403` — a nic
+  se nezapíše. Jen session; MCP control plane, CLI a `plugin apply` dál jen navrhují.
 - **Zápis:** `editor` a `admin` navrhují space drafty (API, MCP control plane, `import
   --space`, `make seed`); autorizace, externí aplikace a credentialy dál jen `admin`.
   Credential, client secret a expirace nejsou součást verze (T7): u schváleného objektu se

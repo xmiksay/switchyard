@@ -5,8 +5,12 @@
 import { ref } from "vue";
 import { dangerButtonClass, ghostButtonClass } from "@/lib/formStyle";
 
-const props = withDefaults(defineProps<{ label: string; pending?: boolean }>(), { pending: false });
-const emit = defineEmits<{ confirm: [] }>();
+// `alt` offers a second way to confirm once armed (a space delete's "delete now", Fáze H).
+const props = withDefaults(defineProps<{ label: string; pending?: boolean; alt?: string }>(), {
+  pending: false,
+  alt: undefined,
+});
+const emit = defineEmits<{ confirm: []; confirmAlt: [] }>();
 
 const armed = ref(false);
 let disarmTimer: ReturnType<typeof setTimeout> | undefined;
@@ -20,6 +24,12 @@ function click(): void {
   }
   armed.value = true;
   disarmTimer = setTimeout(() => (armed.value = false), 4000);
+}
+
+function clickAlt(): void {
+  clearTimeout(disarmTimer);
+  armed.value = false;
+  emit("confirmAlt");
 }
 
 function cancel(): void {
@@ -38,6 +48,7 @@ function cancel(): void {
     >
       {{ pending ? "working…" : armed ? "click again to confirm" : label }}
     </button>
+    <button v-if="armed && alt" type="button" :class="dangerButtonClass" @click="clickAlt">{{ alt }}</button>
     <button v-if="armed" type="button" :class="ghostButtonClass" @click="cancel">cancel</button>
   </span>
 </template>
