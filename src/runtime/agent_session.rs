@@ -20,7 +20,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::agent::chat::{self, ChatAuthor};
@@ -158,6 +158,7 @@ impl Executor {
     ) -> (ExecOutcome, bool) {
         let (input_tx, input) = mpsc::channel(4);
         let (turns, mut turn_rx) = mpsc::channel(16);
+        let (flush_tx, flush_rx) = mpsc::channel(1);
         job.session = Some(SessionIo { input, turns });
         // Weak: the line channel closes when the job's own sender goes, not when this one does.
         let lines = job.lines.as_ref().map(mpsc::Sender::downgrade);
@@ -194,6 +195,13 @@ impl Executor {
                     report = turn_rx.recv() => {
                         // The job ended (its sender went with it).
                         let Some(report) = report else { return };
+                        // The turn's chat is in the line channel already (the runner hands on
+                        // its lines before its end): stored before the turn counts, so a Stop
+                        // right after it cannot drop them with the run's body.
+                        let (ack, stored) = oneshot::channel();
+                        if flush_tx.send(ack).await.is_ok() {
+                            let _ = stored.await;
+                        }
                         if let Err(e) = sessions.record_turn(s.id, link.run_id, &report).await {
                             tracing::error!(error = %e, session = %s.id, "recording a turn failed");
                         }
@@ -205,7 +213,7 @@ impl Executor {
             }
         };
         let (done, ()) = tokio::join!(
-            self.dispatch_job(job, lines_rx, link, secrets, max_duration),
+            self.dispatch_job(job, lines_rx, link, secrets, max_duration, Some(flush_rx)),
             converse
         );
         done

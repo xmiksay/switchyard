@@ -183,7 +183,7 @@ impl Executor {
             session: None,
         };
         let (outcome, events_cut) = self
-            .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
+            .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration, None)
             .await;
         let f = match job_result::not_finished(outcome, &secrets, max_output) {
             Ok(f) => f,
@@ -211,7 +211,8 @@ impl Executor {
     }
 
     /// Hands `job` to the backend: `running` when its first process starts, live output stored
-    /// up to `job.max_output_bytes` per stream (`true`: a stream was cut).
+    /// up to `job.max_output_bytes` per stream (`true`: a stream was cut); `flush` stores what
+    /// came so far on request (a session's turn).
     pub(super) async fn dispatch_job(
         &self,
         job: Job,
@@ -219,6 +220,7 @@ impl Executor {
         link: &RunLink<'_>,
         secrets: Vec<Vec<u8>>,
         max_duration: Duration,
+        flush: Option<tokio::sync::mpsc::Receiver<super::command_output::FlushRequest>>,
     ) -> (ExecOutcome, bool) {
         let live = super::command_output::consume(
             lines_rx,
@@ -227,6 +229,7 @@ impl Executor {
             link.events.clone(),
             secrets,
             job.max_output_bytes,
+            flush,
         );
         let (tx, rx) = oneshot::channel();
         let runs = self.stores.run();

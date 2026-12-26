@@ -313,7 +313,7 @@ impl Executor {
                     .await
             }
             None => {
-                self.dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)
+                self.dispatch_job(job, lines_rx, link, secrets.clone(), max_duration, None)
                     .await
             }
         };
