@@ -170,7 +170,8 @@ pub fn project_dir_name(cwd: &Path) -> String {
 }
 
 /// Removes every expired session workspace under `workdir` (and its transcript under
-/// `config_dir`, when the CLI keeps them outside the workspace). Returns how many went.
+/// `config_dir`, when the CLI keeps them outside the workspace). Returns how many went. An entry
+/// that cannot be read or removed is logged and skipped, so it never holds up the others.
 pub fn sweep(workdir: &Path, config_dir: Option<&Path>, now: SystemTime) -> std::io::Result<usize> {
     let dir = workdir.join(SESSIONS_DIR);
     let entries = match std::fs::read_dir(&dir) {
@@ -180,27 +181,50 @@ pub fn sweep(workdir: &Path, config_dir: Option<&Path>, now: SystemTime) -> std:
     };
     let mut removed = 0;
     for entry in entries {
-        let entry = entry?;
-        let root = entry.path();
-        let is_session = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|n| uuid::Uuid::parse_str(n).is_ok());
-        if !is_session || !entry.file_type()?.is_dir() || !Workspace::session_expired(&root, now) {
-            continue;
-        }
-        if let Some(config) = config_dir {
-            let transcript = config
-                .join("projects")
-                .join(project_dir_name(&root.join("ws")));
-            if transcript.is_dir() {
-                std::fs::remove_dir_all(&transcript)?;
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!(dir = %dir.display(), error = %e, "runner: reading a session entry failed");
+                continue;
             }
+        };
+        match sweep_one(&entry, config_dir, now) {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(
+                path = %entry.path().display(),
+                error = %e,
+                "runner: sweeping a session workspace failed"
+            ),
         }
-        std::fs::remove_dir_all(&root)?;
-        removed += 1;
     }
     Ok(removed)
+}
+
+/// Removes one expired session workspace (`true`), leaving anything else in place.
+fn sweep_one(
+    entry: &std::fs::DirEntry,
+    config_dir: Option<&Path>,
+    now: SystemTime,
+) -> std::io::Result<bool> {
+    let root = entry.path();
+    let is_session = entry
+        .file_name()
+        .to_str()
+        .is_some_and(|n| uuid::Uuid::parse_str(n).is_ok());
+    if !is_session || !entry.file_type()?.is_dir() || !Workspace::session_expired(&root, now) {
+        return Ok(false);
+    }
+    if let Some(config) = config_dir {
+        let transcript = config
+            .join("projects")
+            .join(project_dir_name(&root.join("ws")));
+        if transcript.is_dir() {
+            std::fs::remove_dir_all(&transcript)?;
+        }
+    }
+    std::fs::remove_dir_all(&root)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -227,6 +251,34 @@ mod tests {
         assert!(base.join(SESSIONS_DIR).join(live.to_string()).is_dir());
         assert!(base.join(SESSIONS_DIR).join("not-a-session").is_dir());
         assert_eq!(project_dir_name(Path::new("/a/b.c")), "-a-b-c");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn one_unremovable_session_does_not_stop_the_sweep() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("sy-sweep-{}", uuid::Uuid::new_v4()));
+        let (stuck, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let now = SystemTime::now();
+        let later = now + Duration::from_secs(3600);
+        for id in [stuck, other] {
+            drop(Workspace::session(&base, id, false, later, Duration::from_secs(1)).unwrap());
+        }
+        // A read-only directory with a file in it: `remove_dir_all` fails on it (unless root).
+        let locked = base
+            .join(SESSIONS_DIR)
+            .join(stuck.to_string())
+            .join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("f"), b"x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let swept = sweep(&base, None, now + Duration::from_secs(60)).unwrap();
+        assert!(!base.join(SESSIONS_DIR).join(other.to_string()).exists());
+        let stuck_left = locked.exists();
+        assert_eq!(swept, if stuck_left { 1 } else { 2 });
+        if stuck_left {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let _ = std::fs::remove_dir_all(base);
     }
 }
