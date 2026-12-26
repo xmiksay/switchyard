@@ -56,6 +56,8 @@ pub fn build_router(state: AppState) -> Router {
             axum::routing::post(super::triggers::intake::intake),
         )
         .route("/runner/connect", get(super::runners::connect))
+        .route("/healthz", get(super::health::healthz))
+        .route("/metrics", get(super::health::metrics))
         .nest("/api", api::router())
         .merge(oauth::router())
         .route("/static/{*path}", get(embed::static_handler))

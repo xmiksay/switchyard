@@ -32,6 +32,7 @@ mod grant;
 mod hook;
 mod instance;
 mod meta;
+mod metrics;
 mod oauth;
 mod oauth_tokens;
 mod pending_slug;

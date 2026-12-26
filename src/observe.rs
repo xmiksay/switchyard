@@ -7,6 +7,7 @@
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use tracing::Span;
 use tracing_subscriber::EnvFilter;
@@ -47,3 +48,46 @@ pub async fn log_slow_request(req: Request, next: Next) -> Response {
 }
 
 const SLOW_MS: u128 = 1_000;
+
+/// The background loops whose failures `/metrics` counts (`switchyard_sweep_errors_total`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sweep {
+    Retention,
+    Runs,
+    Runners,
+    Hooks,
+    Schedules,
+}
+
+impl Sweep {
+    pub const ALL: [Sweep; 5] = [
+        Sweep::Retention,
+        Sweep::Runs,
+        Sweep::Runners,
+        Sweep::Hooks,
+        Sweep::Schedules,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Sweep::Retention => "retention",
+            Sweep::Runs => "runs",
+            Sweep::Runners => "runners",
+            Sweep::Hooks => "hooks",
+            Sweep::Schedules => "schedules",
+        }
+    }
+}
+
+// Process-wide on purpose: a counter only grows, and every loop of this process feeds it.
+static SWEEP_ERRORS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// Counts one failure of a background loop, next to its `tracing::error!`.
+pub fn sweep_error(sweep: Sweep) {
+    SWEEP_ERRORS[sweep as usize].fetch_add(1, Ordering::Relaxed);
+}
+
+/// How many failures `sweep` has had since the process started.
+pub fn sweep_errors(sweep: Sweep) -> u64 {
+    SWEEP_ERRORS[sweep as usize].load(Ordering::Relaxed)
+}

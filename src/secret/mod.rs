@@ -62,6 +62,18 @@ pub enum CredError {
     InvalidPathPrefix(&'static str),
 }
 
+/// Whether a presented token equals the expected one, in constant time and independent of either
+/// length: both are hashed first, so a token of another length takes as long to refuse. For
+/// authentication (a hook's `token` preset, `/metrics`), unlike [`Secret`]'s `PartialEq`.
+pub fn ct_eq_hashed(presented: &[u8], expected: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    let (a, b) = (Sha256::digest(presented), Sha256::digest(expected));
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
+}
+
 impl Secret {
     /// Wraps an already-obtained value — one a caller resolved through its own testable
     /// env-lookup indirection (like `config::Config::from_lookup`), one opened out of a sealed
@@ -93,8 +105,9 @@ impl Secret {
         self.0.as_str()
     }
 
-    /// A hook's shared secret as the HMAC key or the token to compare against (Fáze 3) — only
-    /// `trigger::verify` reads it, and nothing it computes leaves the server.
+    /// A shared secret as the HMAC key or the token to compare against — a hook's (Fáze 3,
+    /// `trigger::verify`) or `SY_METRICS_TOKEN` (`server::health`); nothing computed from it
+    /// leaves the server.
     pub(crate) fn expose_for_signature(&self) -> &[u8] {
         self.0.as_bytes()
     }
@@ -212,6 +225,13 @@ mod tests {
         assert!(header.is_sensitive());
         let expected = format!("Basic {}", BASE64_STANDARD.encode(b"client-1:s3cr3t"));
         assert_eq!(header.to_str().expect("ascii"), expected);
+    }
+
+    #[test]
+    fn ct_eq_hashed_compares_whole_values() {
+        assert!(ct_eq_hashed(b"tok", b"tok"));
+        assert!(!ct_eq_hashed(b"tok", b"to"));
+        assert!(!ct_eq_hashed(b"", b"tok"));
     }
 
     #[test]

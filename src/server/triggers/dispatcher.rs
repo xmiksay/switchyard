@@ -41,6 +41,7 @@ pub fn spawn(state: AppState) -> JoinHandle<()> {
                     Ok(None) => break,
                     Err(e) => {
                         tracing::error!(error = %e, "dispatcher: claiming a delivery failed");
+                        crate::observe::sweep_error(crate::observe::Sweep::Hooks);
                         break;
                     }
                 }
@@ -68,6 +69,7 @@ pub async fn process(state: AppState, d: DeliveryRecord) {
         Ok(None) => return,
         Err(e) => {
             tracing::error!(error = %e, "dispatcher: loading the hook failed");
+            crate::observe::sweep_error(crate::observe::Sweep::Hooks);
             return settle(&state, &d, Settle::Failed("internal error".into())).await;
         }
     };
@@ -95,6 +97,7 @@ pub async fn process(state: AppState, d: DeliveryRecord) {
         Ok(mut handle) => {
             if let Err(e) = stores.delivery().set_run(d.id, handle.id()).await {
                 tracing::error!(error = %e, "dispatcher: linking the run failed");
+                crate::observe::sweep_error(crate::observe::Sweep::Hooks);
             }
             match handle.wait(None).await {
                 Some(result) => from_result(&state, &hook, &d, &result).await,
@@ -188,6 +191,7 @@ async fn settle(state: &AppState, d: &DeliveryRecord, outcome: Settle) {
     };
     if let Err(e) = done {
         tracing::error!(error = %e, delivery = %d.id, "dispatcher: settling a delivery failed");
+        crate::observe::sweep_error(crate::observe::Sweep::Hooks);
     }
 }
 

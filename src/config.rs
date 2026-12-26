@@ -93,6 +93,8 @@ pub struct Config {
     pub runners: crate::runner::RunnerConfig,
     /// `SY_AGENT_*` (Fáze 7).
     pub agents: crate::agent::config::AgentConfig,
+    /// `SY_METRICS_TOKEN`: the bearer `/metrics` asks for; unset, `/metrics` is not served.
+    pub metrics_token: Option<crate::secret::Secret>,
 }
 
 impl Config {
@@ -146,6 +148,7 @@ impl Config {
                 "SY_MAX_REQUEST_BYTES",
             )?,
             oidc,
+            metrics_token: get("SY_METRICS_TOKEN").map(crate::secret::Secret::from_raw),
             state: state_limits(&get)?,
             keyring: Keyring::parse(&get("SY_SECRET_KEYS").context(
                 "SY_SECRET_KEYS must be set (kid:base64 of 32 random bytes, e.g. \
@@ -202,6 +205,7 @@ impl Config {
             commands: Default::default(),
             runners: Default::default(),
             agents: Default::default(),
+            metrics_token: None,
         }
     }
 

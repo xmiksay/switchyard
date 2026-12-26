@@ -69,7 +69,7 @@ pub struct DeliveryRecord {
 
 #[derive(Clone)]
 pub struct DeliveryStore {
-    db: DatabaseConnection,
+    pub(super) db: DatabaseConnection,
 }
 
 impl DeliveryStore {

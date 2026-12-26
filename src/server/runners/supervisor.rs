@@ -15,6 +15,7 @@ use crate::server::state::AppState;
 pub async fn end_runner(state: &AppState, id: Uuid) {
     if let Err(e) = state.stores().run().interrupt_leases_of(id).await {
         tracing::error!(error = %e, runner_id = %id, "interrupting a runner's leases failed");
+        crate::observe::sweep_error(crate::observe::Sweep::Runners);
     }
     state.hub.kick(id, ErrorCode::Revoked, "runner_revoked");
 }
@@ -27,7 +28,10 @@ pub async fn sweep(state: &AppState, now: DateTime<Utc>) {
                 state.hub.lost(lease, "runner_lost");
             }
         }
-        Err(e) => tracing::error!(error = %e, "runner sweep: expiring leases failed"),
+        Err(e) => {
+            tracing::error!(error = %e, "runner sweep: expiring leases failed");
+            crate::observe::sweep_error(crate::observe::Sweep::Runners);
+        }
     }
     for id in state.hub.connected().into_keys() {
         let keep = match state.stores().runner().get(id).await {
@@ -35,6 +39,7 @@ pub async fn sweep(state: &AppState, now: DateTime<Utc>) {
             Ok(None) => false,
             Err(e) => {
                 tracing::error!(error = %e, "runner sweep: loading a runner failed");
+                crate::observe::sweep_error(crate::observe::Sweep::Runners);
                 true
             }
         };

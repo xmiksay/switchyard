@@ -25,7 +25,10 @@ pub async fn interrupt_leftovers(runs: &RunStore) {
             runs = n,
             "runs left running by the previous process interrupted"
         ),
-        Err(e) => tracing::error!(error = %e, "interrupting leftover runs failed"),
+        Err(e) => {
+            tracing::error!(error = %e, "interrupting leftover runs failed");
+            crate::observe::sweep_error(crate::observe::Sweep::Runs);
+        }
     }
 }
 
@@ -35,6 +38,7 @@ pub async fn sweep_once(runs: &RunStore, registry: &RunRegistry) -> usize {
         Ok(ids) => ids.into_iter().filter(|id| registry.cancel(*id)).count(),
         Err(e) => {
             tracing::error!(error = %e, "runs supervisor: listing runs to cancel failed");
+            crate::observe::sweep_error(crate::observe::Sweep::Runs);
             0
         }
     }

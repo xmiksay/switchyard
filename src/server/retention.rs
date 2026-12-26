@@ -53,19 +53,28 @@ pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
     {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged expired runs"),
-        Err(e) => tracing::error!(error = %e, "retention: failed to purge expired runs"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge expired runs");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
     }
 
     match SessionStore::new(db.clone()).purge_expired().await {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged expired sessions"),
-        Err(e) => tracing::error!(error = %e, "retention: failed to purge expired sessions"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge expired sessions");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
     }
 
     match SessionStore::new(db.clone()).purge_orphaned_grants().await {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged orphaned session grants"),
-        Err(e) => tracing::error!(error = %e, "retention: failed to purge orphaned grants"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge orphaned grants");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
     }
 
     // O5: an MCP grant lives as long as its OAuth token family (30 days absolute) and goes an
@@ -74,13 +83,19 @@ pub async fn sweep_once(db: &DatabaseConnection, run_retention_days: u32) {
     match SessionStore::new(db.clone()).purge_idle_mcp().await {
         Ok(ids) if ids.is_empty() => {}
         Ok(ids) => tracing::info!(deleted = ids.len(), "retention: purged idle MCP grants"),
-        Err(e) => tracing::error!(error = %e, "retention: failed to purge idle MCP grants"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge idle MCP grants");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
     }
 
     match StateStore::new(db.clone()).purge_expired().await {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged expired state entries"),
-        Err(e) => tracing::error!(error = %e, "retention: failed to purge expired state entries"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge expired state entries");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
     }
 }
 
@@ -98,7 +113,10 @@ pub async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
     {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged hook deliveries"),
-        Err(e) => tracing::error!(error = %e, "retention: failed to purge hook deliveries"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge hook deliveries");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
     }
     match crate::store::ScheduleStore::new(db.clone())
         .purge_firings(before)
@@ -106,6 +124,9 @@ pub async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
     {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged schedule firings"),
-        Err(e) => tracing::error!(error = %e, "retention: failed to purge schedule firings"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge schedule firings");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
     }
 }

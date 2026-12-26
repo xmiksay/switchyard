@@ -7,7 +7,7 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use http::HeaderMap;
-use sha2::{Digest, Sha256, Sha512};
+use sha2::{Sha256, Sha512};
 
 use crate::model::Verify;
 use crate::model::trigger::{HmacAlgorithm, HmacSpec, Preset, SignatureEncoding, TokenSpec};
@@ -124,14 +124,7 @@ fn verify_token(spec: &TokenSpec, secret: &[u8], headers: &HeaderMap) -> Result<
     let presented = raw
         .strip_prefix(spec.prefix.as_str())
         .ok_or(VerifyError::Mismatch)?;
-    // Hashing first makes the comparison length-independent: a token of another length takes
-    // the same time to refuse.
-    let (a, b) = (Sha256::digest(presented.as_bytes()), Sha256::digest(secret));
-    let diff = a
-        .iter()
-        .zip(b.iter())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y));
-    if diff == 0 {
+    if crate::secret::ct_eq_hashed(presented.as_bytes(), secret) {
         Ok(())
     } else {
         Err(VerifyError::Mismatch)

@@ -59,6 +59,7 @@ mod delegation;
 mod draft_runs;
 mod draft_runs_closure;
 mod grant_refresh;
+mod health;
 mod hooks_challenge;
 mod hooks_dedupe;
 mod hooks_dispatch;

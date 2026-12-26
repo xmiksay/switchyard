@@ -286,6 +286,11 @@ impl Hub {
         })
     }
 
+    /// Jobs waiting for a runner (`/metrics`).
+    pub fn queued(&self) -> usize {
+        self.lock().queue.len()
+    }
+
     /// Runners with a live connection.
     pub fn connected(&self) -> BTreeMap<Uuid, usize> {
         let inner = self.lock();

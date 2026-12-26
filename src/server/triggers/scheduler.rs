@@ -113,6 +113,7 @@ pub async fn start(
         .await;
     if let Err(e) = settled {
         tracing::error!(error = %e, "scheduler: settling a firing failed");
+        crate::observe::sweep_error(crate::observe::Sweep::Schedules);
     }
     run
 }
@@ -123,6 +124,7 @@ pub fn spawn(state: AppState) -> JoinHandle<()> {
         loop {
             if let Err(e) = tick(&state, Utc::now()).await {
                 tracing::error!(error = %e, "scheduler: tick failed");
+                crate::observe::sweep_error(crate::observe::Sweep::Schedules);
             }
             let wait = match state.stores().schedule().next_due().await {
                 Ok(Some(at)) => (at - Utc::now()).to_std().unwrap_or(Duration::ZERO),

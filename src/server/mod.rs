@@ -5,6 +5,7 @@ pub mod auth;
 pub mod embed;
 pub mod error;
 pub mod grant;
+pub mod health;
 pub mod identity;
 pub mod login;
 pub mod login_oidc;

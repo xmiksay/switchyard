@@ -194,6 +194,7 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 | `SY_FEDERATED_TOKEN_FILE` | workload-identity token file for `federated` external apps (default `AZURE_FEDERATED_TOKEN_FILE`) |
 | `SY_PASSWORD_LOGIN` | dev/test only: the local password form, off by default |
 | `SY_STATE_MAX_VALUE_BYTES` / `SY_STATE_MAX_KEYS` / `SY_STATE_MAX_COMPARES` | optional script state store limits (64 KiB / 10 000 keys per scope / 10 compares per run) |
+| `SY_METRICS_TOKEN` | the bearer `GET /metrics` (Prometheus text) asks for; unset, it is not served. `GET /healthz` needs none |
 | `SY_RUN_MAX_DURATION` / `SY_API_MAX_WAIT` | the run watchdog in seconds (300) / the cap of `?wait=` on `/api/v1` in seconds (120) |
 | `SY_COMMAND_MAX_DURATION` / `SY_COMMAND_MAX_OUTPUT_BYTES` | ceilings over a command's own `max_duration` (3600 s) and per-stream output (1 MiB); the daemon reads them too |
 | `SY_PERSONAL_RUNNERS` | members may register runners of their own for their personal commands (default `true`) |
