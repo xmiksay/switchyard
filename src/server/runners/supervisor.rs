@@ -1,4 +1,4 @@
-//! The runners half of the server's 5 s sweep (roadmap Fáze 6, T10): leases no heartbeat renewed
+//! The runners half of the server's 5 s sweep (roadmap Fáze 6, R6/T10): leases no heartbeat renewed
 //! in time end `interrupted` (`runner_lost`) and their waiters learn it; a connected runner that
 //! may no longer be trusted — revoked, deleted, expired, a personal one whose owner no longer
 //! passes the gate or while personal runners are off — is disconnected and its leases end

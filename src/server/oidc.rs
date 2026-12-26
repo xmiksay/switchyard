@@ -2,7 +2,7 @@
 //! login IdP here — not to be confused with [`super::oauth`], where it is the authorization
 //! server for MCP clients.
 //!
-//! **Permissions come from the ID token** (roadmap O2), read from the claim named by
+//! **Permissions come from the ID token** (roadmap R2a/O2), read from the claim named by
 //! `SY_OIDC_PERMS_CLAIM`. The token is not signature-checked: OIDC Core §3.1.3.7 permits that when
 //! it arrives straight from the token endpoint over TLS, which is the only way this module ever
 //! obtains one — `SY_OIDC_ISSUER` and the discovered endpoints must be https (plain http
@@ -129,7 +129,7 @@ struct TokenResponse {
     expires_in: Option<u64>,
 }
 
-/// What a token-endpoint response yields. The access token is the caller's T0 (`aud` =
+/// What a token-endpoint response yields. The access token is the caller's identity/T0 (`aud` =
 /// switchyard when `SY_OIDC_EXTRA_SCOPES` asks for switchyard's scope): the assertion a delegated
 /// authorization exchanges (OBO / token exchange). It stays a [`Secret`].
 pub struct Tokens {

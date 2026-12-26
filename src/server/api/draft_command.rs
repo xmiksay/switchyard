@@ -3,7 +3,7 @@
 //! service, authorization or that authorization's app), differs from the approved state: then
 //! only an approver or admin author runs it — an editor has the argv preview. A never-approved
 //! authorization is never used. An approved, unchanged command runs as its author could run it in
-//! production (B1): as an approver/admin, or through an approved endpoint they may call.
+//! production (§4/B1): as an approver/admin, or through an approved endpoint they may call.
 
 use std::collections::BTreeMap;
 

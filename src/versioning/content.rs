@@ -1,6 +1,6 @@
-//! The canonical content of a version, per kind (T2: the pack shapes, plus small structs for
+//! The canonical content of a version, per kind (R2c/T2: the pack shapes, plus small structs for
 //! the kinds a pack does not carry). Content never holds a secret: a credential, client secret or
-//! expiry lives in the live row (or, before the first approval, beside the version) — T7.
+//! expiry lives in the live row (or, before the first approval, beside the version) — R2c/T7.
 //!
 //! References are slugs; [`Content::refs`] lists them so the pins, the cascade and the change-set
 //! graph can follow them.

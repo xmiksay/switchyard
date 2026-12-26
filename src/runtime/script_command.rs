@@ -1,4 +1,4 @@
-//! `command(slug, args)` from a script (roadmap Fáze 4, T8): the manifest (I1 — only the commands
+//! `command(slug, args)` from a script (roadmap Fáze 4, R4/T8): the manifest (I1 — only the commands
 //! in the script's `commands`), one call of the calling run's budget, then a child run of the
 //! command's package plan (`channel = script`, `target_kind = command`) — the same tree, Stop,
 //! review lineage and event stream as `endpoint()`. A draft follows its command's draft rules

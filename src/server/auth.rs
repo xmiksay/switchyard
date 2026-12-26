@@ -190,7 +190,7 @@ async fn oauth_token(
     }
 }
 
-/// A raw login-IdP access token (2b, T8): validated against the IdP's JWKS
+/// A raw login-IdP access token (2b, R2b/T8): validated against the IdP's JWKS
 /// (`credential::jwks`), matched to an existing account by `(iss, sub)` — an unknown subject is
 /// refused, there is no sign-up here — and gated on the token's own claim. It delegates as
 /// itself and never reaches the control plane.

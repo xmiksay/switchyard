@@ -1,6 +1,6 @@
 //! `runners` façade (roadmap Fáze 6): registration hands out the token exactly once
 //! (`sy_runner_` + 32 random bytes, base64url); only `sha256(token)` and a display prefix are
-//! stored (T2). A token renewed over the WebSocket is pending until the runner acks it; until
+//! stored (R6/T2). A token renewed over the WebSocket is pending until the runner acks it; until
 //! then both work (Rozhodnutí 6/O3).
 
 use std::collections::BTreeSet;

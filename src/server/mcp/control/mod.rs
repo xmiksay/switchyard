@@ -15,7 +15,7 @@
 //! service pointed anywhere. That is the accepted shape of the risk, not a gap to close later
 //! (Decision, per the plan authorizing this module).
 //!
-//! **Instances, authorizations and external apps are read-only here** (T12; I4, I5). An
+//! **Instances, authorizations and external apps are read-only here** (R2b/T12; I4, I5). An
 //! authorization holds or obtains a credential, and an instance binds it to an origin — both are
 //! a signed-in human's choice in `/api`. This surface only lists their metadata
 //! (`instance.list`, `authorization.list`: slugs, kinds, the service and origin, never a

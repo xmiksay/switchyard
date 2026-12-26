@@ -23,7 +23,7 @@ pub enum DraftChange {
     Upsert {
         slug: Slug,
         content: Box<Content>,
-        /// A credential / client secret for an object with no approved version yet (T7).
+        /// A credential / client secret for an object with no approved version yet (R2c/T7).
         secret: Option<Secret>,
         /// A new token authorization's expiry (a plugin's change without a secret keeps the
         /// stored one).
@@ -93,7 +93,7 @@ pub async fn propose(
     Ok(out)
 }
 
-/// [`propose`] inside the caller's transaction (T1 of Fáze 5: a plugin's row, drafts and hooks
+/// [`propose`] inside the caller's transaction (R2c/T1 of Fáze 5: a plugin's row, drafts and hooks
 /// commit together); the caller commits.
 pub async fn propose_in(
     stores: &Stores,
@@ -259,7 +259,7 @@ fn new_pending_seed(kind: ObjectKind, slug: Slug) -> VersionRecord {
     }
 }
 
-/// Slugs are unique per kind across every scope (T8): a personal object already holding it wins.
+/// Slugs are unique per kind across every scope (R2c/T8): a personal object already holding it wins.
 async fn taken_by_personal<C: Conn>(
     tx: &Stores<C>,
     kind: ObjectKind,

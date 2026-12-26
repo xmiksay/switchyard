@@ -3,10 +3,10 @@
 //! **`runners`**: a registered daemon of one scope (`admin` registers the space's, a member their
 //! own, Rozhodnutí 6/O5) with the labels the server gave it. Its token is never stored readable:
 //! `token_hash` is `sha256(token)`, `token_prefix` tells tokens apart. A token renewed over the
-//! WebSocket (sliding `token_expires_at`, O3) waits in `pending_token_hash` until the runner acks
+//! WebSocket (sliding `token_expires_at`, R6/O3) waits in `pending_token_hash` until the runner acks
 //! it; until then both work. Not versioned, not a reference target (commands select by labels).
 //!
-//! **`runs`** gain the lease (T3): `runner_id` (`SET NULL`: the run keeps `exec.runner` for the
+//! **`runs`** gain the lease (R6/T3): `runner_id` (`SET NULL`: the run keeps `exec.runner` for the
 //! audit), `lease_id`, `lease_expires_at` (renewed by heartbeats; past it the run is
 //! `interrupted`). **`run_events`** hold a command's live output, masked, line by line.
 

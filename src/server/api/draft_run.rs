@@ -8,8 +8,8 @@
 //!   enforces it before minting anything: an instance that differs from the approved state (it,
 //!   its service, its authorization or that authorization's external app) runs only on
 //!   `delegated` / `none` — or on an application authorization when the author is an `approver`
-//!   / `admin` (O2); a never-approved authorization or external app is never used; an approved
-//!   space instance is called as the author would call it (B1).
+//!   / `admin` (R2c/O2); a never-approved authorization or external app is never used; an approved
+//!   space instance is called as the author would call it (§4/B1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,7 +158,7 @@ pub(super) fn mark_draft(
     let mut endpoints = BTreeMap::new();
     for (slug, nested) in plan.nested.iter_mut() {
         // B in the set is the author's draft, classified like the rest; an approved, unchanged
-        // B is called as its author could (B1).
+        // B is called as its author could (§4/B1).
         let decision = if changes.contains_key(&(ObjectKind::Endpoint, slug.clone())) {
             DraftEndpoint::Unapproved
         } else {
@@ -252,7 +252,7 @@ fn classify(
             planned.auth,
             PlannedAuth::App { .. } | PlannedAuth::Token { .. }
         );
-        // O2 (decided in 2c): the runner's role is enough, whoever edited this instance in the
+        // R2c/O2 (decided in 2c): the runner's role is enough, whoever edited this instance in the
         // set — an approver/admin could approve the set anyway.
         if application && !authz::may_run_unapproved_application(p) {
             return DraftInstance::Refused(DraftRefusal::UnapprovedApplication);
@@ -273,7 +273,7 @@ fn classify(
 ///
 /// Not `plan.instances`: that also holds instances reachable only through a listed script's
 /// manifest (definer rights, design §9). Through production the caller runs only that script's
-/// fixed logic, so counting them would let a draft call such an instance directly (B1).
+/// fixed logic, so counting them would let a draft call such an instance directly (§4/B1).
 pub(super) async fn approved_containers(state: &AppState) -> Result<Vec<Container>, ApiError> {
     let stores = state.stores();
     let mut out = Vec::new();

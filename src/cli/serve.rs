@@ -5,7 +5,7 @@
 //! (`server::triggers`: deliveries and firings recovered, the hook dispatcher, the scheduler),
 //! binds, and serves until ctrl-c, SIGTERM or the loss of the leader lock (the runs supervisor
 //! watches it every 5 s). It runs no process itself: commands go to runners
-//! (`/runner/connect`, Rozhodnutí 6/O1); a restart interrupts their runs (O2), and on shutdown
+//! (`/runner/connect`, Rozhodnutí 6/O1); a restart interrupts their runs (R6/O2), and on shutdown
 //! every runner is told to cancel its leases. It still turns itself non-dumpable.
 //!
 //! Refuses to start with no login at all: OIDC (`SY_OIDC_*`, production) or the dev/test
@@ -91,7 +91,7 @@ pub async fn run() -> Result<()> {
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             shutdown_signal(&shutdown).await;
-            // While the runners' sessions still run: every lease is cancelled (O2).
+            // While the runners' sessions still run: every lease is cancelled (R6/O2).
             hub.cancel_all();
         })
         .await
@@ -103,7 +103,7 @@ pub async fn run() -> Result<()> {
     supervisor_task.abort();
     dispatcher_task.abort();
     scheduler_task.abort();
-    // Every runner is told to cancel what it runs for this server (O2).
+    // Every runner is told to cancel what it runs for this server (R6/O2).
     commands.shutdown().await;
 
     Ok(())

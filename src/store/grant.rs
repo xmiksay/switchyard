@@ -85,7 +85,7 @@ impl GrantStore {
         Ok(row.map(to_record))
     }
 
-    /// The user's live MCP grant for `client_id`, if any — a remembered consent reuses it (T7).
+    /// The user's live MCP grant for `client_id`, if any — a remembered consent reuses it (R2b/T7).
     pub async fn find_mcp(
         &self,
         user_id: Uuid,

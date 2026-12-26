@@ -4,7 +4,7 @@
 //! value). Session only; the MCP control plane only reads them (I4, I5).
 //!
 //! The `token` credential is write-only: a view reports `has_credential`, `status` and
-//! `expires_at`. `oauth` and `runner_login` are reserved kinds (roadmap 2b O4) and refused.
+//! `expires_at`. `oauth` and `runner_login` are reserved kinds (roadmap 2b R2b/O4) and refused.
 //! Space authorizations are admin-only and change as drafts (`space_bindings`; the credential and
 //! expiry of an approved one change at once). Any change purges the tokens minted for it.
 

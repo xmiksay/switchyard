@@ -6,13 +6,13 @@
 //! is no scope column); what they start is. Both target an approved **script** directly
 //! (`script_id`, Rozhodnutí 3/O1). Deleting the script detaches the trigger (`SET NULL`), which
 //! then reads as broken; an approval that breaks an enabled trigger still goes through and the
-//! trigger carries the reason in `problems` (O2) — every fire while it is non-empty is refused.
+//! trigger carries the reason in `problems` (R3/O2) — every fire while it is non-empty is refused.
 //!
 //! `hooks.secret` is sealed (AAD `hooks\0secret\0<id>`); an enabled hook must have one, a
 //! disabled one need not (a plugin's hook arrives disabled, its installer fills the secret).
 //! `verify` is the generic `{preset: hmac|token, …}` document (`model::trigger::Verify`).
 //!
-//! **Deliveries are the dispatcher's queue** (T12): a delivery is written before `202` goes out,
+//! **Deliveries are the dispatcher's queue** (R3/T12): a delivery is written before `202` goes out,
 //! `pending` with its `next_attempt_at` until a run takes it; `UNIQUE (hook_id, delivery_id)` is
 //! the dedupe, and for a hook whose signature covers no timestamp also the partial
 //! `UNIQUE (hook_id, body_sha256)` (Rozhodnutí 3/O5: its id header is unsigned, so a captured

@@ -1,5 +1,5 @@
 //! [`RunnerExecutor`]: a command's job handed to a runner daemon over its lease (roadmap Fáze 6,
-//! T4/T5) — the server's only backend since Rozhodnutí 6/O1.
+//! R6/T4/T5) — the server's only backend since Rozhodnutí 6/O1.
 //!
 //! 1. A personal job while personal runners are off fails `runners_disabled` at once.
 //! 2. The job waits in the hub's FIFO queue for an eligible runner with a free slot, at most its

@@ -7,7 +7,7 @@
 //! did recorded in `runs.exec` — its output masked against every credential it was given and cut
 //! to `max_output_bytes` (`command::output`), whatever the runner already did.
 //!
-//! How the job's end becomes the run's outcome and value is `job_result` (Rozhodnutí 7/Q6–Q7:
+//! How the job's end becomes the run's outcome and value is `job_result` (Rozhodnutí 7/Q6–R7/Q7:
 //! the value is `$SY_RESULT` checked against `output_schema`); the `$SY_STATE` writes of a
 //! successful run are applied last (`command_state`).
 
@@ -42,7 +42,7 @@ impl Executor {
     }
 
     /// How long a command run may live: its queue, its process, the kill's grace, the lease's
-    /// TTL (T4, Fáze 6).
+    /// TTL (R4/T4, Fáze 6).
     pub(super) fn command_window(&self, plan: &EndpointPlan, slug: &Slug) -> Duration {
         match plan.commands.get(slug) {
             Some(c) => {
@@ -150,7 +150,7 @@ impl Executor {
                 Err(message) => return refused("state", RunOutcome::Error, &message),
             };
         env.extend(state_read.env.clone());
-        // Fail closed: an unmarked write would let a hook delivery repeat the side effect (T7).
+        // Fail closed: an unmarked write would let a hook delivery repeat the side effect (R3/T7).
         if link.mark_write().await.is_err() {
             return refused("write_not_marked", RunOutcome::Error, WRITE_NOT_MARKED);
         }
@@ -307,7 +307,7 @@ impl Executor {
     }
 }
 
-/// A draft run's rules for this command (Rozhodnutí 4/O2, B1): `(kind, message)` if refused.
+/// A draft run's rules for this command (Rozhodnutí 4/O2, §4/B1): `(kind, message)` if refused.
 pub(crate) fn draft_refusal(plan: &EndpointPlan, slug: &Slug) -> Option<(&'static str, String)> {
     let draft = plan.draft.as_ref()?;
     match draft.commands.get(slug) {

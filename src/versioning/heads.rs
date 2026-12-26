@@ -120,7 +120,7 @@ impl Heads {
 
     /// Re-pins and re-hashes in dependency order; an approved object whose dependencies moved
     /// gets a re-pinned pending version authored by `author` (an existing pending version keeps
-    /// its author, roadmap §4 B3). `Err` names a reference cycle, which nothing may approve.
+    /// its author, roadmap §4 §4/B3). `Err` names a reference cycle, which nothing may approve.
     pub fn recompute(&mut self, author: Option<Uuid>) -> Result<(), Vec<ObjectKey>> {
         for key in self.dependency_order()? {
             self.recompute_one(&key, author);

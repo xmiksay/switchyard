@@ -1,4 +1,4 @@
-//! A command's or agent's `output_schema` (Rozhodnutí 7/Q5, Q7): full JSON Schema (draft
+//! A command's or agent's `output_schema` (Rozhodnutí 7/Q5, R7/Q7): full JSON Schema (draft
 //! 2020-12) through the `jsonschema` crate, never resolving a remote `$ref` — only `#…`
 //! references inside the schema itself. [`check`] runs on every write, [`validate`] on every
 //! result.

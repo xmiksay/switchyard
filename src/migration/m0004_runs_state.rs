@@ -8,10 +8,10 @@
 //! its lifecycle (`running` until a terminal state; `queued` / `expired` arrive with commands),
 //! `outcome` the finer result once it finished. `parent_run_id` makes the tree of a nested tool or
 //! an `endpoint()` call; `review_lineage` holds the ancestors' space endpoints, whose reviewers
-//! read the child too (O3). `deadline_at` is the watchdog; `cancel_requested_at` the request the
+//! read the child too (R2d/O3). `deadline_at` is the watchdog; `cancel_requested_at` the request the
 //! server's sweeper acts on. `trigger_event_id` is the hook delivery or schedule firing a run
 //! serves (no FK: audit); `first_write_at` the first dispatch of a `write` api_call anywhere in
-//! its tree, which ends a hook delivery's retries (Fáze 3, T7).
+//! its tree, which ends a hook delivery's retries (Fáze 3, R3/T7).
 //!
 //! **`state_entries`** are partitioned by scope: `UNIQUE NULLS NOT DISTINCT (owner_id, namespace,
 //! key)` makes the space (`owner_id IS NULL`) one partition like any user's. `mode` decides which

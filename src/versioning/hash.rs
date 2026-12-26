@@ -1,4 +1,4 @@
-//! Version and change-set hashes (T3). A version's hash covers its kind, slug, tombstone flag,
+//! Version and change-set hashes (R2c/T3). A version's hash covers its kind, slug, tombstone flag,
 //! content and the hashes of the dependency versions it pins, so a dependency change changes
 //! every dependent's hash (approvals.md: "Hash pokrývá … hashe odkazovaných instancí").
 //! The approver's UI shows the set hash; approval compares it with the server's.

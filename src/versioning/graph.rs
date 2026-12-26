@@ -1,4 +1,4 @@
-//! Change sets (T4): the connected components of the pending versions, two pending versions
+//! Change sets (R2c/T4): the connected components of the pending versions, two pending versions
 //! being connected when either object references the other — in its approved or its pending
 //! content, so a removed reference (an endpoint that stopped listing an instance being deleted)
 //! still ties the two together. Computed on read and on approval, never stored.

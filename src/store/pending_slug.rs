@@ -1,4 +1,4 @@
-//! Slugs are unique per kind across every scope (T8) — including a space object that exists only
+//! Slugs are unique per kind across every scope (R2c/T8) — including a space object that exists only
 //! as a pending version. Without this a personal create could take the slug of a space draft,
 //! leaving a change set that can never be approved and an object only its squatter could free.
 

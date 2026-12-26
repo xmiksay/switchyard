@@ -16,7 +16,7 @@ use super::run_types::{RunState, RunSummary, RunVisibility};
 use super::{RunStore, StoreError, db_err};
 
 impl RunStore {
-    /// Stamps `first_write_at` on `ids` that have none yet (Fáze 3, T7).
+    /// Stamps `first_write_at` on `ids` that have none yet (Fáze 3, R3/T7).
     pub async fn mark_write(&self, ids: &[Uuid]) -> Result<(), StoreError> {
         use sea_orm::sea_query::Expr;
         runs::Entity::update_many()

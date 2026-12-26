@@ -29,7 +29,7 @@ pub struct Minter {
     /// The login IdP's token endpoint and discovery (operator configuration — plain client).
     pub login_http: reqwest::Client,
     pub login_exchanger: Arc<OAuthTokenEndpoint>,
-    /// External apps' token endpoints and discovery (SSRF-guarded client, T9).
+    /// External apps' token endpoints and discovery (SSRF-guarded client, R2b/T9).
     pub app_http: reqwest::Client,
     pub app_exchanger: Arc<OAuthTokenEndpoint>,
     pub subject_tokens: Arc<dyn SubjectTokens>,

@@ -2,7 +2,7 @@
 //! (`channel = http`) in the server's registry and waits for it up to `wait` (default 30 s,
 //! capped at `SY_API_MAX_WAIT`). Ended in time: `200` with the result, whatever the outcome.
 //! Still running: `202 {run_id, status: "running"}` and `Location: /api/v1/runs/{id}` — the run
-//! carries on regardless of this request (T9).
+//! carries on regardless of this request (R2d/T9).
 
 use std::sync::Arc;
 use std::time::Duration;

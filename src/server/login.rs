@@ -1,7 +1,7 @@
 //! Server-rendered login: `GET /login`, `POST /login`, `GET /logout`. The OIDC flow — the
 //! production login — is [`super::login_oidc`]; `GET /login` offers it as a button.
 //!
-//! **The password form is a dev/test option** (roadmap O1): it is rendered and `POST /login` is
+//! **The password form is a dev/test option** (roadmap R2a/O1): it is rendered and `POST /login` is
 //! served only when `SY_PASSWORD_LOGIN` is on; otherwise `POST /login` is a `404`. Password users
 //! are created with `switchyard user add` and pass the same account gate as everyone else
 //! (`super::principal::gate`: `member`, `disabled_at`).

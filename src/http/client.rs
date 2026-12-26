@@ -55,7 +55,7 @@ impl UpstreamPool {
 }
 
 impl UpstreamPool {
-    /// A client for external apps' discovery and token endpoints (T9): the same guarded
+    /// A client for external apps' discovery and token endpoints (R2b/T9): the same guarded
     /// resolver as every upstream, so an app's `issuer` cannot point a token request at an
     /// internal address.
     pub fn token_client(&self) -> Result<Client, ClientBuildError> {

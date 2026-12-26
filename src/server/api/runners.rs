@@ -2,7 +2,7 @@
 //! (roadmap Fáze 6, session only — like `/api/tokens`). A runner is not versioned: a change
 //! counts at once (only for future dispatch). Registration shows the token exactly once, with
 //! the command that starts the daemon. Revoking or deleting a runner ends its trust at once: its
-//! connection is closed and its open leases end `interrupted` (T10).
+//! connection is closed and its open leases end `interrupted` (R6/T10).
 
 use std::collections::BTreeSet;
 

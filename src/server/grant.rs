@@ -1,4 +1,4 @@
-//! Grant refresh (identity §2 step 4, roadmap O3) for session and MCP grants: lazily, when a
+//! Grant refresh (identity §2 step 4, roadmap R2b/O3) for session and MCP grants: lazily, when a
 //! session or an OAuth token is used after its grant's `access_expires_at`, switchyard refreshes
 //! the IdP token and re-reads the permission claim from the new ID token.
 //!
@@ -7,14 +7,14 @@
 //!   that no longer opens (key rotated out, row tampered with).
 //! - Anything transient (network, 5xx, discovery) keeps the grant and the snapshot, and retries
 //!   a minute later; `SY_PERMS_TTL_HOURS` bounds how long that can go on.
-//! - A response without a valid ID token rotates the refresh token but keeps the snapshot (O2).
+//! - A response without a valid ID token rotates the refresh token but keeps the snapshot (R2b/O2).
 //!
 //! The row is held `FOR UPDATE` across the IdP call (`store::GrantStore::lock`), so concurrent
 //! requests produce exactly one `/token` call — an IdP with refresh-token reuse detection would
 //! otherwise revoke the whole family.
 //!
 //! [`GrantSubjectTokens`] is `credential::SubjectTokens` over the grants: a delegated
-//! authorization's T0 is the access token of a refresh, cached like any minted token.
+//! authorization's identity/T0 is the access token of a refresh, cached like any minted token.
 
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ impl GrantCtx {
 
 /// Outcome of one refresh attempt under the row lock.
 enum Refreshed {
-    /// Refreshed (or a concurrent request already did); the T0 if the IdP returned one.
+    /// Refreshed (or a concurrent request already did); the identity/T0 if the IdP returned one.
     Fresh(Option<(Secret, i64)>),
     /// Transient failure: the grant stays.
     Deferred,
@@ -106,7 +106,7 @@ pub async fn ensure_fresh_with(ctx: &GrantCtx, grant_id: Uuid) -> Result<bool> {
 }
 
 /// Refreshes grant `grant_id` under its row lock. With `force`, refreshes even when the access
-/// token has not expired yet (a delegated call needs a T0 the cache no longer holds).
+/// token has not expired yet (a delegated call needs a identity/T0 the cache no longer holds).
 async fn refresh(ctx: &GrantCtx, grant_id: Uuid, force: bool) -> Result<Refreshed> {
     // No provider configured any more: nothing to refresh against, the TTL decides.
     let Some(oidc_cfg) = &ctx.cfg.oidc else {
@@ -236,7 +236,7 @@ impl GrantSubjectTokens {
     }
 }
 
-/// The cache key a grant's T0 lives under (`app = "login"`, T4).
+/// The cache key a grant's identity/T0 lives under (`app = "login"`, R2b/T4).
 fn t0_key(grant_id: Uuid, subject: &str) -> TokenKey {
     TokenKey {
         source: SourceKey::Grant(grant_id),

@@ -1,7 +1,7 @@
 //! One runner's WebSocket session (roadmap Fáze 6): `hello` within 10 s (protocol 1 only), one
 //! live connection per runner (a second one is refused `already_connected`), `welcome`, then
 //! frames both ways until either side closes or the runner is silent for a lease TTL. Every frame
-//! about a lease is authorized against (this runner, that lease) by the hub (T12): anything else
+//! about a lease is authorized against (this runner, that lease) by the hub (R6/T12): anything else
 //! is answered `unknown_lease` and dropped; three such refusals within a minute close the
 //! connection. A frame about a lease the server itself ended lately (a cancel, a lost lease) is
 //! dropped quietly: the runner queued it before it saw the end. Leases outlive the connection —
@@ -114,7 +114,7 @@ pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
         token_ttl_ms: cfg.token_ttl.as_millis() as u64,
     };
     if send(&mut sink, &welcome).await {
-        // Leases it still runs that this server does not know (a restart, O2): stop them.
+        // Leases it still runs that this server does not know (a restart, R6/O2): stop them.
         heartbeat(&state, &runner, &leases, &mut sink).await;
         serve(&state, &runner, &mut sink, &mut stream, &mut rx).await;
     }

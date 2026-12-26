@@ -1,4 +1,4 @@
-//! `instance.list` / `authorization.list` — read-only metadata (T12). Which instances exist and
+//! `instance.list` / `authorization.list` — read-only metadata (R2b/T12). Which instances exist and
 //! over which service and origin, which authorizations exist and of what kind; never a
 //! credential, and no tool here can create, change or delete either (I4, I5).
 

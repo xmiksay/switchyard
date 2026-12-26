@@ -1,9 +1,9 @@
-//! Starting a trigger's run (roadmap Fáze 3, T1), shared by hooks and schedules. A trigger
+//! Starting a trigger's run (roadmap Fáze 3, R3/T1), shared by hooks and schedules. A trigger
 //! belongs to the space and acts as `Subject::SpaceTrigger` — no rights, definer rights, no
 //! delegation (`no_user_assertion`).
 //!
 //! Every fire re-checks the static check over the live plan rather than trusting stored
-//! `problems`: a trigger broken by its definitions fails that same check (O2) and fires again
+//! `problems`: a trigger broken by its definitions fails that same check (R3/O2) and fires again
 //! once a fix is approved. A refusal starts no run and never touches a delegated instance.
 
 use std::sync::Arc;

@@ -120,7 +120,7 @@ pub fn resolve<'a>(
 
 /// A draft never uses an unapproved instance on an application authorization (unless its author
 /// may approve), never a pending authorization, and calls an approved space instance only as
-/// its author could (B1) — all decided before any token is minted.
+/// its author could (§4/B1) — all decided before any token is minted.
 fn check_draft(
     plan: &EndpointPlan,
     instance: &PlannedInstance,

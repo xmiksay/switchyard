@@ -1,6 +1,6 @@
 //! m0005 — versions of space objects, their pins and the audited change sets (roadmap 2c, I8).
 //!
-//! **Live tables hold only the approved state** (T1). A space object's every change is a
+//! **Live tables hold only the approved state** (R2c/T1). A space object's every change is a
 //! `versions` row (`content` is its canonical JSON, never a secret); at most one `pending` version
 //! per object (`ux_versions_pending`). Approving a change set materializes its versions into the
 //! live tables in one transaction and stamps each row with its `version_id`; `CHECK ((scope_kind =
@@ -15,7 +15,7 @@
 //! `versions.sealed` holds the credential or client secret of an object that has no approved
 //! version yet (AAD `versions\0sealed\0<id>`), re-sealed into the live row on approval;
 //! `versions.expires_at` likewise carries a new token authorization's expiry. An approved
-//! object's secret and expiry live in its row and change at once (T7).
+//! object's secret and expiry live in its row and change at once (R2c/T7).
 //!
 //! `versions.source_plugin_id` (Fáze 5) is a version's provenance: outside the hash, inherited by
 //! every later version of the object, copied to the live row on materialization. `SET NULL`, so

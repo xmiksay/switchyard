@@ -95,7 +95,7 @@ impl PlannedAuth {
 }
 
 /// One instance on the plan: its service, its authorization and the methods it offers under
-/// this endpoint (the service's api_calls, minus those above the write ceiling — T6).
+/// this endpoint (the service's api_calls, minus those above the write ceiling — R2d/T6).
 #[derive(Debug, Clone)]
 pub struct PlannedInstance {
     pub slug: Slug,
@@ -138,7 +138,7 @@ pub struct PlannedTool {
     pub target: ToolTarget,
     pub budgets: Budgets,
     /// Space endpoints whose `call` the caller must hold for this tool to exist for them: set
-    /// only where a personal endpoint nests a space one (roadmap 2d, O2) — nesting inside the
+    /// only where a personal endpoint nests a space one (roadmap 2d, R2d/O2) — nesting inside the
     /// approved space is definer rights.
     pub gate: BTreeSet<Slug>,
 }
@@ -251,7 +251,7 @@ impl EndpointPlan {
     }
 
     /// The tools `who` sees: every tool, minus those gated on a space endpoint `who` may not call
-    /// (T5 — the one filter behind `tools/list`, `tools/call`, the HTTP API and OpenAPI). Who may
+    /// (R2d/T5 — the one filter behind `tools/list`, `tools/call`, the HTTP API and OpenAPI). Who may
     /// call the endpoint at all is `authz::check`, before a plan is even resolved.
     pub fn visible_tools<'a>(
         &'a self,

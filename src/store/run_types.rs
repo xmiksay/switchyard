@@ -148,7 +148,7 @@ pub struct NewRun {
     pub state_layer: Option<Uuid>,
     pub parent_run_id: Option<Uuid>,
     pub channel: RunChannel,
-    /// The space endpoints of every ancestor run (O3).
+    /// The space endpoints of every ancestor run (R2d/O3).
     pub review_lineage: Vec<Slug>,
     /// The watchdog: past it the run is `timed_out`.
     pub deadline_at: DateTime<Utc>,
@@ -303,7 +303,7 @@ pub enum RunVisibility {
     /// `admin` and the CLI.
     All,
     /// Runs this user initiated or owns, plus space runs through an endpoint in `review_slugs` —
-    /// or under an ancestor run through one (O3). `endpoints` is the credential's endpoint
+    /// or under an ancestor run through one (R2d/O3). `endpoints` is the credential's endpoint
     /// restriction (identity §2, RFC 8707): `Some` keeps only runs through one of them or under
     /// an ancestor run through one.
     For {

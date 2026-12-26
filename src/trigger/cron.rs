@@ -1,4 +1,4 @@
-//! Schedules' cron expressions (roadmap Fáze 3, T6): five fields (no seconds, no year) evaluated
+//! Schedules' cron expressions (roadmap Fáze 3, R3/T6): five fields (no seconds, no year) evaluated
 //! in an IANA time zone, DST included (`croner` + `chrono-tz`).
 
 use chrono::{DateTime, Utc};

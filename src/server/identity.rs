@@ -47,7 +47,7 @@ pub enum CallerKind {
     /// same person.
     Oauth,
     /// A raw access token of the login IdP presented on `/mcp` (2b): permissions come from the
-    /// token's own claim, the snapshot is never rewritten, and there is no control plane (T8).
+    /// token's own claim, the snapshot is never rewritten, and there is no control plane (R2b/T8).
     IdpToken,
     /// The trusted local operator running the `switchyard` binary directly. Never reachable
     /// from a network request — there is no transport that produces this variant.

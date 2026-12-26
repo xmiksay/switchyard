@@ -78,7 +78,7 @@ impl ExternalAppContent {
 }
 
 impl AuthorizationContent {
-    /// The model without credential, expiry or revocation (those are not versioned, T7).
+    /// The model without credential, expiry or revocation (those are not versioned, R2c/T7).
     pub fn to_model(&self, slug: &Slug) -> Result<Authorization, ContentError> {
         let bad = |m: String| shape(ObjectKind::Authorization, m);
         let kind = match (self.kind.as_str(), self.flow.as_deref()) {

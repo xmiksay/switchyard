@@ -60,11 +60,11 @@ pub struct ParentRun {
     pub id: Uuid,
     /// A child never outlives its parent's watchdog.
     pub deadline: Instant,
-    /// The parent's own lineage plus the parent's endpoint, when that is a space one (O3).
+    /// The parent's own lineage plus the parent's endpoint, when that is a space one (R2d/O3).
     pub lineage: Vec<Slug>,
     /// Folded into the child's own budgets (a nested tool's are the parent endpoint's too).
     pub budgets: crate::model::Budgets,
-    /// Every run above this one, root first — a write anywhere marks them all (T7).
+    /// Every run above this one, root first — a write anywhere marks them all (R3/T7).
     pub ancestors: Vec<Uuid>,
 }
 

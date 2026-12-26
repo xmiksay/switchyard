@@ -2,7 +2,7 @@
 //!
 //! An account has exactly one login: an OIDC identity `(issuer, subject)` — production, the
 //! row is created by the first sign-in and never matched on email — or a local password, the
-//! dev/test option behind `SY_PASSWORD_LOGIN` (roadmap O1), created only by `switchyard user add`.
+//! dev/test option behind `SY_PASSWORD_LOGIN` (roadmap R2a/O1), created only by `switchyard user add`.
 //! `ck_users_one_login` enforces the "exactly one".
 //!
 //! `permissions` holds the raw claim strings. For an OIDC user it is the last snapshot read

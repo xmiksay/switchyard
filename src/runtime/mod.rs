@@ -210,7 +210,7 @@ impl Executor {
         self
     }
 
-    /// The watchdog: no run lives longer than this, whatever its `wall_clock` (design §4, T8).
+    /// The watchdog: no run lives longer than this, whatever its `wall_clock` (design §4, R2d/T8).
     pub fn with_max_duration(mut self, max: Duration) -> Self {
         self.max_duration = max;
         self

@@ -16,8 +16,8 @@ use crate::secret::{Keyring, Secret};
 ///
 /// `client_secret` is a [`Secret`], never a plain `String` (I4). It is the one credential that
 /// lives in the environment: the login IdP is operator configuration, and it is also the
-/// built-in `login` external app every `delegated` authorization uses (roadmap 2b, O1). Every
-/// other secret is sealed in the database (O3).
+/// built-in `login` external app every `delegated` authorization uses (roadmap 2b, R2b/O1). Every
+/// other secret is sealed in the database (R2b/O3).
 #[derive(Clone, Debug)]
 pub struct OidcConfig {
     /// Issuer URL, no trailing slash. `{issuer}/.well-known/openid-configuration` is where
@@ -57,7 +57,7 @@ pub struct Config {
     /// schedule firings older than this are deleted (`server::retention`).
     pub retention_days: u32,
     /// `SY_RUN_MAX_DURATION` (seconds, default 300): the server's watchdog — no run lives
-    /// longer, whatever its `wall_clock` (design §4, roadmap 2d T8).
+    /// longer, whatever its `wall_clock` (design §4, roadmap 2d R2d/T8).
     pub run_max_duration: Duration,
     /// `SY_API_MAX_WAIT` (seconds, default 120): the ceiling of `?wait=` on `/api/v1`.
     pub api_max_wait: Duration,
@@ -69,7 +69,7 @@ pub struct Config {
     /// stays valid without a successful refresh from the IdP (design §3).
     pub perms_ttl: Duration,
     /// `SY_PASSWORD_LOGIN`: the local password form, for development and tests only (roadmap
-    /// O1). Off by default; OIDC is the production login.
+    /// R2a/O1). Off by default; OIDC is the production login.
     pub password_login: bool,
     /// `SY_APPROVAL_FOUR_EYES` (default off): no author of a change set may approve it
     /// (approvals.md "čtyři oči").

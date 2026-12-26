@@ -3,7 +3,7 @@
 //!
 //! Session only, like every `/api/*` route — **and this is the only place a change set is
 //! decided**: no MCP tool, token or CLI command approves (design §2). Every `member` reads the
-//! drafts (T12); `approver`/`admin` approve or reject, by the set hash the UI showed (a moved set
+//! drafts (R2c/T12); `approver`/`admin` approve or reject, by the set hash the UI showed (a moved set
 //! is `409`); an `editor` discards. A set that would not validate once switched is `422` and
 //! nothing is written. `SY_APPROVAL_FOUR_EYES` keeps every author of a set from approving it.
 

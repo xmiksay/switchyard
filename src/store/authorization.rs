@@ -178,7 +178,7 @@ impl<C: Conn> AuthorizationStore<C> {
     }
 
     /// Sets the stored credential (`None` keeps it) and the expiry of an existing authorization
-    /// — data of the live row, not of its version (roadmap 2c, T7).
+    /// — data of the live row, not of its version (roadmap 2c, R2c/T7).
     pub(crate) async fn set_credential(
         &self,
         scope: Scope,

@@ -1,5 +1,5 @@
 //! Writes versions into the live tables through the ordinary stores — the one writer of a space
-//! row (T1). Upserts go in dependency order (external app → … → endpoint, and an endpoint after
+//! row (R2c/T1). Upserts go in dependency order (external app → … → endpoint, and an endpoint after
 //! the endpoints it nests and the scripts after the endpoints they call, roadmap 2d), tombstones
 //! in the reverse, so no foreign key ever trips mid-way. Each row is stamped with its version id; the
 //! generation bump is the caller's, once.
@@ -90,7 +90,7 @@ fn stamped<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Stores<C> {
 }
 
 /// Whether the live space row exists. A personal object holding the slug is a conflict: slugs
-/// are unique across every scope (T8).
+/// are unique across every scope (R2c/T8).
 fn exists(kind: &str, slug: &Slug, scope: Option<Scope>) -> Result<bool, StoreError> {
     match scope {
         None => Ok(false),
@@ -124,7 +124,7 @@ async fn write<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Err
             let mut auth = c.to_model(slug)?;
             let store = s.authorization();
             if exists("authorization", slug, store.scope_of(slug).await?)? {
-                // Expiry and credential are the live row's own (T7): keep them.
+                // Expiry and credential are the live row's own (R2c/T7): keep them.
                 if let Some(live) = store.get(Scope::Space, slug).await? {
                     auth.expires_at = live.expires_at;
                 }

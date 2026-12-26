@@ -1,6 +1,6 @@
 //! Triggers in the server (roadmap Fáze 3): the hook intake (`POST /hooks/{slug}`), the
 //! dispatcher over the delivery queue, the scheduler over `schedules`, and [`fire`] — the one
-//! way either starts a run. Concrete in-process tasks for one replica, no trait (T11); the
+//! way either starts a run. Concrete in-process tasks for one replica, no trait (R3/T11); the
 //! queue and the due times live in Postgres, so a restart loses nothing.
 
 pub mod dispatcher;
@@ -18,7 +18,7 @@ pub struct TriggerSignals {
 }
 
 /// At start, after the leftover runs were interrupted: deliveries left running go back to the
-/// queue (or fail, T7), firings left without a run are refused (T6).
+/// queue (or fail, R3/T7), firings left without a run are refused (R3/T6).
 pub async fn recover(stores: &crate::store::Stores) {
     match stores.delivery().recover().await {
         Ok(0) => {}

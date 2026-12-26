@@ -1,4 +1,4 @@
-//! `switchyard __exec` — the hidden first step of every command's process (T3). The server
+//! `switchyard __exec` — the hidden first step of every command's process (R6/T3). The server
 //! spawns this binary in the command's process group, with the command's environment and working
 //! directory already set; the shim sets its resource limits, turns on `no_new_privs`, marks every
 //! descriptor above stderr close-on-exec, and `execve`s the program by its absolute path — no `PATH` lookup, no shell. Doing this in a

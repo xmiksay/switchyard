@@ -256,7 +256,7 @@ impl OauthStore {
         Ok(())
     }
 
-    /// The live MCP grant a remembered consent points at, if any (T7).
+    /// The live MCP grant a remembered consent points at, if any (R2b/T7).
     pub async fn consent_grant(
         &self,
         user_id: Uuid,

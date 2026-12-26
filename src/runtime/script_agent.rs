@@ -94,7 +94,7 @@ async fn start(
     if let Err((kind, message)) = exec.agent_limits(planned, spec.caller.user_id, None).await {
         return Err(refusal(kind, &message));
     }
-    // Starting an agent is a write: a hook delivery is not retried past it (T7).
+    // Starting an agent is a write: a hook delivery is not retried past it (R3/T7).
     if link.mark_write().await.is_err() {
         return Err(refusal("write_not_marked", WRITE_NOT_MARKED));
     }

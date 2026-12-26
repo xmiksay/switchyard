@@ -1,4 +1,4 @@
-//! The hook dispatcher (roadmap Fáze 3, T7/T12): takes due deliveries from the database queue —
+//! The hook dispatcher (roadmap Fáze 3, R3/T7/T12): takes due deliveries from the database queue —
 //! woken by the intake, or every second — starts each one's run, and settles the delivery when
 //! the run ends.
 //!
@@ -132,7 +132,7 @@ async fn from_result(
     }
 }
 
-/// Retry, or fail: the T7 rule.
+/// Retry, or fail: the R3/T7 rule.
 async fn decide(
     state: &AppState,
     hook: &HookDef,

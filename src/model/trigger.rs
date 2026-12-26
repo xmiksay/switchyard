@@ -1,8 +1,8 @@
 //! Triggers (roadmap Fáze 3): a [`HookDef`] (an inbound webhook) and a [`ScheduleDef`] (cron).
 //! Both target an approved **script** directly (Rozhodnutí 3/O1) and carry their stored
-//! `problems` — why the trigger may not fire right now (O2).
+//! `problems` — why the trigger may not fire right now (R3/O2).
 //!
-//! [`Verify`] is the generic verification document stored in `hooks.verify` (T3): a core preset
+//! [`Verify`] is the generic verification document stored in `hooks.verify` (R3/T3): a core preset
 //! (`hmac` with an optional signed timestamp, or `token`) plus where the delivery id, the event
 //! type and the allowlisted headers come from. A plugin's service preset (F5) is only a template
 //! of this same document.
@@ -128,7 +128,7 @@ pub struct Verify {
     /// Further headers kept with the delivery and shown to the script (lower-cased).
     #[serde(default)]
     pub headers: Vec<String>,
-    /// A URL handshake answered after verification (O2).
+    /// A URL handshake answered after verification (R5/O2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub challenge: Option<Challenge>,
 }

@@ -2,7 +2,7 @@
 //! Like hooks, schedules are not versioned. The scheduler's tick runs inside one transaction ([`ScheduleStore::tick`]): the due
 //! schedules are locked `FOR UPDATE SKIP LOCKED`, each due time is recorded once (`UNIQUE
 //! (schedule_id, scheduled_for)`) and `next_run_at` moves on before the commit — so a firing is
-//! never doubled, and one lost to a crash between the commit and the run is visible (T6).
+//! never doubled, and one lost to a crash between the commit and the run is visible (R3/T6).
 
 use chrono::{DateTime, Utc};
 use sea_orm::{

@@ -78,7 +78,7 @@ pub struct AgentSpec {
     pub prompt_template: String,
     #[serde(default)]
     pub params: Vec<PackCommandParam>,
-    /// JSON Schema of the structured result (mandatory, Rozhodnutí 7/Q5, Q7).
+    /// JSON Schema of the structured result (mandatory, Rozhodnutí 7/Q5, R7/Q7).
     pub output_schema: Value,
     /// Switchyard endpoints the agent reaches over MCP with its run token.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

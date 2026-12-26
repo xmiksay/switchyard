@@ -1,4 +1,4 @@
-//! The scheduler's half of `schedules` (roadmap Fáze 3, T6): `schedule_firings` and the tick
+//! The scheduler's half of `schedules` (roadmap Fáze 3, R3/T6): `schedule_firings` and the tick
 //! transaction — split from `schedule.rs` to keep it under the line cap.
 
 use chrono::{DateTime, Utc};
@@ -120,7 +120,7 @@ impl ScheduleStore {
         running(&self.db, schedule_id).await
     }
 
-    /// At start: firings a crash left `started` without a run are `refused` (at most once, T6).
+    /// At start: firings a crash left `started` without a run are `refused` (at most once, R3/T6).
     pub async fn refuse_orphans(&self) -> Result<u64, StoreError> {
         let res = self
             .db

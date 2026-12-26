@@ -140,7 +140,7 @@ impl<C: Conn> ExternalAppStore<C> {
     }
 
     /// Replaces the client secret of an existing app — data of the live row, not of its version
-    /// (roadmap 2c, T7).
+    /// (roadmap 2c, R2c/T7).
     pub(crate) async fn set_client_secret(
         &self,
         scope: Scope,

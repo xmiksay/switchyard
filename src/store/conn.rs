@@ -3,7 +3,7 @@
 //! The definition stores (`services` … `endpoints`) are generic over [`Conn`] so the approval of
 //! a change set can write every object through the very same store code inside **one**
 //! transaction ([`TxConn`]), and so a draft can be materialized into a transaction that is then
-//! rolled back (roadmap 2c, T1). Everything else keeps using a plain `DatabaseConnection`.
+//! rolled back (roadmap 2c, R2c/T1). Everything else keeps using a plain `DatabaseConnection`.
 
 use std::future::Future;
 use std::pin::Pin;

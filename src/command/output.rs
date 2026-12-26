@@ -1,5 +1,5 @@
 //! A process's output as the run records and returns it: bounded while it is read, then masked
-//! and cut (T3). The order is what keeps a secret from leaking: a reader keeps `max + longest
+//! and cut (R4/T3). The order is what keeps a secret from leaking: a reader keeps `max + longest
 //! secret` bytes (and drains the rest, so the process never blocks on a full pipe), every
 //! occurrence of a secret in what was kept is found, and the cut at `max` is made in the
 //! *original* byte positions — an occurrence that starts before the cut is replaced whole, even

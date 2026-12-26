@@ -13,7 +13,7 @@
 //!
 //! An unknown endpoint, a missing right, a token's grant miss and an unknown (or hidden) tool all
 //! answer the same `404 {"error": "not_found"}`. A finished run is a `200` whatever its outcome
-//! (T12) — `4xx` only before a run exists.
+//! (R2d/T12) — `4xx` only before a run exists.
 
 mod agents;
 mod call;

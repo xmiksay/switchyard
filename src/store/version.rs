@@ -3,7 +3,7 @@
 //! transaction under the drafts lock ([`VersionStore::lock`]).
 //!
 //! `versions.sealed` holds the secret of an object that has no approved version yet (AAD
-//! `versions\0sealed\0<id>`); approval re-seals it into the live row (T7).
+//! `versions\0sealed\0<id>`); approval re-seals it into the live row (R2c/T7).
 
 use std::collections::BTreeMap;
 use std::str::FromStr;

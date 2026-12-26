@@ -1,10 +1,10 @@
-//! The server's in-memory side of its runners (roadmap Fáze 6, T3/T4): who is connected, the
+//! The server's in-memory side of its runners (roadmap Fáze 6, R6/T3/T4): who is connected, the
 //! jobs waiting for a runner (FIFO), and every lease handed out. A plain structure behind a
 //! `std::sync::Mutex` — no `await` under the lock, no database. One replica (roadmap §1).
 //!
 //! A lease is bound to its **runner**, not to a connection: after a network drop the runner
 //! takes it over with its next connection. A frame about a lease passes only when the lease is
-//! this runner's (T12); anything else is `unknown_lease`.
+//! this runner's (R6/T12); anything else is `unknown_lease`.
 //!
 //! A lease the server ended on purpose (a cancel, a lost heartbeat, a kick) is remembered for a
 //! lease TTL: the runner may still send the frames it queued before it saw the end, and those

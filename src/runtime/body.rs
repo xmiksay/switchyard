@@ -161,7 +161,7 @@ impl Executor {
     }
 }
 
-/// Why a `write` was not sent: its first-write mark could not be stored (T7 fails closed).
+/// Why a `write` was not sent: its first-write mark could not be stored (R3/T7 fails closed).
 pub(crate) const WRITE_NOT_MARKED: &str =
     "the write was not sent: recording the run's first write failed";
 

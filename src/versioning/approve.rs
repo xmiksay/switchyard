@@ -23,7 +23,7 @@ pub enum ChangeKind {
     Created,
     Modified,
     Deleted,
-    /// Only its dependencies moved (the cascade, T14).
+    /// Only its dependencies moved (the cascade, R2c/T14).
     Repinned,
 }
 
@@ -150,7 +150,7 @@ pub async fn reject(
 }
 
 /// Discards the whole change set — the drafts are shared, so an editor withdraws them as a set
-/// (T11); `editor` comes from `authz::can_discard`.
+/// (R2c/T11); `editor` comes from `authz::can_discard`.
 pub async fn discard(
     stores: &Stores,
     editor: Uuid,

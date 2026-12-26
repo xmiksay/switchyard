@@ -1,9 +1,9 @@
-//! Child runs (roadmap 2d, O3): a nested endpoint's tool called through its parent, and a
+//! Child runs (roadmap 2d, R2d/O3): a nested endpoint's tool called through its parent, and a
 //! script's `endpoint()` call. The parent's run records what it handed over and got back; the
 //! child's records the calls — under the parent's watchdog, in the same task, and in the same
-//! event stream. Rights (O1/O2): nesting inside an approved space endpoint, and a manifest of an
+//! event stream. Rights (R2d/O1/O2): nesting inside an approved space endpoint, and a manifest of an
 //! approved space script, are definer rights; a personal endpoint or script reaching a space one
-//! is checked on its owner's `call` every time; a draft follows B1.
+//! is checked on its owner's `call` every time; a draft follows §4/B1.
 
 use std::sync::Arc;
 
@@ -137,7 +137,7 @@ pub(crate) struct ChildCall {
     pub trigger: Option<super::TriggerEvent>,
 }
 
-/// B1 for a draft reaching an approved endpoint its author may not call.
+/// §4/B1 for a draft reaching an approved endpoint its author may not call.
 pub(crate) fn draft_refusal(plan: &EndpointPlan, endpoint: &Slug) -> Option<String> {
     let draft = plan.draft.as_ref()?;
     match draft.endpoints.get(endpoint) {
@@ -150,8 +150,8 @@ pub(crate) fn draft_refusal(plan: &EndpointPlan, endpoint: &Slug) -> Option<Stri
 }
 
 /// One `endpoint(name, tool, args)` from script `script` running on `plan` (roadmap 2d): the
-/// manifest (I1), the rights (O1: an approved space script's manifest is definer rights; a
-/// personal script reaching a space endpoint needs its owner's `call`; a draft follows B1), the
+/// manifest (I1), the rights (R2d/O1: an approved space script's manifest is definer rights; a
+/// personal script reaching a space endpoint needs its owner's `call`; a draft follows §4/B1), the
 /// tool as the endpoint exposes it (its ceiling and aliases — an aliased tool is not reachable
 /// under its original name), then a child run. The budget is shared (roadmap "Rozhodnutí 2d"):
 /// `endpoint()` itself takes one call of the calling run, the child runs within the tighter of

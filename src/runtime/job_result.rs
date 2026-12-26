@@ -2,7 +2,7 @@
 //!
 //! A job that never ran its main process: `expired` (no runner within `queue_ttl`),
 //! `spawn_failed`, `interrupted` (its runner went away), `setup_failed` (a setup step failed;
-//! `exec.setup = {step, exit_code, timed_out}`). A command that ran (Rozhodnutí 7/Q6, Q7):
+//! `exec.setup = {step, exit_code, timed_out}`). A command that ran (Rozhodnutí 7/Q6, R7/Q7):
 //! `timeout` past `max_duration`, `exit` for a non-zero exit code, else its result is
 //! `$SY_RESULT` parsed as strict JSON (`null` when not written), validated against the
 //! command's `output_schema` — any of that failing is `output_schema_violation`. Exit code,

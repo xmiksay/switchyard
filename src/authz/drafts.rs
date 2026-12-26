@@ -49,7 +49,7 @@ pub fn can_apply(caller: &Principal, four_eyes: bool) -> Result<Approver, Denied
     can_approve(caller)
 }
 
-/// Discarding a change set (drafts are shared, T11): anyone who may write or approve the space.
+/// Discarding a change set (drafts are shared, R2c/T11): anyone who may write or approve the space.
 pub fn can_discard(caller: &Principal) -> Result<Uuid, Denied> {
     let Some(user_id) = caller.user_id() else {
         return Err(Denied::Forbidden);
@@ -64,7 +64,7 @@ pub fn can_discard(caller: &Principal) -> Result<Uuid, Denied> {
     }
 }
 
-/// External apps, authorizations and any credential: space `admin` only (identity §7, T7);
+/// External apps, authorizations and any credential: space `admin` only (identity §7, R2c/T7);
 /// personal: the owner.
 pub fn can_write_credentials(caller: &Principal, scope: &Scope) -> Result<(), Denied> {
     match scope {
@@ -94,7 +94,7 @@ pub fn can_run_draft(caller: &Principal, author: Option<Uuid>) -> Result<(), Den
     }
 }
 
-/// How far a draft may call an approved space instance, as its author (B1): `approver` and
+/// How far a draft may call an approved space instance, as its author (§4/B1): `approver` and
 /// `admin` anything; otherwise the highest write ceiling among the approved endpoints that
 /// contain the instance and that the author may `call`; `None`: not at all.
 pub fn draft_call(caller: &Principal, containing: &[(Slug, Access)]) -> Option<Access> {
@@ -109,7 +109,7 @@ pub fn draft_call(caller: &Principal, containing: &[(Slug, Access)]) -> Option<A
         .max()
 }
 
-/// O2 (roadmap 2c): an unapproved instance (it or its service differs from the approved state)
+/// R2c/O2 (roadmap 2c): an unapproved instance (it or its service differs from the approved state)
 /// may run on an application authorization (`app`, space `token`) only for an author who could
 /// approve the change anyway — `approver` or `admin`. Everyone else gets `delegated` / `none`.
 pub fn may_run_unapproved_application(caller: &Principal) -> bool {

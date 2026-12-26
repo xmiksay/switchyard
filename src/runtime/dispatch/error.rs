@@ -60,7 +60,7 @@ pub enum DispatchError {
         instance: String,
         reason: crate::resolve::draft::DraftRefusal,
     },
-    /// A draft calls an approved space instance as its author (B1): the author may not call
+    /// A draft calls an approved space instance as its author (§4/B1): the author may not call
     /// this method — no approver/admin role, no `call` on an endpoint offering it.
     #[error("the draft's author may not call {method:?} of instance {instance:?}")]
     DraftCallDenied { instance: String, method: String },

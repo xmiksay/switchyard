@@ -1,4 +1,4 @@
-//! The server's runs in flight (roadmap 2d, T3): each run is a `tokio` task registered here, so it
+//! The server's runs in flight (roadmap 2d, R2d/T3): each run is a `tokio` task registered here, so it
 //! outlives the request that started it (`?wait=` → `202`), can be cancelled from another request
 //! or the sweeper, and streams its events to SSE subscribers. A concrete type, not a trait: it is
 //! in-process task bookkeeping for one replica; the `Executor` seam arrives with commands (F4).

@@ -240,7 +240,7 @@ pub fn check(
 
 /// Whether the person behind `who` may call space endpoint `slug` by their own claims — what a
 /// personal endpoint or script reaching a space endpoint is checked against on every call
-/// (roadmap 2d, O1/O2), whatever endpoint restriction the credential they came with carries (it
+/// (roadmap 2d, R2d/O1/O2), whatever endpoint restriction the credential they came with carries (it
 /// already admitted them to the personal endpoint). A space token has no person: never.
 pub fn owner_may_call(who: &Principal, slug: &Slug) -> bool {
     match who.subject {
@@ -298,7 +298,7 @@ pub struct RunRef<'a> {
     /// The space token that started it, if one did.
     pub initiator_token: Option<Uuid>,
     pub endpoint_slug: Option<&'a Slug>,
-    /// The space endpoints of every ancestor run (roadmap 2d, O3): a nested or `endpoint()`
+    /// The space endpoints of every ancestor run (roadmap 2d, R2d/O3): a nested or `endpoint()`
     /// child run is also its parents' log, so their reviewers read it too.
     pub ancestor_endpoints: &'a [Slug],
     /// The space trigger whose tree the run belongs to (no person started it, Fáze 3): its
@@ -310,7 +310,7 @@ pub struct RunRef<'a> {
 }
 
 /// The initiator, the owner of a personal run, `admin`, and — for a space run made through an
-/// endpoint — the holder of that endpoint's `review` or of any ancestor run's endpoint's (O3:
+/// endpoint — the holder of that endpoint's `review` or of any ancestor run's endpoint's (R2d/O3:
 /// a child run's log flows up to its parents, never down). A space token reads only the runs it
 /// started. A run of an agent's tree is read by [`can_read_agent_run`]'s holders instead of its
 /// initiator (Fáze 7).

@@ -404,6 +404,10 @@ mutable and last-write-wins; each run's complete definition snapshot is their hi
   (`credential::exchange::OAuthTokenEndpoint`) and IdP token validation (`credential::jwks::JwksValidator`)
   are concrete types (Fáze H): a trait comes back with a second implementation. Vault/OpenBao
   Transit is an optional later `SecretBackend`, not built.
+- **Decision labels in comments are qualified** (`tests/it/label_guard.rs`): `R2c/O2`,
+  `R6/O2` (that phase's decision record in roadmap/approvals), `§4/B1` (roadmap §4),
+  `identity/T0` — never a bare `O2`/`T7`/`B1`/`Q5`, which meant different things per phase.
+  Better still: say the reason in words. Invariants `I1`–`I6` stay as they are.
 - **`BTreeMap`/`BTreeSet`, never `HashMap`/`HashSet`,** anywhere iteration order can be observed.
 - Tests ship with the change: inline `#[cfg(test)]` for pure logic, `tests/` for HTTP/DB flows.
   Integration tests need `TEST_DATABASE_URL` and fail without it.

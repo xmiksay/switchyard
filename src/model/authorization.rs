@@ -17,7 +17,7 @@ use super::slug::Slug;
 use crate::secret::Secret;
 
 /// The reserved slug of the built-in external app synthesised from `SY_OIDC_*` — the login IdP,
-/// the only app a `delegated` authorization may use (roadmap 2b, O1).
+/// the only app a `delegated` authorization may use (roadmap 2b, R2b/O1).
 pub const LOGIN_APP: &str = "login";
 
 /// How switchyard authenticates to an external app's token endpoint.

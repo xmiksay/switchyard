@@ -79,7 +79,7 @@ pub(super) fn build_tools(
         let Some(child) = nested.get(child_slug) else {
             continue;
         };
-        // O2: nesting inside the approved space is definer rights; a personal endpoint reaching
+        // R2d/O2: nesting inside the approved space is definer rights; a personal endpoint reaching
         // a space one is checked on its owner's `call` (the gate) every time.
         let crossing = endpoint.scope != Scope::Space && child.scope == Scope::Space;
         for t in &child.tools {

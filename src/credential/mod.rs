@@ -4,7 +4,7 @@
 //! - [`exchange::OAuthTokenEndpoint`] — a token endpoint: OBO, RFC 8693 token exchange, client
 //!   credentials, over the OAuth form protocol. Concrete (Fáze H): a trait comes back with a
 //!   second source (a GitHub-App installation token).
-//! - [`SubjectTokens`] — the seam for the caller's own login-IdP access token (T0) for a
+//! - [`SubjectTokens`] — the seam for the caller's own login-IdP access token (identity/T0) for a
 //!   delegation, held by the server's grants (`server::grant`), so the runtime never depends on
 //!   the server.
 //! - [`jwks::JwksValidator`] — validating a raw login-IdP access token on `/mcp` (concrete too).
@@ -136,14 +136,14 @@ pub struct IssuedToken {
     pub expires_in: Option<u64>,
 }
 
-/// The caller's own login-IdP access token (T0, `aud` = switchyard) for `delegation`.
+/// The caller's own login-IdP access token (identity/T0, `aud` = switchyard) for `delegation`.
 #[async_trait]
 pub trait SubjectTokens: Send + Sync {
     /// Whether the delegation is still live — checked before any cached token is used, so a
     /// logout, a revoked MCP grant or `user disable` (even from another process) stops it.
     async fn is_live(&self, delegation: &Delegation) -> Result<bool, DelegationError>;
 
-    /// T0: from the cache, or by refreshing the grant under its row lock.
+    /// identity/T0: from the cache, or by refreshing the grant under its row lock.
     async fn subject_token(&self, delegation: &Delegation) -> Result<Secret, DelegationError>;
 }
 

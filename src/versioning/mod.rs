@@ -1,6 +1,6 @@
 //! Versions, drafts and approval of space objects (roadmap 2c, I8).
 //!
-//! **Live tables hold only the approved state** (T1): `resolve`, `runtime`, MCP and every
+//! **Live tables hold only the approved state** (R2c/T1): `resolve`, `runtime`, MCP and every
 //! personal object read them exactly as before. A change to a space object is a *pending
 //! version* (its canonical [`content::Content`]) beside the approved one; at most one per object,
 //! edited in place. A change cascades a re-pinned pending version up to every dependent

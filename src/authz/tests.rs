@@ -320,7 +320,7 @@ fn run_visibility() {
     assert!(can_read_run(&member, my_run));
 }
 
-/// O3: a child run's log flows up — a reviewer of any ancestor's endpoint reads it; a reviewer
+/// R2d/O3: a child run's log flows up — a reviewer of any ancestor's endpoint reads it; a reviewer
 /// of the child's endpoint never reads the parent.
 #[test]
 fn run_visibility_flows_up_the_tree() {

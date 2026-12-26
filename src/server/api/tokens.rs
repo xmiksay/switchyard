@@ -194,7 +194,7 @@ async fn create(
     ))
 }
 
-/// Space tokens are `admin`'s: they are credentials of the space (identity §2, T7).
+/// Space tokens are `admin`'s: they are credentials of the space (identity §2, R2c/T7).
 fn space_admin(caller: &Caller) -> Result<Uuid, ApiError> {
     match caller.principal.user_id() {
         Some(id) if caller.principal.perms.has(crate::authz::Role::Admin) => Ok(id),

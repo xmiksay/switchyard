@@ -219,7 +219,7 @@ impl Executor {
         secrets.push(token.as_bytes().to_vec());
         let mut mask: BTreeSet<String> = setup.mask.clone();
         mask.insert("SY_RUN_TOKEN".into());
-        // Fail closed: an unmarked write would let a hook delivery repeat the run (T7).
+        // Fail closed: an unmarked write would let a hook delivery repeat the run (R3/T7).
         if link.mark_write().await.is_err() {
             return refused("write_not_marked", RunOutcome::Error, WRITE_NOT_MARKED);
         }

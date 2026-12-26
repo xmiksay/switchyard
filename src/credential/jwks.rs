@@ -1,4 +1,4 @@
-//! Raw login-IdP access tokens on `/mcp` (identity §2, roadmap §4; 2a O4 deferred here):
+//! Raw login-IdP access tokens on `/mcp` (identity §2, roadmap §4; 2a R2b/O4 deferred here):
 //! [`JwksValidator`] validates them (a concrete type: one IdP, one validator).
 //!
 //! Only an **access token** of the login IdP is accepted, never an ID token: signed RS256 /

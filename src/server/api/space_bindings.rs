@@ -1,5 +1,5 @@
 //! Space instances, authorizations and external apps through their versions (roadmap 2c). A
-//! credential, client secret or expiry is not versioned (T7): for an approved object it is
+//! credential, client secret or expiry is not versioned (R2c/T7): for an approved object it is
 //! written to the live row at once (admin only), for a not-yet-approved one it rides with the
 //! draft and is sealed into the row on approval. Revocation stays immediate.
 
@@ -217,7 +217,7 @@ pub(crate) async fn put_authorization(
         drafts::propose(state, caller, vec![change]).await?;
         return get_authorization(state, slug.as_str()).await;
     }
-    // T7: the approved row's credential and expiry change now — but only once the proposal was
+    // R2c/T7: the approved row's credential and expiry change now — but only once the proposal was
     // accepted, so a refused request leaves the live credential as it was.
     drafts::propose(
         state,
@@ -321,7 +321,7 @@ pub(crate) async fn put_external_app(
         drafts::propose(state, caller, vec![change]).await?;
         return get_external_app(state, slug.as_str()).await;
     }
-    // T7, as for authorizations: the live secret changes only after the proposal was accepted.
+    // R2c/T7, as for authorizations: the live secret changes only after the proposal was accepted.
     drafts::propose(
         state,
         caller,

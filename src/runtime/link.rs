@@ -33,7 +33,7 @@ pub struct RunLink<'a> {
 impl RunLink<'_> {
     /// Before the first dispatch of a `write` api_call (sent or not, its effect is unknown):
     /// stamps `first_write_at` on this run and every ancestor, and waits for it, so the mark
-    /// survives a crash right after the send. A hook delivery is never retried past it (T7).
+    /// survives a crash right after the send. A hook delivery is never retried past it (R3/T7).
     /// `state_*` writes do not count (Rozhodnutí 3/O4).
     ///
     /// Fails closed: an error means the mark is not stored, and the caller must not dispatch the

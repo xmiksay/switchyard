@@ -1,4 +1,4 @@
-//! The server's watch over its runs (roadmap 2d, T10): at start, whatever the previous process
+//! The server's watch over its runs (roadmap 2d, R2d/T10): at start, whatever the previous process
 //! left running is `interrupted`; then every few seconds the runs the database says must stop —
 //! a cancel requested from another process, a disabled initiator (`switchyard user disable`
 //! runs in the CLI, identity §7), a revoked space token — are signalled in the registry. Each run

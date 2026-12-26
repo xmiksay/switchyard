@@ -1,5 +1,5 @@
 //! A plugin's hooks (not versioned: `admin`'s, changed at once). A new one arrives **disabled,
-//! without a target and without a secret** (T3) — `admin` sets the secret, picks the approved
+//! without a target and without a secret** (R5/T3) — `admin` sets the secret, picks the approved
 //! script that handles it and enables it through the ordinary hooks API. An update changes only
 //! its `verify` (and description); secret, target and `enabled` stay. A hook the manifest no
 //! longer has is deleted, its deliveries with it.

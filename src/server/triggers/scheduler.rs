@@ -1,4 +1,4 @@
-//! The in-process scheduler (roadmap Fáze 3, T6): one task over `schedules.next_run_at` in
+//! The in-process scheduler (roadmap Fáze 3, R3/T6): one task over `schedules.next_run_at` in
 //! Postgres. A [`tick`] at `now`, in one transaction, takes every due schedule and for its due
 //! time records exactly one firing:
 //!

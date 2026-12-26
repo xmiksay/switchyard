@@ -1,4 +1,4 @@
-//! A command run's lease on a runner (roadmap Fáze 6, T3): the lease lives on the run's row
+//! A command run's lease on a runner (roadmap Fáze 6, R6/T3): the lease lives on the run's row
 //! (`runner_id`, `lease_id`, `lease_expires_at`). `queued → dispatched` when a runner takes it,
 //! renewed by the runner's heartbeats, `interrupted` when no heartbeat renewed it in time. Every
 //! statement also names the runner, so a stale runner can never touch another's lease.

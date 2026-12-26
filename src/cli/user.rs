@@ -2,13 +2,13 @@
 //!
 //! **OIDC accounts are created by their first sign-in** (identity §2); there is no invite or
 //! pre-provisioning. `add`, `perms` and `passwd` manage **local password users** — the dev/test
-//! login served only with `SY_PASSWORD_LOGIN=true` (roadmap O1) — whose permission list is the
+//! login served only with `SY_PASSWORD_LOGIN=true` (roadmap R2a/O1) — whose permission list is the
 //! same claim strings an IdP would send.
 //!
 //! **`disable` blocks a user at once on every entry point** (identity §7): it sets `disabled_at`
 //! (which the account gate, `server::principal::gate`, checks on every request) and deletes their
 //! sessions, session grants and OAuth tokens. Service tokens are not deleted — the gate makes them
-//! fail while the user is disabled, and `enable` brings them back (roadmap O5).
+//! fail while the user is disabled, and `enable` brings them back (roadmap R2a/O5).
 
 use std::io::{self, Write as _};
 

@@ -1,4 +1,4 @@
-//! A command's live output on the server (roadmap Fáze 6, T7): every line a backend hands on is
+//! A command's live output on the server (roadmap Fáze 6, R6/T7): every line a backend hands on is
 //! masked once more against the run's credentials (a runner masked it already — defence in
 //! depth) and only then cut (`mask_line`; a runner already cut it at `MAX_LINE_BYTES`), stored in
 //! `run_events` in batches (100 lines or 200 ms) and published as an `output` event. Each stream

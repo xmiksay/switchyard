@@ -39,7 +39,7 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretBackend>,
     /// The one client for talking to the login IdP (discovery, token, refresh).
     pub http: reqwest::Client,
-    /// Minted downstream tokens and caller tokens (T0), in memory only (identity §8).
+    /// Minted downstream tokens and caller tokens (identity/T0), in memory only (identity §8).
     pub tokens: Arc<TokenCache>,
     /// Turns an instance's authorization into a header (`runtime::credentials`).
     pub minter: Arc<Minter>,
@@ -87,7 +87,7 @@ impl AppState {
             client_secret: o.client_secret.clone(),
         });
         // External apps' token endpoints (a user-set `issuer`) go through the SSRF-guarded
-        // resolver (T9). No fallback to the plain client: that would fail open.
+        // resolver (R2b/T9). No fallback to the plain client: that would fail open.
         let app_http = upstream.token_client()?;
         let subject_tokens = Arc::new(super::grant::GrantSubjectTokens::new(
             db.clone(),

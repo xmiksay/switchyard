@@ -1,4 +1,4 @@
-//! What a hook keeps of a request and what its script sees (roadmap Fáze 3, T4/T5): the body
+//! What a hook keeps of a request and what its script sees (roadmap Fáze 3, R3/T4/T5): the body
 //! (JSON when sent as JSON, else the UTF-8 text), the delivery id (the preset's header, else
 //! `sha256(body)` — so an identical body without an id is a duplicate too), the body fingerprint
 //! deduped on besides the id ([`body_fingerprint`]), the event type and the allowlisted headers. Never the signature or the token (`Verify::secret_headers`).

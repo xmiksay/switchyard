@@ -45,7 +45,7 @@ pub fn gate(
 
 /// The gate for a raw login-IdP access token (2b): the account exists, is not disabled, is not
 /// an inert password account, and the *token's own* claim holds `member`. No snapshot TTL and no
-/// snapshot write — permissions come from the token, per request (T8).
+/// snapshot write — permissions come from the token, per request (R2b/T8).
 pub fn gate_idp(user: &UserRecord, token_perms: &[String], password_login: bool) -> Option<Perms> {
     if user.disabled_at.is_some() || (user.has_password && !password_login) {
         return None;

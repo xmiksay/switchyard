@@ -18,7 +18,7 @@ use super::EndpointPlan;
 pub enum DraftRefusal {
     /// The instance (its service, authorization or that authorization's app) is not approved and
     /// its authorization acts as an application (`app`, space `token`): only an approver or
-    /// admin may run that (O2).
+    /// admin may run that (R2c/O2).
     UnapprovedApplication,
     /// Its authorization (or that authorization's external app) has never been approved: a
     /// pending authorization is never minted.
@@ -30,18 +30,18 @@ pub enum DraftRefusal {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftInstance {
-    /// Approved and unchanged: called as the author would call it (B1) — up to `max_access`,
+    /// Approved and unchanged: called as the author would call it (§4/B1) — up to `max_access`,
     /// `None` meaning not at all.
     Approved {
         max_access: Option<Access>,
     },
     /// Not approved, but it runs on the author's own token (`delegated`) or none at all — or the
-    /// author is an approver/admin (O2).
+    /// author is an approver/admin (R2c/O2).
     Unapproved,
     Refused(DraftRefusal),
 }
 
-/// What a draft may do with a nested endpoint or an endpoint its scripts call (roadmap 2d, B1).
+/// What a draft may do with a nested endpoint or an endpoint its scripts call (roadmap 2d, §4/B1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftEndpoint {
     /// Approved and unchanged: callable as the author could call it.
@@ -54,12 +54,12 @@ pub enum DraftEndpoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftCommand {
     /// Approved and unchanged (with every `env_from` instance): run as its author could run it
-    /// in production (B1) — `callable: false` is `draft_call_denied`.
+    /// in production (§4/B1) — `callable: false` is `draft_call_denied`.
     Approved { callable: bool },
     /// The command or an `env_from` instance is part of the change set: the author is an
-    /// approver/admin (O2), who could approve it anyway.
+    /// approver/admin (R2c/O2), who could approve it anyway.
     Unapproved,
-    /// Not runnable by this author: an unapproved command needs an approver/admin author (O2),
+    /// Not runnable by this author: an unapproved command needs an approver/admin author (R2c/O2),
     /// and a never-approved authorization is never used.
     Refused(DraftRefusal),
 }
@@ -67,7 +67,7 @@ pub enum DraftCommand {
 /// The draft half of a plan.
 #[derive(Debug, Clone)]
 pub struct DraftPlanInfo {
-    /// The pending version whose state layer the run reads through and writes to (T9).
+    /// The pending version whose state layer the run reads through and writes to (R2c/T9).
     pub layer: Uuid,
     pub instances: BTreeMap<Slug, DraftInstance>,
     pub endpoints: BTreeMap<Slug, DraftEndpoint>,

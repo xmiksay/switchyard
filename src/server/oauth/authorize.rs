@@ -98,7 +98,7 @@ pub async fn authorize(
 
     // A prior approval of this exact (user, client, scope) triple skips the consent screen —
     // this is what keeps re-auth a one-shot approval rather than nagging on every sign-in. An
-    // OIDC user's remembered consent reuses its live MCP grant (T7); with none left (revoked,
+    // OIDC user's remembered consent reuses its live MCP grant (R2b/T7); with none left (revoked,
     // expired) the consent screen runs again and starts a new grant round.
     let delegates = super::consent::delegates(&state, &caller).await?;
     let grant = match delegates {

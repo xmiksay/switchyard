@@ -4,7 +4,7 @@
 //!
 //! The stream comes from the server's registry (2d keeps no `run_events` table): the events so
 //! far, then live ones, ending with `done`. A run that already ended answers `done` at once. A
-//! child run streams only its own subtree out of its root's events (O3: a reviewer of the child's
+//! child run streams only its own subtree out of its root's events (R2d/O3: a reviewer of the child's
 //! endpoint must not learn anything of its ancestors), and ends with a `done` of its own row once
 //! the root ends — the registry announces only the root's end.
 

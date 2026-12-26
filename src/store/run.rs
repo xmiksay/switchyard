@@ -36,7 +36,7 @@ impl RunStore {
         Self { db }
     }
 
-    /// Writes a run as it starts (`running`, roadmap 2d T2): a parent must exist before its
+    /// Writes a run as it starts (`running`, roadmap 2d R2d/T2): a parent must exist before its
     /// children, a `202` needs an id, and a cancel needs a row to mark.
     pub async fn start(&self, run: &NewRun) -> Result<Uuid, StoreError> {
         let id = Uuid::new_v4();
@@ -294,7 +294,7 @@ impl RunStore {
 
 /// The SQL twin of `authz::can_read_run`: the initiator, the owner of a personal run, the holder
 /// of `endpoint.<slug>.review` for a space run made through that endpoint or under an ancestor
-/// run through one (O3), and a space token for the runs it started.
+/// run through one (R2d/O3), and a space token for the runs it started.
 pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
     match visibility {
         RunVisibility::All => Condition::all(),
@@ -354,7 +354,7 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
     }
 }
 
-/// A run through one of `slugs`, or under an ancestor run through one (O3). Empty matches nothing.
+/// A run through one of `slugs`, or under an ancestor run through one (R2d/O3). Empty matches nothing.
 fn through_any(slugs: &[String]) -> Condition {
     let mut through = Condition::any().add(runs::Column::EndpointSlug.is_in(slugs.iter().cloned()));
     for slug in slugs {

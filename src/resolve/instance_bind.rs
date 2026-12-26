@@ -2,7 +2,7 @@
 //! the scope rules once more over the rows actually loaded (defence in depth against rows written
 //! around the store — "the space never calls anything personal"), the authorization's shape, and
 //! its methods: every api_call of its service whose `access` is within the endpoint's write
-//! ceiling (T6 — a method above it is not a tool, and a script under this endpoint cannot call it
+//! ceiling (R2d/T6 — a method above it is not a tool, and a script under this endpoint cannot call it
 //! either).
 //!
 //! A broken instance (its service was deleted, roadmap 2b) plans as `None`: no methods, no tools,

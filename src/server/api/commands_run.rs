@@ -132,7 +132,7 @@ pub(super) async fn test(
     let is_draft = draft.is_some();
     let plan = match draft {
         Some(plan) => {
-            // O2/O6: before approval only an approver/admin author hands it to a space runner.
+            // R4/O2/O6: before approval only an approver/admin author hands it to a space runner.
             if !authz::may_run_unapproved_command(&caller.principal) {
                 return Err(ApiError::Forbidden(
                     "an unapproved command runs only for an approver or admin author; use the \

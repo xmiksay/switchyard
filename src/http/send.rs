@@ -89,7 +89,7 @@ pub async fn send(
 
     loop {
         check_url(&request.url, params.allowlist, params.policy)?;
-        // A path-prefix credential lives only in the URL put on the wire (O3); the guard checks
+        // A path-prefix credential lives only in the URL put on the wire (R2b/O3); the guard checks
         // that one too, so the URL actually sent is always the one that passed.
         let wire = match params.auth {
             Some(auth) => auth.wire_url(&request.url),

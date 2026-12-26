@@ -1,5 +1,5 @@
 //! Plans over a change set that is not approved: the set is materialized into a transaction,
-//! the plans are built there, and the transaction is rolled back (T1). What the approval screen
+//! the plans are built there, and the transaction is rolled back (R2c/T1). What the approval screen
 //! shows as "tools after" and what a draft run executes.
 
 use std::collections::BTreeMap;

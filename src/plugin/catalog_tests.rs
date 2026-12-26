@@ -162,7 +162,7 @@ fn the_slack_preset_verifies_slacks_documented_sample_within_its_window() {
     assert!(verify(&verify_doc, secret, &h, body.as_bytes(), at(299)).is_ok());
     assert!(verify(&verify_doc, secret, &h, body.as_bytes(), at(301)).is_err());
     assert!(verify(&verify_doc, b"other", &h, body.as_bytes(), at(0)).is_err());
-    // The URL handshake is answered only after this verification (O2).
+    // The URL handshake is answered only after this verification (R5/O2).
     let challenge = json!({"type": "url_verification", "challenge": "c"});
     assert_eq!(
         crate::trigger::delivery::challenge_answer(&verify_doc, &challenge).as_deref(),

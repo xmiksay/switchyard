@@ -7,7 +7,7 @@
 //! The round first tries `prompt=none` (the user is signed in at the IdP, so no screen); on
 //! `login_required` / `interaction_required` / `consent_required` it retries once
 //! interactively. It returns through the one registered redirect URI, `/login/oidc/callback`,
-//! told apart by the flow cookie (T7). The ID token must name the same `(iss, sub)` as the
+//! told apart by the flow cookie (R2b/T7). The ID token must name the same `(iss, sub)` as the
 //! session that approved; anything else is `access_denied` to the client and no grant is made.
 
 use anyhow::{Context, bail};

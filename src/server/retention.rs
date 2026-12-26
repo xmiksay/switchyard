@@ -78,7 +78,7 @@ pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
         }
     }
 
-    // O5: an MCP grant lives as long as its OAuth token family (30 days absolute) and goes an
+    // R2b/O5: an MCP grant lives as long as its OAuth token family (30 days absolute) and goes an
     // hour after its last token. The run's live check refuses a deleted grant, so tokens a
     // server still caches for it are never used again.
     match SessionStore::new(db.clone()).purge_idle_mcp().await {

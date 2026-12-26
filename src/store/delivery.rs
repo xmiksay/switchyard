@@ -1,4 +1,4 @@
-//! `hook_deliveries` façade: the dispatcher's queue in the database (T12) — a restart loses
+//! `hook_deliveries` façade: the dispatcher's queue in the database (R3/T12) — a restart loses
 //! nothing, and `max_concurrent` is an ordinary query. A delivery is inserted before the intake
 //! answers `202` ([`DeliveryStore::insert`], the dedupe), claimed one at a time
 //! ([`DeliveryStore::claim_next`], `FOR UPDATE SKIP LOCKED`, never past the hook's
@@ -237,7 +237,7 @@ impl DeliveryStore {
     }
 
     /// At start, after the leftover runs were interrupted: a delivery left `running` goes back to
-    /// the queue if none of its runs wrote and it has attempts left, else it failed (T7). Its runs
+    /// the queue if none of its runs wrote and it has attempts left, else it failed (R3/T7). Its runs
     /// are found by `runs.trigger_event_id`, stored with the run row before any dispatch — not by
     /// `run_id`, which is linked only after the run already started and may be missing after a
     /// crash.

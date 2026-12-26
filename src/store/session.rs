@@ -143,7 +143,7 @@ impl SessionStore {
         Ok(via_grants.rows_affected() + direct.rows_affected)
     }
 
-    /// Retention (O5): an MCP grant whose OAuth tokens are all gone — revoked, or past the
+    /// Retention (R2b/O5): an MCP grant whose OAuth tokens are all gone — revoked, or past the
     /// family's absolute lifetime and purged — for more than an hour serves nobody. Returns the
     /// ids deleted (the caller purges their cached tokens).
     pub async fn purge_idle_mcp(&self) -> Result<Vec<Uuid>, StoreError> {

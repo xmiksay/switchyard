@@ -219,7 +219,7 @@ async fn service_one(
         && let Some(link) = host.link
         && link.mark_write().await.is_err()
     {
-        // Fail closed (T7): an unmarked write could be repeated by a delivery retry.
+        // Fail closed (R3/T7): an unmarked write could be repeated by a delivery retry.
         return BridgeReply::Refused(error_object::refusal(
             "write_not_recorded",
             crate::runtime::body::WRITE_NOT_MARKED,

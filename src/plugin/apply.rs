@@ -1,5 +1,5 @@
-//! Installing, updating and configuring a plugin is one idempotent operation (T4): [`apply`].
-//! Everything runs in **one transaction** under the drafts lock (T1): the plugin row, the drafts
+//! Installing, updating and configuring a plugin is one idempotent operation (R5/T4): [`apply`].
+//! Everything runs in **one transaction** under the drafts lock (R5/T1): the plugin row, the drafts
 //! of its objects (each with `source_plugin_id`), an approved authorization's new credential and
 //! its hooks. A dry run does all of it and rolls back, so its report is exactly what an apply
 //! would do.
@@ -186,7 +186,7 @@ pub async fn apply(
     if !changes.is_empty() {
         versioning::propose_in(stores, &txn, author, changes).await?;
     }
-    // T7: an approved authorization's credential changes at once (the API purges nothing: a
+    // R2c/T7: an approved authorization's credential changes at once (the API purges nothing: a
     // `token` authorization mints no cached token).
     for (auth, secret) in &credentials.now {
         tx.authorization()
