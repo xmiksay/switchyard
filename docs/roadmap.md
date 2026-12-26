@@ -236,6 +236,12 @@ slabá místa a úklid zbytečné abstrakce. Žádná nová funkce pro koncové 
   proces-globální proxy); `make test-int TEST=<modul>` filtruje modul.
 - **`SecretBackend` zůstává traitem** (místo pro Vault/OpenBao); **režim stavu `hash`
   a `state_compare` zůstávají**.
+- **`schemars` pro schémata control plane: no-go.** Pack typy by potřebovaly víc než pět
+  `#[schemars(...)]` výjimek: dvě `flatten` + `skip_serializing` pole v1 klíčů (skript,
+  endpoint), dvě `serde_norway::with::singleton_map_recursive` (položky a aliasy endpointu),
+  ruční popis `location` (řetězec nebo `{"body": …}`) a hlavně ~90 popisů psaných pro model
+  (`server::mcp::control`), které se od vývojářských doc-komentářů pack typů liší. Ruční
+  `json!` schémata zůstávají; sdílené fragmenty jsou v `server::mcp::control::schema`.
 
 ### Fáze 8 — Session a chat UI
 `agent_send()`, `agent_status()` (polling, Rune nečeká), právo `agent.<slug>.write`, HTTP API instancí
