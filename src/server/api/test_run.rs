@@ -122,8 +122,6 @@ impl TestOptions {
     }
 }
 
-/// Runs `tool` of `plan` as a test run and waits for its end. `trigger` is a replayed hook
-/// delivery (Fáze 3): the script's `event()`.
 /// A test run's spec (`channel = test`).
 pub(crate) fn spec(caller: &Caller, plan: Arc<EndpointPlan>, tool: &str, args: Value) -> RunSpec {
     RunSpec {
@@ -139,6 +137,8 @@ pub(crate) fn spec(caller: &Caller, plan: Arc<EndpointPlan>, tool: &str, args: V
     }
 }
 
+/// Runs `tool` of `plan` as a test run and waits for its end. `trigger` is a replayed hook
+/// delivery (Fáze 3): the script's `event()`.
 pub(crate) async fn run_test(
     state: &AppState,
     caller: &Caller,
