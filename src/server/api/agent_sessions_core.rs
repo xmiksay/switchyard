@@ -316,6 +316,9 @@ pub(crate) fn sent_response(
         ),
         Err(e) => {
             let status = match &e {
+                SendError::NotFound => {
+                    return (StatusCode::NOT_FOUND, json!({"error": "not_found"}));
+                }
                 SendError::InvalidMessage(_) => StatusCode::BAD_REQUEST,
                 SendError::Busy => StatusCode::TOO_MANY_REQUESTS,
                 SendError::NotResumable | SendError::DefinitionChanged => StatusCode::CONFLICT,

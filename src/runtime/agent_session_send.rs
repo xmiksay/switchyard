@@ -24,6 +24,8 @@ use super::{Executor, RunSpec};
 pub enum SendError {
     /// Empty, or larger than 32 KiB.
     InvalidMessage(String),
+    /// A draft's session and the sender is not who started it: like a missing session.
+    NotFound,
     /// Ten messages already wait.
     Busy,
     /// Ended and not resumable (a draft's, past its workspace's lifetime, never started).
@@ -41,6 +43,7 @@ impl SendError {
     pub fn kind(&self) -> &'static str {
         match self {
             SendError::InvalidMessage(_) => "invalid_message",
+            SendError::NotFound => "not_found",
             SendError::Busy => "session_busy",
             SendError::NotResumable => "session_not_resumable",
             SendError::DefinitionChanged => "session_definition_changed",
@@ -55,6 +58,7 @@ impl SendError {
             SendError::InvalidMessage(m) | SendError::Limit(_, m) | SendError::Internal(m) => {
                 m.clone()
             }
+            SendError::NotFound => "not_found: no such session".into(),
             SendError::Busy => "session_busy: ten messages already wait for this session".into(),
             SendError::NotResumable => {
                 "session_not_resumable: the session ended and cannot continue".into()
@@ -95,6 +99,12 @@ pub fn session_status(run: Option<RunState>, phase: SessionPhase) -> &'static st
     }
 }
 
+/// Whether `author` may write into `session`: a draft's session (a test run of a pending
+/// version, R6/O6) takes messages only from the user who started it.
+pub fn may_send(session: &AgentSession, author: &MessageAuthor) -> bool {
+    !session.draft || (author.user_id.is_some() && author.user_id == session.started_by)
+}
+
 /// Takes a message for `session` (see the module doc).
 pub async fn send(
     exec: Arc<Executor>,
@@ -106,6 +116,9 @@ pub async fn send(
         return Err(SendError::InvalidMessage(format!(
             "invalid_message: a message has 1 to {MAX_MESSAGE_BYTES} bytes"
         )));
+    }
+    if !may_send(session, &from.author) {
+        return Err(SendError::NotFound);
     }
     let internal = |e: crate::store::StoreError| SendError::Internal(e.to_string());
     let sessions = exec.stores().agent_session();
@@ -231,5 +244,50 @@ async fn fail_unlaunched(exec: &Executor, started: &super::run::Started) {
     );
     if let Err(e) = exec.stores().run().finish(started.id, &finish, &[]).await {
         tracing::error!(error = %e, run_id = %started.id, "failing an unlaunched continuation failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(draft: bool, started_by: Option<Uuid>) -> AgentSession {
+        let now = chrono::Utc::now();
+        AgentSession {
+            id: Uuid::nil(),
+            scope: crate::model::Scope::Space,
+            agent_slug: "a".into(),
+            definition_digest: String::new(),
+            draft,
+            started_by,
+            started_by_script: None,
+            cli_session_id: None,
+            runner_id: None,
+            current_run_id: None,
+            phase: SessionPhase::WaitingInput,
+            ended_by: None,
+            turns: 0,
+            cost_usd: 0.0,
+            idle_timeout_ms: 0,
+            workspace_ttl_ms: 0,
+            idle_deadline_at: None,
+            resumable_until: None,
+            last_text: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn a_draft_session_takes_messages_only_from_its_starter() {
+        let (me, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let draft = session(true, Some(me));
+        assert!(may_send(&draft, &MessageAuthor::user(Some(me))));
+        assert!(!may_send(&draft, &MessageAuthor::user(Some(other))));
+        assert!(!may_send(&draft, &MessageAuthor::user(None)));
+        assert!(!may_send(&session(true, None), &MessageAuthor::user(None)));
+        let approved = session(false, Some(me));
+        assert!(may_send(&approved, &MessageAuthor::user(Some(other))));
+        assert!(may_send(&approved, &MessageAuthor::user(None)));
     }
 }
