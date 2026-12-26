@@ -152,3 +152,21 @@ fn every_param_must_convert() {
         problems(&m)
     );
 }
+
+/// Fáze 10: agents and skills are standalone definitions; a manifest with them is refused (they
+/// used to be dropped silently on install).
+#[test]
+fn a_plugin_carries_no_agents_or_skills() {
+    let mut m = example();
+    let skill: crate::agent::SkillSpec =
+        serde_json::from_value(serde_json::json!({"description": "d", "body": "b"}))
+            .expect("skill");
+    m.pack.skills.insert("example-skill".into(), skill);
+    assert!(
+        problems(&m)
+            .iter()
+            .any(|e| e.contains("no agents or skills")),
+        "{:?}",
+        problems(&m)
+    );
+}

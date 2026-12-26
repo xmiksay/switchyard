@@ -47,7 +47,7 @@ hooks:
   github-events:
     preset: github                # (+ volitelně `headers: [...]` navíc)
     description: Události z repozitářů → skript zvolený adminem
-pack:                             # pack formátu 2 (pack::validate), bez `commands`
+pack:                             # pack formátu 2 (pack::validate), bez `commands`, `agents`, `skills`
   version: 2
   services: {github: {base_url: https://api.github.com, …}}
   instances: {github: {service: github}}
@@ -68,7 +68,10 @@ pack:                             # pack formátu 2 (pack::validate), bez `comma
 - Každý slug (služby, api_calls, instance, skripty, endpointy, hooky) je `<plugin>` nebo
   `<plugin>-…`; autorizace z configu je `<plugin>-<klíč>`.
 - `pack` projde `pack::validate`, každý parametr jde převést (skript nemá parametr typu
-  `object`, proto normalizátor bere událost jako JSON text) a pack nemá `commands`.
+  `object`, proto normalizátor bere událost jako JSON text) a pack nemá `commands`, `agents`
+  ani `skills` (Fáze 10: agenti a skills jsou samostatné definice admina; plugin k nim dodá
+  vzorový pack mimo manifest, dřív se tiše zahodily). Kontroly packu jsou v
+  `plugin::manifest_check`.
 - Každý preset projde `Verify::normalize`, každý hook jmenuje existující preset.
 - `config` zná jen `token` (instance z packu, každá nejvýš v jednom; `path_prefix` začíná `/` a
   má `{token}` jednou) a `base_url` (služba z packu, `http(s)` origin bez credentials a query).

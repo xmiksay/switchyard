@@ -9,6 +9,7 @@ pub mod catalog;
 mod conflicts;
 mod hooks;
 pub mod manifest;
+mod manifest_check;
 mod plan;
 mod report;
 mod status;
