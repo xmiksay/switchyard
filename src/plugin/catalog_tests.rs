@@ -168,7 +168,7 @@ fn the_gitlab_normalizer_shapes_a_merge_request_and_a_note() {
             "project": {"path_with_namespace": "group/repo"},
             "merge_request": {"iid": 7, "source_branch": "feat", "target_branch": "main"},
             "object_attributes": {"id": 4, "note": "LGTM", "noteable_type": "MergeRequest",
-                                  "url": "https://gitlab.com/n/1"}
+                                  "action": "create", "url": "https://gitlab.com/n/1"}
         }
     });
     let note = normalize("gitlab", note);
@@ -179,7 +179,7 @@ fn the_gitlab_normalizer_shapes_a_merge_request_and_a_note() {
             &note["note_id"],
             &note["action"]
         ),
-        (&json!(7), &json!("LGTM"), &json!(4), &Value::Null)
+        (&json!(7), &json!("LGTM"), &json!(4), &json!("create"))
     );
     assert_eq!(
         (&note["is_merge_request"], &note["source_branch"]),

@@ -195,7 +195,7 @@ pack:
         let changes = b.get("changes");
         #{
             "type": b.get("object_kind"),
-            "action": if is_note { None } else { get(attrs, "action") },
+            "action": get(attrs, "action"),
             "project": get(project, "path_with_namespace"),
             "iid": get(item, "iid"),
             "is_merge_request": is_mr,

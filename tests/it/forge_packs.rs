@@ -129,14 +129,22 @@ async fn the_gitlab_example_imports_and_its_handler_maps_events() -> Result<()> 
     assert_eq!(v["action"], "forgotten");
 
     // A note mentioning the bot on a merge request: its head ref, not the (fork's) source branch.
-    let note = |text: String| {
+    let note_as = |action: &str, text: String| {
         json!({"object_kind": "note", "user": {"username": "alice"}, "project": project,
-               "object_attributes": {"id": 9, "note": text, "noteable_type": "MergeRequest"},
+               "object_attributes": {"id": 9, "note": text, "noteable_type": "MergeRequest",
+                                     "action": action},
                "merge_request": {"iid": 5, "title": "MR", "source_branch": "feature"}})
     };
+    let note = |text: String| note_as("create", text);
     let v =
         forge_support::gitlab_event(&w, "l-3", "Note Hook", note(format!("@{BOT}-old hi"))).await?;
     assert_eq!(v["action"], "ignored", "another account's handle");
+    let edited = note_as("update", format!("@{BOT} hi"));
+    let v = forge_support::gitlab_event(&w, "l-5", "Note Hook", edited).await?;
+    assert_eq!(
+        v["action"], "ignored",
+        "an edited note is not a new mention"
+    );
     let v = forge_support::gitlab_event(&w, "l-4", "Note Hook", note(format!("@{BOT} hi"))).await?;
     let vars = started_vars(&w, &v).await?;
     assert_eq!(vars["ref"], "refs/merge-requests/5/head");

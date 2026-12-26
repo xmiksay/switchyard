@@ -118,7 +118,8 @@ scripts:
       // `@BOT` as a whole handle: not `@BOT2`, `@BOT-old`, `@BOT.old` or `me@BOT`.
       let handle = "(^|[^A-Za-z0-9_-])@" + BOT.replace(".", "\\.")
           + "($|[^A-Za-z0-9_.-]|\\.($|[^A-Za-z0-9_-]))";
-      let mentioned = regex_is_match(handle, note.clone())?;
+      // A new note only: GitLab also sends the hook when a note is edited (action "update").
+      let mentioned = !same(e.action, "update") && regex_is_match(handle, note.clone())?;
       let assigned = has(e.newly_assigned, BOT);
       let labeled = has(e.newly_labeled, TRIGGER_LABEL);
       // Not `!(a || b)`: in Rune 0.14 that writes the result into `a`.
