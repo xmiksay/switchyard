@@ -183,6 +183,11 @@ space, bez labelů) běží **jen** v k8s Jobu toho image; definice bez image je
   (emptyDir). Pod Security `restricted`: uid 10001, `RuntimeDefault` seccomp, drop ALL, read-only
   root, bez SA tokenu a Service links. Agentní Job navíc dostane `envFrom` Secretu
   `SY_K8S_CLAUDE_SECRET` (command nikdy).
+- **Disk podu:** emptyDir `work` má `sizeLimit = SY_K8S_EPHEMERAL_STORAGE`, `sy-bin` 128Mi a
+  `tmp` 256Mi. Ephemeral-storage hlavního kontejneru (request = limit, tedy limit podu) je jejich
+  součet plus 256Mi na logy kontejnerů: `SY_K8S_EPHEMERAL_STORAGE + 640Mi` (zaokrouhleno na Mi,
+  výchozí `4736Mi`). Plný `/work` tak skončí chybou `ENOSPC` v příkazu, ne evikcí podu
+  (`runner_lost`).
 - **Režim `job`:** připojení zkouší do 30 s jen na úrovni sítě (`401` je konečné), `hello` s
   kapacitou 1, právě jeden `lease` přes `LocalExecutor`, po odeslání `finish` zavře a skončí `0`;
   `cancel`, ztráta spojení nebo SIGTERM zabijí skupinu procesů a skončí nenulově. Je

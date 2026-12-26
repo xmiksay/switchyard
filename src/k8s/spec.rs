@@ -73,13 +73,31 @@ fn container_security() -> Value {
     })
 }
 
+/// The `sy-bin` and `tmp` emptyDirs' size limits, in MiB.
+const SY_BIN_MIB: u64 = 128;
+const TMP_MIB: u64 = 256;
+/// Room in the pod's ephemeral-storage for container logs, on top of the volumes.
+const HEADROOM_MIB: u64 = 256;
+
+/// The pod's ephemeral-storage (the main container's request = limit): the `work` volume
+/// (`SY_K8S_EPHEMERAL_STORAGE`) plus `sy-bin`, `tmp` and `HEADROOM_MIB`, so a full `/work`
+/// fails inside the command (`ENOSPC`) and is never an eviction of the whole pod.
+pub fn pod_ephemeral_storage(cfg: &K8sConfig) -> String {
+    // `K8sConfig::from_lookup` refuses a value `quantity_mib` cannot read.
+    let work = super::config::quantity_mib(&cfg.ephemeral_storage).unwrap_or_default();
+    format!(
+        "{}Mi",
+        work.saturating_add(SY_BIN_MIB + TMP_MIB + HEADROOM_MIB)
+    )
+}
+
 pub fn job(cfg: &K8sConfig, req: &JobRequest) -> Value {
     let name = job_name(req.lease);
     let deadline = cfg.start_timeout + req.max_duration + DEADLINE_SLACK;
     let resources = json!({
         "cpu": cfg.cpu,
         "memory": cfg.memory,
-        "ephemeral-storage": cfg.ephemeral_storage,
+        "ephemeral-storage": pod_ephemeral_storage(cfg),
     });
     let mut main = json!({
         "name": "job",
@@ -147,9 +165,9 @@ pub fn job(cfg: &K8sConfig, req: &JobRequest) -> Value {
                     }],
                     "containers": [main],
                     "volumes": [
-                        {"name": "sy-bin", "emptyDir": {"sizeLimit": "128Mi"}},
+                        {"name": "sy-bin", "emptyDir": {"sizeLimit": format!("{SY_BIN_MIB}Mi")}},
                         {"name": "work", "emptyDir": {"sizeLimit": cfg.ephemeral_storage}},
-                        {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
+                        {"name": "tmp", "emptyDir": {"sizeLimit": format!("{TMP_MIB}Mi")}},
                     ],
                 },
             },
@@ -235,6 +253,19 @@ mod tests {
             json!(true)
         );
         assert_eq!(main["resources"]["requests"], main["resources"]["limits"]);
+        // work 4Gi + sy-bin 128Mi + tmp 256Mi + headroom 256Mi.
+        assert_eq!(
+            main["resources"]["limits"]["ephemeral-storage"],
+            json!("4736Mi")
+        );
+        assert_eq!(
+            pod["volumes"],
+            json!([
+                {"name": "sy-bin", "emptyDir": {"sizeLimit": "128Mi"}},
+                {"name": "work", "emptyDir": {"sizeLimit": "4Gi"}},
+                {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
+            ])
+        );
         assert!(
             main.get("envFrom").is_none(),
             "a command gets no Claude Secret"

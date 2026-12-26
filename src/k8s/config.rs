@@ -33,7 +33,9 @@ pub struct K8sConfig {
     /// `SY_K8S_CAPACITY` (default 4, 1–64): Jobs at once.
     pub capacity: usize,
     /// `SY_K8S_CPU` / `SY_K8S_MEMORY` / `SY_K8S_EPHEMERAL_STORAGE` (defaults `1`, `2Gi`,
-    /// `4Gi`): each pod's requests = limits; the work volume's size limit is the last.
+    /// `4Gi`): each pod's requests = limits, except that the last is the work volume's size
+    /// limit and the pod's ephemeral-storage gets the fixed volumes and headroom on top
+    /// (`spec::pod_ephemeral_storage`).
     pub cpu: String,
     pub memory: String,
     pub ephemeral_storage: String,
@@ -85,6 +87,9 @@ impl K8sConfig {
             if !is_quantity(q) {
                 bail!("{key} {q:?} is not a Kubernetes quantity");
             }
+        }
+        if quantity_mib(&ephemeral_storage).is_none_or(|m| m == 0) {
+            bail!("SY_K8S_EPHEMERAL_STORAGE must be at least 1 byte");
         }
         let names = |k: &str| -> Result<Vec<String>> {
             let list: Vec<String> = get(k)
@@ -179,6 +184,34 @@ pub fn is_quantity(s: &str) -> bool {
         .contains(&suffix)
 }
 
+/// A valid quantity (`is_quantity`) in MiB, rounded up; `None` when it is not one.
+pub fn quantity_mib(s: &str) -> Option<u64> {
+    if !is_quantity(s) {
+        return None;
+    }
+    let digits = s.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let unit: f64 = match &s[digits.len()..] {
+        "m" => 1e-3,
+        "" => 1.0,
+        "k" => 1e3,
+        "M" => 1e6,
+        "G" => 1e9,
+        "T" => 1e12,
+        "P" => 1e15,
+        "E" => 1e18,
+        "Ki" => 1024f64,
+        "Mi" => 1024f64.powi(2),
+        "Gi" => 1024f64.powi(3),
+        "Ti" => 1024f64.powi(4),
+        "Pi" => 1024f64.powi(5),
+        "Ei" => 1024f64.powi(6),
+        _ => return None,
+    };
+    let bytes = digits.parse::<f64>().ok()? * unit;
+    // Saturating cast: anything past u64::MAX MiB is no real disk anyway.
+    Some((bytes / 1024f64.powi(2)).ceil() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +264,7 @@ mod tests {
             &[("SY_K8S_NAMESPACE", "a"), ("SY_K8S_CAPACITY", "0")][..],
             &[("SY_K8S_NAMESPACE", "a"), ("SY_K8S_CAPACITY", "65")][..],
             &[("SY_K8S_NAMESPACE", "a"), ("SY_K8S_MEMORY", "2 GB")][..],
+            &[("SY_K8S_NAMESPACE", "a"), ("SY_K8S_EPHEMERAL_STORAGE", "0")][..],
             &[
                 ("SY_K8S_NAMESPACE", "a"),
                 ("SY_K8S_START_TIMEOUT_SECS", "1"),
@@ -262,5 +296,15 @@ mod tests {
     #[test]
     fn the_test_configuration_parses() {
         assert_eq!(K8sConfig::for_tests(1).capacity, 1);
+    }
+
+    #[test]
+    fn quantities_round_up_to_mib() {
+        assert_eq!(quantity_mib("4Gi"), Some(4096));
+        assert_eq!(quantity_mib("1G"), Some(954));
+        assert_eq!(quantity_mib("1.5Gi"), Some(1536));
+        assert_eq!(quantity_mib("1"), Some(1));
+        assert_eq!(quantity_mib("0"), Some(0));
+        assert_eq!(quantity_mib("2 GB"), None);
     }
 }
