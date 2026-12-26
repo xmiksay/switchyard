@@ -7,6 +7,8 @@ import type { ScopeKind } from "./types";
 export interface RunnerView {
   id: string;
   name: string;
+  /** `k8s`: the k8s pool (Fáze 9) — configured by the environment, one Job per run. */
+  kind: "daemon" | "k8s";
   scope: ScopeKind;
   owner_id: string | null;
   labels: string[];

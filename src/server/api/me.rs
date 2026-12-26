@@ -29,6 +29,8 @@ pub struct MeView {
     /// May "save and approve" space changes at once (`?apply=true`, Fáze H): an approver or
     /// admin while four eyes are off.
     pub can_apply: bool,
+    /// The k8s pool is configured (Fáze 9): a definition's `runner.image` can run.
+    pub k8s: bool,
 }
 
 fn kind_str(kind: CallerKind) -> &'static str {
@@ -68,5 +70,6 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
             "oidc"
         },
         can_apply: crate::authz::can_apply(&caller.principal, state.cfg.approval_four_eyes).is_ok(),
+        k8s: state.cfg.runners.k8s.is_some(),
     }))
 }

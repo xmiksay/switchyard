@@ -2,7 +2,10 @@
 //! (roadmap Fáze 6, session only — like `/api/tokens`). A runner is not versioned: a change
 //! counts at once (only for future dispatch). Registration shows the token exactly once, with
 //! the command that starts the daemon. Revoking or deleting a runner ends its trust at once: its
-//! connection is closed and its open leases end `interrupted` (R6/T10).
+//! connection is closed and its open leases end `interrupted` (R6/T10). The k8s pool's system row
+//! (Fáze 9, `kind: k8s`) is listed too; the environment configures it, so it cannot be renamed or
+//! relabelled, and no daemon may take its name. Revoking it stops the pool (its Jobs deleted)
+//! until it is deleted; a deleted one comes back at the next start.
 
 use std::collections::BTreeSet;
 
@@ -32,6 +35,8 @@ pub fn router() -> Router<AppState> {
 pub struct RunnerView {
     id: Uuid,
     name: String,
+    /// `daemon` or `k8s` (the pool, Fáze 9).
+    kind: &'static str,
     scope: ScopeKind,
     owner_id: Option<Uuid>,
     labels: BTreeSet<String>,
@@ -59,6 +64,7 @@ fn view(state: &AppState, caller: &Caller, r: Runner) -> RunnerView {
     RunnerView {
         id: r.id,
         name: r.name.clone(),
+        kind: if r.k8s { "k8s" } else { "daemon" },
         scope: r.scope.kind(),
         owner_id: r.scope.owner_id(),
         labels: r.labels.clone(),
@@ -78,6 +84,9 @@ fn check(name: &str, labels: &BTreeSet<String>) -> Result<(), ApiError> {
     let mut errors = crate::model::runner::check_labels(labels);
     if name.parse::<crate::model::Slug>().is_err() {
         errors.push(format!("name {name:?} must be a slug ([a-z0-9-])"));
+    }
+    if name == crate::model::runner::K8S_POOL_NAME {
+        errors.push(format!("name {name:?} is the k8s pool's"));
     }
     if errors.is_empty() {
         Ok(())
@@ -205,7 +214,13 @@ async fn update(
     Path(id): Path<Uuid>,
     Json(body): Json<RunnerUpdate>,
 ) -> Result<Json<RunnerView>, ApiError> {
-    managed(&state, &caller, id).await?;
+    if managed(&state, &caller, id).await?.k8s {
+        return Err(ApiError::Unprocessable(vec![
+            "the k8s pool is configured by the environment (SY_K8S_*): it is not renamed or \
+             relabelled"
+                .into(),
+        ]));
+    }
     check(&body.name, &body.labels)?;
     let store = state.stores().runner();
     store

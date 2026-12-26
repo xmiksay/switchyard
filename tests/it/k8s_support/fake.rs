@@ -70,6 +70,19 @@ impl FakeK8s {
         self.jobs.lock().unwrap().keys().cloned().collect()
     }
 
+    /// A Job some earlier process left behind, with these labels.
+    pub fn leave(&self, name: &str, labels: Value) {
+        let body = serde_json::json!({"metadata": {"name": name, "labels": labels}});
+        self.jobs.lock().unwrap().insert(
+            name.to_owned(),
+            FakeJob {
+                body,
+                secret: None,
+                pod: None,
+            },
+        );
+    }
+
     fn record(&self, what: String) {
         self.calls.lock().unwrap().push(what);
     }

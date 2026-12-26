@@ -6,7 +6,8 @@
 //!
 //! `/metrics` is Prometheus text exposition, served only with `SY_METRICS_TOKEN` (`404` without
 //! it) to `Authorization: Bearer <token>` (compared in constant time). Written by hand: a few
-//! gauges and one counter do not need a metrics crate.
+//! gauges and counters do not need a metrics crate. With the k8s pool (Fáze 9) it also reports
+//! the pool's Jobs and why Jobs did not start.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -16,6 +17,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
+use crate::k8s::{StartFailure, start_failures};
 use crate::observe::{Sweep, sweep_errors};
 use crate::server::state::AppState;
 
@@ -69,6 +71,12 @@ pub async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Respo
         runners_connected: state.hub.connected().len(),
         runner_queue: state.hub.queued(),
         sweep_errors: Sweep::ALL.map(|s| (s.as_str(), sweep_errors(s))),
+        k8s_jobs: state
+            .k8s
+            .as_ref()
+            .and_then(|k| k.pool_id())
+            .map(|pool| state.hub.status(pool).1),
+        k8s_start_failures: StartFailure::ALL.map(|f| (f.as_str(), start_failures(f))),
     };
     (
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
@@ -98,6 +106,9 @@ struct Snapshot {
     runners_connected: usize,
     runner_queue: usize,
     sweep_errors: [(&'static str, u64); 6],
+    /// The k8s pool's Jobs now (`None`: no pool attached).
+    k8s_jobs: Option<usize>,
+    k8s_start_failures: [(&'static str, u64); 4],
 }
 
 impl Snapshot {
@@ -163,6 +174,22 @@ impl Snapshot {
                 .sweep_errors
                 .map(|(s, n)| (format!("{{sweep=\"{s}\"}}"), n.to_string())),
         );
+        if let Some(jobs) = self.k8s_jobs {
+            metric(
+                "switchyard_k8s_jobs",
+                "gauge",
+                "The k8s pool's Jobs (its leases).",
+                &one(jobs.to_string()),
+            );
+            metric(
+                "switchyard_k8s_start_failures_total",
+                "counter",
+                "Jobs that did not start since the process started, by reason.",
+                &self
+                    .k8s_start_failures
+                    .map(|(r, n)| (format!("{{reason=\"{r}\"}}"), n.to_string())),
+            );
+        }
         out
     }
 }
@@ -180,8 +207,11 @@ mod tests {
             runners_connected: 1,
             runner_queue: 4,
             sweep_errors: Sweep::ALL.map(|s| (s.as_str(), 0)),
+            k8s_jobs: None,
+            k8s_start_failures: StartFailure::ALL.map(|f| (f.as_str(), 0)),
         }
         .render();
+        assert!(!text.contains("switchyard_k8s"), "no pool, no k8s metrics");
         assert!(text.contains("# TYPE switchyard_runs_active gauge\n"));
         assert!(text.contains("switchyard_runs_active{status=\"queued\"} 2\n"));
         assert!(text.contains("switchyard_leader 1\n"));
@@ -189,5 +219,23 @@ mod tests {
         assert!(text.contains("switchyard_runner_queue 4\n"));
         assert!(text.contains("switchyard_sweep_errors_total{sweep=\"hooks\"} 0\n"));
         assert!(text.contains("switchyard_build_info{version=\""));
+        assert!(text.contains("switchyard_sweep_errors_total{sweep=\"k8s\"} 0\n"));
+    }
+
+    #[test]
+    fn renders_the_k8s_pool() {
+        let text = Snapshot {
+            leader: true,
+            runs: [("queued", 0), ("dispatched", 0), ("running", 0)],
+            deliveries_pending: 0,
+            runners_connected: 1,
+            runner_queue: 0,
+            sweep_errors: Sweep::ALL.map(|s| (s.as_str(), 0)),
+            k8s_jobs: Some(2),
+            k8s_start_failures: StartFailure::ALL.map(|f| (f.as_str(), 1)),
+        }
+        .render();
+        assert!(text.contains("switchyard_k8s_jobs 2\n"), "{text}");
+        assert!(text.contains("switchyard_k8s_start_failures_total{reason=\"timeout\"} 1\n"));
     }
 }

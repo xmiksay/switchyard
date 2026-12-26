@@ -70,6 +70,9 @@ pub async fn run(action: RunnerAction) -> Result<()> {
             if name.parse::<crate::model::Slug>().is_err() {
                 bail!("name {name:?} must be a slug");
             }
+            if name == crate::model::runner::K8S_POOL_NAME {
+                bail!("name {name:?} is the k8s pool's");
+            }
             let (runner, token) = runners
                 .create(&name, scope, &labels, None, cfg.runners.token_ttl)
                 .await

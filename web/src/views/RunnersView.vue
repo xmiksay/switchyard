@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Runners (Fáze 6): the space's (every member reads them, admin registers and revokes) and your
 // own personal ones. Registering shows the token exactly once, with the command that starts the
-// daemon; revoking or deleting a runner ends its connection and interrupts what it runs.
+// daemon; revoking or deleting a runner ends its connection and interrupts what it runs. The k8s
+// pool (Fáze 9) is listed too: the environment configures it; revoking it stops it until deleted.
 import { computed, onMounted, ref } from "vue";
 import { ApiError, runnersApi } from "@/api";
 import type { RunnerRegistered, RunnerView, ScopeKind } from "@/api";
@@ -131,7 +132,7 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
     </thead>
     <tbody>
       <tr v-for="r in runners" :key="r.id" class="border-t border-border">
-        <td class="py-1 font-mono">{{ r.name }}</td>
+        <td class="py-1 font-mono">{{ r.name }}<span v-if="r.kind === 'k8s'" class="text-ink-dim"> (k8s pool)</span></td>
         <td>{{ r.scope }}</td>
         <td class="font-mono">{{ r.labels.join(", ") || "—" }}</td>
         <td>
@@ -141,7 +142,8 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
           />
         </td>
         <td>{{ r.active_leases }}</td>
-        <td class="text-ink-dim">{{ r.runner_version ?? "—" }} · {{ r.hostname ?? "—" }}</td>
+        <td v-if="r.kind === 'k8s'" class="text-ink-dim">one Job per run (image from the definition)</td>
+        <td v-else class="text-ink-dim">{{ r.runner_version ?? "—" }} · {{ r.hostname ?? "—" }}</td>
         <td class="font-mono text-ink-dim">
           {{ r.token_prefix ? `${r.token_prefix}…` : "" }}
           <span v-if="r.token_expires_at"> until {{ r.token_expires_at.slice(0, 10) }}</span>

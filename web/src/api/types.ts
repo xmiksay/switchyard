@@ -273,6 +273,8 @@ export interface MeView {
   login: "oidc" | "password";
   /** May "save and approve" a space change at once (`?apply=true`, Fáze H). */
   can_apply: boolean;
+  /** The k8s pool is configured (Fáze 9): a definition's `runner.image` can run. */
+  k8s: boolean;
 }
 
 // --- GET /api/grants?kind=mcp ------------------------------------------------------------------

@@ -18,6 +18,7 @@ import RunOutputPanel from "@/components/RunOutputPanel.vue";
 import RunChatPanel from "@/components/chat/RunChatPanel.vue";
 import { runIsLive, runTone } from "@/lib/tone";
 import { formatBytes, formatDateTime, formatMillis } from "@/lib/format";
+import { runnerLine } from "@/lib/runExec";
 
 const props = defineProps<{ id: string }>();
 const store = useRunsStore();
@@ -190,6 +191,7 @@ const RAW_STREAMS = ["agent", "stderr"];
       <p class="mb-2 text-xs text-ink-faint">
         What the command's process did on its runner. Its output (masked, cut) is the result below.
       </p>
+      <p v-if="runnerLine(run.exec)" class="mb-2 font-mono text-xs">runner: {{ runnerLine(run.exec) }}</p>
       <JsonViewer :value="run.exec" />
     </DetailSection>
 
