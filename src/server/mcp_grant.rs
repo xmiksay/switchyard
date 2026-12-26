@@ -131,6 +131,12 @@ pub(super) async fn callback(
         tracing::warn!("mcp grant: the round did not come back to the approving session");
         return with_cleared_flow(state, Redirect::to("/login").into_response());
     }
+    // Before anything acts on the answer — an error too: a callback this flow did not cause
+    // (a forged `?error=`) is ignored, never allowed to deny the consent or restart the round.
+    if query.state.as_deref() != Some(flow.state.as_str()) {
+        tracing::warn!("mcp grant: state did not match the flow cookie");
+        return (axum::http::StatusCode::BAD_REQUEST, "state mismatch").into_response();
+    }
     let stores = state.stores();
     let oauth = stores.oauth();
     let Ok(Some(req)) = oauth.get_consent_request(round.consent_request_id).await else {
@@ -164,13 +170,9 @@ pub(super) async fn callback(
         tracing::warn!(provider_error = %err, "mcp grant: the IdP refused the round");
         return finish_denied(state, &req).await;
     }
-    let (Some(code), Some(returned)) = (query.code.as_deref(), query.state.as_deref()) else {
+    let Some(code) = query.code.as_deref() else {
         return finish_denied(state, &req).await;
     };
-    if returned != flow.state {
-        tracing::warn!("mcp grant: state did not match the flow cookie");
-        return finish_denied(state, &req).await;
-    }
     match complete(state, oidc_cfg, code, flow, &round, &req).await {
         Ok(grant_id) => {
             let scope = req.scope.clone().unwrap_or_else(|| SCOPE_MCP.to_owned());
