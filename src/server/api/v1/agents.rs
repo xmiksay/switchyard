@@ -73,7 +73,9 @@ pub(super) async fn start(
 }
 
 /// A started session: `200` with it once its first turn ended (or it ended) within `wait`, else
-/// `202` + its `Location`. A run that ended without a session (refused arguments) is a run.
+/// `202` + its `Location` — at once for a caller who may start it but not read it (`202` as soon
+/// as it settled, or when they may not see it at all). A run that ended without a session
+/// (refused arguments) is a run.
 async fn session_answer(
     state: &AppState,
     caller: &Caller,
@@ -92,28 +94,35 @@ async fn session_answer(
             }
         };
         let Some(found) = found else {
-            // No session: the run ended before writing one (or the caller may not see it).
-            return match handle.wait(Some(std::time::Duration::ZERO)).await {
-                Some(result) => {
-                    (StatusCode::OK, Json(super::call::result_view(&result))).into_response()
+            // The caller may start the agent but neither read nor write its session: they get
+            // its id (`202`), never its content. Without a session row the run ended before
+            // writing one (refused arguments): that run's result, like a oneshot's.
+            let row = match state.stores().agent_session().get(id).await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(error = %e, "api v1: reading a session failed");
+                    return super::internal();
                 }
-                None => super::not_found(),
             };
+            if row.is_none()
+                && let Some(result) = handle.wait(Some(std::time::Duration::ZERO)).await
+            {
+                return (StatusCode::OK, Json(super::call::result_view(&result))).into_response();
+            }
+            break;
         };
         let settled = matches!(
             found.session.phase,
             SessionPhase::WaitingInput | SessionPhase::Ended
         );
-        if (settled || Instant::now() >= until) && found.can_read {
-            if !settled {
-                break;
-            }
+        if settled && found.can_read {
             return match core::view(state, &found).await {
                 Ok(v) => (StatusCode::OK, Json(v)).into_response(),
                 Err(_) => super::internal(),
             };
         }
-        if Instant::now() >= until {
+        // Settled but not readable (a write-only caller), or out of time: `202`.
+        if settled || Instant::now() >= until {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

@@ -231,3 +231,29 @@ async fn at_most_ten_messages_wait() -> Result<()> {
     session::wait(&w, &id, session::ended).await?;
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_caller_who_may_only_start_gets_the_session_id() -> Result<()> {
+    let w = agent_support::world().await?;
+    let (_, token) = w.user_token(&["member", "agent.chatty.call"]).await?;
+    let (status, headers, body) = w
+        .request(
+            Method::POST,
+            "/api/v1/agents/chatty?wait=5",
+            Some(&token),
+            None,
+            Some(json!({"vars": {"scenario": "turn"}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let v: Value = serde_json::from_str(&body)?;
+    let id = v["session_id"].as_str().context("session_id")?.to_owned();
+    let location = headers
+        .get(header::LOCATION)
+        .and_then(|l| l.to_str().ok())
+        .unwrap_or_default();
+    assert_eq!(location, format!("/api/v1/agents/chatty/sessions/{id}"));
+    session::stop(&w, &w.admin_cookie, &id).await;
+    session::wait(&w, &id, session::ended).await?;
+    w.db.teardown().await
+}
