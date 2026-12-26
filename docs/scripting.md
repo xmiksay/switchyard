@@ -315,8 +315,9 @@ key-sorted.
 | `regex_replace_all(pattern, text, replacement)` | `Result<String, String>` | Every match. |
 | `regex_split(pattern, text)` | `Result<array, String>` | |
 
-The `regex` crate is linear-time (no backtracking). Compiled patterns are cached for the run. An
-invalid pattern is `Err` with the parser's own message.
+The `regex` crate is linear-time (no backtracking). Compiled patterns are cached for the run (at
+most 64). An invalid pattern, or one compiling to more than 1 MiB, is `Err` with the parser's own
+message.
 
 ```rune
 match regex_captures("(?P<year>\\d{4})-(?P<month>\\d{2})", item.date)? {
