@@ -4,6 +4,8 @@
 //!
 //! **Compiled patterns are cached within one run.** [`RegexCache`] is created once per
 //! [`register`] call — once per script run — and every closure below holds the same `Arc`.
+//! A compiled regex lives outside Rune's memory limit, so each is capped at [`SIZE_LIMIT`] and
+//! the cache at [`MAX_CACHED`] patterns (past it, a new pattern is compiled but not kept).
 //!
 //! Every function returns a Rune `Result`: an invalid pattern is `Err` with `regex::Error`'s own
 //! precise message. A miss is `()` (`regex_find`, `regex_captures`), never an error.
@@ -11,12 +13,17 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use rune::runtime::VmResult;
 use rune::{ContextError, Module, Value};
 use serde_json::{Map, Value as Json};
 
 use super::marshal;
+
+/// The most a compiled pattern may take (the `regex` crate's default is 10 MiB).
+const SIZE_LIMIT: usize = 1 << 20;
+/// The most patterns one run keeps compiled.
+const MAX_CACHED: usize = 64;
 
 #[derive(Clone, Default)]
 struct RegexCache(Arc<Mutex<BTreeMap<String, Arc<Regex>>>>);
@@ -32,8 +39,14 @@ impl RegexCache {
         if let Some(re) = guard.get(pattern) {
             return Ok(Arc::clone(re));
         }
-        let re = Arc::new(Regex::new(pattern).map_err(|e| format!("regex {pattern:?}: {e}"))?);
-        guard.insert(pattern.to_owned(), Arc::clone(&re));
+        let re = RegexBuilder::new(pattern)
+            .size_limit(SIZE_LIMIT)
+            .build()
+            .map_err(|e| format!("regex {pattern:?}: {e}"))?;
+        let re = Arc::new(re);
+        if guard.len() < MAX_CACHED {
+            guard.insert(pattern.to_owned(), Arc::clone(&re));
+        }
         Ok(re)
     }
 }
@@ -184,6 +197,16 @@ mod tests {
         let a = cache.get_or_compile(r"\d+").unwrap();
         let b = cache.get_or_compile(r"\d+").unwrap();
         assert!(Arc::ptr_eq(&a, &b));
+    }
+
+    #[test]
+    fn a_huge_pattern_is_refused_and_the_cache_is_bounded() {
+        let cache = RegexCache::default();
+        assert!(cache.get_or_compile(r"\w{1000}\w{1000}").is_err());
+        for i in 0..MAX_CACHED + 10 {
+            cache.get_or_compile(&format!("x{i}")).unwrap();
+        }
+        assert_eq!(cache.0.lock().unwrap().len(), MAX_CACHED);
     }
 
     #[test]
