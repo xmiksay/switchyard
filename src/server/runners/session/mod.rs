@@ -226,6 +226,9 @@ async fn serve(
         // `hello` just marked it seen.
         seen_at: Instant::now(),
     };
+    // Silence is measured from the last frame heard, not from the last loop turn: frames the
+    // server sends must not keep a half-open connection alive.
+    let mut heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
             out = rx.recv() => match out {
@@ -239,14 +242,17 @@ async fn serve(
                 }
                 None => return,
             },
-            incoming = tokio::time::timeout(silence, stream.next()) => {
+            // Silent past a lease TTL.
+            () = tokio::time::sleep_until(heard + silence) => return,
+            incoming = stream.next() => {
+                heard = tokio::time::Instant::now();
                 let text = match incoming {
-                    Ok(Some(Ok(Message::Text(text)))) => text,
-                    Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
-                    Ok(Some(Ok(Message::Binary(_)))) => {
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    Some(Ok(Message::Binary(_))) => {
                         return close(sink, ErrorCode::BadFrame, 1003, "text frames only").await;
                     }
-                    // Closed, broken, or silent past a lease TTL.
+                    // Closed or broken.
                     _ => return,
                 };
                 let frame = match serde_json::from_str::<RunnerFrame>(&text) {
