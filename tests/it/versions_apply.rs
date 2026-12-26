@@ -1,8 +1,8 @@
 //! "Save and approve" (roadmap Fáze H): without four eyes, an approver's space write with
 //! `?apply=true` is proposed and approved in one transaction — the live row exists at once and
 //! the audit records `change_sets.applied_directly`. With four eyes on, or for an editor, it is
-//! `403`; a set holding someone else's draft is `409`; an invalid one fails whole. Nothing is
-//! written by a refusal.
+//! `403`; a set holding someone else's draft is `409`; an invalid one is `422` and fails whole.
+//! Nothing is written by a refusal.
 
 use crate::api_support;
 
@@ -156,14 +156,42 @@ async fn an_invalid_change_fails_whole() -> Result<()> {
         Some(json!({"slug": "ep", "scope": "space", "items": [{"script": "missing"}]})),
     )
     .await;
-    assert!(
-        matches!(
-            status,
-            StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY | StatusCode::NOT_FOUND
-        ),
-        "{status} {body:?}"
-    );
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
     assert_eq!(count(&h, "SELECT count(*) AS n FROM versions").await?, 0);
     assert_eq!(count(&h, "SELECT count(*) AS n FROM change_sets").await?, 0);
+    h.db.teardown().await
+}
+
+/// The approver's own earlier draft joins the set; the set fails, and the draft is left exactly
+/// as it was — pending, not approved, no live row — with nothing new beside it.
+#[tokio::test]
+async fn an_invalid_set_leaves_an_earlier_draft_untouched() -> Result<()> {
+    let h = setup().await?;
+    let (status, mine) = admin(&h, Method::POST, "/api/scripts", Some(script("mine"))).await;
+    assert_eq!(status, StatusCode::CREATED, "{mine:?}");
+    let draft = mine["pending"]["version_id"].clone();
+    let (status, body) = admin(
+        &h,
+        Method::POST,
+        "/api/endpoints?apply=true",
+        Some(json!({"slug": "ep", "scope": "space",
+            "items": [{"script": "mine"}, {"script": "mine"}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    assert_eq!(count(&h, "SELECT count(*) AS n FROM versions").await?, 1);
+    assert_eq!(
+        count(
+            &h,
+            "SELECT count(*) AS n FROM versions WHERE slug = 'mine' AND status = 'pending'"
+        )
+        .await?,
+        1
+    );
+    assert_eq!(count(&h, "SELECT count(*) AS n FROM change_sets").await?, 0);
+    assert!(!live_script(&h, "mine").await?, "the draft went live");
+    let (_, again) = admin(&h, Method::GET, "/api/scripts/mine", None).await;
+    assert_eq!(again["pending"]["version_id"], draft, "{again:?}");
+    assert_eq!(again["pending"]["state"], json!("new"));
     h.db.teardown().await
 }

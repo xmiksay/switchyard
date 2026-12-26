@@ -93,6 +93,11 @@ pub(crate) async fn propose(
     let out = versioning::propose_and_apply(&state.stores(), &who, changes)
         .await
         .map_err(|e| match e {
+            // With `apply` the draft's set check is the approval's: an invalid set is `422`, as
+            // on `/api/changes/{id}/approve`.
+            versioning::ApplyError::Draft(DraftError::Invalid(errors)) => {
+                ApiError::Unprocessable(errors)
+            }
             versioning::ApplyError::Draft(d) => draft_err(d),
             versioning::ApplyError::OtherAuthors => ApiError::Conflict(e.to_string()),
             versioning::ApplyError::Decide(d) => super::changes::decide_err(d),
