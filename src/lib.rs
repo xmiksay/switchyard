@@ -38,7 +38,7 @@
 //! I4 is about *leaking*, not about *persistence*. Four columns hold a usable secret, all sealed
 //! through the [`secret::SecretBackend`] (AES-256-GCM `secret::Keyring`, `SY_SECRET_KEYS`):
 //! `authorizations.credential` (a `token` authorization's value), `external_apps.client_secret`,
-//! `grants.refresh_token` (the login IdP's refresh token of a session, MCP or trigger grant) and
+//! `grants.refresh_token` (the login IdP's refresh token of a session or MCP grant) and
 //! `hooks.secret` (Fáze 3: only the intake opens it, to verify a delivery; views report
 //! `has_secret`, and neither the signature nor the token header is ever stored). The
 //! server's own tokens, sessions and passwords are stored only as hashes, and the login IdP's

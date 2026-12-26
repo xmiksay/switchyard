@@ -4,7 +4,7 @@
 //! delivery id gets a `replay:` prefix, and the delivery itself is never touched.
 //!
 //! Rozhodnutí 3/O3: a **stored** delivery is replayed only by whoever may read it (`admin`,
-//! `hook.<slug>.review`, the owner of a personal hook) — and the draft-run rules still apply on
+//! `hook.<slug>.review`) — and the draft-run rules still apply on
 //! top (a draft runs only for its author). Everyone else may replay only a pasted payload, so a
 //! draft's author never gets a payload they could not otherwise see.
 

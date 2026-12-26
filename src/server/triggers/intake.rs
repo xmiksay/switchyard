@@ -1,8 +1,7 @@
 //! `POST /hooks/{slug}` (roadmap Fáze 3, §5): outside `/api`, reads no cookie and no bearer — a
 //! delivery authenticates by its signature or token alone.
 //!
-//! 1. The hook exists, is enabled, and (personal) its owner passes the gate — else `404`, the
-//!    same for unknown, disabled and blocked.
+//! 1. The hook exists and is enabled — else `404`, the same for unknown and disabled.
 //! 2. The body, read up to `min(max_payload_bytes, SY_MAX_REQUEST_BYTES)` (`413`), must be UTF-8
 //!    (`415`); JSON when sent as JSON (`400`).
 //! 3. Verified over the raw bytes (`401 {"error":"invalid_signature"}`, nothing written, only

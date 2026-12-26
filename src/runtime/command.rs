@@ -42,7 +42,7 @@ impl Executor {
     }
 
     /// How long a command run may live: its queue, its process, the kill's grace, the lease's
-    /// TTL (R4/T4, Fáze 6).
+    /// TTL (the runner's queue and lease, Fáze 6).
     pub(super) fn command_window(&self, plan: &EndpointPlan, slug: &Slug) -> Duration {
         match plan.commands.get(slug) {
             Some(c) => {

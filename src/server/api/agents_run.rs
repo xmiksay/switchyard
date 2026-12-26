@@ -4,7 +4,7 @@
 //! steps (credentials as `***`), the tools, the endpoints and the runner. A test run hands the
 //! job to a runner like a command's: an approved space agent takes `approver`/`admin`; a pending
 //! one runs only for its draft's author, and only when that author is an `approver`/`admin`
-//! (R7/O6) — an `editor` has the preview. A personal agent is its owner's to test.
+//! (R6/O6) — an `editor` has the preview. A personal agent is its owner's to test.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
