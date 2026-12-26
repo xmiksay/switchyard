@@ -136,7 +136,7 @@ async fn run_named_tool(
     };
     match handle.wait(None).await {
         Some(result) => {
-            let mut outcome = run_result_outcome(result.clone());
+            let mut outcome = run_result_outcome(&result);
             if structured
                 && result.succeeded()
                 && result.value.as_ref().is_some_and(Value::is_object)
@@ -164,7 +164,7 @@ fn child_window(
 }
 
 /// [`RunResult::error`] is present iff the run did not reach [`crate::store::RunOutcome::Ok`].
-fn run_result_outcome(result: RunResult) -> ToolCallOutcome {
+fn run_result_outcome(result: &RunResult) -> ToolCallOutcome {
     let text = match &result.value {
         Some(v) => serde_json::to_string(v).unwrap_or_default(),
         None => result.error.clone().unwrap_or_default(),
@@ -226,7 +226,7 @@ mod tests {
             usage: Default::default(),
             exec: None,
         };
-        let outcome = run_result_outcome(result);
+        let outcome = run_result_outcome(&result);
         assert!(!outcome.is_error);
         assert_eq!(outcome.text, r#"{"a":1}"#);
     }
@@ -244,7 +244,7 @@ mod tests {
             usage: Default::default(),
             exec: None,
         };
-        let outcome = run_result_outcome(result);
+        let outcome = run_result_outcome(&result);
         assert!(outcome.is_error);
         assert_eq!(outcome.text, "upstream failed");
     }
