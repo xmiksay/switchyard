@@ -21,7 +21,8 @@ endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system token
 (hooks, schedules, `event()`, the trigger grant), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners) and Fáze 7 (agents, skills, setup, `$SY_RESULT`) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
-[`../docs/plugins.md`](../docs/plugins.md); phases and
+[`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
+[`../docs/operations.md`](../docs/operations.md); phases and
 decisions: [`../docs/roadmap.md`](../docs/roadmap.md) (finished phases:
 [`../docs/roadmap_done.md`](../docs/roadmap_done.md)). The layers and contracts that must stay
 replaceable are in [`architecture.md`](../docs/architecture.md#replaceable-layers-and-contracts).

@@ -165,6 +165,9 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 
 ## Container & release
 
+Operating it — one replica with `strategy: Recreate` (leader lock), `/healthz` and `/metrics`,
+backups, escrow of `SY_SECRET_KEYS` and the restore drill — is [`docs/operations.md`](docs/operations.md).
+
 `make image` builds `switchyard:dev` from the `Dockerfile`: a Node stage builds the SPA (version from
 `.nvmrc`), a Rust stage embeds it into the release binary, and the runtime stage is
 `debian:bookworm-slim` with only `ca-certificates`. The image runs as UID 10001, needs no writable

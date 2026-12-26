@@ -1,0 +1,85 @@
+# switchyard — provoz
+
+Jak switchyard nasadit, zálohovat a obnovit. Obraz a jeho build popisuje [`README`](../README.md)
+(„Container & release“), moduly [`architecture.md`](architecture.md).
+
+## 1. Nasazení
+
+- **Jediná instance.** Server drží část stavu v paměti (fronta runnerů, běžící runy, hooky
+  a plány), proto smí databázi obsluhovat jen jeden proces. Při startu bere **leader lock**
+  (`pg_try_advisory_lock` na vlastní session, `db::Leader`). Dokud ho drží jiná instance, čeká,
+  každých 5 s to zkusí znovu a **neposlouchá na portu**. Ztráta zámku (spadlé spojení s DB)
+  server ukončí stejně jako SIGTERM a orchestrátor ho spustí znovu.
+- **k8s:** `replicas: 1`, `strategy: Recreate` (`RollingUpdate` by nová instance čekala na
+  zámek staré, dokud ji rollout nezabije). `terminationGracePeriodSeconds` nastavte aspoň na
+  30 s (grace commandů je 5 s): SIGTERM dokončí rozběhnuté requesty, runnerům pošle
+  `cancel` a runy na runnerech skončí `interrupted`.
+- **Proby:** readiness i liveness `GET /healthz` (bez přihlášení: ping DB do 2 s a držený
+  leader lock, `200` / `503`). Liveness dejte `initialDelaySeconds` delší než start
+  s migracemi. Instance čekající na zámek neposlouchá, takže readiness ji do provozu nepustí.
+- **Metriky:** `GET /metrics` (Prometheus text) jen se `SY_METRICS_TOKEN`; scrape posílá
+  `Authorization: Bearer <token>`. Bez proměnné vrací `404`.
+- **Obraz:** běží jako UID 10001, read-only root FS, zapisuje jen do `/tmp` (emptyDir).
+
+Scrape config:
+
+```yaml
+- job_name: switchyard
+  metrics_path: /metrics
+  authorization:
+    type: Bearer
+    credentials_file: /etc/prometheus/switchyard-token
+  static_configs:
+    - targets: ["switchyard.switchyard.svc:8080"]
+```
+
+## 2. Záloha databáze
+
+- Denně `pg_dump -Fc "$DATABASE_URL" > switchyard-$(date +%F).dump`, nebo PITR, pokud ho
+  provozovatel Postgresu nabízí. Ponechte aspoň 14 denních záloh.
+- Záloha obsahuje všechny definice, verze, runy, stav skriptů, runner tokeny (jen sha256)
+  a **secrets jen zapečetěné** (`{kid, nonce, ct}`: credentials autorizací, client secrets
+  externích aplikací, refresh tokeny grantů, secrets hooků, `versions.sealed`). Bez klíčů ze
+  `SY_SECRET_KEYS` je z nich nikdo nepřečte, ani vy.
+
+## 3. Escrow `SY_SECRET_KEYS`
+
+- Kopii `SY_SECRET_KEYS` držte **mimo cluster**: ve správci hesel týmu nebo offline (tištěná
+  kopie v trezoru). Záloha databáze bez klíče je k ničemu.
+- **Rotace:** nový klíč dejte na první místo v `SY_SECRET_KEYS` (starý nechte za ním), restart,
+  `switchyard secrets rotate` (přešifruje vše na aktivní klíč), `switchyard secrets status`
+  (žádná hodnota pod starým `kid`).
+- **Starý klíč smí zmizet z escrow až tehdy, kdy už neexistuje žádná záloha zašifrovaná pod
+  ním** (tedy po uplynutí retence záloh od rotace). Z `SY_SECRET_KEYS` běžící instance ho
+  odeberte hned po `secrets status`.
+
+## 4. Restore drill (čtvrtletně)
+
+1. Založte prázdnou databázi a obnovte do ní zálohu: `pg_restore -d "$NEW_URL" switchyard.dump`.
+2. Spusťte switchyard proti nové DB se **stejnými** `SY_SECRET_KEYS` (z escrow).
+3. `switchyard secrets status`: žádný neznámý `kid`.
+4. Přihlaste se, projděte seznam definic a Changes, spusťte testovací běh jednoho api_callu
+   a připojte runner. Runner tokeny jsou v DB (sha256), takže po restore platí.
+5. Runy, které v okamžiku zálohy běžely, skončí `interrupted` (server je při startu ukončí).
+6. Zapište datum, délku a nálezy drillu.
+
+## 5. Ztráta klíče
+
+Bez klíče nejdou otevřít zapečetěné hodnoty pod jeho `kid`. Všechno ostatní funguje. Znovu
+zadat je potřeba:
+
+- credentials autorizací `token` a client secrets externích aplikací (admin v UI),
+- secrets hooků (`PUT /api/hooks/{slug}/secret`; pak i u odesílatele webhooku),
+- granty session a MCP: uživatelé se přihlásí znovu, MCP klienti projdou OAuth znovu,
+- secrets ve čekajících draftech (`versions.sealed`): draft uložte znovu.
+
+## 6. Metriky a alerty
+
+| Metrika | Alert |
+|---|---|
+| `switchyard_leader` | `== 0` déle než 1 min (nebo chybějící scrape): žádná instance neobsluhuje |
+| `switchyard_sweep_errors_total{sweep}` | `increase(...[15m]) > 0`: smyčka (retence, runy, runnery, hooky, plány) selhává |
+| `switchyard_hook_deliveries_pending` | blízko `max_pending` hooku: dispatcher nestíhá nebo cíl padá |
+| `switchyard_runner_queue` | roste a `switchyard_runners_connected == 0`: chybí runner |
+| `switchyard_runs_active{status}` | dlouhodobě vysoké `queued`: málo kapacity runnerů |
+| `switchyard_build_info` | informativní (verze a commit) |
