@@ -201,6 +201,7 @@ mod tests {
             files: BTreeMap::from([(".claude/agents/r.md".into(), "x".into())]),
             mcp: vec!["e".into()],
             env: BTreeMap::from([("SY_RUN_TOKEN".into(), "sy_run_x".into())]),
+            session: None,
         }
     }
 

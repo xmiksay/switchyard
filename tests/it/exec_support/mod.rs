@@ -47,8 +47,10 @@ pub fn job(script: &str) -> Job {
         placement: Placement {
             scope: Scope::Space,
             labels: Default::default(),
+            runner: None,
         },
         lines: None,
+        session: None,
     }
 }
 

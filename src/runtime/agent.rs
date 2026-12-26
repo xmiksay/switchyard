@@ -246,6 +246,7 @@ impl Executor {
                 ("SY_RUN_ID".to_owned(), link.run_id.to_string()),
                 ("SY_AGENT".to_owned(), slug.as_str().to_owned()),
             ]),
+            session: None,
         };
         let (lines_tx, lines_rx) = tokio::sync::mpsc::channel(1024);
         let job = Job {
@@ -260,8 +261,10 @@ impl Executor {
             placement: Placement {
                 scope: agent.def.scope,
                 labels: a.runner.labels.clone(),
+                runner: None,
             },
             lines: Some(lines_tx),
+            session: None,
         };
         let (outcome, events_cut) = self
             .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)

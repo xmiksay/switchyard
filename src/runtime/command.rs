@@ -177,8 +177,10 @@ impl Executor {
             placement: Placement {
                 scope: command.def.scope,
                 labels: command.def.runner.labels.clone(),
+                runner: None,
             },
             lines: Some(lines_tx),
+            session: None,
         };
         let (outcome, events_cut) = self
             .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration)

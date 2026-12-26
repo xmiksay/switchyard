@@ -1,9 +1,11 @@
-//! Protocol v2 between the server and a runner daemon (roadmap Fáze 6, Fáze 7, `docs/runners.md`):
+//! Protocol v3 between the server and a runner daemon (roadmap Fáze 6, 7, 8, `docs/runners.md`):
 //! JSON text frames over one WebSocket (`GET /runner/connect`, the runner's token in the
 //! `Authorization` header). Pure (serde, no I/O); both sides share it. An unknown frame type or
 //! field is a protocol error. v2 (Fáze 7) moved the process into a `lease`'s `setup` + `main`
 //! ([`job`]), added the `agent` stream and `finish`'s `result`, `state`, `agent` and
-//! `setup_failed`; a v1 `hello` gets `protocol_unsupported`.
+//! `setup_failed`. v3 (Fáze 8) added sessions: a lease's `agent.session`, the `input` frame (one
+//! message for the process's stdin), the `turn` frame (a turn ended) and the `chat` stream; the
+//! `input` stream is the server's own. An older `hello` gets `protocol_unsupported`.
 
 pub mod job;
 
@@ -15,9 +17,11 @@ use uuid::Uuid;
 
 use crate::exec::Stream;
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
-pub use job::{AgentJob, AgentReport, JobMain, JobResult, SetupStep, StreamResult, TurnReport};
+pub use job::{
+    AgentJob, AgentReport, JobMain, JobResult, SessionJob, SetupStep, StreamResult, TurnReport,
+};
 
 /// Runner → server.
 // A wire frame lives for one send; boxing its big variant would only add noise to every match.
@@ -51,6 +55,11 @@ pub enum RunnerFrame {
     Finish {
         lease: Uuid,
         result: JobResult,
+    },
+    /// A session's turn ended (Fáze 8).
+    Turn {
+        lease: Uuid,
+        report: TurnReport,
     },
     /// Asks for a fresh runner token (sliding expiry, Rozhodnutí 6/O3).
     TokenRefresh {},
@@ -93,6 +102,8 @@ pub enum ServerFrame {
     },
     /// Stop the lease's process (Stop, the server's watchdog, revocation, an unknown lease).
     Cancel { lease: Uuid },
+    /// One message for a session process's stdin (Fáze 8). Never a credential; never logged.
+    Input { lease: Uuid, seq: u64, text: String },
     Token {
         token: String,
         expires_at: Option<DateTime<Utc>>,
@@ -122,6 +133,7 @@ impl ServerFrame {
             ServerFrame::Welcome { .. } => "welcome",
             ServerFrame::Lease { .. } => "lease",
             ServerFrame::Cancel { .. } => "cancel",
+            ServerFrame::Input { .. } => "input",
             ServerFrame::Token { .. } => "token",
             ServerFrame::Error { .. } => "error",
         }
@@ -136,6 +148,7 @@ impl RunnerFrame {
             RunnerFrame::Started { .. } => "started",
             RunnerFrame::Event { .. } => "event",
             RunnerFrame::Finish { .. } => "finish",
+            RunnerFrame::Turn { .. } => "turn",
             RunnerFrame::TokenRefresh {} => "token_refresh",
             RunnerFrame::TokenAck {} => "token_ack",
         }
@@ -146,7 +159,8 @@ impl RunnerFrame {
         match self {
             RunnerFrame::Started { lease }
             | RunnerFrame::Event { lease, .. }
-            | RunnerFrame::Finish { lease, .. } => Some(*lease),
+            | RunnerFrame::Finish { lease, .. }
+            | RunnerFrame::Turn { lease, .. } => Some(*lease),
             _ => None,
         }
     }
@@ -189,6 +203,14 @@ mod tests {
                     message: "no".into(),
                 },
             },
+            RunnerFrame::Turn {
+                lease,
+                report: TurnReport {
+                    turn: 2,
+                    cost_usd: Some(0.02),
+                    ..TurnReport::default()
+                },
+            },
             RunnerFrame::TokenRefresh {},
         ];
         for f in frames {
@@ -197,6 +219,14 @@ mod tests {
         }
         let text = serde_json::to_string(&ServerFrame::Cancel { lease }).unwrap();
         assert_eq!(text, format!(r#"{{"type":"cancel","lease":"{lease}"}}"#));
+        let input = ServerFrame::Input {
+            lease,
+            seq: 1,
+            text: "hi".into(),
+        };
+        let text = serde_json::to_string(&input).unwrap();
+        assert_eq!(serde_json::from_str::<ServerFrame>(&text).unwrap(), input);
+        assert_eq!(input.kind(), "input");
     }
 
     #[test]

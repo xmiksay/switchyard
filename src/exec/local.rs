@@ -253,19 +253,33 @@ impl LocalExecutor {
         let observed = Mutex::new(Observed::default());
         let observe = async {
             let mut budget = job.max_output_bytes;
+            let mut chat_budget = job.max_output_bytes;
             while let Some(line) = obs_rx.recv().await {
                 let masked = output::mask_text(&line.line, &secrets);
-                if let (Some(rt), Ok(mut st)) = (&agent, observed.lock()) {
-                    let _ = rt.observe(&mut st, &masked);
-                }
-                if let Some(tx) = &job.lines
-                    && budget > 0
-                {
+                let seen = match (&agent, observed.lock()) {
+                    (Some(rt), Ok(mut st)) => rt.observe(&mut st, &masked),
+                    _ => Default::default(),
+                };
+                let Some(tx) = &job.lines else { continue };
+                if budget > 0 {
                     budget = budget.saturating_sub(masked.len() + 1);
                     let _ = tx.try_send(OutputLine {
                         stream: Stream::Agent,
                         line: masked,
                     });
+                }
+                // The chat is the run's transcript: lossless up to its own budget.
+                for item in seen.chat {
+                    let line = item.to_line();
+                    if !super::charge(&mut chat_budget, line.len()) {
+                        break;
+                    }
+                    let _ = tx
+                        .send(OutputLine {
+                            stream: Stream::Chat,
+                            line,
+                        })
+                        .await;
                 }
             }
         };

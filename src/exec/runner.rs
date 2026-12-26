@@ -200,6 +200,9 @@ impl JobExecutor for RunnerExecutor {
                         let _ = lines.try_send(OutputLine { stream, line });
                     }
                 }
+                LeaseMsg::Turn(report) => {
+                    tracing::debug!(run_id = %job.run_id, turn = report.turn, "agent turn ended");
+                }
                 LeaseMsg::Finish(result) => {
                     guard.done = true;
                     return outcome(result, queued, runner);

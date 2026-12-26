@@ -13,6 +13,7 @@ fn job(labels: &[&str]) -> Placement {
     Placement {
         scope: Scope::Space,
         labels: labels.iter().map(|s| (*s).to_owned()).collect(),
+        runner: None,
     }
 }
 
@@ -171,4 +172,40 @@ fn a_relabelled_runner_dispatches_by_its_new_labels_and_name() {
         on_b.try_recv().is_ok(),
         "a waiting job is dispatched at once"
     );
+}
+
+#[test]
+fn input_goes_only_to_the_runner_holding_the_lease() {
+    let hub = Hub::default();
+    let (tx_a, mut rx_a) = mpsc::unbounded_channel();
+    let (tx_b, mut rx_b) = mpsc::unbounded_channel();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    hub.connect(a, info("a", &["x"], 1), tx_a).unwrap();
+    hub.connect(b, info("b", &["y"], 1), tx_b).unwrap();
+    let (_, mut rx) = hub.enqueue(job(&["x"]));
+    let assigned = rx.try_recv().unwrap();
+    let lease = assigned.runner.lease;
+    assert!(hub.send_input(lease, 1, "hi".into()));
+    assert!(matches!(
+        rx_a.try_recv(),
+        Ok(ConnMsg::Frame(ServerFrame::Input { seq: 1, .. }))
+    ));
+    assert!(rx_b.try_recv().is_err(), "never another runner");
+    assert!(
+        !hub.send_input(Uuid::new_v4(), 2, "x".into()),
+        "unknown lease"
+    );
+    hub.release(lease, false);
+    assert!(!hub.send_input(lease, 3, "x".into()), "ended lease");
+    // A turn of a foreign runner is unknown; of the holder delivered.
+    let (_, mut rx) = hub.enqueue(job(&["y"]));
+    let mut assigned = rx.try_recv().unwrap();
+    let lease = assigned.runner.lease;
+    let turn = || LeaseMsg::Turn(TurnReport::default());
+    assert_eq!(
+        hub.route(a, lease, turn()),
+        Route::Unknown { foreign: true }
+    );
+    assert_eq!(hub.route(b, lease, turn()), Route::Delivered);
+    assert!(matches!(assigned.msgs.try_recv(), Ok(LeaseMsg::Turn(_))));
 }

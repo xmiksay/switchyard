@@ -211,6 +211,9 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
                     ServerFrame::Cancel { lease } => {
                         jobs::cancel(&d.running, lease);
                     }
+                    ServerFrame::Input { lease, seq, text } => {
+                        jobs::input(&d.running, lease, seq, text);
+                    }
                     ServerFrame::Token { token, expires_at } => {
                         token_file::write(&d.cfg.token_file, &token)?;
                         expires = expires_at;
