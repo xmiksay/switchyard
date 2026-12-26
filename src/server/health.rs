@@ -1,7 +1,7 @@
 //! `GET /healthz` and `GET /metrics` (roadmap Fáze H), outside `/api` and its session.
 //!
 //! `/healthz` takes no credential: the database answers a ping within 2 s and this process still
-//! holds the leader lock (`db::Leader`) — `200 {"status":"ok"}`, else `503` naming what failed.
+//! holds the leader lock (`db::Leader`, also within 2 s) — `200 {"status":"ok"}`, else `503` naming what failed.
 //! A load balancer or k8s probe needs nothing more, and it says nothing about the definitions.
 //!
 //! `/metrics` is Prometheus text exposition, served only with `SY_METRICS_TOKEN` (`404` without
@@ -26,11 +26,7 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
         tokio::time::timeout(PING_TIMEOUT, state.db.ping()).await,
         Ok(Ok(()))
     );
-    let leader = match &state.leader {
-        Some(l) => l.held().await,
-        // Nothing serves without a leader; a state without one is a test's.
-        None => true,
-    };
+    let leader = leader_held(&state).await;
     if db && leader {
         (StatusCode::OK, axum::Json(json!({"status": "ok"}))).into_response()
     } else {
@@ -54,10 +50,7 @@ pub async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Respo
     if !crate::secret::ct_eq_hashed(presented.as_bytes(), token.expose_for_signature()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let leader = match &state.leader {
-        Some(l) => l.held().await,
-        None => true,
-    };
+    let leader = leader_held(&state).await;
     let stores = state.stores();
     let (runs, pending) = match (
         stores.run().active_counts().await,
@@ -82,6 +75,19 @@ pub async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Respo
         snapshot.render(),
     )
         .into_response()
+}
+
+/// Whether this process holds the leader lock, answered within [`PING_TIMEOUT`]: the check runs
+/// on the leader's one-connection session, which a reconnect can hold far longer than a probe
+/// waits. A timeout reads as "not held".
+async fn leader_held(state: &AppState) -> bool {
+    match &state.leader {
+        Some(l) => tokio::time::timeout(PING_TIMEOUT, l.held())
+            .await
+            .unwrap_or(false),
+        // Nothing serves without a leader; a state without one is a test's.
+        None => true,
+    }
 }
 
 /// What one scrape reports.

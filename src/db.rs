@@ -65,29 +65,36 @@ impl Leader {
     }
 
     /// Whether this process still holds the lock. Asked of `pg_locks` for this very backend: a
-    /// session that died was replaced by the pool with a fresh one that holds nothing.
-    pub async fn held(&self) -> bool {
+    /// session that died was replaced by the pool with a fresh one that holds nothing. A failed
+    /// query is an error, not a `false`: the caller decides whether one failure is a loss.
+    pub async fn check(&self) -> Result<bool> {
         let sql = format!(
             "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted \
              AND pid = pg_backend_pid() AND classid = {} AND objid = {} AND objsubid = 1) AS held",
             LEADER_LOCK_KEY >> 32,
             LEADER_LOCK_KEY & 0xffff_ffff
         );
-        match self
+        let row = self
             .conn
             .query_one(sea_orm::Statement::from_string(
                 sea_orm::DatabaseBackend::Postgres,
                 sql,
             ))
             .await
-        {
-            Ok(Some(row)) => row.try_get::<bool>("", "held").unwrap_or(false),
-            Ok(None) => false,
-            Err(e) => {
-                tracing::error!(error = %e, "checking the leader lock failed");
-                false
-            }
-        }
+            .context("checking the leader lock")?;
+        Ok(row
+            .map(|r| r.try_get::<bool>("", "held"))
+            .transpose()
+            .context("reading the leader lock")?
+            .unwrap_or(false))
+    }
+
+    /// [`Self::check`] with a failure read as "not held" (logged).
+    pub async fn held(&self) -> bool {
+        self.check().await.unwrap_or_else(|e| {
+            tracing::error!(error = %e, "checking the leader lock failed");
+            false
+        })
     }
 }
 
