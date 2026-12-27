@@ -6,34 +6,21 @@ use crate::wire;
 
 use anyhow::Result;
 use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::StatusCode;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
-use serde_json::{Value, json};
 use switchyard::store::NewOauthClient;
 
-use harness::{REDIRECT_URI, login_cookie, setup};
-use wire::{get, location, pkce_pair, post_form, qs, send};
+use crate::delegation_support::{REDIRECT_URI, register_client};
+use harness::{login_cookie, setup};
+use wire::{get, location, pkce_pair, post_form, qs};
 
 const CONSENT: &str = "/oauth/consent?request_id=";
 
 /// Registers a client and returns an `/oauth/authorize` URI builder for it.
-async fn client(router: &Router) -> Result<impl Fn(Option<&str>) -> String> {
-    let request = Request::builder()
-        .method("POST")
-        .uri("/oauth/register")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(
-            &json!({ "redirect_uris": [REDIRECT_URI] }),
-        )?))
-        .expect("valid request");
-    let (_, _, body) = send(router, request).await;
-    let client_id = serde_json::from_slice::<Value>(&body)?["client_id"]
-        .as_str()
-        .expect("client_id")
-        .to_owned();
+async fn client(router: &Router) -> impl Fn(Option<&str>) -> String {
+    let client_id = register_client(router).await;
     let (_, challenge) = pkce_pair();
-    Ok(move |resource: Option<&str>| {
+    move |resource: Option<&str>| {
         let mut params = vec![
             ("response_type", "code"),
             ("client_id", client_id.as_str()),
@@ -43,7 +30,7 @@ async fn client(router: &Router) -> Result<impl Fn(Option<&str>) -> String> {
         ];
         params.extend(resource.map(|r| ("resource", r)));
         format!("/oauth/authorize?{}", qs(&params))
-    })
+    }
 }
 
 /// Where `/oauth/authorize` sends the user: the consent screen or straight back to the client.
@@ -68,7 +55,7 @@ async fn approve(router: &Router, uri: &str, cookie: &str) {
 async fn a_remembered_consent_does_not_widen_to_another_resource() -> Result<()> {
     let h = setup().await?;
     let cookie = login_cookie(&h, "resource@example.com").await?;
-    let uri = client(&h.router).await?;
+    let uri = client(&h.router).await;
     let one = Some("http://localhost/mcp/crm");
 
     approve(&h.router, &uri(one), &cookie).await;
@@ -85,7 +72,7 @@ async fn a_remembered_consent_does_not_widen_to_another_resource() -> Result<()>
 async fn consents_for_two_resources_are_both_remembered() -> Result<()> {
     let h = setup().await?;
     let cookie = login_cookie(&h, "per-resource@example.com").await?;
-    let uri = client(&h.router).await?;
+    let uri = client(&h.router).await;
     let (a, b) = (
         Some("http://localhost/mcp/a"),
         Some("http://localhost/mcp/b"),
@@ -106,7 +93,8 @@ async fn consents_for_two_resources_are_both_remembered() -> Result<()> {
     h.db.teardown().await
 }
 
-/// A repeated consent for the same resource (none included) updates its one row in place.
+/// A repeated consent for the same resource (none included) updates its one row in place and
+/// restamps it.
 #[tokio::test]
 async fn a_repeated_consent_keeps_one_row_per_resource() -> Result<()> {
     let h = setup().await?;
@@ -125,7 +113,7 @@ async fn a_repeated_consent_keeps_one_row_per_resource() -> Result<()> {
         )
         .await?;
     let a = Some("http://localhost/mcp/a");
-    for resource in [None, a, None, a] {
+    for resource in [None, a, None] {
         oauth
             .grant_consent(user, client.id, "mcp", resource, None)
             .await?;
@@ -133,15 +121,18 @@ async fn a_repeated_consent_keeps_one_row_per_resource() -> Result<()> {
     for resource in [None, a] {
         assert!(oauth.has_consent(user, client.id, "mcp", resource).await?);
     }
-    let rows =
+    let row =
         h.db.conn
             .query_one(Statement::from_string(
                 DatabaseBackend::Postgres,
-                "SELECT count(*)::bigint AS n FROM oauth_consents".to_owned(),
+                "SELECT count(*) OVER ()::bigint AS n, resource FROM oauth_consents \
+             ORDER BY created_at DESC LIMIT 1"
+                    .to_owned(),
             ))
             .await?
-            .expect("a count row")
-            .try_get::<i64>("", "n")?;
-    assert_eq!(rows, 2);
+            .expect("a consent row");
+    assert_eq!(row.try_get::<i64>("", "n")?, 2);
+    let newest: Option<String> = row.try_get("", "resource")?;
+    assert_eq!(newest, None, "the repeat restamped created_at");
     h.db.teardown().await
 }

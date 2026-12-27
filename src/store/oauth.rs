@@ -236,7 +236,8 @@ impl OauthStore {
 
     /// Remembers the consent for its resource, linking the MCP grant it was given with (`None`
     /// for a password user or a server without OIDC). Consents for other resources of the same
-    /// client stay (m0015); a repeated consent re-links the grant and takes the new scope.
+    /// client stay (m0015); a repeated consent re-links the grant, takes the new scope and
+    /// restamps `created_at` (the column's default), so it says when the user last approved.
     pub async fn grant_consent(
         &self,
         user_id: Uuid,
@@ -265,6 +266,7 @@ impl OauthStore {
                 .update_columns([
                     oauth_consents::Column::Scope,
                     oauth_consents::Column::GrantId,
+                    oauth_consents::Column::CreatedAt,
                 ])
                 .to_owned(),
             )

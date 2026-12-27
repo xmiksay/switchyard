@@ -23,7 +23,8 @@ const UP: &[&str] = &[
      ON oauth_consents (user_id, client_id, resource) NULLS NOT DISTINCT",
 ];
 
-// Going back to one consent per client keeps the newest row of each pair.
+// Going back to one consent per client keeps the last approved row of each pair (a repeated
+// consent restamps `created_at`).
 const DOWN: &[&str] = &[
     "DELETE FROM oauth_consents c USING oauth_consents n \
      WHERE c.user_id = n.user_id AND c.client_id = n.client_id \
