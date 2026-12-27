@@ -296,9 +296,11 @@ the same `404 {"error":"not_found"}`); see
 
 **Releases** are a container image, `ghcr.io/xmiksay/switchyard:X.Y.Z`, pushed by
 `.github/workflows/release.yml` on a `vX.Y.Z` tag — only after the `ci.yml` gate passes (reused via
-`workflow_call`) and only if the tag equals `Cargo.toml`'s version. F13 runs it via Argo CD from
-the f13 `deploy` repo, which still runs the pre-rename image until it migrates by hand; nothing
-deployment-specific lives here.
+`workflow_call`) and only if the tag equals `Cargo.toml`'s version. Every `master` push runs the same
+gate there and publishes `master-<YYYYMMDDHHmmss>` (commit time, UTC) + `sha-<short>` of the server
+image, which the personal cluster follows (`sy.sc-l.eu`, `docs/operations.md`). F13 runs it via Argo CD from
+the f13 `deploy` repo, which still runs the pre-rename image until it migrates by hand; no
+deployment manifests live here.
 
 ## Gotchas
 

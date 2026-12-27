@@ -33,6 +33,23 @@ Scrape config:
     - targets: ["switchyard.switchyard.svc:8080"]
 ```
 
+### Nasazení https://sy.sc-l.eu
+
+Živá instance na osobním k8s clusteru sleduje `master`: `release.yml` po zeleném gate publikuje
+`ghcr.io/xmiksay/switchyard:master-<YYYYMMDDHHmmss>` (+ `sha-<short>`) a Argo CD Image Updater
+nasadí nejnovější `master-…`. Jen server: žádný k8s runner pool (`SY_K8S_*` nenastaveno), commandy
+a agenti čekají ve frontě na runner.
+
+- **Sourcelab/deploy** (git.sc-l.eu, Argo CD): chart `charts/switchyard` (nesecretní env včetně
+  `SY_BASE_URL` a `SY_OIDC_PERMS_CLAIM=roles`, Ingress s HTTP-01 certifikátem), Application
+  `apps/switchyard/switchyard.yaml` (namespace `switchyard`), tagy v `apps/image-updaters.yaml`.
+- **Sourcelab/ansible** (git.sc-l.eu): role `switchyard` (`make services SERVICE=switchyard`) —
+  namespace a Secret `switchyard-env` (`DATABASE_URL`, `SY_SECRET_KEYS`, `SY_OIDC_ISSUER`,
+  `SY_OIDC_CLIENT_ID`, `SY_OIDC_CLIENT_SECRET`) z vaultů; databáze a role `switchyard` na db VPS
+  (`make dbhosts`); OIDC klient `switchyard` v tenantu `sourcelab` na oauth.cz (role `oauth`).
+  Oprávnění jsou app role klienta v claimu `roles`.
+- Escrow `SY_SECRET_KEYS` (§3): klíč je ve vaultu ansible repa (`secrets/services.vault.yml`).
+
 ## 2. Záloha databáze
 
 - Denně `pg_dump -Fc "$DATABASE_URL" > switchyard-$(date +%F).dump`, nebo PITR, pokud ho

@@ -243,9 +243,11 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 
 **Releasing:** bump `version` in `Cargo.toml`, merge, then push a tag `vX.Y.Z` matching it.
 `.github/workflows/release.yml` reruns the CI gate, refuses a tag that differs from `Cargo.toml`,
-and pushes `ghcr.io/xmiksay/switchyard:X.Y.Z` — no `latest`, no sha tags. After the very first push,
-set the GHCR package's visibility to public once (package settings on GitHub), or the cluster
-needs a pull secret.
+and pushes `ghcr.io/xmiksay/switchyard:X.Y.Z` (+ the runner image) — no `latest`. Every push to
+`master` reruns the same gate in that workflow and then pushes the server image as
+`master-<YYYYMMDDHHmmss>` (the commit time in UTC, so the tags sort alphabetically) and
+`sha-<short>`; the personal cluster's Argo CD Image Updater follows the newest `master-…`
+(see `docs/operations.md`, *Nasazení*). The package is public (no pull secret).
 
 The F13 deployment lives in the f13 `deploy` repo (Argo CD); it still runs the pre-rename image
 and moves to switchyard later, by hand (see `docs/roadmap.md`). Argo CD

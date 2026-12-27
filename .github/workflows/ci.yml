@@ -1,10 +1,9 @@
 name: CI
 
+# No `push: master` here: release.yml runs this same gate on every master push (and on a vX.Y.Z
+# tag) before it publishes an image, so master is gated once, not twice.
 on:
-  push:
-    branches: [master]
   pull_request:
-  # release.yml runs this same gate before it publishes an image.
   workflow_call:
 
 # github.workflow is the *caller's* name inside a workflow_call, so a release run never shares a

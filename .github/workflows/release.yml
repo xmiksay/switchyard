@@ -1,10 +1,23 @@
 name: Release
 
-# A SemVer tag vX.Y.Z publishes ghcr.io/<owner>/switchyard:X.Y.Z and the static runner image
-# ghcr.io/<owner>/switchyard-runner:X.Y.Z (Fáze 9) — and nothing else: no `latest`, no sha tags. Argo CD Image Updater on F13 follows the plain X.Y.Z tags.
+# Images, each only after the ci.yml gate passed (a red build is never published):
+# - a SemVer tag vX.Y.Z publishes ghcr.io/<owner>/switchyard:X.Y.Z and the static runner image
+#   ghcr.io/<owner>/switchyard-runner:X.Y.Z (Fáze 9); no `latest`. Argo CD Image Updater on F13
+#   follows the plain X.Y.Z tags.
+# - every push to master publishes ghcr.io/<owner>/switchyard:master-<YYYYMMDDHHmmss> (commit time,
+#   UTC; sorts alphabetically) + sha-<short>, the server only. The personal cluster's Image Updater
+#   follows the newest master-… (Sourcelab/deploy).
+# ci.yml does not run on master pushes itself: its gate runs here (once, not twice).
 on:
   push:
+    branches: [master]
     tags: ["v*.*.*"]
+
+# One run per ref at a time, so images publish in push order. Never cancelled: at most one run waits,
+# and a newer push supersedes that pending one, so not every master push gets an image.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -21,9 +34,12 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The master timestamp compares the commit time with the previous master tip's.
+          fetch-depth: 0
 
       - name: Tag must match Cargo.toml version
-        id: meta-version
+        if: github.ref_type == 'tag'
         run: |
           tag="${GITHUB_REF_NAME#v}"
           crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
@@ -31,11 +47,40 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $crate"
             exit 1
           fi
+
+      - name: Build arguments
+        id: meta-version
+        run: |
           {
             echo "node=$(sed 's/^v//' .nvmrc)"
             echo "rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
             echo "commit=${GITHUB_SHA::7}"
           } >> "$GITHUB_OUTPUT"
+
+      # Image Updater takes the newest master-<YYYYMMDDHHmmss>, compared as strings. The commit time
+      # (UTC), not the run time: a re-run of an older commit republishes its own, older tag instead of
+      # rolling the deployment back. Compared against the previous master tip (`before`), whose image
+      # is the one published last, not just HEAD^: a push may carry several commits.
+      - name: Master build timestamp
+        id: ts
+        if: github.ref == 'refs/heads/master'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          ts() { TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S "$1"; }
+          now=$(ts HEAD)
+          prev=
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then
+            prev=$BEFORE
+          elif git rev-parse -q --verify 'HEAD^' > /dev/null; then
+            prev='HEAD^'
+          fi
+          if [ -n "$prev" ] && [[ "$(ts "$prev")" > "$now" ]]; then
+            echo "::error::commit time $now is older than that of $prev ($(ts "$prev")): master-$now would sort before the previous build"
+            exit 1
+          fi
+          echo "ts=$now" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -52,7 +97,10 @@ jobs:
           # what the GitHub repository happens to be called.
           images: ghcr.io/${{ github.repository_owner }}/switchyard
           flavor: latest=false
-          tags: type=semver,pattern={{version}}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=master-${{ steps.ts.outputs.ts }},enable=${{ github.ref == 'refs/heads/master' }}
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/master' }}
 
       - uses: docker/build-push-action@v6
         with:
@@ -68,15 +116,18 @@ jobs:
           cache-to: type=gha,mode=max
 
       # The static runner a k8s Job's init container installs (Fáze 9); the server's default
-      # SY_K8S_RUNNER_IMAGE names this tag, so protocol versions match.
+      # SY_K8S_RUNNER_IMAGE names this tag, so protocol versions match. Releases only: a master
+      # server's default names no published runner tag.
       - id: meta-runner
+        if: github.ref_type == 'tag'
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/switchyard-runner
           flavor: latest=false
           tags: type=semver,pattern={{version}}
 
-      - uses: docker/build-push-action@v6
+      - if: github.ref_type == 'tag'
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.runner
