@@ -4,7 +4,8 @@
 //! Both are packages like a command: a space one is versioned (every member reads it, drafts
 //! too; `editor`/`admin` propose; an approval makes it usable), a personal one is its owner's,
 //! written at once after the whole-scope pack check. Skills and agents differ only in their spec,
-//! so one macro writes both route sets.
+//! so one macro writes both route sets — and the caller functions (`list_visible`, `get_visible`,
+//! `create_as`, `update_as`, `delete_as`) the MCP control plane shares (Fáze 12).
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -12,7 +13,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use crate::agent::{AgentDef, AgentSpec, SkillDef, SkillSpec};
-use crate::model::{ObjectKind, Scope};
+use crate::model::{ObjectKind, Scope, ScopeKind};
 use crate::server::state::AppState;
 use crate::versioning::content::Content;
 
@@ -45,7 +46,7 @@ pub fn router() -> Router<AppState> {
 macro_rules! spec_routes {
     ($module:ident, $kind:ident, $spec:ty, $def:ident, $create:ty, $view:ident, $store:ident,
      $upsert:ident, $remove:ident) => {
-        pub(super) mod $module {
+        pub(crate) mod $module {
             use super::*;
 
             fn view(d: &$def) -> $view {
@@ -112,15 +113,15 @@ macro_rules! spec_routes {
                 Ok(view(&d))
             }
 
-            pub(crate) async fn list(
-                State(state): State<AppState>,
-                caller: Caller,
-                Query(q): Query<ScopeQuery>,
-            ) -> Result<Json<Vec<$view>>, ApiError> {
+            pub(crate) async fn list_visible(
+                state: &AppState,
+                caller: &Caller,
+                filter: Option<ScopeKind>,
+            ) -> Result<Vec<$view>, ApiError> {
                 let mut out = Vec::new();
-                for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+                for scope in access::visible_scopes(state, caller, filter).await? {
                     if scope.is_space() {
-                        let all = super::super::space::shown_all(&state, ObjectKind::$kind).await?;
+                        let all = super::super::space::shown_all(state, ObjectKind::$kind).await?;
                         out.extend(
                             all.into_iter()
                                 .filter_map(|(s, o, c)| space_view(&s, &o, c)),
@@ -135,22 +136,21 @@ macro_rules! spec_routes {
                         out.extend(all.iter().map(view));
                     }
                 }
-                Ok(Json(out))
+                Ok(out)
             }
 
-            pub(crate) async fn get_one(
-                State(state): State<AppState>,
-                caller: Caller,
-                Path(slug): Path<String>,
-            ) -> Result<Json<$view>, ApiError> {
-                let scope = access::readable(&state, &caller, Kind::$kind, &slug).await?;
+            pub(crate) async fn get_visible(
+                state: &AppState,
+                caller: &Caller,
+                slug: &str,
+            ) -> Result<$view, ApiError> {
+                let scope = access::readable(state, caller, Kind::$kind, slug).await?;
+                let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
                 if scope.is_space() {
                     let (o, c) =
-                        super::super::space::shown_one(&state, ObjectKind::$kind, &slug).await?;
-                    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-                    return Ok(Json(space_view(&parsed, &o, c).ok_or(ApiError::Internal)?));
+                        super::super::space::shown_one(state, ObjectKind::$kind, slug).await?;
+                    return space_view(&parsed, &o, c).ok_or(ApiError::Internal);
                 }
-                let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
                 let d = state
                     .stores()
                     .$store()
@@ -158,7 +158,72 @@ macro_rules! spec_routes {
                     .await
                     .map_err(ApiError::from_store)?
                     .ok_or_else(|| ApiError::NotFound(format!("{slug:?} not found")))?;
-                Ok(Json(view(&d)))
+                Ok(view(&d))
+            }
+
+            pub(crate) async fn create_as(
+                state: &AppState,
+                caller: &Caller,
+                scope: ScopeKind,
+                slug: &str,
+                spec: $spec,
+            ) -> Result<$view, ApiError> {
+                let scope = access::create_scope(caller, Kind::$kind, scope)?;
+                put(state, caller, scope, slug, spec, true).await
+            }
+
+            pub(crate) async fn update_as(
+                state: &AppState,
+                caller: &Caller,
+                slug: &str,
+                spec: $spec,
+            ) -> Result<$view, ApiError> {
+                let scope = access::writable(state, caller, Kind::$kind, slug).await?;
+                put(state, caller, scope, slug, spec, false).await
+            }
+
+            /// `204` (personal, gone) or `202` (space, a deletion draft).
+            pub(crate) async fn delete_as(
+                state: &AppState,
+                caller: &Caller,
+                slug: &str,
+            ) -> Result<StatusCode, ApiError> {
+                let scope = access::writable(state, caller, Kind::$kind, slug).await?;
+                if scope.is_space() {
+                    return super::super::space::delete(state, caller, ObjectKind::$kind, slug)
+                        .await;
+                }
+                let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
+                validate_change(
+                    &state.stores(),
+                    scope,
+                    PendingChange::$remove(slug.to_owned()),
+                )
+                .await
+                .map_err(ApiError::Validation)?;
+                state
+                    .stores()
+                    .$store()
+                    .delete(scope, &parsed)
+                    .await
+                    .map_err(ApiError::from_store)?;
+                Ok(StatusCode::NO_CONTENT)
+            }
+
+            pub(crate) async fn list(
+                State(state): State<AppState>,
+                caller: Caller,
+                Query(q): Query<ScopeQuery>,
+            ) -> Result<Json<Vec<$view>>, ApiError> {
+                Ok(Json(list_visible(&state, &caller, q.scope).await?))
+            }
+
+            pub(crate) async fn get_one(
+                State(state): State<AppState>,
+                caller: Caller,
+                Path(slug): Path<String>,
+            ) -> Result<Json<$view>, ApiError> {
+                Ok(Json(get_visible(&state, &caller, &slug).await?))
             }
 
             pub(crate) async fn create(
@@ -166,8 +231,7 @@ macro_rules! spec_routes {
                 caller: Caller,
                 Json(body): Json<$create>,
             ) -> Result<(StatusCode, Json<$view>), ApiError> {
-                let scope = access::create_scope(&caller, Kind::$kind, body.scope)?;
-                let v = put(&state, &caller, scope, &body.slug, body.def, true).await?;
+                let v = create_as(&state, &caller, body.scope, &body.slug, body.def).await?;
                 Ok((StatusCode::CREATED, Json(v)))
             }
 
@@ -177,8 +241,7 @@ macro_rules! spec_routes {
                 Path(slug): Path<String>,
                 Json(body): Json<$spec>,
             ) -> Result<Json<$view>, ApiError> {
-                let scope = access::writable(&state, &caller, Kind::$kind, &slug).await?;
-                Ok(Json(put(&state, &caller, scope, &slug, body, false).await?))
+                Ok(Json(update_as(&state, &caller, &slug, body).await?))
             }
 
             pub(crate) async fn remove(
@@ -186,22 +249,7 @@ macro_rules! spec_routes {
                 caller: Caller,
                 Path(slug): Path<String>,
             ) -> Result<StatusCode, ApiError> {
-                let scope = access::writable(&state, &caller, Kind::$kind, &slug).await?;
-                if scope.is_space() {
-                    return super::super::space::delete(&state, &caller, ObjectKind::$kind, &slug)
-                        .await;
-                }
-                let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-                validate_change(&state.stores(), scope, PendingChange::$remove(slug.clone()))
-                    .await
-                    .map_err(ApiError::Validation)?;
-                state
-                    .stores()
-                    .$store()
-                    .delete(scope, &parsed)
-                    .await
-                    .map_err(ApiError::from_store)?;
-                Ok(StatusCode::NO_CONTENT)
+                delete_as(&state, &caller, &slug).await
             }
         }
     };

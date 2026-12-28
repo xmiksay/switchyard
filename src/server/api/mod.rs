@@ -23,8 +23,8 @@
 pub(crate) mod access;
 mod agent_sessions;
 pub(crate) mod agent_sessions_core;
-mod agents;
-mod agents_run;
+pub(crate) mod agents;
+pub(crate) mod agents_run;
 pub(crate) mod api_calls;
 pub(crate) mod authorizations;
 mod changes;
