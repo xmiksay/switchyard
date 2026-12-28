@@ -147,6 +147,29 @@ pub(crate) async fn run_test(
     args: Value,
     trigger: Option<TriggerEvent>,
 ) -> Result<RunResult, ApiError> {
+    match run_test_bounded(state, caller, plan, tool, args, trigger, None).await? {
+        Waited::Done(result) => Ok(*result),
+        Waited::Pending(_) => Err(ApiError::Internal),
+    }
+}
+
+/// A test run's end, or — when `max_wait` passed first — its id: the run goes on (dropping
+/// the handle never cancels it) and `run.get` / `GET /api/runs/{id}` reads it later.
+pub(crate) enum Waited {
+    Done(Box<RunResult>),
+    Pending(Uuid),
+}
+
+/// [`run_test`] waiting at most `max_wait` (`None`: until the end, which the watchdog bounds).
+pub(crate) async fn run_test_bounded(
+    state: &AppState,
+    caller: &Caller,
+    plan: Arc<EndpointPlan>,
+    tool: &str,
+    args: Value,
+    trigger: Option<TriggerEvent>,
+    max_wait: Option<std::time::Duration>,
+) -> Result<Waited, ApiError> {
     let spec = RunSpec {
         trigger,
         ..spec(caller, plan, tool, args)
@@ -159,7 +182,12 @@ pub(crate) async fn run_test(
             ExecutorError::ToolNotFound { .. } => ApiError::BadRequest(e.to_string()),
             ExecutorError::Record(e) => ApiError::from_store(e),
         })?;
-    handle.wait(None).await.ok_or(ApiError::Internal)
+    let id = handle.id();
+    match handle.wait(max_wait).await {
+        Some(result) => Ok(Waited::Done(Box::new(result))),
+        None if max_wait.is_some() => Ok(Waited::Pending(id)),
+        None => Err(ApiError::Internal),
+    }
 }
 
 #[derive(Debug, Serialize)]

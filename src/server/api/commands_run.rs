@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -26,6 +27,7 @@ use super::access::{self, Kind};
 use super::convert::parse_slug;
 use super::draft_run::draft_package_plan;
 use super::drafts::{self, shown_content};
+use super::test_run::{Waited, run_test_bounded};
 use super::{ApiError, Caller};
 
 #[derive(Debug, Default, Deserialize)]
@@ -78,16 +80,17 @@ pub(crate) fn preview_env(
     env
 }
 
-/// What the arguments render to under the definition as shown — or why they do not.
-pub(super) async fn preview(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-    Json(body): Json<ArgsBody>,
-) -> Result<Json<Value>, ApiError> {
-    let scope = access::readable(&state, &caller, Kind::Command, &slug).await?;
-    let def = shown_def(&state, scope, &slug).await?;
-    Ok(Json(match crate::command::render(&def, &body.args()) {
+/// What the arguments render to under the definition as shown — or why they do not. Runs
+/// nothing; every reader's.
+pub(crate) async fn preview_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+    args: Value,
+) -> Result<Value, ApiError> {
+    let scope = access::readable(state, caller, Kind::Command, slug).await?;
+    let def = shown_def(state, scope, slug).await?;
+    Ok(match crate::command::render(&def, &args) {
         Ok(r) => json!({
             "ok": true,
             "argv": r.argv,
@@ -96,11 +99,20 @@ pub(super) async fn preview(
             "runner": {"labels": def.runner.labels},
         }),
         Err(e) => json!({"ok": false, "error": e.to_string(), "param": e.param()}),
-    }))
+    })
+}
+
+pub(super) async fn preview(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+    Json(body): Json<ArgsBody>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(preview_as(&state, &caller, &slug, body.args()).await?))
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct CommandTestResult {
+pub(crate) struct CommandTestResult {
     run_id: Uuid,
     status: RunState,
     outcome: Option<RunOutcome>,
@@ -113,20 +125,29 @@ pub(super) struct CommandTestResult {
     draft: bool,
 }
 
-pub(super) async fn test(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-    Json(body): Json<ArgsBody>,
-) -> Result<Json<CommandTestResult>, ApiError> {
-    let scope = access::readable(&state, &caller, Kind::Command, &slug).await?;
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
+/// A test run's result, or the id of a run still going after `max_wait`.
+pub(crate) enum Tested<T> {
+    Done(T),
+    Pending(Uuid),
+}
+
+/// Test-runs command `slug` with `args` under the rules above, waiting at most `max_wait`
+/// (`None`: to its end — the admin API).
+pub(crate) async fn test_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+    args: Value,
+    max_wait: Option<Duration>,
+) -> Result<Tested<CommandTestResult>, ApiError> {
+    let scope = access::readable(state, caller, Kind::Command, slug).await?;
+    let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
     let item = EndpointItem::Command(parsed.clone());
     let draft = if scope.is_space() {
-        draft_package_plan(&state, &caller, &item).await?
+        draft_package_plan(state, caller, &item).await?
     } else {
         // A personal command is its owner's alone; an admin reads it but never runs it.
-        access::writable(&state, &caller, Kind::Command, &slug).await?;
+        access::writable(state, caller, Kind::Command, slug).await?;
         None
     };
     let is_draft = draft.is_some();
@@ -158,16 +179,21 @@ pub(super) async fn test(
                 })?
         }
     };
-    let result = super::test_run::run_test(
-        &state,
-        &caller,
+    let waited = run_test_bounded(
+        state,
+        caller,
         Arc::new(plan),
         parsed.as_str(),
-        body.args(),
+        args,
         None,
+        max_wait,
     )
     .await?;
-    Ok(Json(CommandTestResult {
+    let result = match waited {
+        Waited::Done(r) => r,
+        Waited::Pending(id) => return Ok(Tested::Pending(id)),
+    };
+    Ok(Tested::Done(CommandTestResult {
         run_id: result.run_id,
         status: result.status,
         outcome: result.outcome,
@@ -176,4 +202,20 @@ pub(super) async fn test(
         error: result.error,
         draft: is_draft,
     }))
+}
+
+pub(super) async fn test(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+    Json(body): Json<ArgsBody>,
+) -> Result<Json<CommandTestResult>, ApiError> {
+    match test_as(&state, &caller, &slug, body.args(), None).await? {
+        Tested::Done(r) => Ok(Json(r)),
+        // An unbounded wait ends with the run; never here.
+        Tested::Pending(run_id) => {
+            tracing::error!(%run_id, "an unbounded test run came back pending");
+            Err(ApiError::Internal)
+        }
+    }
 }
