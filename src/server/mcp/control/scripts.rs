@@ -49,6 +49,20 @@ fn pack_script_schema() -> Value {
                     \"<tool>\", #{..}) — each tool under that endpoint's own ceiling and \
                     aliases. A personal script may name space endpoints you may call."
             },
+            "commands": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Commands the script may run with command(\"<command>\", \
+                    #{..}).await? — each a child run on a runner (its value is the command's \
+                    $SY_RESULT). Same scope as the script."
+            },
+            "agents": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Agents the script may start with agent(\"<agent>\", #{..}) \
+                    (a detached run; agent_status(id) reads it, agent_send(id, text) talks to \
+                    a session it started)."
+            },
             "budgets": budgets_schema(),
             "description": {
                 "type": "string",

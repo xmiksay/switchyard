@@ -23,6 +23,12 @@
 //! `instances` manifest. An instance created on a pack import or by a human with no authorization
 //! sends no credential; the upstream's `401` is recorded like any other non-2xx response.
 //!
+//! **Commands, skills and agents (Fáze 12)** are written here like scripts — personal at once, a
+//! space one only as a draft — and previewed and test-run under exactly `/api`'s rules (the same
+//! `server::api::*` caller functions). A test waits at most [`MAX_WAIT_S`] (under the router's
+//! request timeout), then answers `pending`. Their secrets are scope variables named in `vars`:
+//! `var.list` shows names only, and no tool sets a value.
+//!
 //! Module layout: [`schema`] (shared `inputSchema` fragments), [`support`] (arg parsing +
 //! [`crate::server::error::ApiError`]-to-[`ToolOutcome`] rendering), [`registry`] (the static
 //! tool descriptor list), then one file per resource — each owns both its tool descriptors and
@@ -36,6 +42,7 @@ mod api_calls;
 mod commands;
 mod endpoints;
 mod instances;
+mod instructions;
 mod registry;
 mod runs_tags;
 mod schema;
@@ -53,62 +60,6 @@ use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::rpc::{JsonRpcRequest, JsonRpcResponse};
-
-const INSTRUCTIONS: &str = "\
-# switchyard — control plane
-
-This is the factory, not a curated tool endpoint: it exists so you can define the services, \
-api_calls, scripts and endpoints that `/mcp/{slug}` then serves to a consuming agent. Nothing \
-you define here becomes visible anywhere until an `endpoint` lists it in its `items`.
-
-## The kinds of definition, and how they relate
-
-- **service** — one upstream HTTP origin: base URL, allowed origins for redirects, timeouts, \
-concurrency. Every api_call belongs to exactly one service.
-- **api_call** — one HTTP request template against a service: method, path template, params, \
-optional response projection.
-- **instance** — a service bound to an authorization (how its token is obtained) by a human. \
-Its *methods* are the api_calls of its service. You can list instances (`instance.list`) but \
-not create or change them.
-- **script** — a small Rune program composing calls to the instances named in its \
-`instances` manifest: `api(\"<instance>\", \"<method>\", #{..}).await?`.
-- **endpoint** — an explicit list of `items` (`{\"instance\": ..}` exposes every method of \
-the instance as a tool; `{\"script\": ..}` exposes the script) at `/mcp/{that endpoint's slug}`, \
-plus a write ceiling (methods above it are not tools) and a budget.
-
-## Narrowing what a caller sees
-
-A **projection** on an api_call rewrites its raw upstream JSON response into a smaller, named \
-shape (JSONPath per field) — use it so a tool returns exactly what a calling model needs, not a \
-full upstream payload it has to parse itself. **Budgets** (call count, bytes, wall-clock time, \
-page count, concurrency) cap what a single run may do; a script's own budget can only narrow its \
-endpoint's, never widen it.
-
-## Credentials are not yours to attach
-
-There is no tool here to create or change an authorization or an instance, and nothing here \
-ever shows a credential. A human binds an instance to its authorization outside this API, on \
-purpose (that binding is what stands between a credential and an origin it was never meant to \
-authenticate against). If no instance exists for a service you defined, ask its owner to create \
-one. A call through an instance without an authorization sends no credential and, against most \
-real APIs, gets back a 401 — expected, not your mistake.
-
-## Before you consider a definition done
-
-Use `api_call.test`/`script.test` to actually run it against the real upstream and see both the \
-raw response and (for an api_call with a projection) the projected shape side by side. A \
-definition that has never been test-run is not done — test before moving on, and again after any \
-change to its params, projection or the service it targets.
-
-## Scope
-
-A definition lives in your personal space (the default) or in the shared space. `*.create` \
-takes `scope` (`personal` | `space`); an `editor` or `admin` may write the space, and that write \
-is only a draft (a pending version) — an approver approves it in the UI; nothing here approves. `*.list`/`*.get` \
-show the space plus your own personal definitions. Slugs are unique across every scope, so a \
-slug someone else already uses is refused. A definition references only definitions in its own \
-scope.
-";
 
 /// How long a `*.test` waits for its run by default, and at most — under the router's
 /// 120 s request timeout. A run still going then is answered `pending` and goes on.
@@ -171,7 +122,7 @@ fn initialize_result() -> Value {
         "protocolVersion": super::PROTOCOL_VERSION,
         "capabilities": { "tools": {} },
         "serverInfo": { "name": super::SERVER_NAME, "version": super::SERVER_VERSION },
-        "instructions": INSTRUCTIONS,
+        "instructions": instructions::INSTRUCTIONS,
     })
 }
 

@@ -25,11 +25,13 @@ fn pack_endpoint_schema() -> Value {
                 "items": {
                     "type": "object",
                     "description": "{\"instance\": \"<slug>\"} (every method of the instance), \
-                        {\"script\": \"<slug>\"} or {\"endpoint\": \"<slug>\"} (every tool of \
-                        that endpoint, under its own ceiling and aliases)"
+                        {\"script\": \"<slug>\"}, {\"endpoint\": \"<slug>\"} (every tool of \
+                        that endpoint, under its own ceiling and aliases), {\"command\": \
+                        \"<slug>\"} (a tool — a command is always a write, so never under a \
+                        `read` ceiling) or {\"skill\": \"<slug>\"} (an MCP prompt, not a tool)"
                 },
-                "description": "What this endpoint exposes, in order. Instances and scripts \
-                    must be in the endpoint's own scope; a nested endpoint may also be a space \
+                "description": "What this endpoint exposes, in order. Instances, scripts, \
+                    commands and skills must be in the endpoint's own scope; a nested endpoint may also be a space \
                     one (its tools appear only while you may call it)."
             },
             "write_ceiling": {
@@ -53,7 +55,7 @@ fn pack_endpoint_schema() -> Value {
                     "description": "{\"method\": {\"instance\": \"<slug>\", \"method\": \
                         \"<api_call slug>\"}}, {\"script\": \"<slug>\"} or \
                         {\"endpoint_tool\": {\"endpoint\": \"<slug>\", \"tool\": \"<name>\"}} \
-                        — renames that tool. Two items offering the same tool name need an alias."
+                        or {\"command\": \"<slug>\"} — renames that tool. Two items offering the same tool name need an alias."
                 },
                 "description": "Exposed tool name -> target. Omit to keep each method's or \
                     script's own slug as its tool name."
