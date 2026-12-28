@@ -42,6 +42,8 @@ Obě běží na osobním k8s clusteru přes Argo CD a Image Updater:
   nejnovější `master-…`.
 - **Produkční https://switchyard.sc-l.eu** sleduje release tagy `vX.Y.Z` (obraz `X.Y.Z`, Image
   Updater `semver` jen na ně), také přes Argo CD; první release `0.2.0`.
+- **Space runner** běží jako služba systemd na vývojářském desktopu
+  ([`runners.md`](runners.md), příklad `examples/runner-systemd/`).
 
 Jen server: žádný k8s runner pool (`SY_K8S_*` nenastaveno), commandy a agenti čekají ve frontě
 na runner. Obě instance sdílí namespace `switchyard` a nesdílí nic jiného:
