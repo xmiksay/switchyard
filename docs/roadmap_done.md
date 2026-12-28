@@ -374,6 +374,10 @@ nahradily zapečetěné **proměnné scope**.
   true}`; ten test run (`channel = test`, ne session) proto čte i jeho iniciátor bez
   `agent.<slug>.read` (`authz::can_read_run`, `store::run::visibility_cond`) — jinak by výsledek
   viděl jen při včasném konci. Podřízené runy agenta dál jen `read`/admin/vlastník.
+- **Control-plane token bez grantů:** token je buď `control_plane: true` (plná práva vlastníka,
+  takže `run.get` přečte i run svého `*.test`), nebo omezený na endpointy — vydání obojího
+  odmítne API (`422`), store i CLI; starší řádek s obojím se na control plane nedostane
+  (`ServiceTokenRecord::reaches_control_plane`), migrace netřeba.
 - **Q5 rozsah:** jen commandy, agenti, skills a `var.list`. Hooky, plány a import packu ne.
 - **Q6 `permission_mode: bypassPermissions` z MCP: povolen** (jako v `/api`), žádný guard
   v adaptéru.

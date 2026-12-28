@@ -48,8 +48,8 @@ pub struct BearerChallenge {
 pub struct ResolvedCredential {
     pub caller: Caller,
     /// An OAuth caller always may — a person signed in through a browser. A service token may
-    /// only when minted with `control_plane`: a long-lived secret in a config file is the thing
-    /// worth narrowing.
+    /// only when minted with `control_plane` (and so without endpoint grants): a long-lived
+    /// secret in a config file is the thing worth narrowing.
     pub control_plane: bool,
 }
 
@@ -108,7 +108,7 @@ pub async fn authenticate_bearer(
             match principal(&stores, &state.cfg, owner_id, grants).await {
                 Some(p) => Ok(ResolvedCredential {
                     caller: Caller::new(CallerKind::ServiceToken, p),
-                    control_plane: record.control_plane,
+                    control_plane: record.reaches_control_plane(),
                 }),
                 None => Err(challenge(&state.cfg)),
             }

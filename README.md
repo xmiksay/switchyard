@@ -82,7 +82,8 @@ personal one its owner's; neither is versioned. A definition names the ones its 
 to define and test services, api_calls, scripts, endpoints, commands, skills and agents
 (`command.*`, `skill.*`, `agent.*` with `*.preview` and `*.test`) under exactly the `/api` rules
 — a space write is only a draft, a test of a draft only for its approver/admin author — plus
-`var.list` (names only). It never creates instances, authorizations or variable values.
+`var.list` (names only). It never creates instances, authorizations or variable values. Such a
+token has its owner's full rights and never carries endpoint grants (minting both is refused).
 
 **Runners** (Fáze 6, [`docs/runners.md`](docs/runners.md)): register one in the UI (Runners) or with
 `switchyard runner add --space --name build-1 --labels linux,dig` — the token is printed once — put

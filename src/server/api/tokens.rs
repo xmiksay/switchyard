@@ -52,7 +52,8 @@ struct TokenCreate {
     #[serde(default)]
     endpoints: Vec<String>,
     /// Opts this token into `server::mcp::control` (bare `POST /mcp`) — `false` unless the
-    /// caller explicitly asks, mirroring `service_tokens.control_plane`'s own default.
+    /// caller explicitly asks, mirroring `service_tokens.control_plane`'s own default; never
+    /// with `endpoints` (`422`).
     #[serde(default)]
     control_plane: bool,
 }
@@ -168,6 +169,11 @@ async fn create(
                 other => ApiError::from_store(other),
             })?
     } else {
+        if body.control_plane && !endpoints.is_empty() {
+            return Err(ApiError::Unprocessable(vec![
+                crate::store::CONTROL_PLANE_WITH_GRANTS.into(),
+            ]));
+        }
         store
             .mint(
                 caller.id(),

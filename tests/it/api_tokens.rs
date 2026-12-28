@@ -82,6 +82,33 @@ async fn mint_restricted_to_an_endpoint_round_trips_its_grant_list() -> Result<(
 }
 
 #[tokio::test]
+async fn a_control_plane_token_with_endpoint_grants_is_refused() -> Result<()> {
+    let h = setup().await?;
+    let body = json!({
+        "label": "both",
+        "expires_in_days": 30,
+        "endpoints": ["some-endpoint"],
+        "control_plane": true
+    });
+    let (status, resp) = admin(&h, Method::POST, "/api/tokens", Some(body)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{resp:?}");
+    assert!(
+        resp.to_string().contains("takes no endpoint grants"),
+        "{resp:?}"
+    );
+    let (_, listed) = admin(&h, Method::GET, "/api/tokens", None).await;
+    assert_eq!(listed, json!([]), "nothing was minted");
+
+    let body = json!({"label": "cp", "expires_in_days": 30, "control_plane": true});
+    let (status, minted) = admin(&h, Method::POST, "/api/tokens", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{minted:?}");
+    assert_eq!(minted["control_plane"], json!(true));
+    assert_eq!(minted["endpoints"], json!([]));
+
+    h.db.teardown().await
+}
+
+#[tokio::test]
 async fn a_service_token_cannot_reach_any_tokens_route() -> Result<()> {
     let h = setup().await?;
 

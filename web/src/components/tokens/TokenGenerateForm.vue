@@ -21,16 +21,17 @@ onMounted(() => endpoints.fetchList());
 const label = ref("");
 const expiryChoice = ref<"30" | "60" | "90" | "never">("30");
 const scope = ref<"all" | "specific">("all");
-// Off by default, matching the server: a token that can rewrite definitions is a different thing
-// from one that can call tools, and it should be a deliberate choice rather than a default.
-const controlPlane = ref(false);
+// A token is either a control-plane one (its owner's full rights) or one that calls tools on
+// endpoints — never both, the server refuses the mix. Endpoints by default: a token that can
+// rewrite definitions should be a deliberate choice.
+const kind = ref<"endpoints" | "control_plane">("endpoints");
 const selected = ref<string[]>([]);
 
 const submitting = ref(false);
 const errors = ref<string[]>([]);
 
 const scopeProblem = computed(() =>
-  scope.value === "specific" && selected.value.length === 0 ? "select at least one endpoint" : null,
+  kind.value === "endpoints" && scope.value === "specific" && selected.value.length === 0 ? "select at least one endpoint" : null,
 );
 const labelProblem = computed(() => (label.value.trim() === "" ? "label is required" : null));
 
@@ -43,7 +44,7 @@ function reset(): void {
   expiryChoice.value = "30";
   scope.value = "all";
   selected.value = [];
-  controlPlane.value = false;
+  kind.value = "endpoints";
 }
 
 async function submit(): Promise<void> {
@@ -54,8 +55,8 @@ async function submit(): Promise<void> {
     const created = await store.create({
       label: label.value.trim(),
       expires_in_days: expiryChoice.value === "never" ? null : Number(expiryChoice.value),
-      endpoints: scope.value === "all" ? [] : selected.value,
-      control_plane: controlPlane.value,
+      endpoints: kind.value === "control_plane" || scope.value === "all" ? [] : selected.value,
+      control_plane: kind.value === "control_plane",
     });
     reset();
     emit("created", created);
@@ -84,7 +85,35 @@ async function submit(): Promise<void> {
         </select>
       </FormField>
 
-      <FormField label="endpoints" required :errors="scopeProblem ? [scopeProblem] : []">
+      <FormField label="kind" required>
+        <div class="flex flex-col gap-2">
+          <label class="flex items-start gap-2 text-sm text-ink">
+            <input v-model="kind" type="radio" value="endpoints" class="accent-read mt-0.5" />
+            <span>
+              calls tools on endpoints
+              <span class="block text-xs text-ink-faint">
+                reaches <span class="font-mono">/mcp/{endpoint}</span> and
+                <span class="font-mono">/api/v1</span>; <span class="font-mono">/mcp</span> reports
+                itself as not existing.
+              </span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2 text-sm text-ink">
+            <input v-model="kind" type="radio" value="control_plane" class="accent-read mt-0.5" />
+            <span>
+              control plane
+              <span class="block text-xs text-ink-faint">
+                your full rights on everything: connects an MCP client to
+                <span class="font-mono">/mcp</span>, the factory, to define and test services,
+                api_calls, scripts, commands, agents, skills and endpoints, and reaches every
+                endpoint you may call. Takes no endpoint grants.
+              </span>
+            </span>
+          </label>
+        </div>
+      </FormField>
+
+      <FormField v-if="kind === 'endpoints'" label="endpoints" required :errors="scopeProblem ? [scopeProblem] : []">
         <div class="flex flex-col gap-2">
           <label class="flex items-center gap-2 text-sm text-ink">
             <input v-model="scope" type="radio" value="all" class="accent-read" />
@@ -110,19 +139,6 @@ async function submit(): Promise<void> {
         </div>
       </FormField>
 
-      <FormField label="control plane">
-        <label class="flex items-start gap-2 text-sm text-ink">
-          <input v-model="controlPlane" type="checkbox" :class="checkboxClass" class="mt-0.5" />
-          <span>
-            may define services, api_calls, scripts and endpoints
-            <span class="block text-xs text-ink-faint">
-              needed to connect an MCP client to <span class="font-mono">/mcp</span>, the factory.
-              Without it this token can only call tools on the endpoints granted above, and
-              <span class="font-mono">/mcp</span> reports itself as not existing.
-            </span>
-          </span>
-        </label>
-      </FormField>
 
       <div class="flex items-center gap-3">
         <button type="submit" :disabled="submitting" :class="writeButtonClass">

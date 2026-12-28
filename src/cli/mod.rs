@@ -176,10 +176,9 @@ pub enum TokenAction {
         /// Expire the token after this many days. Omit for a token that never expires.
         #[arg(long)]
         expires_in_days: Option<i64>,
-        /// Grant this token access to the control plane (bare `POST /mcp`, the definition-
-        /// authoring factory) — an explicit opt-in, off by default, unrelated to `--endpoint`
-        /// (which gates `/mcp/{slug}` instead).
-        #[arg(long)]
+        /// Mint a control-plane token (bare `POST /mcp`, the definition-authoring factory) with
+        /// the owner's full rights — an explicit opt-in, off by default, never with `--endpoint`.
+        #[arg(long, conflicts_with = "endpoints")]
         control_plane: bool,
         /// Mint a space system token instead (roadmap 2d): no owner, exactly the space
         /// endpoints named by `--endpoint` (at least one), `--expires-in-days` required.

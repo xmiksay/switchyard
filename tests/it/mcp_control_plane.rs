@@ -16,6 +16,7 @@ use crate::mcp_harness as harness;
 use std::collections::BTreeSet;
 
 use anyhow::Result;
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 use serde_json::json;
 
 use cp::{
@@ -207,15 +208,13 @@ async fn a_control_token_can_list_and_create_and_the_result_becomes_callable() -
 }
 
 #[tokio::test]
-async fn control_plane_access_does_not_grant_data_plane_access_not_separately_granted() -> Result<()>
-{
+async fn a_control_plane_token_never_carries_endpoint_grants() -> Result<()> {
     let h = setup().await?;
-
-    // `mint` resolves each granted endpoint slug to a real row at mint time, so both endpoints
-    // must exist first.
-    create_minimal_endpoint(&h.stores, h.owner_id, "off-limits").await?;
     create_minimal_endpoint(&h.stores, h.owner_id, "granted").await?;
-    let scoped_token = h
+    create_minimal_endpoint(&h.stores, h.owner_id, "off-limits").await?;
+
+    // Minting both at once is refused...
+    let refused = h
         .stores
         .service_token()
         .mint(
@@ -225,38 +224,133 @@ async fn control_plane_access_does_not_grant_data_plane_access_not_separately_gr
             BTreeSet::from(["granted".parse().unwrap()]),
             true,
         )
-        .await?;
+        .await;
+    assert!(
+        matches!(refused, Err(switchyard::store::StoreError::Conflict(_))),
+        "got {refused:?}"
+    );
 
-    // The control plane itself is reachable...
-    let ok = rpc(
+    // ...and a row from before that rule (restricted *and* control_plane) stays a restricted
+    // data-plane token: bare `/mcp` answers it as for any token without the capability.
+    let legacy = h
+        .stores
+        .service_token()
+        .mint(
+            h.owner_id,
+            "legacy".to_owned(),
+            None,
+            BTreeSet::from(["granted".parse().unwrap()]),
+            false,
+        )
+        .await?;
+    h.db.conn
+        .execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE service_tokens SET control_plane = true WHERE id = $1",
+            [legacy.record.id.into()],
+        ))
+        .await?;
+    let cp = rpc(
         &h.router,
-        &scoped_token.plaintext,
+        &legacy.plaintext,
         "/mcp",
         call_tool(1, "endpoint.list", json!({})),
     )
     .await;
-    assert!(!is_error(&ok), "got {ok:?}");
-
-    // ...its own granted endpoint is reachable...
+    assert_eq!(cp["error"]["code"], json!(-32001), "got {cp:?}");
     let granted = rpc(
         &h.router,
-        &scoped_token.plaintext,
+        &legacy.plaintext,
         "/mcp/granted",
         req(2, "initialize", None),
     )
     .await;
     assert!(granted.get("result").is_some(), "got {granted:?}");
-
-    // ...but an endpoint it wasn't separately granted is refused exactly as it would be for any
-    // other endpoint-scoped token — `control_plane: true` widens nothing on the data plane.
-    let refused = rpc(
+    let off = rpc(
         &h.router,
-        &scoped_token.plaintext,
+        &legacy.plaintext,
         "/mcp/off-limits",
         req(3, "initialize", None),
     )
     .await;
-    assert_eq!(refused["error"]["code"], json!(-32001));
+    assert_eq!(off["error"]["code"], json!(-32001));
+
+    h.db.teardown().await
+}
+
+/// A control-plane token has its owner's full rights, so `run.get` reads the run a `*.test` it
+/// started left behind, and `run.list` lists it.
+#[tokio::test]
+async fn a_control_plane_token_reads_its_own_test_run() -> Result<()> {
+    let h = setup().await?;
+    h.fixture.set(
+        "/items/1",
+        Behavior::Json(json!({"id": "1", "title": "One"})),
+    );
+    let t = &h.control_token;
+    rpc(
+        &h.router,
+        t,
+        "/mcp",
+        call_tool(
+            1,
+            "service.create",
+            service_body("svc-t", &h.fixture.base_url()),
+        ),
+    )
+    .await;
+    rpc(
+        &h.router,
+        t,
+        "/mcp",
+        call_tool(
+            2,
+            "api_call.create",
+            api_call_body("get-item", "svc-t", "/items/1", &[]),
+        ),
+    )
+    .await;
+    let inst = human_creates_instance(&h, "svc-t").await?;
+    rpc(
+        &h.router,
+        t,
+        "/mcp",
+        call_tool(3, "endpoint.create", endpoint_body("ep-t", &inst)),
+    )
+    .await;
+    let tested = rpc(
+        &h.router,
+        t,
+        "/mcp",
+        call_tool(
+            4,
+            "api_call.test",
+            json!({"slug": "get-item", "endpoint": "ep-t"}),
+        ),
+    )
+    .await;
+    let tested = tool_json(&tested);
+    let run_id = tested["run_id"].clone();
+    assert!(run_id.is_string(), "got {tested:?}");
+
+    let got = rpc(
+        &h.router,
+        t,
+        "/mcp",
+        call_tool(5, "run.get", json!({"id": run_id})),
+    )
+    .await;
+    assert!(!is_error(&got), "got {got:?}");
+    assert_eq!(tool_json(&got)["id"], run_id);
+
+    let listed = rpc(&h.router, t, "/mcp", call_tool(6, "run.list", json!({}))).await;
+    assert!(!is_error(&listed), "got {listed:?}");
+    assert!(
+        listed
+            .to_string()
+            .contains(run_id.as_str().unwrap_or_default()),
+        "got {listed:?}"
+    );
 
     h.db.teardown().await
 }

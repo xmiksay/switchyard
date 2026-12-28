@@ -71,11 +71,23 @@ pub struct ServiceTokenRecord {
     pub restricted: bool,
     /// Endpoint slugs this token may reach, meaningful only when [`Self::restricted`].
     pub endpoints: BTreeSet<Slug>,
-    /// Whether this token may reach bare `POST /mcp` (`server::mcp::control`, the definition-
-    /// authoring factory) — an explicit, separately-granted capability, `false` by default and
-    /// for every token minted before it existed. Unrelated to [`Self::restricted`]/
-    /// [`Self::endpoints`], which gate `/mcp/{slug}` instead. See [`ServiceTokenStore::mint`].
+    /// Whether this token was minted for bare `POST /mcp` (`server::mcp::control`, the
+    /// definition-authoring factory) — an explicit capability, `false` by default. A token is
+    /// either this (its owner's full rights) or [`Self::restricted`], never both; read it through
+    /// [`Self::reaches_control_plane`].
     pub control_plane: bool,
+}
+
+/// Why [`ServiceTokenStore::mint`] refuses `control_plane` together with endpoint grants.
+pub const CONTROL_PLANE_WITH_GRANTS: &str =
+    "a control-plane token has its owner's full rights and takes no endpoint grants";
+
+impl ServiceTokenRecord {
+    /// A row holding both `control_plane` and `restricted` cannot be minted any more, but an
+    /// older one might exist: it stays a restricted token and never reaches the control plane.
+    pub fn reaches_control_plane(&self) -> bool {
+        self.control_plane && !self.restricted
+    }
 }
 
 #[derive(Clone)]
@@ -88,8 +100,9 @@ impl ServiceTokenStore {
         Self { db }
     }
 
-    /// Mints a token restricted to `endpoints` (empty = every endpoint) and, separately,
-    /// `control_plane`-capable or not (see [`ServiceTokenRecord::control_plane`]). An unknown
+    /// Mints a token restricted to `endpoints` (empty = every endpoint) or a `control_plane` one
+    /// (see [`ServiceTokenRecord::control_plane`]) — both at once is [`StoreError::Conflict`]
+    /// ([`CONTROL_PLANE_WITH_GRANTS`]). An unknown
     /// slug in `endpoints` is [`StoreError::Conflict`] — a definer/caller error the DB schema
     /// can't itself catch (there is nothing to insert an FK-valid row against) — rather than a
     /// raw foreign-key violation or a silently-dropped grant.
@@ -101,6 +114,9 @@ impl ServiceTokenStore {
         endpoints: BTreeSet<Slug>,
         control_plane: bool,
     ) -> Result<MintedServiceToken, StoreError> {
+        if control_plane && !endpoints.is_empty() {
+            return Err(StoreError::Conflict(CONTROL_PLANE_WITH_GRANTS.to_owned()));
+        }
         let plaintext = generate_plaintext();
         let id = Uuid::new_v4();
         let endpoint_ids = self.resolve_endpoint_ids(owner_id, &endpoints).await?;
@@ -315,5 +331,27 @@ mod tests {
     #[test]
     fn generated_tokens_are_unique() {
         assert_ne!(generate_plaintext(), generate_plaintext());
+    }
+
+    #[test]
+    fn only_an_unrestricted_control_plane_token_reaches_the_control_plane() {
+        let record = |control_plane, restricted| ServiceTokenRecord {
+            id: Uuid::nil(),
+            token_prefix: String::new(),
+            owner_id: None,
+            issued_by: None,
+            label: String::new(),
+            last_used_at: None,
+            expires_at: None,
+            revoked_at: None,
+            created_at: Utc::now(),
+            restricted,
+            endpoints: BTreeSet::new(),
+            control_plane,
+        };
+        assert!(record(true, false).reaches_control_plane());
+        assert!(!record(true, true).reaches_control_plane(), "a legacy row");
+        assert!(!record(false, false).reaches_control_plane());
+        assert!(!record(false, true).reaches_control_plane());
     }
 }

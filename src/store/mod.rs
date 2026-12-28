@@ -104,7 +104,9 @@ pub use schedule::{ScheduleStore, ScheduleWrite};
 pub use script::{ScriptStore, TaggedScript};
 pub use sealed::{RotateReport, SEALED_COLUMNS, SealedColumn, SealedStore};
 pub use service::ServiceStore;
-pub use service_token::{MintedServiceToken, ServiceTokenRecord, ServiceTokenStore};
+pub use service_token::{
+    CONTROL_PLANE_WITH_GRANTS, MintedServiceToken, ServiceTokenRecord, ServiceTokenStore,
+};
 pub use session::{SessionStore, SessionUser};
 pub use state::StateStore;
 pub use state_batch::{BatchOutcome, BatchWrite};

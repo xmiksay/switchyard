@@ -117,6 +117,10 @@ sha256, hodnota se ukáže jednou. **Ve 2d** (tabulka `service_tokens` zůstala,
 je jméno v docs a UI): space token má povinnou expiraci, aspoň jeden space endpoint, nikdy
 control plane a žádnou delegaci (delegovaná instance skončí `no_user_assertion`); nečte nic
 kromě runů, které sám spustil, a odvolání platí hned (není to definice, neverzuje se).
+Uživatelský token je **buď** control-plane (`control_plane: true`: plná práva vlastníka na
+všem, holé `/mcp` i každý endpoint, `run.list`/`run.get` vidí vše co vlastník), **nebo** omezený
+na endpointy — nikdy obojí (Fáze 12; vydání obojího odmítne `422`, starší řádek s obojím zůstane
+omezeným tokenem bez control plane).
 
 Pokud přijde token login IdP přímo, switchyard je resource server: ověří podpis (JWKS),
 `iss`, `tid`, `aud`, `exp`, že jde o access token (ne ID token) a že klient (`azp`/`appid`)

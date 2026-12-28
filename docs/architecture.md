@@ -142,7 +142,7 @@ OpenAPI alike.
 |---|---|---|
 | `Session` | the `sy_session` cookie, via `Caller`'s `FromRequestParts` impl | `/api/*` (the SPA's admin API) only — refused on `/api/v1/*` |
 | `Oauth` | an OAuth 2.1 access token (`server::auth::authenticate_bearer`) | `/mcp*`, `/api/v1/*` — with the granting user's permissions; one bound by RFC 8707 `resource` to `/mcp/{slug}` reaches only that endpoint, never the control plane |
-| `ServiceToken` | a bearer minted by `switchyard token mint` or `POST /api/tokens` | `/mcp*`, `/api/v1/*` — the owner's current permissions ∩ the token's endpoint grants; a **space token** (`--space`, `scope: space`, admin only: no owner, mandatory expiry) exactly its space endpoints, never the control plane, no delegation |
+| `ServiceToken` | a bearer minted by `switchyard token mint` or `POST /api/tokens` | `/mcp*`, `/api/v1/*` — the owner's current permissions ∩ the token's endpoint grants, or (`control_plane: true`, never with grants — `422`; a legacy row with both stays restricted and is refused bare `/mcp`) the owner's full rights on everything; a **space token** (`--space`, `scope: space`, admin only: no owner, mandatory expiry) exactly its space endpoints, never the control plane, no delegation |
 | `Cli` | running the `switchyard` binary directly | everything; a process that can run it already has full DB and key access |
 
 | `IdpToken` | a raw access token of the login IdP (a JWT), validated against its JWKS — only with `SY_OIDC_ALLOWED_CLIENTS` set | `/mcp/{slug}`, `/api/v1/*` — the token's own claim, per request; never the control plane |
