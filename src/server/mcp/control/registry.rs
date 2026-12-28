@@ -5,13 +5,14 @@
 
 use serde_json::Value;
 
-use super::{api_calls, endpoints, instances, runs_tags, scripts, services};
+use super::{api_calls, commands, endpoints, instances, runs_tags, scripts, services};
 
 pub(super) fn descriptors() -> Vec<Value> {
     let mut tools = Vec::new();
     tools.extend(services::descriptors());
     tools.extend(api_calls::descriptors());
     tools.extend(scripts::descriptors());
+    tools.extend(commands::descriptors());
     tools.extend(endpoints::descriptors());
     tools.extend(instances::descriptors());
     tools.extend(runs_tags::descriptors());

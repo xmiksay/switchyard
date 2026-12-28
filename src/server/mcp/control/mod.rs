@@ -32,11 +32,13 @@
 //! module only adapts JSON-RPC `tool_name`/`arguments` to those calls.
 
 mod api_calls;
+mod commands;
 mod endpoints;
 mod instances;
 mod registry;
 mod runs_tags;
 mod schema;
+mod schema_exec;
 mod scripts;
 mod services;
 mod support;
@@ -105,6 +107,29 @@ slug someone else already uses is refused. A definition references only definiti
 scope.
 ";
 
+/// How long a `*.test` waits for its run by default, and at most — under the router's
+/// 120 s request timeout. A run still going then is answered `pending` and goes on.
+const DEFAULT_WAIT_S: u64 = 60;
+const MAX_WAIT_S: u64 = 100;
+
+fn wait_of(wait_s: Option<u64>) -> std::time::Duration {
+    std::time::Duration::from_secs(wait_s.unwrap_or(DEFAULT_WAIT_S).clamp(1, MAX_WAIT_S))
+}
+
+/// A `*.test` answer for a run that outlived its wait.
+fn pending_run(run_id: uuid::Uuid) -> Value {
+    json!({
+        "run_id": run_id,
+        "pending": true,
+        "hint": "the run goes on; read its end with run.get",
+    })
+}
+
+/// A `*.delete` answer: `pending` when it only proposed a space deletion (a draft).
+fn deleted(status: axum::http::StatusCode) -> Value {
+    json!({"deleted": true, "pending": status == axum::http::StatusCode::ACCEPTED})
+}
+
 /// A tool call's result in MCP's `content`/`isError` shape, before JSON-RPC framing — the
 /// control-plane analogue of [`super::invoke::ToolCallOutcome`], kept as its own (identically
 /// shaped) type rather than imported: the two dispatch trees are otherwise fully independent, and
@@ -167,6 +192,9 @@ async fn dispatch(
         return Some(o);
     }
     if let Some(o) = scripts::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = commands::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
     if let Some(o) = endpoints::dispatch(state, caller, name, args.clone()).await {
@@ -259,6 +287,14 @@ mod tests {
             tools.len(),
             "duplicate tool name in the registry"
         );
+    }
+
+    #[test]
+    fn a_wait_is_bounded_below_the_request_timeout() {
+        assert_eq!(wait_of(None).as_secs(), DEFAULT_WAIT_S);
+        assert_eq!(wait_of(Some(0)).as_secs(), 1);
+        assert_eq!(wait_of(Some(10_000)).as_secs(), MAX_WAIT_S);
+        const { assert!(MAX_WAIT_S < 120) };
     }
 
     #[test]

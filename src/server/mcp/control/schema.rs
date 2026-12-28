@@ -190,7 +190,8 @@ pub(super) fn with_slug(what: &str, mut base: Value) -> Value {
                 "enum": ["personal", "space"],
                 "default": "personal",
                 "description": "Where a new definition goes: your personal space (default) or \
-                    the shared space (admin only). Ignored on update — a definition never \
+                    the shared space (editor/admin: only a draft an approver approves in the \
+                    UI). Ignored on update — a definition never \
                     changes scope. Everything it references must be in the same scope."
             }),
         );
