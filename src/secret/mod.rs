@@ -91,7 +91,7 @@ impl Secret {
         Secret(Zeroizing::new(value))
     }
 
-    /// A secret built from a literal — for tests only (`exec`'s, a command's `env_from`).
+    /// A secret built from a literal — for tests only (`exec`'s, a scope variable's).
     #[doc(hidden)]
     pub fn for_tests(value: &str) -> Secret {
         Secret::from_raw(value.to_owned())

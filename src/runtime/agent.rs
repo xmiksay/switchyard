@@ -9,8 +9,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use rand::RngCore;
 use serde_json::{Value, json};
 
 use crate::exec::{Job, Placement};
@@ -30,44 +28,7 @@ use super::setup::RenderedSetup;
 /// Slack on top of an agent's window for recording its end.
 const SLACK: Duration = Duration::from_secs(5);
 
-/// The prefix of a run token.
-pub const RUN_TOKEN_PREFIX: &str = "sy_run_";
-
-/// What a caller asks of an agent run.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct AgentArgs {
-    pub prompt: Option<String>,
-    pub skill: Option<String>,
-    pub vars: Value,
-}
-
-/// `{prompt?, skill?, vars?}` — anything else is refused.
-pub fn parse_args(args: &Value) -> Result<AgentArgs, String> {
-    let Some(obj) = args.as_object() else {
-        return Err("the arguments must be an object {prompt?, skill?, vars?}".into());
-    };
-    if let Some(k) = obj
-        .keys()
-        .find(|k| !["prompt", "skill", "vars"].contains(&k.as_str()))
-    {
-        return Err(format!(
-            "unknown argument {k:?} (expected prompt, skill, vars)"
-        ));
-    }
-    let text = |k: &str| match obj.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(format!("{k} must be a string")),
-    };
-    Ok(AgentArgs {
-        prompt: text("prompt")?,
-        skill: text("skill")?,
-        vars: match obj.get("vars") {
-            None | Some(Value::Null) => json!({}),
-            Some(v) => v.clone(),
-        },
-    })
-}
+pub use super::agent_args::{AgentArgs, RUN_TOKEN_PREFIX, mint_run_token, parse_args};
 
 /// A refusal before the run starts working: `(error_kind, message)`.
 pub type Refusal = (&'static str, String);
@@ -194,9 +155,17 @@ impl Executor {
             .unwrap_or_default();
         let prompt =
             crate::agent::prompt::render(a, &vars, args.prompt.as_deref(), args.skill.as_deref());
-        let setup = super::setup::render(&a.setup, &agent.setup, &params_env, credentials)
-            .await
-            .map_err(|(kind, message)| refuse(kind, &message))?;
+        let setup = super::setup::render(
+            &self.stores,
+            agent.def.scope,
+            &a.vars,
+            &a.setup,
+            &agent.setup,
+            &params_env,
+            credentials,
+        )
+        .await
+        .map_err(|(kind, message)| refuse(kind, &message))?;
         Ok((prompt, setup))
     }
 
@@ -228,7 +197,25 @@ impl Executor {
         };
         let (prompt, setup, session) = match continuing {
             Some(existing) => match self.resume_session(existing, link.run_id).await {
-                Ok(s) => (s.first.text.clone(), RenderedSetup::default(), Some(s)),
+                Ok(s) => {
+                    // No setup on a continuation, but the process gets its variables again.
+                    let no_steps = BTreeMap::new();
+                    let vars = match super::setup::render(
+                        &self.stores,
+                        agent.def.scope,
+                        &a.vars,
+                        &[],
+                        &no_steps,
+                        &BTreeMap::new(),
+                        credentials,
+                    )
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err((kind, message)) => return refused(kind, RunOutcome::Error, &message),
+                    };
+                    (s.first.text.clone(), vars, Some(s))
+                }
                 Err(body) => return *body,
             },
             None => {
@@ -278,11 +265,16 @@ impl Executor {
             permission_mode: a.permission_mode.clone(),
             files: crate::agent::prompt::workspace_files(a, &agent.skills),
             mcp: a.endpoints.iter().cloned().collect(),
-            env: BTreeMap::from([
-                ("SY_RUN_TOKEN".to_owned(), token),
-                ("SY_RUN_ID".to_owned(), link.run_id.to_string()),
-                ("SY_AGENT".to_owned(), slug.as_str().to_owned()),
-            ]),
+            env: setup
+                .vars
+                .clone()
+                .into_iter()
+                .chain([
+                    ("SY_RUN_TOKEN".to_owned(), token),
+                    ("SY_RUN_ID".to_owned(), link.run_id.to_string()),
+                    ("SY_AGENT".to_owned(), slug.as_str().to_owned()),
+                ])
+                .collect(),
             session: session.as_ref().map(|s| SessionJob {
                 session_id: s.id,
                 idle_timeout_ms: s.idle_timeout_ms,
@@ -359,33 +351,5 @@ impl Executor {
             tracing::error!(error = %e, run_id = %link.run_id, "recording an agent's cost failed");
         }
         body
-    }
-}
-
-/// `sy_run_` + 32 random bytes, base64url.
-pub fn mint_run_token() -> String {
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    format!(
-        "{RUN_TOKEN_PREFIX}{}",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn arguments_are_strict() {
-        let a = parse_args(&json!({"prompt": "p", "vars": {"n": 1}})).unwrap();
-        assert_eq!(a.prompt.as_deref(), Some("p"));
-        assert_eq!(a.vars, json!({"n": 1}));
-        assert_eq!(parse_args(&json!({})).unwrap().vars, json!({}));
-        assert!(parse_args(&json!({"other": 1})).is_err());
-        assert!(parse_args(&json!({"prompt": 3})).is_err());
-        assert!(parse_args(&json!([])).is_err());
-        assert!(mint_run_token().starts_with(RUN_TOKEN_PREFIX));
-        assert_ne!(mint_run_token(), mint_run_token());
     }
 }

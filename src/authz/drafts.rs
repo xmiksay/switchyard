@@ -117,7 +117,7 @@ pub fn may_run_unapproved_application(caller: &Principal) -> bool {
 }
 
 /// Who may run a command that is not approved — a draft of it, or of a script calling it, or one
-/// whose `env_from` instance is changed — before approval (Rozhodnutí 4/O2): the draft's author,
+/// whose setup instance is changed — before approval (Rozhodnutí 4/O2): the draft's author,
 /// and only when they are an `approver` or `admin`, who could approve it anyway. An `editor` gets
 /// the argv preview only.
 pub fn may_run_unapproved_command(caller: &Principal) -> bool {

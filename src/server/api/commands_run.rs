@@ -2,7 +2,7 @@
 //! split from `commands.rs`.
 //!
 //! The preview runs nothing and is every reader's: the shell's argv (the script) and the
-//! environment the arguments render to, a credential shown as `***`. A test run hands the job to
+//! environment the arguments render to, a scope variable shown as `***`. A test run hands the job to
 //! a runner: an approved space command takes `approver`/`admin`; a pending one runs only for its
 //! draft's author, and only when that author is an `approver`/`admin` (Rozhodnutí 4/O2, 6/O6) —
 //! an `editor` has the preview. A personal command is its owner's to test.
@@ -63,13 +63,13 @@ async fn shown_def(state: &AppState, scope: Scope, slug: &str) -> Result<Command
     command_to_model(&parsed, &def).map_err(|e| ApiError::BadRequest(e.to_string()))
 }
 
-/// The environment a run gets, as a preview shows it (`env_from` as `***`).
+/// The environment a run gets, as a preview shows it (every scope variable as `***`).
 pub(crate) fn preview_env(
     def: &CommandDef,
     params_env: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let mut env: BTreeMap<String, String> = def.env.clone();
-    for var in def.env_from.keys() {
+    for var in &def.vars {
         env.insert(var.clone(), crate::command::MASK.to_owned());
     }
     env.extend(params_env.clone());

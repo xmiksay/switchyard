@@ -20,7 +20,7 @@ export function scriptProblems(
   script: string[],
   params: PackCommandParam[],
   env: Record<string, string>,
-  envFrom: Record<string, string>,
+  vars: string[],
   labels: string[],
 ): string[] {
   const problems: string[] = [];
@@ -36,9 +36,12 @@ export function scriptProblems(
     else if (isReserved(p.name)) problems.push(`param ${p.name} is a reserved variable name`);
     if (seen.has(p.name)) problems.push(`param ${p.name} is declared twice`);
     seen.add(p.name);
-    if (p.name in env || p.name in envFrom) problems.push(`param ${p.name} has the name of an env or env_from variable`);
+    if (p.name in env) problems.push(`param ${p.name} has the name of an env variable`);
   }
-  for (const name of [...Object.keys(env), ...Object.keys(envFrom)]) {
+  for (const name of vars) {
+    if (name in env || params.some((p) => p.name === name)) problems.push(`vars: ${name} is also set by env or a param`);
+  }
+  for (const name of [...Object.keys(env), ...vars]) {
     if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) problems.push(`variable ${name} must match [A-Z_][A-Z0-9_]*`);
     else if (isReserved(name)) problems.push(`variable ${name} is reserved`);
   }

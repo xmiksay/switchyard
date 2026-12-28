@@ -1,6 +1,6 @@
 //! The pack shape of a command (roadmap Fáze 4) — split from `pack/mod.rs` to keep it under the
-//! line cap. `env_from` names instances by slug: never a credential (the instance's
-//! authorization is wired up by a signed-in human, I5).
+//! line cap. `vars` names scope variables (Fáze 12): never a value — that is set by a signed-in
+//! human in the target scope.
 
 use std::collections::BTreeMap;
 
@@ -40,9 +40,9 @@ pub struct PackCommand {
     /// Static environment — not a secret, it travels in the pack and every diff.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
-    /// Variable -> instance slug (a `token` or `app` authorization) whose credential it gets.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env_from: BTreeMap<String, String>,
+    /// Scope variables (secrets of the command's own scope) the process receives, by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub vars: std::collections::BTreeSet<String>,
     /// Which runners may run it (mandatory, Rozhodnutí 6/O1).
     pub runner: PackRunner,
     /// Mandatory (Rozhodnutí 4/O4).

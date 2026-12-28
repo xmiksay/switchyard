@@ -110,7 +110,11 @@ pub async fn export_endpoint(
                 kind: "command",
                 slug: c.as_str().to_owned(),
             })?;
-        instance_slugs.extend(def.env_from.values().cloned());
+        for i in crate::model::setup::setup_instances(&def.setup) {
+            if let Ok(i) = i.parse() {
+                instance_slugs.insert(i);
+            }
+        }
         commands.insert(c.as_str().to_owned(), convert::command_to_pack(&def));
     }
 

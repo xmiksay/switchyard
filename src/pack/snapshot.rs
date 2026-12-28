@@ -149,9 +149,6 @@ pub fn strip_broken(pack: &mut Pack, broken: &BTreeSet<String>) {
     for s in pack.scripts.values_mut() {
         s.instances.retain(|i| !broken.contains(i));
     }
-    for c in pack.commands.values_mut() {
-        c.env_from.retain(|_, i| !broken.contains(i));
-    }
 }
 
 /// `pack.tags` as the union of every api_call's and script's own tags — `validate` compares the

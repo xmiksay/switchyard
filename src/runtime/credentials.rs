@@ -118,7 +118,7 @@ impl RunCredentials {
         }
     }
 
-    /// The raw credential of `instance` for a command's `env_from` (Fáze 4): a `token`
+    /// The raw credential of `instance` for a setup step (a checkout's token, Fáze 7): a `token`
     /// authorization's stored value or an `app` authorization's minted access token. Anything
     /// else has no credential a process could be given — `resolve` already refused it; this is
     /// the backstop.

@@ -102,11 +102,10 @@ fn instances(map: &BTreeMap<String, PlannedInstance>) -> Value {
         .into()
 }
 
-/// A command with the instances its `env_from` and `setup` name.
+/// A command with the instances its `setup` names.
 pub(crate) fn command(c: &PlannedCommand) -> Value {
     json!({
         "def": value(convert::command_to_pack(&c.def)),
-        "env_from": instances(&c.env_from),
         "setup": instances(&c.setup),
     })
 }

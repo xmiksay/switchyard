@@ -24,6 +24,7 @@
 //! since a script run can make more than one batch's worth of calls.
 
 pub mod agent;
+mod agent_args;
 mod agent_result;
 pub mod agent_session;
 pub mod agent_session_send;

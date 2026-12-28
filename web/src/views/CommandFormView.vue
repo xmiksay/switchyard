@@ -5,9 +5,9 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
-import type { PackCommand } from "@/api";
+import { varsApi } from "@/api";
+import type { PackCommand, VarView } from "@/api";
 import { useCommandsStore } from "@/stores/commands";
-import { useInstancesStore } from "@/stores/instances";
 import { useSessionStore } from "@/stores/session";
 import type { ScopeKind } from "@/api";
 import { asPackParams, scriptProblems } from "@/lib/commandScript";
@@ -30,7 +30,6 @@ import type { SetupStep } from "@/api";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
 const store = useCommandsStore();
-const instances = useInstancesStore();
 const session = useSessionStore();
 const roles = session.me?.roles ?? [];
 const scope = ref<ScopeKind>(roles.includes("editor") || roles.includes("admin") ? "space" : "personal");
@@ -40,7 +39,7 @@ function blank(): PackCommand {
     script: [""],
     params: [],
     env: {},
-    env_from: {},
+    vars: [],
     runner: { labels: [] },
     max_duration_ms: 30000,
     queue_ttl_ms: 60000,
@@ -56,10 +55,12 @@ const form = ref<PackCommand>(blank());
 const submitting = ref(false);
 const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
-// env_from takes an instance of the command's own scope with an application credential.
-const credentialed = computed(() => instances.items.filter((i) => i.scope === scope.value && i.authorization));
+// `vars` names scope variables of the command's own scope (Fáze 12); their values are set on the
+// Variables page and never shown.
+const scopeVars = ref<VarView[]>([]);
+const available = computed(() => scopeVars.value.filter((v) => v.scope === scope.value).map((v) => v.name));
 const problems = computed(() => [
-  ...scriptProblems(form.value.script, form.value.params, form.value.env ?? {}, form.value.env_from ?? {}, form.value.runner.labels),
+  ...scriptProblems(form.value.script, form.value.params, form.value.env ?? {}, form.value.vars ?? [], form.value.runner.labels),
   ...imageProblems(form.value.runner, scope.value),
 ]);
 const labelsText = computed({
@@ -74,9 +75,9 @@ const env = computed({
   get: () => form.value.env ?? {},
   set: (v: Record<string, string>) => (form.value.env = v),
 });
-const envFrom = computed({
-  get: () => form.value.env_from ?? {},
-  set: (v: Record<string, string>) => (form.value.env_from = v),
+const vars = computed({
+  get: () => form.value.vars ?? [],
+  set: (v: string[]) => (form.value.vars = v),
 });
 const seconds = (key: "max_duration_ms" | "queue_ttl_ms") =>
   computed({
@@ -87,7 +88,7 @@ const maxDuration = seconds("max_duration_ms");
 const queueTtl = seconds("queue_ttl_ms");
 
 onMounted(async () => {
-  await instances.fetchList();
+  scopeVars.value = await varsApi.list().catch(() => []);
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
@@ -234,11 +235,12 @@ async function submit(apply = false): Promise<void> {
         </p>
         <KeyValueEditor v-model="env" />
         <p class="mt-4 mb-2 text-xs text-ink-dim">
-          env_from — a variable filled with the raw credential of an instance (a <code>token</code> or
-          <code>app</code> authorization); masked as *** in all output. Credentialed instances:
-          <span class="font-mono">{{ credentialed.map((i) => i.slug).join(", ") || "none" }}</span>
+          vars — secret variables of the command's own scope, by name (set on the
+          <RouterLink to="/vars" class="underline">Variables</RouterLink> page); masked as *** in all output. A
+          variable that is not set refuses the run before it starts. Set in this scope:
+          <span class="font-mono">{{ available.join(", ") || "none" }}</span>
         </p>
-        <KeyValueEditor v-model="envFrom" />
+        <StringListEditor v-model="vars" mono placeholder="GITHUB_TOKEN" />
       </DetailSection>
 
       <DetailSection title="result (output schema)">

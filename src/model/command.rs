@@ -1,7 +1,7 @@
 //! A command (roadmap Fáze 4, reshaped in Fáze 6/O1): a GitLab-CI-like list of shell lines a
 //! runner executes as one `/bin/sh -e` script — typed parameters reach it only as environment
-//! variables, never as text — plus a static environment, `env_from` credentials, the runners it
-//! may run on, and mandatory limits. Pure data: rendering is `command::render`, running it is
+//! variables, never as text — plus a static environment, the scope variables it names (`vars`,
+//! Fáze 12: secrets of its own scope), the runners it may run on, and mandatory limits. Pure data: rendering is `command::render`, running it is
 //! `exec` (on a runner, never on the server).
 //!
 //! Fáze 7 added `setup` steps, a mandatory `output_schema` for the value written to
@@ -11,7 +11,7 @@
 //! first write before the job is handed to a runner, and an endpoint with a `read` write ceiling
 //! never exposes a command.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::Scope;
@@ -42,8 +42,9 @@ pub struct CommandDef {
     pub params: Vec<CommandParam>,
     /// Static environment. Not a secret: versioned and shown in every diff.
     pub env: BTreeMap<String, String>,
-    /// Variable -> instance (`token` or `app` authorization) whose raw credential it receives.
-    pub env_from: BTreeMap<String, Slug>,
+    /// Scope variables (Fáze 12) the process receives, by name: of the command's own scope,
+    /// each a secret its output is masked against. Only names — versioned and in every diff.
+    pub vars: BTreeSet<String>,
     /// Which runners may run it (mandatory, Rozhodnutí 6/O1).
     pub runner: RunnerSelector,
     pub max_duration: Duration,

@@ -174,9 +174,6 @@ impl Content {
                 }
             }
             Content::Command(c) => {
-                c.env_from
-                    .values()
-                    .for_each(|i| add(ObjectKind::Instance, i));
                 crate::model::setup::setup_instances(&c.setup)
                     .iter()
                     .for_each(|i| add(ObjectKind::Instance, i));

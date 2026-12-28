@@ -1,8 +1,7 @@
-//! `commands` façade (roadmap Fáze 4, Fáze 6): the row, its `command_params` and its
-//! `command_env_from` (each instance in the command's own scope). A space command is versioned;
+//! `commands` façade (roadmap Fáze 4, Fáze 6): the row (with the scope variables it names,
+//! Fáze 12), its `command_params` and its setup instances (each in the command's own scope). A space command is versioned;
 //! a personal one (Fáze 6) is its owner's, written at once, and runs only on their runners.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sea_orm::{
@@ -12,7 +11,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::authz::scope_rules::Reference;
-use crate::entity::{command_env_from, command_params, command_setup_instances, commands};
+use crate::entity::{command_params, command_setup_instances, commands};
 use crate::model::{CommandDef, CommandParam, Param, ParamLocation, RunnerSelector, Scope, Slug};
 
 use super::InstanceStore;
@@ -166,15 +165,6 @@ impl<C: Conn> CommandStore<C> {
             .into_iter()
             .map(param_from_row)
             .collect::<Result<Vec<_>, _>>()?;
-        let mut env_from = BTreeMap::new();
-        for r in command_env_from::Entity::find()
-            .filter(command_env_from::Column::CommandId.eq(row.id))
-            .all(&self.db)
-            .await
-            .map_err(db_err("command::env_from"))?
-        {
-            env_from.insert(r.var, self.instances.slug_by_id(r.instance_id).await?);
-        }
         Ok(CommandDef {
             scope: Scope::from_owner(row.owner_id),
             slug: parse_slug(&row.slug)?,
@@ -182,7 +172,9 @@ impl<C: Conn> CommandStore<C> {
             script: json_string_array(&row.script, "commands.script")?,
             params,
             env: json_string_map(&row.env, "commands.env")?,
-            env_from,
+            vars: json_string_array(&row.vars, "commands.vars")?
+                .into_iter()
+                .collect(),
             runner: RunnerSelector {
                 labels: json_string_array(&row.runner_labels, "commands.runner_labels")?
                     .into_iter()
@@ -228,26 +220,6 @@ impl<C: Conn> CommandStore<C> {
             .await
             .map_err(db_err("command::replace_params"))?;
         }
-        command_env_from::Entity::delete_many()
-            .filter(command_env_from::Column::CommandId.eq(id))
-            .exec(conn)
-            .await
-            .map_err(db_err("command::replace_env_from"))?;
-        for (var, instance) in &command.env_from {
-            let target = check_reference(
-                Reference::SameScope("command", "instance"),
-                command.scope,
-                self.instances.scope_of(instance).await?,
-            )?;
-            command_env_from::ActiveModel {
-                command_id: Set(id),
-                var: Set(var.clone()),
-                instance_id: Set(self.instances.id_by_slug(target, instance).await?),
-            }
-            .insert(conn)
-            .await
-            .map_err(db_err("command::replace_env_from"))?;
-        }
         command_setup_instances::Entity::delete_many()
             .filter(command_setup_instances::Column::CommandId.eq(id))
             .exec(conn)
@@ -287,6 +259,7 @@ fn to_active_model(c: &CommandDef, id: Uuid, version_id: Option<Uuid>) -> comman
         description: Set(c.description.clone()),
         script: Set(strings_to_json(&c.script)),
         env: Set(string_map_to_json(&c.env)),
+        vars: Set(serde_json::json!(c.vars)),
         runner_labels: Set(serde_json::json!(c.runner.labels)),
         runner_image: Set(c.runner.image.clone()),
         max_duration_ms: Set(ms(c.max_duration)),

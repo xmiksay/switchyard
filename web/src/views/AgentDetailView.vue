@@ -97,6 +97,7 @@ async function remove(apply = false): Promise<void> {
           <span class="text-xs">{{ formatCost(agent.max_budget_usd) }} per run · daily {{ formatCost(agent.daily_budget_usd) }} · max concurrent {{ agent.max_concurrent ?? "—" }}</span>
         </FieldRow>
         <FieldRow label="skills"><span class="font-mono text-xs">{{ (agent.skills ?? []).join(", ") || "—" }}</span></FieldRow>
+        <FieldRow label="vars"><span class="font-mono text-xs">{{ (agent.vars ?? []).join(", ") || "—" }}</span></FieldRow>
         <FieldRow label="mode">
           <span class="text-xs">{{ agent.mode ?? "oneshot" }}<template v-if="agent.mode === 'session'"> — idle {{ (agent.idle_timeout_ms ?? 0) / 1000 }} s, workspace kept {{ ((agent.workspace_ttl_ms ?? 86400000) / 3600000).toFixed(1) }} h</template></span>
         </FieldRow>

@@ -1,8 +1,8 @@
 //! Commands and approval (roadmap Fáze 4, Rozhodnutí 4 and 6): a personal command is its owner's
 //! alone, a draft is never run in production, an unapproved command is test-run only by its approver/admin author
-//! (O2), a read endpoint never lists one (O3), `env_from` names only application instances, a
-//! change of such an instance cascades up to the command and everything above it, and a script
-//! reaches only the commands of its manifest.
+//! (O2), a read endpoint never lists one (O3), `vars` names valid scope variables (Fáze 12) and
+//! one that is not set refuses the run before it starts, and a script reaches only the commands
+//! of its manifest.
 
 use crate::command_support;
 use crate::common;
@@ -12,8 +12,6 @@ use crate::trigger_support;
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
-
-use switchyard::model::ObjectKind;
 
 use command_support::{test_run, world};
 
@@ -160,11 +158,33 @@ async fn a_read_endpoint_never_lists_a_command() -> Result<()> {
 }
 
 #[tokio::test]
-async fn env_from_names_only_an_application_instance() -> Result<()> {
+async fn vars_name_valid_variables_that_shadow_nothing() -> Result<()> {
     let w = world().await?;
     let cookie = w.admin_cookie.clone();
-    let mut body = draft_body("uses-none");
-    body["env_from"] = json!({"TOKEN": "svc-inst"});
+    for vars in [json!(["word"]), json!(["SY_SECRET"]), json!(["lower"])] {
+        let mut body = draft_body("bad-vars");
+        body["vars"] = vars.clone();
+        let (status, body) = w
+            .json(
+                Method::POST,
+                "/api/commands",
+                None,
+                Some(&cookie),
+                Some(body),
+            )
+            .await;
+        assert!(status.is_client_error(), "{vars}: {status} {body:?}");
+        assert!(body.to_string().contains("vars"), "{body:?}");
+    }
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_missing_variable_refuses_the_run_before_it_starts() -> Result<()> {
+    let w = world().await?;
+    let cookie = w.admin_cookie.clone();
+    let mut body = draft_body("needs-var");
+    body["vars"] = json!(["NOT_SET"]);
     let (status, body) = w
         .json(
             Method::POST,
@@ -174,42 +194,17 @@ async fn env_from_names_only_an_application_instance() -> Result<()> {
             Some(body),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
-    assert!(body.to_string().contains("token"), "{body:?}");
-    w.db.teardown().await
-}
-
-#[tokio::test]
-async fn an_env_from_instance_change_cascades_to_the_command() -> Result<()> {
-    let w = world().await?;
-    let cookie = w.admin_cookie.clone();
-    let (status, body) = w
-        .json(
-            Method::PUT,
-            "/api/instances/tok-inst",
-            None,
-            Some(&cookie),
-            Some(json!({"service": "svc", "authorization": "tok", "scopes": ["more"]})),
-        )
-        .await;
-    assert!(status.is_success(), "{status} {body:?}");
-    let sets = switchyard::versioning::change_sets(&w.stores).await?;
-    let pending: Vec<(ObjectKind, String)> = sets
-        .iter()
-        .flat_map(|s| s.entries.iter())
-        .map(|e| (e.pending.kind, e.pending.slug.as_str().to_owned()))
-        .collect();
-    for (kind, slug) in [
-        (ObjectKind::Instance, "tok-inst"),
-        (ObjectKind::Command, "echo-tok"),
-        (ObjectKind::Script, "uses-cmd"),
-        (ObjectKind::Endpoint, "cmds"),
-    ] {
-        assert!(
-            pending.contains(&(kind, slug.to_owned())),
-            "{kind} {slug} did not cascade: {pending:?}"
-        );
-    }
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let (status, ran) = test_run(&w, &cookie, "needs-var", json!({"word": "x"})).await;
+    assert_eq!(status, StatusCode::OK, "{ran:?}");
+    assert_eq!(ran["outcome"], json!("error"), "{ran:?}");
+    assert!(
+        ran["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("missing_var") && e.contains("NOT_SET")),
+        "{ran:?}"
+    );
+    assert!(ran["exec"]["runner"].is_null(), "never dispatched: {ran:?}");
     w.db.teardown().await
 }
 

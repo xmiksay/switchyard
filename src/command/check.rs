@@ -107,10 +107,8 @@ pub fn check_def(def: &CommandDef) -> Vec<String> {
         if !names.insert(name.as_str()) {
             errors.push(format!("param {name:?} is declared twice"));
         }
-        if def.env.contains_key(name) || def.env_from.contains_key(name) {
-            errors.push(format!(
-                "param {name:?} has the name of an env or env_from variable"
-            ));
+        if def.env.contains_key(name) {
+            errors.push(format!("param {name:?} has the name of an env variable"));
         }
         if p.param.location != ParamLocation::Local || p.param.fixed.is_some() {
             errors.push(format!("param {name:?} must be local and not fixed"));
@@ -129,15 +127,10 @@ pub fn check_def(def: &CommandDef) -> Vec<String> {
         if value.contains('\0') {
             errors.push(format!("env {name:?} contains NUL"));
         }
-        if def.env_from.contains_key(name) {
-            errors.push(format!("env {name:?} is also set by env_from"));
-        }
     }
-    for name in def.env_from.keys() {
-        if let Err(e) = check_env_name(name) {
-            errors.push(e);
-        }
-    }
+    errors.extend(crate::model::var::check_names("vars", &def.vars, &|n| {
+        def.env.contains_key(n) || def.params.iter().any(|p| p.param.name == n)
+    }));
     errors.extend(
         crate::model::runner::check_labels(&def.runner.labels)
             .into_iter()

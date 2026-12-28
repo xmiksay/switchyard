@@ -41,9 +41,9 @@ pub enum PendingChange {
     RemoveEndpoint(String),
     UpsertCommand(String, PackCommand),
     RemoveCommand(String),
-    UpsertSkill(String, crate::agent::SkillSpec),
+    UpsertSkill(String, Box<crate::agent::SkillSpec>),
     RemoveSkill(String),
-    UpsertAgent(String, crate::agent::AgentSpec),
+    UpsertAgent(String, Box<crate::agent::AgentSpec>),
     RemoveAgent(String),
 }
 
@@ -84,13 +84,13 @@ fn apply_change(pack: &mut Pack, change: PendingChange) {
             pack.commands.remove(&slug);
         }
         PendingChange::UpsertSkill(slug, s) => {
-            pack.skills.insert(slug, s);
+            pack.skills.insert(slug, *s);
         }
         PendingChange::RemoveSkill(slug) => {
             pack.skills.remove(&slug);
         }
         PendingChange::UpsertAgent(slug, a) => {
-            pack.agents.insert(slug, a);
+            pack.agents.insert(slug, *a);
         }
         PendingChange::RemoveAgent(slug) => {
             pack.agents.remove(&slug);

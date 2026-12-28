@@ -17,6 +17,8 @@ pub struct Model {
     pub description: Option<String>,
     pub script: Json,
     pub env: Json,
+    /// The scope variables it names (Fáze 12): a JSON array of names.
+    pub vars: Json,
     pub runner_labels: Json,
     /// The image it runs in on the k8s pool (Fáze 9; space only).
     pub runner_image: Option<String>,

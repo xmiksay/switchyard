@@ -31,7 +31,7 @@ pub(crate) fn def(script: &[&str], params: Vec<CommandParam>) -> CommandDef {
         script: script.iter().map(|s| s.to_string()).collect(),
         params,
         env: Default::default(),
-        env_from: Default::default(),
+        vars: Default::default(),
         runner: RunnerSelector {
             labels: BTreeSet::from(["linux".to_owned()]),
             image: None,
@@ -91,11 +91,27 @@ fn params_are_variables_no_other_variable_shadows() {
         assert!(!check_def(&d).is_empty(), "{bad}");
     }
     let mut d = def(&["true"], vec![param("TOKEN", ParamType::String, false)]);
-    d.env_from.insert("TOKEN".into(), "inst".parse().unwrap());
-    assert!(check_def(&d).iter().any(|e| e.contains("env or env_from")));
+    d.vars.insert("TOKEN".into());
+    assert!(
+        check_def(&d)
+            .iter()
+            .any(|e| e.contains("also set by env or a param"))
+    );
     let mut d = def(&["true"], vec![param("GREETING", ParamType::String, false)]);
     d.env.insert("GREETING".into(), "hi".into());
-    assert!(check_def(&d).iter().any(|e| e.contains("env or env_from")));
+    assert!(
+        check_def(&d)
+            .iter()
+            .any(|e| e.contains("name of an env variable"))
+    );
+    let mut d = def(&["true"], Vec::new());
+    d.env.insert("REPO".into(), "x".into());
+    d.vars.extend(["REPO".to_owned(), "SY_X".to_owned()]);
+    let errors = check_def(&d).join("\n");
+    assert!(
+        errors.contains("\"REPO\" is also set") && errors.contains("reserved"),
+        "{errors}"
+    );
 }
 
 #[test]

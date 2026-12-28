@@ -102,6 +102,9 @@ pub struct AgentSpec {
         with = "serde_norway::with::singleton_map_recursive"
     )]
     pub setup: Vec<SetupStep>,
+    /// Scope variables (Fáze 12) the agent's process receives, by name — of its own scope.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub vars: BTreeSet<String>,
     pub runner: PackRunner,
     pub max_duration_ms: u64,
     pub queue_ttl_ms: u64,

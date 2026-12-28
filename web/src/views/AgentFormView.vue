@@ -31,7 +31,13 @@ const scope = ref<ScopeKind>(roles.includes("editor") || roles.includes("admin")
 const slugInput = ref(props.slug ?? "");
 const form = ref<AgentSpec>(blankAgent());
 const json = ref({ schema: "", setup: "", subagents: "" });
-const lists = ref({ endpoints: [] as string[], skills: [] as string[], allowed: [] as string[], disallowed: [] as string[] });
+const lists = ref({
+  endpoints: [] as string[],
+  skills: [] as string[],
+  allowed: [] as string[],
+  disallowed: [] as string[],
+  vars: [] as string[],
+});
 const labels = ref("");
 const image = ref("");
 const errors = ref<string[]>([]);
@@ -54,6 +60,7 @@ function load(a: AgentSpec): void {
     skills: [...(a.skills ?? [])],
     allowed: [...(a.allowed_tools ?? [])],
     disallowed: [...(a.disallowed_tools ?? [])],
+    vars: [...(a.vars ?? [])],
   };
   labels.value = a.runner.labels.join(", ");
   image.value = a.runner.image ?? "";
@@ -93,6 +100,7 @@ function collect(): string[] {
     skills: clean(lists.value.skills),
     allowed_tools: clean(lists.value.allowed),
     disallowed_tools: clean(lists.value.disallowed),
+    vars: clean(lists.value.vars),
     runner: runnerOf(labels.value, image.value),
   };
   return imageProblems(form.value.runner, scope.value);
@@ -194,6 +202,7 @@ async function submit(apply = false): Promise<void> {
           <FormField label="skills"><StringListEditor v-model="lists.skills" mono placeholder="review-pr" /></FormField>
           <FormField label="allowed tools"><StringListEditor v-model="lists.allowed" mono placeholder="Read" /></FormField>
           <FormField label="disallowed tools (AskUserQuestion always)"><StringListEditor v-model="lists.disallowed" mono placeholder="WebFetch" /></FormField>
+          <FormField label="vars (secret scope variables the process receives, by name)"><StringListEditor v-model="lists.vars" mono placeholder="GITHUB_TOKEN" /></FormField>
           <FormField label="permission mode">
             <select v-model="form.permission_mode" :class="fieldClass">
               <option v-for="m in ['default', 'acceptEdits', 'plan', 'bypassPermissions']" :key="m" :value="m">{{ m }}</option>

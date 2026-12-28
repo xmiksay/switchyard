@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::model::{CommandDef, CommandParam, Param, ParamLocation, RunnerSelector, Scope, Slug};
 use crate::pack::{PackCommand, PackCommandParam, PackRunner};
 
-use super::{ConvertError, param_type_from_str, param_type_to_str, parse_slug};
+use super::{ConvertError, param_type_from_str, param_type_to_str};
 
 pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
     PackCommand {
@@ -25,11 +25,7 @@ pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
             })
             .collect(),
         env: c.env.clone(),
-        env_from: c
-            .env_from
-            .iter()
-            .map(|(k, v)| (k.clone(), v.as_str().to_owned()))
-            .collect(),
+        vars: c.vars.clone(),
         runner: PackRunner {
             labels: c.runner.labels.clone(),
             image: c.runner.image.clone(),
@@ -75,11 +71,6 @@ pub(crate) fn command_from_pack(
     c: &PackCommand,
 ) -> Result<CommandDef, ConvertError> {
     let params = command_params_from_pack(&c.params)?;
-    let env_from = c
-        .env_from
-        .iter()
-        .map(|(k, v)| Ok((k.clone(), parse_slug(v)?)))
-        .collect::<Result<_, ConvertError>>()?;
     Ok(CommandDef {
         scope,
         slug,
@@ -87,7 +78,7 @@ pub(crate) fn command_from_pack(
         script: c.script.clone(),
         params,
         env: c.env.clone(),
-        env_from,
+        vars: c.vars.clone(),
         runner: RunnerSelector {
             labels: c.runner.labels.clone(),
             image: c.runner.image.clone(),

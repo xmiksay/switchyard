@@ -61,7 +61,7 @@ pub fn command(name: &str, script: &[&str], params: Vec<CommandParam>) -> Comman
         script: script.iter().map(|s| (*s).to_owned()).collect(),
         params,
         env: BTreeMap::new(),
-        env_from: BTreeMap::new(),
+        vars: BTreeSet::new(),
         runner: RunnerSelector {
             labels: BTreeSet::from(["test".to_owned()]),
             image: None,
@@ -92,7 +92,7 @@ pub fn echo_tok() -> CommandDef {
         "required": ["msg"],
         "properties": {"msg": {"type": "string"}, "tok": {"type": "string"}},
     });
-    c.env_from.insert("TOKEN".into(), slug("tok-inst"));
+    c.vars.insert("TOKEN".into());
     c.env.insert("GREETING".into(), "hello".into());
     c
 }
@@ -152,6 +152,16 @@ pub async fn world_runner(
         .await;
     assert!(status.is_success(), "{status} {body:?}");
     versions::approve_all(&w.stores, w.admin_id).await?;
+    // `echo-tok` names the space variable `TOKEN` (Fáze 12).
+    w.stores
+        .var()
+        .set(
+            Scope::Space,
+            "TOKEN",
+            &switchyard::secret::Secret::for_tests(TOKEN),
+            Some(w.admin_id),
+        )
+        .await?;
 
     let mut sleepy = command("sleepy", &["sleep 30"], Vec::new());
     sleepy.max_duration = Duration::from_secs(3);

@@ -1,5 +1,5 @@
 //! What a draft run may do with a command (Rozhodnutí 4/O2) — split from `draft_run.rs` to keep
-//! it under the line cap. A command is unapproved when it, or any `env_from` instance (its
+//! it under the line cap. A command is unapproved when it, or any setup instance (its
 //! service, authorization or that authorization's app), differs from the approved state: then
 //! only an approver or admin author runs it — an editor has the argv preview. A never-approved
 //! authorization is never used. An approved, unchanged command runs as its author could run it in
@@ -27,7 +27,7 @@ pub(super) fn classify(
     let created =
         |kind, slug: &Slug| changes.get(&(kind, slug.clone())) == Some(&ChangeKind::Created);
     let mut unapproved = differs(changes, ObjectKind::Command, slug);
-    for instance in command.env_from.values() {
+    for instance in command.setup.values() {
         let auth = instance.auth.authorization();
         let app = match &instance.auth {
             PlannedAuth::App { app, .. } => Some(app),

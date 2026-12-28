@@ -62,7 +62,7 @@ pub(crate) async fn check<C: Conn>(
         }
     }
     // A command no endpoint lists still runs through scripts and test runs (Fáze 4): its
-    // `env_from` must plan too (`token`/`app` instances only).
+    // setup instances must plan too (`token`/`app` instances only).
     let commands = stores
         .command()
         .list_all(Scope::Space)

@@ -53,7 +53,7 @@ impl ArgError {
 }
 
 /// What a run executes: the shell's argv (the script as one `-c` text) and the parameters'
-/// variables. The static `env`, `env_from` and the run's `SY_*` are added by the runtime.
+/// variables. The static `env`, the scope `vars` and the run's `SY_*` are added by the runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Rendered {
     pub argv: Vec<String>,

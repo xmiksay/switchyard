@@ -112,21 +112,18 @@ pub fn check(steps: &[SetupStep], params: &BTreeMap<String, bool>) -> Vec<String
                 if let Err(e) = check_rel_path("cwd", &r.cwd, true) {
                     push(e);
                 }
-                let mut vars = BTreeSet::new();
-                for name in r.env.keys().chain(r.env_from.keys()) {
+                for name in r.env.keys() {
                     if let Err(e) = check_env_name(name) {
                         push(e);
                     }
-                    if !vars.insert(name) || params.contains_key(name) {
-                        push(format!(
-                            "variable {name:?} is set twice (env, env_from or a param)"
-                        ));
+                    if params.contains_key(name) {
+                        push(format!("variable {name:?} is set twice (env or a param)"));
                     }
                 }
-                for inst in r.env_from.values() {
-                    if inst.parse::<crate::model::Slug>().is_err() {
-                        push(format!("env_from {inst:?} is not an instance slug"));
-                    }
+                for e in crate::model::var::check_names("vars", &r.vars, &|n| {
+                    r.env.contains_key(n) || params.contains_key(n)
+                }) {
+                    push(e);
                 }
                 let max = limits::MAX_DURATION.as_millis() as u64;
                 if !(1000..=max).contains(&r.max_duration_ms) {
@@ -151,14 +148,18 @@ pub enum RenderError {
     BadUrl { step: usize },
     #[error("setup[{step}]: no credential for instance {instance:?}")]
     MissingCredential { step: usize, instance: String },
+    #[error("missing_var: setup[{step}] names variable {var:?}, which is not set in its scope")]
+    MissingVar { step: usize, var: String },
 }
 
 /// The steps as the lease carries them, and the variables to mask. `params_env` is the run's
-/// params as variables (`command::render`), `credentials` instance slug → raw credential.
+/// params as variables (`command::render`), `credentials` instance slug → raw credential,
+/// `vars` the scope variables' values by name.
 pub fn render(
     steps: &[SetupStep],
     params_env: &BTreeMap<String, String>,
     credentials: &BTreeMap<String, Secret>,
+    vars: &BTreeMap<String, Secret>,
 ) -> Result<(Vec<wire::SetupStep>, BTreeSet<String>), RenderError> {
     let mut out = Vec::with_capacity(steps.len());
     let mut mask = BTreeSet::new();
@@ -216,8 +217,12 @@ pub fn render(
             SetupStep::Run(r) => {
                 let mut env = params_env.clone();
                 env.extend(r.env.clone());
-                for (var, instance) in &r.env_from {
-                    env.insert(var.clone(), cred(instance)?);
+                for var in &r.vars {
+                    let value = vars.get(var).ok_or_else(|| RenderError::MissingVar {
+                        step: i,
+                        var: var.clone(),
+                    })?;
+                    env.insert(var.clone(), value.expose_for_process().to_owned());
                     mask.insert(var.clone());
                 }
                 let mut argv: Vec<String> = crate::command::render::SHELL

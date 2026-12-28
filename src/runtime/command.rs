@@ -1,5 +1,6 @@
 //! A command's run (roadmap Fáze 4, 6, 7): the arguments rendered to the parameters'
-//! variables (`command::render`), the `env_from` and setup credentials loaded, the declared
+//! variables (`command::render`), the scope variables it names (`vars`, Fáze 12) and the setup
+//! credentials loaded, the declared
 //! state keys read (`command_state`), the first write marked
 //! (every command is a write, Rozhodnutí 4/O3 — a hook delivery is never retried past it), the job
 //! handed to the backend ([`crate::exec::CommandExecutor`]: a runner), `running` recorded when
@@ -113,22 +114,10 @@ impl Executor {
             .collect();
         env.insert("SY_RUN_ID".into(), link.run_id.to_string());
         env.insert("SY_COMMAND".into(), command.def.slug.as_str().to_owned());
-        let mut mask: BTreeSet<String> = BTreeSet::new();
-        let mut secrets: Vec<Vec<u8>> = Vec::new();
-        for (var, instance) in &command.env_from {
-            match credentials.raw_for(instance).await {
-                Ok(secret) => {
-                    secrets.push(secret.expose_for_process().as_bytes().to_vec());
-                    env.insert(var.clone(), secret.expose_for_process().to_owned());
-                    mask.insert(var.clone());
-                }
-                Err(e) => {
-                    let message = format!("env_from {var}: {e}");
-                    return refused("credential", RunOutcome::Error, &message);
-                }
-            }
-        }
         let setup = match super::setup::render(
+            &self.stores,
+            command.def.scope,
+            &command.def.vars,
             &command.def.setup,
             &command.setup,
             &rendered.params_env,
@@ -139,8 +128,9 @@ impl Executor {
             Ok(s) => s,
             Err((kind, message)) => return refused(kind, RunOutcome::Error, &message),
         };
-        secrets.extend(setup.secrets.iter().cloned());
-        mask.extend(setup.mask.iter().cloned());
+        env.extend(setup.vars.clone());
+        let secrets: Vec<Vec<u8>> = setup.secrets.clone();
+        let mask: BTreeSet<String> = setup.mask.clone();
         let part = crate::model::StatePartition {
             scope: plan.scope,
             layer: plan.draft.as_ref().map(|d| d.layer),

@@ -49,7 +49,6 @@ const EXPECTED_TABLES: &[&str] = &[
     "state_entries",
     "commands",
     "command_params",
-    "command_env_from",
     "script_commands",
     "runners",
     "run_events",
@@ -133,6 +132,44 @@ async fn up_down_up_round_trips() -> Result<()> {
         );
     }
 
+    db.teardown().await
+}
+
+/// m0017 (Fáze 12) drops `env_from` from every `run` setup step that had one — the step parses
+/// again (`deny_unknown_fields`) and keeps everything else.
+#[tokio::test]
+async fn m0017_strips_env_from_from_setup_steps() -> Result<()> {
+    let db = ScratchDb::create().await?;
+    // A scratch database is a copy of the migrated template: step back to before m0017.
+    let after_m0016 = (Migrator::migrations().len() - 16) as u32;
+    Migrator::down(&db.conn, Some(after_m0016))
+        .await
+        .context("down to m0016")?;
+    let owner = db.create_user().await?;
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO agents (scope_kind, owner_id, slug, spec) VALUES ('user', '{owner}',              'old-agent', '{{\"model\": \"m\", \"setup\": [{{\"run\": {{\"script\": [\"x\"],              \"env_from\": {{\"T\": \"inst\"}}, \"max_duration_ms\": 1000}}}},              {{\"checkout\": {{\"url\": \"https://h/r\", \"ref\": \"main\", \"path\": \"a\"}}}}]}}')"
+        ))
+        .await?;
+    Migrator::up(&db.conn, None).await.context("the rest")?;
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT spec->'setup' AS s FROM agents WHERE slug = 'old-agent'".to_owned(),
+        ))
+        .await?
+        .context("the agent")?;
+    let setup: serde_json::Value = row.try_get("", "s")?;
+    assert_eq!(
+        setup,
+        serde_json::json!([
+            {"run": {"script": ["x"], "max_duration_ms": 1000}},
+            {"checkout": {"url": "https://h/r", "ref": "main", "path": "a"}}
+        ])
+    );
+    let steps: Vec<switchyard::model::SetupStep> = serde_json::from_value(setup)?;
+    assert_eq!(steps.len(), 2);
     db.teardown().await
 }
 

@@ -1,6 +1,7 @@
 //! A command's pack checks (Fáze 4): its shape converts, every static rule of
-//! `command::check_def` holds, and every `env_from` instance travels with it. Whether that
-//! instance's authorization is `token` or `app` is not in a pack; `resolve` checks it.
+//! `command::check_def` holds, and every setup instance travels with it. Whether that
+//! instance's authorization is `token` or `app` is not in a pack; `resolve` checks it. `vars`
+//! are only names: the values are set in the importing scope.
 
 use crate::model::Scope;
 use crate::pack::{Pack, PackCommand};
@@ -21,11 +22,11 @@ pub(super) fn validate_command(
         })
     };
     let setup = crate::model::setup::setup_instances(&command.setup);
-    for instance in command.env_from.values().chain(setup.iter()) {
+    for instance in &setup {
         if !pack.instances.contains_key(instance) {
             push(
                 errors,
-                format!("env_from names instance {instance:?}, which is not in this pack"),
+                format!("setup names instance {instance:?}, which is not in this pack"),
             );
         }
     }
@@ -69,7 +70,7 @@ commands:
     script: ["dig +short \"$name\""]
     runner: {labels: [linux]}
     params: [{name: name, type: string, required: true, pattern: "[a-z.]+"}]
-    env_from: {TOKEN: svc-inst}
+    vars: [TOKEN]
     max_duration_ms: 5000
     queue_ttl_ms: 5000
     output_schema: {}
@@ -97,7 +98,9 @@ commands:
     script: []
     runner: {labels: ["Bad"]}
     params: [{name: PATH, type: string}]
-    env_from: {LD_PRELOAD: ghost}
+    vars: [LD_PRELOAD]
+    setup:
+      - checkout: {url: "https://svc.example.com/r.git", ref: main, path: app, auth: ghost}
     max_duration_ms: 10
     queue_ttl_ms: 5000
     output_schema: {}
@@ -114,7 +117,7 @@ scripts:
             .collect();
         let all = errors.join("\n");
         for needle in [
-            "commands.bad: env_from names instance \"ghost\"",
+            "commands.bad: setup names instance \"ghost\"",
             "at least one line",
             "runner: label",
             "param \"PATH\" is a reserved",

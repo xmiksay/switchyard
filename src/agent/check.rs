@@ -122,6 +122,9 @@ pub fn check_agent(spec: &AgentSpec, max_budget: f64) -> Vec<String> {
         }
         Err(e) => errors.push(e),
     }
+    errors.extend(crate::model::var::check_names("vars", &spec.vars, &|n| {
+        params.contains_key(n)
+    }));
     for name in placeholders(&spec.prompt_template) {
         if !params.contains_key(name) {
             errors.push(format!(

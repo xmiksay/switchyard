@@ -94,7 +94,7 @@ macro_rules! spec_routes {
                 validate_change(
                     &state.stores(),
                     scope,
-                    PendingChange::$upsert(slug.to_owned(), spec.clone()),
+                    PendingChange::$upsert(slug.to_owned(), Box::new(spec.clone())),
                 )
                 .await
                 .map_err(ApiError::Validation)?;

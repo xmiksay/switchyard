@@ -82,8 +82,8 @@ async function remove(apply = false): Promise<void> {
         <FieldRow label="env">
           <span class="font-mono text-xs">{{ Object.entries(command.env ?? {}).map(([k, v]) => `${k}=${v}`).join(" ") || "—" }}</span>
         </FieldRow>
-        <FieldRow label="env_from">
-          <span class="font-mono text-xs">{{ Object.entries(command.env_from ?? {}).map(([k, v]) => `${k} ← ${v}`).join(", ") || "—" }}</span>
+        <FieldRow label="vars">
+          <span class="font-mono text-xs">{{ (command.vars ?? []).join(", ") || "—" }}</span>
         </FieldRow>
         <FieldRow label="output schema">
           <pre class="font-mono text-xs whitespace-pre-wrap text-ink">{{ JSON.stringify(command.output_schema ?? {}, null, 2) }}</pre>

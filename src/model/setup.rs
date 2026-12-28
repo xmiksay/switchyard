@@ -1,6 +1,6 @@
 //! Setup steps (roadmap Fáze 7, design §4): what a runner does in a run's workspace before the
 //! main process of a command or an agent — `checkout` a git ref (with an instance's credential)
-//! and `run` shell lines. Shared by commands and agents, part of their versioned content (the
+//! and `run` shell lines (with the scope variables it names in `vars`). Shared by commands and agents, part of their versioned content (the
 //! hash covers the URL, the ref and the instance). Serde is the pack and API shape; the static
 //! rules are `setup::check`.
 
@@ -57,9 +57,9 @@ pub struct RunStep {
     pub cwd: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
-    /// Variable → instance (`token`/`app`) whose raw credential it receives.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env_from: BTreeMap<String, String>,
+    /// Scope variables (Fáze 12) the step receives, by name — of the package's own scope.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub vars: std::collections::BTreeSet<String>,
     pub max_duration_ms: u64,
 }
 
@@ -68,9 +68,20 @@ impl SetupStep {
     pub fn instances(&self) -> Vec<&str> {
         match self {
             SetupStep::Checkout(c) => c.auth.iter().map(String::as_str).collect(),
-            SetupStep::Run(r) => r.env_from.values().map(String::as_str).collect(),
+            SetupStep::Run(_) => Vec::new(),
         }
     }
+}
+
+/// The scope variables every `run` step of `steps` names.
+pub fn setup_vars(steps: &[SetupStep]) -> std::collections::BTreeSet<String> {
+    steps
+        .iter()
+        .flat_map(|s| match s {
+            SetupStep::Run(r) => r.vars.iter().cloned().collect(),
+            SetupStep::Checkout(_) => Vec::new(),
+        })
+        .collect()
 }
 
 /// The instances every step of `steps` uses, deduplicated.

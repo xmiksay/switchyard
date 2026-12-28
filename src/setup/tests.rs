@@ -17,7 +17,7 @@ fn run(script: &[&str], cwd: &str) -> SetupStep {
         script: script.iter().map(|s| (*s).to_owned()).collect(),
         cwd: cwd.into(),
         env: BTreeMap::from([("A".into(), "1".into())]),
-        env_from: BTreeMap::from([("TOK".into(), "inst".into())]),
+        vars: BTreeSet::from(["TOK".into()]),
         max_duration_ms: 5000,
     })
 }
@@ -86,11 +86,9 @@ fn rendering_masks_credentials_and_checks_refs() {
         run(&["make"], "app"),
     ];
     let params = BTreeMap::from([("r".to_owned(), "main".to_owned())]);
-    let creds = BTreeMap::from([
-        ("git".to_owned(), Secret::from_raw("gtok".to_owned())),
-        ("inst".to_owned(), Secret::from_raw("itok".to_owned())),
-    ]);
-    let (wire, mask) = render(&steps, &params, &creds).unwrap();
+    let creds = BTreeMap::from([("git".to_owned(), Secret::from_raw("gtok".to_owned()))]);
+    let vars = BTreeMap::from([("TOK".to_owned(), Secret::from_raw("itok".to_owned()))]);
+    let (wire, mask) = render(&steps, &params, &creds, &vars).unwrap();
     assert_eq!(
         mask,
         BTreeSet::from([TOKEN_VAR.to_owned(), "TOK".to_owned()])
@@ -118,11 +116,15 @@ fn rendering_masks_credentials_and_checks_refs() {
     }
     let bad = BTreeMap::from([("r".to_owned(), "a b".to_owned())]);
     assert!(matches!(
-        render(&steps, &bad, &creds),
+        render(&steps, &bad, &creds, &vars),
         Err(RenderError::BadRef { .. })
     ));
     assert!(matches!(
-        render(&steps, &params, &BTreeMap::new()),
+        render(&steps, &params, &BTreeMap::new(), &vars),
         Err(RenderError::MissingCredential { .. })
+    ));
+    assert!(matches!(
+        render(&steps, &params, &creds, &BTreeMap::new()),
+        Err(RenderError::MissingVar { .. })
     ));
 }

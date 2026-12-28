@@ -43,6 +43,8 @@ export interface AgentSpec {
   disallowed_tools?: string[];
   permission_mode?: string;
   setup?: SetupStep[];
+  /** Scope variables (Fáze 12) the process receives, by name — of the agent's own scope. */
+  vars?: string[];
   runner: { labels: string[]; image?: string };
   max_duration_ms: number;
   queue_ttl_ms: number;

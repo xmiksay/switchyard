@@ -1,6 +1,5 @@
-//! The instances of a package's setup steps (roadmap Fáze 7, design §4.3), planned like a
-//! command's `env_from`: of the package's scope, authorized as an application (`token` or `app`
-//! — a `delegated` or `none` instance has no credential a process could receive), and, for a
+//! The instances of a package's setup steps (roadmap Fáze 7, design §4.3): of the package's
+//! scope, authorized as an application (`token` or `app` — a `delegated` or `none` instance has no credential a process could receive), and, for a
 //! `checkout`, bound to the URL's origin (I5: an editor cannot send the instance's token to
 //! another host by changing the URL — the plan refuses it on every save, approval and run).
 

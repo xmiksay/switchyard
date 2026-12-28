@@ -21,7 +21,7 @@ const columns: Column[] = [
   { key: "scope", label: "scope" },
   { key: "program", label: "first line" },
   { key: "runner", label: "runner labels" },
-  { key: "env_from", label: "env_from" },
+  { key: "vars", label: "vars" },
   { key: "limits", label: "max duration", class: "text-right" },
 ];
 
@@ -59,8 +59,8 @@ function open(row: CommandView): void {
     <template #cell-runner="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ row.runner.labels.join(", ") || "any" }}</span>
     </template>
-    <template #cell-env_from="{ row }">
-      <span class="font-mono text-xs text-ink-dim">{{ Object.keys(row.env_from ?? {}).join(", ") || "—" }}</span>
+    <template #cell-vars="{ row }">
+      <span class="font-mono text-xs text-ink-dim">{{ (row.vars ?? []).join(", ") || "—" }}</span>
     </template>
     <template #cell-limits="{ row }">
       <span class="text-ink-dim">{{ row.max_duration_ms / 1000 }} s</span>

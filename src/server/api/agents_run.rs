@@ -83,7 +83,11 @@ pub(super) async fn preview(
         .into_iter()
         .map(|i| (i, Secret::from_raw(crate::command::MASK.to_owned())))
         .collect();
-    let setup = crate::setup::render(&spec.setup, &params_env, &masked)
+    let masked_vars: BTreeMap<String, Secret> = crate::model::setup::setup_vars(&spec.setup)
+        .into_iter()
+        .map(|v| (v, Secret::from_raw(crate::command::MASK.to_owned())))
+        .collect();
+    let setup = crate::setup::render(&spec.setup, &params_env, &masked, &masked_vars)
         .map(|(steps, _)| json!(steps))
         .unwrap_or_else(|e| json!({"error": e.to_string()}));
     let vars: BTreeMap<String, Value> = args
@@ -101,8 +105,22 @@ pub(super) async fn preview(
         "disallowed_tools": crate::agent::prompt::disallowed(&spec),
         "endpoints": spec.endpoints,
         "runner": {"labels": spec.runner.labels},
-        "env": {"SY_RUN_TOKEN": crate::command::MASK, "SY_RUN_ID": "<run id>", "SY_AGENT": slug},
+        "env": preview_env(&spec, &slug),
     })))
+}
+
+/// The agent process's environment as a preview shows it: every scope variable and the run
+/// token as `***`.
+fn preview_env(spec: &AgentSpec, slug: &str) -> BTreeMap<String, Value> {
+    let mut env: BTreeMap<String, Value> = spec
+        .vars
+        .iter()
+        .map(|v| (v.clone(), json!(crate::command::MASK)))
+        .collect();
+    env.insert("SY_RUN_TOKEN".into(), json!(crate::command::MASK));
+    env.insert("SY_RUN_ID".into(), json!("<run id>"));
+    env.insert("SY_AGENT".into(), json!(slug));
+    env
 }
 
 /// The draft plan of a space agent with a pending version, for its author only.

@@ -20,8 +20,8 @@ export interface PackCommand {
   params: PackCommandParam[];
   /** Static environment — not a secret: it is versioned and shown in every diff. */
   env?: Record<string, string>;
-  /** Variable -> instance (a `token` or `app` authorization) whose credential it receives. */
-  env_from?: Record<string, string>;
+  /** Scope variables (Fáze 12: secrets of the command's own scope) it receives, by name. */
+  vars?: string[];
   /** Which runners may run it (mandatory): every label must be on the runner; with an `image` it
    *  runs in a k8s Job of that image instead, and only there (Fáze 9). */
   runner: { labels: string[]; image?: string };
@@ -48,7 +48,7 @@ export type SetupStep =
         username?: string;
       };
     }
-  | { run: { script: string[]; cwd?: string; env?: Record<string, string>; env_from?: Record<string, string>; max_duration_ms: number } };
+  | { run: { script: string[]; cwd?: string; env?: Record<string, string>; vars?: string[]; max_duration_ms: number } };
 
 export interface CommandView extends PackCommand, ScopeFields {
   slug: string;

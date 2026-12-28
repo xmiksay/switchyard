@@ -1,9 +1,9 @@
 //! Commands on a plan (roadmap Fáze 4). A command an endpoint lists is a tool of that plan; a
 //! command a script's `commands` manifest names is planned as a package of its own
 //! ([`command_package`]) that `command()` runs as a child run. Either way it is checked here once
-//! more (the static rules of `command::check_def`) and every `env_from` instance is planned: it
-//! must exist in the command's scope, have a service, and authorize as an application (`token` or
-//! `app`) — a `delegated` or `none` instance has no credential a process could be given.
+//! more (the static rules of `command::check_def`) and every setup instance is planned
+//! (`resolve::setup`). Its `vars` are names only: the runtime loads their values from the
+//! command's own scope when it runs (`missing_var` before anything runs).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -12,14 +12,12 @@ use crate::model::{Access, CommandDef, Scope, ScriptDef, Slug};
 use crate::store::{Conn, Stores};
 
 use super::ResolveError;
-use super::plan::{EndpointPlan, PlanKind, PlannedAuth, PlannedInstance, PlannedTool, ToolTarget};
+use super::plan::{EndpointPlan, PlanKind, PlannedInstance, PlannedTool, ToolTarget};
 
-/// A command ready to run: its definition and every `env_from` instance, planned.
+/// A command ready to run: its definition and every setup instance, planned.
 #[derive(Debug, Clone)]
 pub struct PlannedCommand {
     pub def: CommandDef,
-    /// Variable -> the instance whose raw credential fills it.
-    pub env_from: BTreeMap<String, PlannedInstance>,
     /// Instance slug -> the instances its setup steps use (Fáze 7).
     pub setup: BTreeMap<String, PlannedInstance>,
 }
@@ -57,41 +55,10 @@ pub(super) async fn plan_command<C: Conn>(
     if let Some(problem) = crate::command::check_def(&def).into_iter().next() {
         return Err(invalid(slug, problem));
     }
-    let mut env_from = BTreeMap::new();
-    for (var, instance) in &def.env_from {
-        let planned =
-            super::instance_bind::plan_instance(stores, scope, "command", instance, Access::Read)
-                .await?
-                .ok_or_else(|| {
-                    invalid(
-                        slug,
-                        format!("env_from {var}: instance {:?} is broken", instance.as_str()),
-                    )
-                })?;
-        if !matches!(
-            planned.auth,
-            PlannedAuth::Token { .. } | PlannedAuth::App { .. }
-        ) {
-            return Err(invalid(
-                slug,
-                format!(
-                    "env_from {var}: instance {:?} must use a `token` or `app` authorization \
-                     (a `{}` one has no credential a process could receive)",
-                    instance.as_str(),
-                    planned.auth.label()
-                ),
-            ));
-        }
-        env_from.insert(var.clone(), planned);
-    }
     let setup =
         super::setup::plan_setup(stores, scope, "command", &def.setup, |m| invalid(slug, m))
             .await?;
-    Ok(PlannedCommand {
-        def,
-        env_from,
-        setup,
-    })
+    Ok(PlannedCommand { def, setup })
 }
 
 /// The tool a planned command is on a plan.

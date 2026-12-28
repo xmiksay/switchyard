@@ -23,7 +23,7 @@ pub enum DraftRefusal {
     /// Its authorization (or that authorization's external app) has never been approved: a
     /// pending authorization is never minted.
     UnapprovedAuthorization,
-    /// A command (or an `env_from` instance of it) is not approved: only an approver or admin
+    /// A command (or a setup instance of it) is not approved: only an approver or admin
     /// author may run it before approval (Rozhodnutí 4/O2).
     UnapprovedCommand,
 }
@@ -53,10 +53,10 @@ pub enum DraftEndpoint {
 /// What a draft may do with a command (Fáze 4, Rozhodnutí 4/O2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftCommand {
-    /// Approved and unchanged (with every `env_from` instance): run as its author could run it
+    /// Approved and unchanged (with every setup instance): run as its author could run it
     /// in production (§4/B1) — `callable: false` is `draft_call_denied`.
     Approved { callable: bool },
-    /// The command or an `env_from` instance is part of the change set: the author is an
+    /// The command or a setup instance is part of the change set: the author is an
     /// approver/admin (R2c/O2), who could approve it anyway.
     Unapproved,
     /// Not runnable by this author: an unapproved command needs an approver/admin author (R2c/O2),
@@ -117,7 +117,7 @@ pub async fn plan_versions<C: Conn>(
     }
     for (slug, command) in &plan.commands {
         add(ObjectKind::Command, slug).await?;
-        for instance in command.env_from.values() {
+        for instance in command.setup.values() {
             add(ObjectKind::Instance, &instance.slug).await?;
             add(ObjectKind::Service, &instance.service.slug).await?;
             if let Some(a) = instance.auth.authorization() {
