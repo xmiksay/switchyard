@@ -288,11 +288,17 @@ async fn the_approval_screen_is_session_only_and_checks_role_and_hash() -> Resul
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{tools:?}");
-    let names = tools["result"]["tools"].to_string();
-    assert!(names.contains("script.create"), "{names}");
+    // Tool names only: descriptions may well mention an approver.
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .map(|t| t.iter().filter_map(|t| t["name"].as_str()).collect())
+        .unwrap_or_default();
+    assert!(names.contains(&"script.create"), "{names:?}");
     assert!(
-        !names.contains("approve") && !names.contains("reject"),
-        "{names}"
+        !names
+            .iter()
+            .any(|n| n.contains("approve") || n.contains("reject")),
+        "{names:?}"
     );
     h.db.teardown().await
 }
