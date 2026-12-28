@@ -1,0 +1,16 @@
+# /etc/switchyard-runner/env (0640 root:switchyard-runner). systemd EnvironmentFile:
+# jen celé řádky KEY=hodnota, komentář nikdy za hodnotou.
+SY_RUNNER_SERVER=https://switchyard.example.com
+SY_RUNNER_TOKEN_FILE=/var/lib/switchyard-runner/token
+SY_RUNNER_WORKDIR=/var/lib/switchyard-runner/work
+SY_RUNNER_CAPACITY=2
+SY_RUNNER_GIT=/usr/bin/git
+SY_RUNNER_CLAUDE=/usr/bin/claude
+HOME=/var/lib/switchyard-runner
+
+# Přihlášení Claude Code je věc provozovatele (docs/runners.md). Jedna z možností:
+# a) po `sudo -u switchyard-runner -H claude login`:
+#SY_RUNNER_CLAUDE_CONFIG_DIR=/var/lib/switchyard-runner/.claude
+# b) token z `claude setup-token` nebo API klíč:
+#CLAUDE_CODE_OAUTH_TOKEN=
+#ANTHROPIC_API_KEY=

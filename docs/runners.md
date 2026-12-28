@@ -110,6 +110,7 @@ serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback), `SY_RUNNER
 (`/usr/bin/git`), `SY_RUNNER_CLAUDE` (`/usr/local/bin/claude`), `SY_RUNNER_CLAUDE_CONFIG_DIR`
 a `SY_RUNNER_AGENT_MEMORY_BYTES` (0 = bez `RLIMIT_AS`; Node/V8 si rezervuje velký virtuální
 prostor). Žádná DB, žádná konfigurace serveru, **žádný Claude credential**.
+Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/runner-systemd/`.
 
 - Job běží přes `LocalExecutor` a shim `__exec` vlastní binárky (rlimity, `no_new_privs`,
   vlastní skupina procesů, prázdné prostředí, `0700` adresář `{workdir}/{run_id}`, TERM → grace

@@ -1,0 +1,24 @@
+# Runner jako systemd služba (příklad)
+
+Daemon `switchyard-runner` pod vyhrazeným uživatelem OS (`docs/runners.md`, O4): kód
+commandů má práva daemonu, uživatel proto nic jiného nevlastní a token má `0600`.
+
+1. **Binárka** stejné verze jako server — statická z release image:
+   ```sh
+   c=$(docker create ghcr.io/xmiksay/switchyard-runner:X.Y.Z)
+   docker cp "$c":/switchyard-runner ./switchyard-runner && docker rm "$c"
+   ```
+2. **Registrace:** v UI stránka Runnery (space runner jen `admin`, osobní kdokoli s `member`).
+   Token `sy_runner_…` se ukáže jednou.
+3. **Instalace:** uprav `env` (`SY_RUNNER_SERVER`) a spusť
+   `sudo sh examples/runner-systemd/install.sh ./switchyard-runner` — založí uživatele
+   `switchyard-runner` (home `/var/lib/switchyard-runner`, shell `nologin`), nainstaluje
+   binárku, `/etc/switchyard-runner/env`, unit a token (zeptá se skrytým vstupem).
+4. **Claude Code** (jen pro agenty): `sudo -u switchyard-runner -H claude login` a
+   odkomentuj `SY_RUNNER_CLAUDE_CONFIG_DIR` v `/etc/switchyard-runner/env`, nebo nastav
+   `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY`. Pak `sudo systemctl restart switchyard-runner`.
+5. **Kontrola:** `journalctl -u switchyard-runner -f` ukáže `runner: connected`.
+
+Jiný home (např. jiný disk): změň cestu v `install.sh` (`home=`), v `env` a v unitu
+(`WorkingDirectory`, `ReadWritePaths`). Update: nová binárka do `/usr/local/bin` a restart.
+Ladění: `sudo -u switchyard-runner -s /bin/bash`.
