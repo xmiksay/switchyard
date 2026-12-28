@@ -58,6 +58,14 @@ Secret, databázi a OIDC klienta stejného tvaru.
   Oprávnění jsou app role klienta v claimu `roles`.
 - Escrow `SY_SECRET_KEYS` (§3): klíč je ve vaultu ansible repa (`secrets/services.vault.yml`).
 
+**Migrace m0017 (Fáze 12)** odstraní `env_from` z obsahu uložených verzí commandů a agentů, ale
+nepřepočítá jejich `versions.hash` ani piny. Databáze, která takovou verzi drží (testovací
+instance z doby před Fází 12), dostane při příštím change setu, který se dotkne sousedního
+objektu, u schváleného commandu či agenta falešnou přepinovanou pending verzi (a piny bez
+instancí, na které ukazoval jen `env_from`). Po nasazení proto databázi buď znovu založte
+(`make db-reset` / nová DB), nebo takové pending verze jednou schvalte. Nová databáze se to
+netýká.
+
 ## 2. Záloha databáze
 
 - Denně `pg_dump -Fc "$DATABASE_URL" > switchyard-$(date +%F).dump`, nebo PITR, pokud ho

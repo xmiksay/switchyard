@@ -347,7 +347,9 @@ nahradily zapečetěné **proměnné scope**.
 - Proměnné scope: tabulka `scope_vars` (m0016, `value` v `SEALED_COLUMNS`), `/api/vars` (jen
   session), stránka Variables v UI; `vars` v commandu (m0017 `commands.vars`), agentu a setup
   `run` kroku; `missing_var` před během; maskování runnerem i serverem. m0017 smazal
-  `command_env_from` a `env_from` z uložených setup kroků i verzí.
+  `command_env_from` a `env_from` z uložených setup kroků i verzí; `versions.hash` a piny
+  nepřepočítává, takže DB s takovou verzí potřebuje `make db-reset` nebo jednorázové
+  schválení falešné přepinované verze ([`operations.md`](operations.md) §1).
 - Testy: `tests/it/mcp_control_plane_commands.rs`, `mcp_control_plane_agents.rs`,
   `vars_api.rs`, migrace m0017, `route_table`/`route_authz` s `/api/vars`; run token na holém
   `/mcp` odmítnut, žádná odpověď toolu nenese `sy_run_`.

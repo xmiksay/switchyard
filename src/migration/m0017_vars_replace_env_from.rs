@@ -7,6 +7,14 @@
 //! was not in production; such a step simply runs without that variable until its definition
 //! names a scope variable instead). Going back restores the empty table and column
 //! shapes, not the removed references.
+//!
+//! **`versions.hash` and `version_pins` are left as they were.** A rewritten version's stored hash
+//! no longer matches its content (and its pins may still name an instance only `env_from`
+//! referenced), so the next change set touching a neighbouring object gives that approved command
+//! or agent a spurious re-pinned pending version (`versioning::heads::recompute_one`). A database
+//! that held a command or agent version with `env_from` needs `make db-reset` (or that pending
+//! version re-approved) after this migration — `docs/operations.md` §1; a fresh database is not
+//! affected.
 
 use sea_orm_migration::prelude::*;
 
