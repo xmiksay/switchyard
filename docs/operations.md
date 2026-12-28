@@ -41,20 +41,26 @@ Obě běží na osobním k8s clusteru přes Argo CD a Image Updater:
   `ghcr.io/xmiksay/switchyard:master-<YYYYMMDDHHmmss>` (+ `sha-<short>`) a Image Updater nasadí
   nejnovější `master-…`.
 - **Produkční https://switchyard.sc-l.eu** sleduje release tagy `vX.Y.Z` (obraz `X.Y.Z`, Image
-  Updater jen na ně), také přes Argo CD. **Zakládá se** — dokud nestojí, je jedinou instancí
-  testovací.
+  Updater `semver` jen na ně), také přes Argo CD; první release `0.2.0`.
 
 Jen server: žádný k8s runner pool (`SY_K8S_*` nenastaveno), commandy a agenti čekají ve frontě
-na runner. Níže popsaná konfigurace je testovací instance; produkční má vlastní Application,
-Secret, databázi a OIDC klienta stejného tvaru.
+na runner. Obě instance sdílí namespace `switchyard` a nesdílí nic jiného:
+
+| | testovací | produkční |
+|---|---|---|
+| Application (Helm release, jméno objektů) | `switchyard` | `switchyard-prod` |
+| Secret | `switchyard-env` | `switchyard-prod-env` |
+| databáze | `switchyard` | `switchyard_prod` |
+| OIDC klient (tenant `sourcelab`, oauth.cz) | `switchyard` | `switchyard-prod` |
 
 - **Sourcelab/deploy** (git.sc-l.eu, Argo CD): chart `charts/switchyard` (nesecretní env včetně
-  `SY_BASE_URL` a `SY_OIDC_PERMS_CLAIM=roles`, Ingress s HTTP-01 certifikátem), Application
-  `apps/switchyard/switchyard.yaml` (namespace `switchyard`), tagy v `apps/image-updaters.yaml`.
+  `SY_BASE_URL` a `SY_OIDC_PERMS_CLAIM=roles`, Ingress s HTTP-01 certifikátem, selektory na
+  `app.kubernetes.io/instance`), obě Application v `apps/switchyard/switchyard.yaml`, tagy
+  v `apps/image-updaters.yaml`.
 - **Sourcelab/ansible** (git.sc-l.eu): role `switchyard` (`make services SERVICE=switchyard`) —
-  namespace a Secret `switchyard-env` (`DATABASE_URL`, `SY_SECRET_KEYS`, `SY_OIDC_ISSUER`,
-  `SY_OIDC_CLIENT_ID`, `SY_OIDC_CLIENT_SECRET`) z vaultů; databáze a role `switchyard` na db VPS
-  (`make dbhosts`); OIDC klient `switchyard` v tenantu `sourcelab` na oauth.cz (role `oauth`).
+  namespace a pro každou instanci Secret (`DATABASE_URL`, `SY_SECRET_KEYS`, `SY_OIDC_ISSUER`,
+  `SY_OIDC_CLIENT_ID`, `SY_OIDC_CLIENT_SECRET`) z vaultů; databáze a role na db VPS
+  (`make postgres`); OIDC klienti v tenantu `sourcelab` na oauth.cz (role `oauth`).
   Oprávnění jsou app role klienta v claimu `roles`.
 - Escrow `SY_SECRET_KEYS` (§3): klíč je ve vaultu ansible repa (`secrets/services.vault.yml`).
 
