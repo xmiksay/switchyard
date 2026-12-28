@@ -32,10 +32,11 @@ věci a jak se verzují. Odkaz „identity §7, Verze“ míří sem.
   triggeru (`422`), při schválení každé nové verze balíčku ve stromu (schválení projde,
   trigger dostane `problems`, [Rozhodnutí 3](#rozhodnutí-3)) a při každém spuštění. Nemají
   vlastní práva.
-- **Surové credentialy** (`env_from`, token externího MCP, git token) dostane jen schválený
-  space balíček na serveru nebo space runneru. Osobní kontext používá space instance jen
-  voláním přes server (api_call nebo schválený space balíček). `env_from` míří na instanci
-  (má scope), nikdy na delegovanou.
+- **Tajemství procesu** (proměnné scope ve `vars`, token externího MCP, git token checkoutu)
+  dostane jen balíček svého scope: space balíček jen space proměnné a jen schválený (nebo draft
+  jeho approver/admin autora), osobní jen proměnné svého vlastníka. Osobní kontext používá space
+  instance jen voláním přes server (api_call nebo schválený space balíček). Checkout míří na
+  instanci (má scope), nikdy na delegovanou ([Rozhodnutí 12](#rozhodnutí-12)).
 - **Ztráta role schvalovatele** schválení nezneplatní, schvalovatel slouží pro audit. UI má
   report „schválení od lidí, kteří už roli nemají“ s hromadnou revokací.
 
@@ -260,7 +261,9 @@ Script-facing strana je v [`scripting_commands.md`](scripting_commands.md).
   commandu) i schválení. Pack instance importuje jako `none`, takže command s `env_from` jde
   schválit až s instancí navázanou na autorizaci.
 - **Odloženo:** osobní commandy, `runner`, `image` (F6/F9), živý stream výstupu (O5, F6),
-  stdin, landlock/bubblewrap/síťová izolace, commandy v MCP control plane. Fáze 6 změnila
+  stdin, landlock/bubblewrap/síťová izolace. Commandy v MCP control plane: **hotovo ve F12**
+  ([Rozhodnutí 12](#rozhodnutí-12)); tam také `env_from` nahradily proměnné scope — body o
+  `env_from` výše jsou historie. Fáze 6 změnila
   command na skript jen pro runnery ([Rozhodnutí 6](#rozhodnutí-6)); argv a `allow_dash` výše
   jsou historie.
 
@@ -318,8 +321,8 @@ provoz runnerů v [`runners.md`](runners.md), script-facing strana v
   čekající verze. Schvalovací obrazovka u commandu ukazuje štítek **„spouští proces na runneru
   s labely …“**.
 - **Osobní commandy** existují (vlastník, bez verzí, jen na jeho osobních runnerech). Scope
-  pravidla se nemění: `env_from` a manifesty jen ve vlastním scope, takže space credential nikdy
-  neodejde na osobní runner.
+  pravidla se nemění: proměnné scope (F12), setup instance a manifesty jen ve vlastním scope,
+  takže space tajemství nikdy neodejde na osobní runner.
 - **O2 — restart serveru** run na runneru ukončí `interrupted`, runner po připojení dostane
   `cancel`. Pokračování přes restart až s F8.
 - **O3 — runner token** má klouzavou platnost `SY_RUNNER_TOKEN_TTL_DAYS` (90) a obnovuje se jen
@@ -359,3 +362,24 @@ Q1–Q8 jsou v [`roadmap.md`](roadmap.md#rozhodnutí-7). Pro schvalování z nic
   approver tohle čtení povoluje.
 - **S6 přijatý:** `agent.<slug>.call` agenta s Bashem na space runneru je fakticky role
   approvera — doporučení: úzké `allowed_tools` a `SY_APPROVAL_FOUR_EYES=true`.
+
+## Rozhodnutí 12
+
+Fáze 12 (MCP control plane pro commandy, agenty a skills; proměnné scope). Celé zadání
+a otázky jsou v [`roadmap_done.md`](roadmap_done.md#rozhodnutí-12). Pro schvalování z nich plyne:
+
+- **`env_from` je zrušený** (v commandu i v `setup.run`). Náhradou jsou **proměnné scope**
+  (`scope_vars`): tajné `NAME = hodnota` space (zapisuje `admin`) nebo osobního prostoru
+  (vlastník), **neverzované** jako credentialy — změna platí hned, bez schválení. Hodnota je
+  zapečetěná a jen pro zápis; žádné API, MCP ani UI ji nevrátí.
+- **Definice proměnné jmenuje** (`vars: [NAME]`, jen jména). Jména jsou v hashi a v diffu, takže
+  approver vidí, která tajemství balíček dostane. Space balíček čte jen space proměnné, osobní jen
+  vlastníkovy; chybějící proměnná run odmítne `missing_var` dřív, než cokoli běží.
+- **Proměnná se mění bez schválení** (jako credential instance): kdo smí space proměnnou
+  zapsat (`admin`), smí změnit, co schválený command dostane — schválení kryje kód, ne hodnotu.
+- **MCP control plane** zapisuje commandy, agenty a skills se stejnými právy jako `/api`
+  (space jen jako draft) a test-runuje je stejně (draft jen autor s rolí approver/admin, O6).
+  Neschvaluje, nemění instance, autorizace ani hodnoty proměnných (`var.list` jen jména), hooky,
+  plány ani import packu. `permission_mode: bypassPermissions` je povolený stejně jako v `/api`.
+- **Prompty a skills z MCP** se ukládají doslova; ochranou proti prompt injection je schválení
+  (approver vidí celý prompt v diffu) a pevný dosah agenta (`endpoints`, runner), ne filtr obsahu.

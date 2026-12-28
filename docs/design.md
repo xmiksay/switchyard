@@ -18,7 +18,7 @@ fází.
 |---|---|
 | `service`, `api_call` | Jako v api2mcp, `owner_id` → scope (sekce 2). `auth_provider` se ruší, auth dodává instance API ([`identity.md`](identity.md) §1). |
 | `script` | Rune zdroj, manifest (použité instance API, endpointy, commandy, agenti), budgety. |
-| `command` | `script`: seznam shellových řádků spuštěný na runneru jako jeden `/bin/sh -e` skript (jako job v GitLab CI, F6/O1), typované parametry s `pattern` (full match) předané **jen jako proměnné prostředí** (nikdy do textu), statické `env` (není secret, je v diffu), `env_from` (raw credential instance s autorizací `token`/`app`), povinný `runner` selektor (labely, v hashi verze), povinné `max_duration` a `queue_ttl`, `max_output_bytes`; space (verzovaný) i osobní (jen na runnerech vlastníka); `runner.image` (F9: běh v k8s Jobu, jen space, v hashi). Pole `access` není: **každý command je zápis** (F4, Rozhodnutí 4/O3). |
+| `command` | `script`: seznam shellových řádků spuštěný na runneru jako jeden `/bin/sh -e` skript (jako job v GitLab CI, F6/O1), typované parametry s `pattern` (full match) předané **jen jako proměnné prostředí** (nikdy do textu), statické `env` (není secret, je v diffu), `vars` (F12: jména tajných proměnných scope, které proces dostane), povinný `runner` selektor (labely, v hashi verze), povinné `max_duration` a `queue_ttl`, `max_output_bytes`; space (verzovaný) i osobní (jen na runnerech vlastníka); `runner.image` (F9: běh v k8s Jobu, jen space, v hashi). Pole `access` není: **každý command je zápis** (F4, Rozhodnutí 4/O3). |
 | `agent` | `repositories[]`, `mcp_servers[]` (externí MCP), `runtime` (v1: `claude_code`), `mode` (`oneshot` / `session`), `account` (autorizace s Claude účtem, povinné), `model`, `effort`, `system_prompt`, `prompt_template`, `skills[]`, `subagents[]` (členové balíčku agenta), `allowed_tools`, `disallowed_tools`, `permission_mode`, `setup[]`, `output_schema` (oneshot), `max_budget_usd`, `idle_timeout`, `max_duration`, `queue_ttl`, `runner` selektor, `runner.image` (k8s Job, F9). |
 | `external_app` a jeho instance, `repository`, `mcp_server`, instance API/MCP/repozitářů, `access_token` | Viz [`identity.md`](identity.md). |
 | `endpoint` | Explicitní seznam (celé instance API, skripty, commandy, vnořené endpointy), aliasy, rozpočty, strop read/write, který omezuje i api_calls celých instancí; zveřejní se přes MCP i HTTP API (sekce 9). |
@@ -34,7 +34,8 @@ fází.
 
 - **Stávající plochy api2mcp zůstávají:** MCP control plane (bare `/mcp`, `control_plane`
   tokeny), pack import/export a `make seed`, testovací běhy
-  `POST /api/{api_calls,scripts}/{slug}/test`. Vše, co mění space věci, vytvoří jen
+  `POST /api/{api_calls,scripts}/{slug}/test`. Control plane od F12 píše, náhleduje
+  a test-runuje i commandy, agenty a skills (stejná práva jako `/api`). Vše, co mění space věci, vytvoří jen
   **čekající verzi** (draft). **Schvaluje se výhradně v UI** (session `approver`a), nikdy přes
   MCP, token ani CLI. Testovací běh je draft běh se všemi jeho pravidly.
 - **Rezervované slugy endpointů:** `agents`, `runs`, `openapi`. Správní `/api/*` (SPA) přijímá
@@ -273,9 +274,9 @@ týmž `LocalExecutor`: shim `__exec` vlastní binárky nastaví rlimity (`CORE=
 `FSIZE`, `AS`, `CPU`), `no_new_privs`, `CLOEXEC` nad deskriptorem 2 a `execve` `/bin/sh -e -c
 <skript>` (bez `unsafe` v crate). Proces běží ve vlastní procesní skupině s prázdným env (jen
 `PATH`, `HOME`/`TMPDIR` = pracovní adresář, `LANG`, `SY_RUN_ID`, `SY_COMMAND`, parametry,
-`env` a `env_from`), `cwd` `{SY_RUNNER_WORKDIR}/{run_id}` (`0700`), stdin `/dev/null`. Při
+`env` a proměnné scope z `vars`), `cwd` `{SY_RUNNER_WORKDIR}/{run_id}` (`0700`), stdin `/dev/null`. Při
 `max_duration`, `cancel` (Stop, watchdog serveru, revokace) i ukončení daemonu dostane skupina
-`SIGTERM` a po grace `SIGKILL`. Výstup maskuje runner i server proti `env_from` (i přes ořez),
+`SIGTERM` a po grace `SIGKILL`. Výstup maskuje runner i server proti hodnotám proměnných scope a setup credentialům (i přes ořez),
 živé řádky jdou do `run_events`. **Schválení commandu = spuštění kódu na runnerech** s jeho
 labely; kód má práva uživatele daemonu (O4, bez `RUN_AS`). Nástroje dodá odvozený image
 (`examples/Dockerfile.commands`). Server zůstává `PR_SET_DUMPABLE=0`.
@@ -382,8 +383,8 @@ I1 (skript volá jen deklarované definice), I2, I3 (rozšířeno na commandy), 
 o `max_duration` a `max_budget_usd`) platí. I4 platí s vědomými výjimkami: přihlášení Claude CLI
 provozovatele runneru (switchyard ho nikdy nemá, Q2), run token agenta (jen v env, `.mcp.json`
 ho jen odkazuje), git token (jen v `GIT_CONFIG_*` env procesu `git` v kroku `checkout`, nikdy
-v `.git/config`), token externího MCP (později) a `env_from` commandu (raw credential `token`/`app` instance jde jen v rámci `lease`
-na runner a do env procesu, F4/F6). Výstup commandů maskuje runner i server (i přes hranici
+v `.git/config`), token externího MCP (později) a proměnné scope ve `vars` commandu nebo agenta (F12: zapečetěné v `scope_vars`, jen pro
+zápis; hodnota jde jen v rámci `lease` na runner a do env procesu). Výstup commandů maskuje runner i server (i přes hranici
 ořezu) a do `runs.*` ani `run_events` se credential nedostane. I3 platí pro commandy: hodnota
 parametru je vždy jen proměnná prostředí, nikdy text skriptu (F6).
 Veřejné `service` default headers nesmí obsahovat citlivé názvy (`Authorization`, `*-Key`, `*-Token`,

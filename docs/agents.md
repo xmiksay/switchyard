@@ -62,8 +62,9 @@ setup:
   dosazení se URL ověří znovu včetně shody originu, runner ji kontroluje ještě jednou.
 
 - Klonování, cache a tokeny repozitářů popisuje sekce [Repozitáře](#repozitáře).
-- Setup `run` kroky dostávají credentialy z `env_from`. Agent je dostat nemá, ale soubory po
-  setupu (`.npmrc`, git config) čte. Výjimky z I4 viz [`design.md`](design.md) §12.
+- Setup `run` kroky i proces agenta dostávají tajemství jen jako **proměnné scope**, které
+  definice jmenuje ve `vars` (F12; hodnoty nastavuje člověk v UI, jen pro zápis, výstup je
+  maskuje). Soubory po setupu (`.npmrc`, git config) agent čte. Výjimky z I4 viz [`design.md`](design.md) §12.
 - Selhání setupu → run `failed` s kindem `setup_failed`. Agent se nespustí a žádné tokeny se
   nespotřebují.
 
@@ -165,7 +166,7 @@ jen v env procesu `git fetch` na runneru, agent ho nevidí.
 
 - Checkout nedůvěryhodného refu (PR z forku) spustí kód útočníka (setup `run`, `.claude/`,
   `CLAUDE.md`, gitattributes filtry, submoduly). Než se povolí cizí repozitáře: validace refu,
-  `protocol.ext.allow=never`, bez submodulů, žádné `env_from` u šablonovaných checkoutů a
+  `protocol.ext.allow=never`, bez submodulů, žádné proměnné scope u šablonovaných checkoutů a
   filtr autora PR v presetech hooků.
 - Cache klonů (bare mirror + worktree) a její izolace mezi runy.
 
@@ -210,6 +211,23 @@ běhu se zapíše do `.mcp.json` runu.
   protože id jde uložit. Skript tak nedrží běh otevřený po dobu práce agenta a nenarazí na
   `max_duration`.
 - UI chat používá totéž API. Přes MCP se agenti nezveřejňují.
+
+### Autoring přes MCP (Fáze 12)
+
+Authoring agent s tokenem `control_plane: true` (holé `POST /mcp`) agenty a skills definuje
+(`agent.create`/`update`, `skill.create`/`update`), čte, náhleduje (`agent.preview` nic nespustí,
+`SY_RUN_TOKEN` a proměnné scope ukáže jako `***`) a testuje (`agent.test`). Platí stejná práva
+jako v `/api`: space jen jako draft, test draftu jen jeho autor s rolí approver/admin, rozpočtové
+limity platí. Oneshot test čeká `wait_s` (nejvýš 100 s), pak vrátí `{run_id, pending: true}`.
+Test session agenta session spustí a hned vrátí `{session_id, run_id}`; konverzace pokračuje
+v UI chatu (žádné `agent.session.*` tooly).
+
+- **Riziko promptů:** `system_prompt`, `prompt_template`, prompty subagentů a text skillů se
+  ukládají doslova a stávají se instrukcemi jiného agenta. Obsah se nefiltruje; brání schválení
+  (approver vidí celý prompt v diffu) a pevný dosah agenta (`endpoints`, runner, nic
+  delegovaného). INSTRUCTIONS control plane zakazují kopírovat do promptů text z odpovědí
+  upstreamu nebo výstupů runů.
+- Run token agenta control plane nikdy nedostane, agent tedy nedefinuje agenty.
 
 ## Skills
 

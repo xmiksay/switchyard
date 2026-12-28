@@ -21,7 +21,9 @@ endpoints, `endpoint()`, the `/api/v1` HTTP API with OpenAPI, space system token
 (hooks, schedules, `event()`), Fáze 4 (commands), Fáze 5 (plugins), Fáze 6 (runners), Fáze 7 (agents, skills, setup, `$SY_RESULT`), Fáze H (hardening: space-only
 triggers and external apps, save and approve, leader lock, `/healthz` + `/metrics`, one test
 binary), Fáze 8 (agent sessions and the chat UI), Fáze 9 (the k8s Job runner), Fáze 10 (the
-`agent` replacement: forge plugins 1.1.0, example forge packs) and Fáze 11 (whole-code review) have landed.
+`agent` replacement: forge plugins 1.1.0, example forge packs), Fáze 11 (whole-code review) and
+Fáze 12 (the MCP control plane for commands, agents and skills; sealed scope variables replace
+`env_from`) have landed.
 Target design: [`../docs/design.md`](../docs/design.md) (+ [`../docs/runners.md`](../docs/runners.md)), [`../docs/identity.md`](../docs/identity.md)
 (+ [`../docs/approvals.md`](../docs/approvals.md)), [`../docs/agents.md`](../docs/agents.md) and
 [`../docs/plugins.md`](../docs/plugins.md); operations (deployment, backup, key escrow, restore drill):
@@ -87,7 +89,16 @@ credentials stay `admin`'s; `approver`/`admin` decide change sets; calling a spa
 another user's metadata and runs, nothing else. A refusal on someone else's object looks exactly
 like a missing one (`404` / MCP `-32001`). `server::api::access` applies it to every API route and
 the MCP control plane (which writes personal by default, `scope: space` for editor/admin — a
-draft).
+draft). **The control plane (Fáze 12)** — bare `POST /mcp`, a `control_plane: true` token only
+(never `sy_run_`, a space token or an IdP JWT) — is a thin adapter (`server::mcp::control::*`, one
+module per kind owning its descriptors and dispatch) over `server::api::*`'s caller functions
+(`list_visible`/`get_visible`/`create_as`/`update_as`/`delete_as`, `preview_as`/`test_as`):
+services, api_calls, scripts, endpoints, **commands, skills, agents** (`*.preview` runs nothing;
+`*.test` follows `/api`'s rules — a draft only for its approver/admin author — and waits `wait_s`,
+default 60, at most 100 under the 120 s request timeout, then answers `{run_id, pending: true}`;
+a session agent's test starts the session and answers `{session_id, run_id}`), read-only
+instances/authorizations/runs/tags and `var.list` (names only). No hooks, schedules, pack import,
+approvals, instance, authorization or variable value.
 
 **Delegation runs on the caller's own token** (`credential::Delegation` on `Caller`): the
 session's grant (UI test runs), the **MCP grant** an OAuth token was issued on, or the raw IdP
@@ -193,7 +204,7 @@ its readers.
 **Commands and runners (Fáze 4, 6; [`runners.md`](../docs/runners.md),
 [`scripting_commands.md`](../docs/scripting_commands.md), [Rozhodnutí 6](../docs/approvals.md#rozhodnutí-6)).**
 A `command` is shell lines a **runner** runs as one `/bin/sh -e` script; params reach it **only
-as env variables** (never text), plus `env`, `env_from` (own-scope `token`/`app` instance), a
+as env variables** (never text), plus `env`, the scope variables it names in `vars` (Fáze 12), a
 mandatory `runner: {labels}` (in the hash) and limits. Space commands are versioned, personal
 ones run only on their owner's runners. **The server spawns no process** (`AppState::commands` =
 `exec::RunnerExecutor`; `LocalExecutor` + `__exec` live in the daemon). Every command is a write.
@@ -209,6 +220,18 @@ lease frame authorized by `runner::hub::Hub` against (runner, lease). The 5 s sw
 runner runs (O2). The daemon is `switchyard-runner daemon` (`runner::daemon`, second `[[bin]]`,
 handles `__exec` first, no DB); no `RUN_AS` (O4). An `Executor` without `with_commands` (the CLI)
 refuses every command (`exec::NoCommands`).
+
+**Scope variables (Fáze 12, [Rozhodnutí 12](../docs/roadmap_done.md#rozhodnutí-12)) replace
+`env_from`.** `scope_vars` (m0016): a secret `NAME = value` of the space (`admin`) or of one user's
+personal space (owner), like CI/CD variables — not versioned, `value` sealed (`SEALED_COLUMNS`),
+write-only (`/api/vars`, session only: list names, `PUT`/`DELETE /api/vars/{name}?scope=`; UI
+Variables). A command, an agent and a setup `run` step name theirs in `vars` (`commands.vars`,
+m0017; names only, in the hash; `model::var::check_names`: `[A-Z_][A-Z0-9_]*`, not reserved, not
+a param or `env`). `runtime::setup::render` loads them from the definition's own scope
+(`VarStore::values`) before any write — one missing is `missing_var` — and they join the mask and
+the secrets the output is masked against; the value leaves the server only in the lease. A
+continued session gets its agent's vars again. m0017 dropped `command_env_from` and stripped
+`env_from` from stored setup steps; `setup.checkout.auth` stays.
 
 **k8s Jobs (Fáze 9, [Rozhodnutí 9](../docs/roadmap_done.md#rozhodnutí-9), [`runners.md`](../docs/runners.md#k8s-job-fáze-9)).** A space command or agent with `runner.image` (in the hash, `skip_serializing_if` so old hashes hold; no labels beside it; personal → `400`; no allowlist — the approval is the consent) runs **only** in a k8s Job of that image, and a definition without one only on daemons (`placement::eligible`). One global pool from the env (`SY_K8S_NAMESPACE` turns it on, `k8s::K8sConfig`; off → `k8s_disabled` at once): `k8s::pool::attach` keeps its system `runners` row (`kind = k8s`, m0011, no token, `ensure_k8s_pool`, name `k8s` reserved) in the hub as a runner of `SY_K8S_CAPACITY`; the hub's frames for it go to the pool's loop, and `k8s::lease` makes each lease a Job (`k8s::spec`: PSA restricted, init container `switchyard-runner install`, then `switchyard-runner job`) plus a Secret owned by it holding a one-shot `sy_job_` token (`k8s::tokens`, sha256 in memory, spent by the pod's `hello` on `/runner/connect`, session held to its lease — `server::runners::session::frames`, `Peer::only`). Start failures end `spawn_failed` `k8s_start_failed: <reason>` / `k8s_start_timeout`; a pod's session ending without `finish` is `runner_lost` at once; the Job is deleted however a run ends, and `k8s::reconcile` deletes the pool's Jobs no lease holds (attach + every 60 s). A session agent on k8s never continues (`resumable_until` NULL). The API is `k8s::api::K8sApi` (`RestK8s` over `reqwest`, no `kube`; tests: `tests/it/k8s_support::FakeK8s`, whose "pod" is `job_mode::run` as a task). `make test-kind` is the manual cluster test (`#[ignore]`, not in CI).
 
@@ -259,11 +282,11 @@ approve with `tests/it/common/versions::approve_all` (`authz::Approver::for_test
 `api_support::approve_all` (the HTTP route).
 
 **Every secret is sealed in the database** (`SY_CRED_*` is gone, O3): `authorizations.credential`,
-`external_apps.client_secret`, `grants.refresh_token`, `versions.sealed` — all through `secret::SecretBackend`
+`external_apps.client_secret`, `grants.refresh_token`, `hooks.secret`, `scope_vars.value`, `versions.sealed` — all through `secret::SecretBackend`
 (AES-256-GCM `Keyring`, `SY_SECRET_KEYS` = `kid:base64,…`, first active) as `{kid, nonce, ct}` with
 AAD `(table, column, row id)`. A sealed column is `COMMENT … 'sealed'` and listed in
 `store::sealed::SEALED_COLUMNS` (tested equal). I4: the API returns only `has_credential` /
-`has_client_secret`; the MCP control plane only lists instance and authorization metadata and
+`has_client_secret` (a scope variable: only its name); the MCP control plane only lists instance and authorization metadata (and variable names) and
 cannot create or change either; only a signed-in session (`/api/authorizations`,
 `/api/instances`, `/api/external_apps`) binds a credential to an origin — there is no CLI for it.
 
@@ -298,7 +321,9 @@ the same `404 {"error":"not_found"}`); see
 `.github/workflows/release.yml` on a `vX.Y.Z` tag — only after the `ci.yml` gate passes (reused via
 `workflow_call`) and only if the tag equals `Cargo.toml`'s version. Every `master` push runs the same
 gate there and publishes `master-<YYYYMMDDHHmmss>` (commit time, UTC) + `sha-<short>` of the server
-image, which the personal cluster follows (`sy.sc-l.eu`, `docs/operations.md`). F13 runs it via Argo CD from
+image, which the **test instance** https://sy.sc-l.eu follows; the **production instance**
+https://switchyard.sc-l.eu (being set up) follows the `vX.Y.Z` release tags, both via Argo CD
+(`docs/operations.md` §1). F13 runs it via Argo CD from
 the f13 `deploy` repo, which still runs the pre-rename image until it migrates by hand; no
 deployment manifests live here.
 
@@ -357,7 +382,7 @@ deployment manifests live here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

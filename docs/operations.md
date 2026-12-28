@@ -33,12 +33,20 @@ Scrape config:
     - targets: ["switchyard.switchyard.svc:8080"]
 ```
 
-### Nasazení https://sy.sc-l.eu
+### Instance: testovací https://sy.sc-l.eu, produkční https://switchyard.sc-l.eu
 
-Živá instance na osobním k8s clusteru sleduje `master`: `release.yml` po zeleném gate publikuje
-`ghcr.io/xmiksay/switchyard:master-<YYYYMMDDHHmmss>` (+ `sha-<short>`) a Argo CD Image Updater
-nasadí nejnovější `master-…`. Jen server: žádný k8s runner pool (`SY_K8S_*` nenastaveno), commandy
-a agenti čekají ve frontě na runner.
+Obě běží na osobním k8s clusteru přes Argo CD a Image Updater:
+
+- **Testovací https://sy.sc-l.eu** sleduje `master`: `release.yml` po zeleném gate publikuje
+  `ghcr.io/xmiksay/switchyard:master-<YYYYMMDDHHmmss>` (+ `sha-<short>`) a Image Updater nasadí
+  nejnovější `master-…`.
+- **Produkční https://switchyard.sc-l.eu** sleduje release tagy `vX.Y.Z` (obraz `X.Y.Z`, Image
+  Updater jen na ně), také přes Argo CD. **Zakládá se** — dokud nestojí, je jedinou instancí
+  testovací.
+
+Jen server: žádný k8s runner pool (`SY_K8S_*` nenastaveno), commandy a agenti čekají ve frontě
+na runner. Níže popsaná konfigurace je testovací instance; produkční má vlastní Application,
+Secret, databázi a OIDC klienta stejného tvaru.
 
 - **Sourcelab/deploy** (git.sc-l.eu, Argo CD): chart `charts/switchyard` (nesecretní env včetně
   `SY_BASE_URL` a `SY_OIDC_PERMS_CLAIM=roles`, Ingress s HTTP-01 certifikátem), Application
@@ -135,12 +143,13 @@ v [`examples/k8s/`](../examples/k8s/):
   `docker`, `TEST_DATABASE_URL`) založí cluster `sy-test`, nahraje `switchyard-runner:dev`,
   aplikuje manifesty a spustí `k8s_kind` testy; na konci ověří, že nezůstal Job ani Secret.
 
-## 8. Přechod z `agent` (Fáze 10)
+## 8. Forge agent (Fáze 10)
 
-Náhradu tvoří plugin `github` nebo `gitlab` (stavební kameny) a vzorový pack
+Forge agenta tvoří plugin `github` nebo `gitlab` (stavební kameny) a vzorový pack
 [`examples/forge/`](../examples/forge/) (agent `forge-*-coder`, skill `forge-reply`, handler
 `forge-*-handler`; [Rozhodnutí 10](roadmap_done.md#rozhodnutí-10)). Agent odpovídá komentářem,
-nepushuje.
+nepushuje. **Z `agent` se nic nemigruje ani nepřepíná:** `agent` už neběží, hooky a webhooky
+se zakládají nově.
 
 1. **Instalace:** Pluginy → `github` / `gitlab` (u GitLabu `base_url`), token (GitHub:
    fine-grained PAT jen na vybraná repa, Issues + Pull requests read/write, Contents read;
@@ -153,16 +162,8 @@ nepushuje.
 3. **Hook:** `github-events` / `gitlab-events` → cíl handler, `limits.max_concurrent: 1`, secret,
    zapnout. Ve forge přidat webhook na URL hooku se secretem (GitHub: Issues, Issue comments,
    Pull requests, Pull request reviews; GitLab: issues, comments, merge requests).
-4. **Souběh s `agent`:** oba webhooky mohou na repu běžet zároveň, pokud se jejich spouštěče
-   neprotínají — switchyard s jiným botem nebo labelem (`TRIGGER_LABEL`) než `agent`. Ověřit na
-   testovacím issue (přiřazení botovi, zmínka `@bot`), že přijde komentář a session je v UI
-   (Agents → session).
-5. **Přepnutí:** v handleru nastavit spouštěče, které dřív obsluhoval `agent` (přiřazení,
-   label, zmínka), smazat webhook `agent` na repech, vypnout jeho automatickou registraci
-   webhooků (`PUBLIC_BASE_URL` v jeho env) a zastavit a zakázat jeho systemd unit. Jeho DB se
-   nemigruje.
-6. **Návrat zpět:** vypnout hook switchyardu (`enabled: false`), znovu zapnout unit `agent` s
-   `PUBLIC_BASE_URL` (webhooky si zaregistruje), případně ručně vrátit jeho webhook.
+4. **Ověření:** na testovacím issue (přiřazení botovi, zmínka `@bot`) přijde komentář a session
+   je v UI (Agents → session). Vypnutí: hook `enabled: false`.
 
 **Přijaté riziko:** agent smí komentovat kdekoli, kam token dosáhne. Proto token jen na
 vybraná repa. Co agenta spustí, rozhoduje mapování v handleru, ne autor události; vlastní bot je

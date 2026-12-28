@@ -337,7 +337,12 @@ obecné role. Platí jen pro space, v osobním prostoru má vlastník všechno a
   zablokovaného iniciátora (a odvolaného space tokenu).
 - **MCP control plane** (holé `/mcp`) zapisuje do osobního prostoru volajícího; `editor` a
   `admin` smí parametrem `scope` i do space, ale jen jako draft (2c; přechod 2a/O6 skončil).
-  Schválit přes něj nejde nic.
+  Schválit přes něj nejde nic. Od F12 v něm vznikají i commandy, agenti a skills; náhled
+  (`*.preview`) smí každý čtenář, test-run (`*.test`) má stejná pravidla jako `/api`: vlastní
+  osobní definice, schválená space jen approver/admin, draft jen jeho autor s rolí
+  approver/admin. Instance, autorizace ani hodnoty proměnných scope nezakládá ani nemění
+  (`var.list` vrací jen jména). Run token agenta (`sy_run_`) control plane nikdy nedostane, agent
+  tedy nedefinuje agenty.
 - Pokud cílové API kontroluje jen scope a cílová app nemá Assignment required, OBO dá
   přístup každému. Endpointy s takovými delegovanými instancemi se pak udělují úzce stejně
   jako aplikační.
@@ -360,7 +365,7 @@ Schvalování (definer rights, balíčky, hash) a verze space věcí (piny, sady
 - **Žádný credential z env (2b, O3).** `SY_CRED_*` je pryč: každý secret je zapečetěný v DB.
   Jedinou výjimkou je client secret login IdP (`SY_OIDC_CLIENT_SECRET`), konfigurace provozovatele.
 - **Run token agenta (F7)** `sy_run_…` (sha256 v `runs.run_token_hash`): jen během runu, jen `/mcp/{endpoint}` jeho endpointů (space: `Subject::RunToken`, osobní: vlastník zúžený na ně), nikdy `/api/v1` ani control plane, bez delegace.
-- **Command nevidí env serveru ani runneru (F4, F6)**: běží jen na runneru s prázdným env. Jen `env_from` předá raw credential `token`/`app` instance (výjimka z I4) — server ho pošle jen tomuto runneru v rámci `lease`; runner token (`sy_runner_`, v DB jen sha256) neotevře nic jiného než `/runner/connect` ([Rozhodnutí 6](approvals.md#rozhodnutí-6)).
+- **Command nevidí env serveru ani runneru (F4, F6)**: běží jen na runneru s prázdným env. Jen proměnné scope, které definice jmenuje ve `vars` (F12, zapečetěné v `scope_vars`, jen pro zápis), dostane proces jako tajemství (výjimka z I4) — server je pošle jen tomuto runneru v rámci `lease` a výstup je maskuje; git token checkoutu jde jen do procesu gitu; runner token (`sy_runner_`, v DB jen sha256) neotevře nic jiného než `/runner/connect` ([Rozhodnutí 6](approvals.md#rozhodnutí-6)).
 - **Šev `SecretBackend` (2b).** Pečetění a otevírání jde přes trait `secret::SecretBackend`;
   dnes jediná implementace je lokální keyring. Vault/OpenBao Transit je **volitelná budoucí**
   komponenta (encrypt/decrypt/rewrap a rotace klíče v Transitu, šifrované hodnoty dál v

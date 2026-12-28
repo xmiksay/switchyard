@@ -16,9 +16,13 @@ commandy od ní běží jen na runnerech) a **Fáze 7** (agent oneshot, skills, 
 [Rozhodnutí H](roadmap_done.md#rozhodnutí-h)) a **Fáze 8** (session a chat UI,
 [Rozhodnutí 8](roadmap_done.md#rozhodnutí-8)), **Fáze 9** (k8s Job runner,
 [Rozhodnutí 9](roadmap_done.md#rozhodnutí-9)), **Fáze 10** (náhrada `agent`,
-[Rozhodnutí 10](roadmap_done.md#rozhodnutí-10)) a **Fáze 11** (review celého kódu) jsou hotové.
-Další krok je **první nasazení** (služba zatím nasazená není): ruční přepnutí webhooků z `agent`
-podle runbooku v [`operations.md`](operations.md) §8, odložené z Fáze 10.
+[Rozhodnutí 10](roadmap_done.md#rozhodnutí-10)), **Fáze 11** (review celého kódu) a **Fáze 12**
+(MCP control plane pro commandy, agenty a skills; proměnné scope místo `env_from`,
+[Rozhodnutí 12](roadmap_done.md#rozhodnutí-12)) jsou hotové.
+Další krok je **první nasazení**: testovací instance https://sy.sc-l.eu sleduje tagy `master-*`,
+produkční https://switchyard.sc-l.eu (release tagy `vX.Y.Z`, také Argo CD) se zakládá
+([`operations.md`](operations.md) §1). Z `agent` se nic nemigruje ani nepřepíná: `agent` už
+neběží, hooky forge agenta se založí nově ([`operations.md`](operations.md) §8).
 Delegace přes vlastní OAuth server ([`identity.md`](identity.md) §2) je potvrzená. Vědomě odložené: git pro nedůvěryhodné repozitáře, otázky agenta, chat přes
 pluginy, stdio MCP, kvóty.
 

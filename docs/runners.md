@@ -40,7 +40,7 @@
 - Osobní runner, jehož vlastník neprojde `principal::load_principal` (disable, ztráta
   `member`, TTL práv), se nepřipojí (`401`) a připojený ho sweep odpojí.
 - **Přijatá důvěra:** runner, jeho provozovatel a schvalovatelé jsou důvěryhodní. Provozovatel
-  vidí do runů na runneru (credentialy z `env_from`). Výsledek a `exit_code` hlášené runnerem
+  vidí do runů na runneru (proměnné scope ve `vars`, git token checkoutu). Výsledek a `exit_code` hlášené runnerem
   server přijímá.
 - **Uživatel OS (O4):** žádné `RUN_AS`. Kód commandu má stejná práva jako daemon, včetně
   čtení token souboru. Daemon proto běží pod **vyhrazeným uživatelem**, který nic jiného

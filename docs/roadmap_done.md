@@ -281,8 +281,8 @@ api_call. Provoz vedle `agent`, přepnutí webhooků a vypnutí `agent`.
 **Hotová** ([Rozhodnutí 10](#rozhodnutí-10)): pluginy `github`/`gitlab` 1.1.0, vzorové packy
 [`examples/forge/`](../examples/forge/), e2e hook → handler → session → checkout → poznámka přes
 api_call nad falešným GitLabem (`tests/it/forge_e2e.rs`), runbook v
-[`operations.md`](operations.md) §8. Ruční přepnutí na reálném GitHubu a GitLabu se
-**odkládá do nasazení**: služba zatím nasazená není, ověří se při prvním nasazení podle runbooku.
+[`operations.md`](operations.md) §8. Ruční přepnutí z `agent` **odpadlo** (Fáze 12): `agent` už
+neběží, hooky se při nasazení zakládají nově.
 
 #### Rozhodnutí 10
 
@@ -329,3 +329,52 @@ cokoli; skript bez něj neprojde parserem). Zapamatovaný OAuth souhlas platí j
 executorem, `<input>` blok neuzavřitelný vstupem, meze regexů), robustnost session agentů
 (fronta, settle, pokračování a jeho vrácení), runnerů a k8s poolu, SPA (stránkované čtení
 výstupu, `singleFlight` s dočtením) a odstranění duplicit.
+
+### Fáze 12 — MCP control plane: commandy, agenti, skills + proměnné scope
+Authoring agent (Claude Code s tokenem `control_plane: true`) přes holé `POST /mcp` definuje, čte,
+náhleduje a testuje commandy, agenty a skills se stejnými právy jako `/api`. Žádné nové HTTP
+routy kromě `/api/vars`; control plane zůstává tenký adaptér nad `server::api::*`. `env_from`
+nahradily zapečetěné **proměnné scope**.
+**Hotovo:**
+- `command.*` (list/get/create/update/delete/preview/test), `skill.*` (list/get/create/update/
+  delete), `agent.*` (list/get/create/update/delete/preview/test) a `var.list`; endpoint items
+  `command`/`skill` a manifesty skriptu `commands`/`agents` v descriptorech; INSTRUCTIONS
+  (druhy definic, „Running code“, tajemství a prompty).
+- Handlery `/api` jsou jednořádky nad sdílenými funkcemi (`list_visible`, `get_visible`,
+  `create_as`, `update_as`, `delete_as`, `preview_as`, `test_as`), takže práva jsou totožná.
+- Test čeká `wait_s` (výchozí 60, nejvýš 100 s pod 120 s timeoutem routeru), pak
+  `{run_id, pending: true}`; run běží dál a čte se přes `run.get`.
+- Proměnné scope: tabulka `scope_vars` (m0016, `value` v `SEALED_COLUMNS`), `/api/vars` (jen
+  session), stránka Variables v UI; `vars` v commandu (m0017 `commands.vars`), agentu a setup
+  `run` kroku; `missing_var` před během; maskování runnerem i serverem. m0017 smazal
+  `command_env_from` a `env_from` z uložených setup kroků i verzí.
+- Testy: `tests/it/mcp_control_plane_commands.rs`, `mcp_control_plane_agents.rs`,
+  `vars_api.rs`, migrace m0017, `route_table`/`route_authz` s `/api/vars`; run token na holém
+  `/mcp` odmítnut, žádná odpověď toolu nenese `sy_run_`.
+**Hotová** ([Rozhodnutí 12](#rozhodnutí-12)).
+
+#### Rozhodnutí 12
+
+- **Q1 `env_from` → zrušen všude** (command, `setup.run`, API, UI, pack, docs, testy). Náhradou
+  jsou proměnné scope jako CI/CD variables (GitLab variables, GitHub secrets): osobní (vlastník)
+  a space (`admin`) `NAME = hodnota`, hodnota vždy tajná (zapečetěná, jen pro zápis, po uložení
+  jde jen přepsat nebo smazat), **neverzované**, jména `[A-Z_][A-Z0-9_]*` mimo rezervovaná,
+  unikátní per scope, s `updated_at`/`updated_by`. Definice je jmenuje ve `vars` (jen jména,
+  v hashi a diffu), jméno nesmí kolidovat s `env` ani parametrem. Space definice čte jen space
+  proměnné, osobní jen vlastníkovy. Hodnota opouští server jen v `lease` framu. `env` zůstává,
+  `setup.checkout.auth` také. Bez environment scopes, protected/file proměnných a dědění.
+- **MCP a proměnné:** jen `var.list` (jména a scope); zápis hodnot přes MCP ne.
+- **Q2 draft test runy z MCP: jako `/api`** (O6: autor draftu s rolí approver/admin), sdílené
+  `test_as`.
+- **Q3/Q4 agenti z MCP:** `agent.test` pro oneshot ano (rozpočtové limity platí); pro session
+  agenta session spustí a vrátí `{session_id, run_id}` bez čekání, pokračuje se v UI. Žádné
+  `agent.session.*` tooly.
+- **Q5 rozsah:** jen commandy, agenti, skills a `var.list`. Hooky, plány a import packu ne.
+- **Q6 `permission_mode: bypassPermissions` z MCP: povolen** (jako v `/api`), žádný guard
+  v adaptéru.
+- **Implementace:** `RunStep.vars` a `AgentSpec.vars` jsou `skip_serializing_if` prázdné, takže
+  hashe definic bez proměnných se nemění. Pokračování session načte proměnné agenta znovu (bez
+  setupu). Neschválená setup instance commandu teď dělá draft commandu „neschváleným“ (dřív to
+  dělala `env_from` instance), stejně jako u agenta. Export packu commandu nese i jeho setup
+  instance (validace packu je vyžaduje).
+

@@ -64,12 +64,25 @@ authorizations are space-only (`admin`).
 **Commands** (roadmap Fáze 4, Fáze 6) are shell scripts — a list of lines run as one `/bin/sh -e`
 script, like a CI job — that **runners** run as tools; the server itself spawns no process. Typed
 parameters reach the script only as environment variables (never as text), plus an empty
-environment, `env_from` credentials (masked in the output, live lines too), a working directory per
-run, hard limits and a kill of the whole process group. Every command names its runners by labels
+environment, the **scope variables** it names in `vars` (masked in the output, live lines too), a
+working directory per run, hard limits and a kill of the whole process group. Every command names its runners by labels
 (`runner: {labels}`); without a matching runner online a run waits its `queue_ttl`, then expires.
 **Approving a command lets it run on those runners** with the daemon's user and network, so
 production should set `SY_APPROVAL_FOUR_EYES=true`. A personal command runs only on its owner's own
 runner. See [`docs/scripting_commands.md`](docs/scripting_commands.md).
+
+**Scope variables** (Fáze 12) are the secrets a command or agent gets, like CI/CD variables: set
+one in the UI (Variables, or `PUT /api/vars/{NAME}?scope=personal|space`) — the value is sealed
+in the database and never shown again, only replaced or deleted. A space variable is `admin`'s, a
+personal one its owner's; neither is versioned. A definition names the ones its process receives
+(`vars: [GITHUB_TOKEN]`) and reads only its own scope's; a missing one refuses the run
+(`missing_var`) before anything runs.
+
+**Authoring over MCP.** A token minted with `control_plane: true` reaches bare `POST /mcp`: tools
+to define and test services, api_calls, scripts, endpoints, commands, skills and agents
+(`command.*`, `skill.*`, `agent.*` with `*.preview` and `*.test`) under exactly the `/api` rules
+— a space write is only a draft, a test of a draft only for its approver/admin author — plus
+`var.list` (names only). It never creates instances, authorizations or variable values.
 
 **Runners** (Fáze 6, [`docs/runners.md`](docs/runners.md)): register one in the UI (Runners) or with
 `switchyard runner add --space --name build-1 --labels linux,dig` — the token is printed once — put
@@ -151,7 +164,7 @@ plugin, then import the example pack [`examples/forge/`](examples/forge/) (`swit
 --space examples/forge/github-agent.pack.yaml`), adapt its bot name, trigger label, runner and
 budgets, approve, and point the plugin's hook at its handler. An issue assigned to the bot,
 labelled, or mentioning `@bot` starts a session agent with the repository checked out; later
-mentions go into the same session; the agent answers with a comment. Runbook:
+mentions go into the same session; the agent answers with a comment. Setup:
 [`docs/operations.md`](docs/operations.md) §8.
 
 Then point a client at it:
@@ -246,8 +259,9 @@ non-zero after the pool's connect timeout (~30 s). Runtime configuration is all 
 and pushes `ghcr.io/xmiksay/switchyard:X.Y.Z` (+ the runner image) — no `latest`. Every push to
 `master` reruns the same gate in that workflow and then pushes the server image as
 `master-<YYYYMMDDHHmmss>` (the commit time in UTC, so the tags sort alphabetically) and
-`sha-<short>`; the personal cluster's Argo CD Image Updater follows the newest `master-…`
-(see `docs/operations.md`, *Nasazení*). The package is public (no pull secret).
+`sha-<short>`; the test instance https://sy.sc-l.eu (Argo CD Image Updater) follows the newest
+`master-…`, the production instance https://switchyard.sc-l.eu (being set up) the `X.Y.Z` release
+tags (see `docs/operations.md` §1). The package is public (no pull secret).
 
 The F13 deployment lives in the f13 `deploy` repo (Argo CD); it still runs the pre-rename image
 and moves to switchyard later, by hand (see `docs/roadmap.md`). Argo CD

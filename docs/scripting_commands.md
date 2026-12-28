@@ -21,6 +21,9 @@ must be in the script's **`commands` manifest** (`script_commands`, I1 extended)
 script's own scope: a space script names space commands, a personal script its owner's personal
 commands. `args` of `()` mean `#{}`.
 
+A command can also be defined, previewed and test-run over the MCP control plane
+(`command.create`, `command.preview`, `command.test`; a space one only as a draft).
+
 ## What a command is
 
 ```yaml
@@ -29,7 +32,7 @@ commands:
     script:
       - 'dig +short "$name" MX'
     params: [{name: name, type: string, required: true, pattern: "[a-z0-9.-]+"}]
-    env_from: {TOKEN: dns-api}
+    vars: [DNS_TOKEN]
     runner: {labels: [linux, dig]}
     max_duration_ms: 30000
     queue_ttl_ms: 60000
@@ -58,13 +61,13 @@ commands:
 - **Setup (Fáze 7).** `setup` steps run first in the run's workspace (`$SY_WORKSPACE`, the
   script's cwd): `checkout` (`url` — https, its origin the `auth` instance's; `ref` static or
   `{param: x}` with a `pattern`; `path`; `depth`; `auth` a `token`/`app` instance whose token
-  reaches only that `git`; `username`) and `run` (shell lines, `cwd`, `env`, `env_from`,
+  reaches only that `git`; `username`) and `run` (shell lines, `cwd`, `env`, `vars`,
   `max_duration_ms`; the params as variables). A failing step is `setup_failed`.
 - **Parameters are variables, never text.** Each param's value reaches the process only as the
   environment variable of its name (`"$name"` in the script) — it is never interpolated into the
   script, so `"a; rm -rf /"` is just a value. Strings verbatim, numbers and booleans as their JSON
   text, a `string_array` one item per line. Names match `[A-Za-z_][A-Za-z0-9_]*`, may not shadow
-  an `env`/`env_from` variable, and never take a reserved name (`PATH`, `HOME`, `TMPDIR`, `LANG`,
+  an `env` variable or a name in `vars`, and never take a reserved name (`PATH`, `HOME`, `TMPDIR`, `LANG`,
   `SHELL`, `IFS`, `ENV`, `BASH_ENV`, … any `SY_*` or `LD_*`).
 - **Values are checked before anything runs.** Type and `enum` as for every tool; `pattern` (a
   regular expression the whole value — each array item — must match); no NUL; no newline in an
@@ -73,14 +76,16 @@ commands:
 - **Environment.** Empty but for `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` and `TMPDIR` (the
   run's own `0700` working directory on the runner, removed afterwards), `LANG=C.UTF-8`,
   `SY_RUN_ID`, `SY_COMMAND`, the parameters, the static `env` (not a secret — it is versioned and
-  in every diff) and `env_from`: variable → instance of the command's scope whose **raw
-  credential** it receives (a `token` authorization's value or an `app` authorization's access
-  token; never `delegated` or `none`). A credential leaves the server only in the runner's
-  `lease` frame. Nothing of the runner's own environment.
+  in every diff) and the **scope variables** named in `vars` (Fáze 12): secrets of the command's
+  own scope — the space's for a space command, the owner's for a personal one — set by a human
+  in the UI (Variables, `/api/vars`; write-only, sealed, not versioned). Only the names are in
+  the definition (in the hash and every diff; `[A-Z_][A-Z0-9_]*`, not reserved, not a param or
+  an `env` name). A variable that is not set refuses the run (`missing_var`) before anything is
+  written or dispatched. A value leaves the server only in the runner's `lease` frame. Nothing
+  of the runner's own environment.
 - **Runner.** `runner: {labels}` is mandatory: any runner of the command's scope carrying every
   label (none: any runner of that scope). No such runner free within `queue_ttl` → `expired`.
-  There is no git checkout in Fáze 6 — a line with a token from `env_from` does it (repository
-  setup arrives with agents' `setup` in Fáze 7).
+  A git checkout is a `setup` step (its instance's token reaches only `git`).
 - **Limits.** Mandatory `max_duration` (capped by `SY_COMMAND_MAX_DURATION`) and `queue_ttl`,
   `max_output_bytes` per stream (capped by `SY_COMMAND_MAX_OUTPUT_BYTES`). On the runner the
   shell runs in its own process group through the `__exec` shim with `RLIMIT_CORE=0`,
@@ -94,8 +99,8 @@ commands:
 ## Output and masking
 
 stdout and stderr are read in full (the process never blocks on a full pipe) but only the first
-`max_output_bytes` (plus the longest credential) are kept; every occurrence of an `env_from`
-credential becomes `***`; then each stream is cut to `max_output_bytes` **in the original byte
+`max_output_bytes` (plus the longest credential) are kept; every occurrence of a scope
+variable's value or a setup credential becomes `***`; then each stream is cut to `max_output_bytes` **in the original byte
 positions** — a credential that starts before the cut is replaced whole — and decoded as lossy
 UTF-8. The runner does this and the server does it again. `truncated.stdout` /
 `truncated.stderr` say a stream was cut. **Live output:** every line (masked by the runner and
@@ -114,8 +119,9 @@ successful run (zero exit, a conforming result, its state writes applied).
 |---|---|
 | `not_declared` | The command is not in the script's `commands` manifest. Nothing ran. |
 | `invalid_args` | An argument was refused (also `param`): type, `enum`, `pattern`, NUL, a newline in an array item, a missing required param, an unknown one. Nothing ran. |
-| `draft_call_denied` | A draft run: the command (or an `env_from` instance) is not approved and the draft's author is not an approver/admin (Rozhodnutí 4/O2, 6/O6), or an approved command its author could not run in production (B1). |
-| `credential` | An `env_from` credential could not be obtained (expired, revoked, the token endpoint refused). |
+| `draft_call_denied` | A draft run: the command (or a setup instance) is not approved and the draft's author is not an approver/admin (Rozhodnutí 4/O2, 6/O6), or an approved command its author could not run in production (B1). |
+| `credential` | A setup instance's credential could not be obtained (expired, revoked, the token endpoint refused). |
+| `missing_var` | A variable the command (or a setup `run` step) names in `vars` is not set in its scope; nothing ran. |
 | `write_not_marked` | The run's first write could not be recorded; nothing was handed to a runner (fail-closed). |
 | `expired` | No eligible runner took it within `queue_ttl`. Nothing ran. |
 | `interrupted` | Its runner went away mid-run (lost heartbeat, revoked, server restart). How it ended is unknown. |

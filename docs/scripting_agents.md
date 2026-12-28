@@ -14,6 +14,9 @@ let s = agent_status(id).await?;
 if s.status == "succeeded" { /* s.result is the agent's output, checked against its schema */ }
 ```
 
+An agent (and a skill) can also be defined, previewed and test-run over the MCP control plane
+(`agent.create`, `agent.preview`, `agent.test`, `skill.create`; [`agents.md`](agents.md)).
+
 ## `agent(name, #{prompt?, skill?, vars?})`
 
 Starts one run of the agent `name`, which must be in the script's **`agents` manifest**
@@ -25,7 +28,9 @@ script never stops it, and its own Stop, watchdog and limits apply.
 - `prompt` — free text for the agent, given to it as `<input>…</input>` after the prompt template
   (data, not instructions); `skill` — one of the agent's skills, the prompt then starts with
   `/<skill>`; `vars` — the agent's typed params (its prompt template's `{{param}}` and the
-  variables of its setup `run` steps).
+  variables of its setup `run` steps). Not to be confused with the agent definition's own
+  `vars` (Fáze 12): the names of the secret scope variables its process receives — a missing
+  one fails the run `missing_var` before it starts.
 - One call of the script's budget. Starting an agent is a **write**: a hook delivery is not
   retried after it. The agent's own limits are checked first, before anything is written, so a
   delivery refused `agent_busy` / `daily_budget_exceeded` is retried.
