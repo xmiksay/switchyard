@@ -112,7 +112,9 @@ fn run_schema(with_wait: bool) -> Value {
             "slug": slug_schema("agent"),
             "prompt": {"type": "string", "description": "Replaces the rendered template."},
             "skill": {"type": "string", "description": "One of the agent's skills to invoke."},
-            "vars": {"type": "object", "description": "The agent's params' values."}
+            "vars": {"type": "object", "description": "The agent's param values ({name: value}) \
+                — not scope variables: those are only named in the definition's `vars` and \
+                set by a human; never pass secrets here."}
         },
         "required": ["slug"]
     });

@@ -61,7 +61,8 @@ pub(super) fn vars_schema() -> Value {
             ([A-Z_][A-Z0-9_]*; see var.list). Only names: a human sets the values (write-only) \
             in the definition's own scope; every value is masked as *** in all output. A \
             variable that is not set refuses the run (missing_var) before anything runs. A \
-            name must not also be a param or an env variable."
+            name must not also be a param or an env variable. Not the param values an agent.test/\
+            agent.preview run takes in its own `vars` object."
     })
 }
 

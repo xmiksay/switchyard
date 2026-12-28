@@ -51,7 +51,9 @@ would get (argv, prompt, files, setup, environment with secrets as ***). `comman
 `agent.test` hand a real job to a runner, wait up to `wait_s` (default 60, at most 100) and \
 answer the result — or `{run_id, pending: true}`, after which `run.get` reads it. A session \
 agent's test starts the session and answers `{session_id, run_id}` at once; continue it in the \
-UI chat.
+UI chat. On `agent.preview`/`agent.test`, `vars` is an object of the agent's **param values** \
+(`{name: value}`) — not scope variables, which only the definition names (in its own `vars` \
+list) and a human sets.
 
 ## Credentials and secrets are not yours to attach
 
@@ -103,6 +105,7 @@ mod tests {
             "var.list",
             "missing_var",
             "pending",
+            "param values",
         ] {
             assert!(INSTRUCTIONS.contains(needle), "{needle}");
         }
