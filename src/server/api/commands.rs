@@ -1,5 +1,7 @@
 //! `GET/POST/PUT/DELETE /api/commands[/{slug}]` (roadmap Fáze 4, Fáze 6); the preview and the
-//! test run are in `commands_run.rs`.
+//! test run are in `commands_run.rs`. The handlers are one-liners over the caller functions
+//! (`list_visible`, `get_visible`, `create_as`, `update_as`, `delete_as`) the MCP control plane
+//! shares (Fáze 12).
 //!
 //! A space command is versioned: every member reads it (drafts too), `editor`/`admin` propose
 //! drafts, an approval makes it runnable. A personal command (Fáze 6) is its owner's, written at
@@ -11,7 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
-use crate::model::{ObjectKind, Scope};
+use crate::model::{ObjectKind, Scope, ScopeKind};
 use crate::pack::PackCommand;
 use crate::server::state::AppState;
 
@@ -80,15 +82,16 @@ async fn put_personal(
     Ok(view(&c))
 }
 
-async fn list(
-    State(state): State<AppState>,
-    caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<CommandView>>, ApiError> {
+/// Every command the caller may see: the space's (drafts shown) and personal ones.
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    filter: Option<ScopeKind>,
+) -> Result<Vec<CommandView>, ApiError> {
     let mut out = Vec::new();
-    for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+    for scope in access::visible_scopes(state, caller, filter).await? {
         if scope.is_space() {
-            out.extend(super::space::list_commands(&state).await?);
+            out.extend(super::space::list_commands(state).await?);
         } else {
             let all = state
                 .stores()
@@ -99,64 +102,65 @@ async fn list(
             out.extend(all.iter().map(view));
         }
     }
-    Ok(Json(out))
+    Ok(out)
 }
 
-async fn get_one(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-) -> Result<Json<CommandView>, ApiError> {
-    let scope = access::readable(&state, &caller, Kind::Command, &slug).await?;
+pub(crate) async fn get_visible(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<CommandView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Command, slug).await?;
     if scope.is_space() {
-        return Ok(Json(super::space::get_command(&state, &slug).await?));
+        return super::space::get_command(state, slug).await;
     }
-    Ok(Json(personal_one(&state, scope, &slug).await?))
+    personal_one(state, scope, slug).await
 }
 
-async fn create(
-    State(state): State<AppState>,
-    caller: Caller,
-    Json(body): Json<CommandCreate>,
-) -> Result<(StatusCode, Json<CommandView>), ApiError> {
-    let scope = access::create_scope(&caller, Kind::Command, body.scope)?;
-    let view = if scope.is_space() {
-        super::space::put_command(&state, &caller, &body.slug, body.def, true).await?
+/// Creates a command: personal at once, a space one as a draft (`editor`/`admin`).
+pub(crate) async fn create_as(
+    state: &AppState,
+    caller: &Caller,
+    scope: ScopeKind,
+    slug: &str,
+    def: PackCommand,
+) -> Result<CommandView, ApiError> {
+    let scope = access::create_scope(caller, Kind::Command, scope)?;
+    if scope.is_space() {
+        super::space::put_command(state, caller, slug, def, true).await
     } else {
-        put_personal(&state, scope, &body.slug, body.def, true).await?
-    };
-    Ok((StatusCode::CREATED, Json(view)))
-}
-
-async fn update(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-    Json(body): Json<PackCommand>,
-) -> Result<Json<CommandView>, ApiError> {
-    let scope = access::writable(&state, &caller, Kind::Command, &slug).await?;
-    if scope.is_space() {
-        return Ok(Json(
-            super::space::put_command(&state, &caller, &slug, body, false).await?,
-        ));
+        put_personal(state, scope, slug, def, true).await
     }
-    Ok(Json(put_personal(&state, scope, &slug, body, false).await?))
 }
 
-async fn remove(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
+pub(crate) async fn update_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+    def: PackCommand,
+) -> Result<CommandView, ApiError> {
+    let scope = access::writable(state, caller, Kind::Command, slug).await?;
+    if scope.is_space() {
+        return super::space::put_command(state, caller, slug, def, false).await;
+    }
+    put_personal(state, scope, slug, def, false).await
+}
+
+/// `204` (personal, gone) or `202` (space, a deletion draft).
+pub(crate) async fn delete_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
 ) -> Result<StatusCode, ApiError> {
-    let scope = access::writable(&state, &caller, Kind::Command, &slug).await?;
+    let scope = access::writable(state, caller, Kind::Command, slug).await?;
     if scope.is_space() {
-        return super::space::delete(&state, &caller, ObjectKind::Command, &slug).await;
+        return super::space::delete(state, caller, ObjectKind::Command, slug).await;
     }
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
+    let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
         scope,
-        PendingChange::RemoveCommand(slug.clone()),
+        PendingChange::RemoveCommand(slug.to_owned()),
     )
     .await
     .map_err(ApiError::Validation)?;
@@ -167,4 +171,46 @@ async fn remove(
         .await
         .map_err(ApiError::from_store)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(q): Query<ScopeQuery>,
+) -> Result<Json<Vec<CommandView>>, ApiError> {
+    Ok(Json(list_visible(&state, &caller, q.scope).await?))
+}
+
+async fn get_one(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+) -> Result<Json<CommandView>, ApiError> {
+    Ok(Json(get_visible(&state, &caller, &slug).await?))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(body): Json<CommandCreate>,
+) -> Result<(StatusCode, Json<CommandView>), ApiError> {
+    let view = create_as(&state, &caller, body.scope, &body.slug, body.def).await?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+async fn update(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+    Json(body): Json<PackCommand>,
+) -> Result<Json<CommandView>, ApiError> {
+    Ok(Json(update_as(&state, &caller, &slug, body).await?))
+}
+
+async fn remove(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    delete_as(&state, &caller, &slug).await
 }
