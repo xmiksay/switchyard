@@ -31,6 +31,7 @@
 //! `server::api::*`'s `pub(crate)` `_for_owner` functions (see that module's own doc); this
 //! module only adapts JSON-RPC `tool_name`/`arguments` to those calls.
 
+mod agents;
 mod api_calls;
 mod commands;
 mod endpoints;
@@ -43,6 +44,7 @@ mod scripts;
 mod services;
 mod skills;
 mod support;
+mod vars;
 
 use serde_json::{Value, json};
 
@@ -199,6 +201,12 @@ async fn dispatch(
         return Some(o);
     }
     if let Some(o) = skills::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = agents::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = vars::dispatch(state, caller, name).await {
         return Some(o);
     }
     if let Some(o) = endpoints::dispatch(state, caller, name, args.clone()).await {
