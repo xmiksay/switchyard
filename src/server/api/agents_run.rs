@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -55,20 +56,29 @@ pub(super) async fn preview(
     Path(slug): Path<String>,
     Json(args): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let scope = access::readable(&state, &caller, Kind::Agent, &slug).await?;
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let spec = shown_spec(&state, scope, &parsed).await?;
+    Ok(Json(preview_as(&state, &caller, &slug, args).await?))
+}
+
+/// What a run of agent `slug` would get under the definition as shown — or why the arguments
+/// do not render. Runs nothing; every reader's.
+pub(crate) async fn preview_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+    args: Value,
+) -> Result<Value, ApiError> {
+    let scope = access::readable(state, caller, Kind::Agent, slug).await?;
+    let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
+    let spec = shown_spec(state, scope, &parsed).await?;
     let args = match crate::runtime::agent::parse_args(&args) {
         Ok(a) => a,
-        Err(e) => return Ok(Json(json!({"ok": false, "error": e}))),
+        Err(e) => return Ok(json!({"ok": false, "error": e})),
     };
     let params = spec.params().map_err(ApiError::BadRequest)?;
     let params_env = match crate::command::render::render_params(&params, &args.vars) {
         Ok(env) => env,
         Err(e) => {
-            return Ok(Json(
-                json!({"ok": false, "error": e.to_string(), "param": e.param()}),
-            ));
+            return Ok(json!({"ok": false, "error": e.to_string(), "param": e.param()}));
         }
     };
     let mut skills = BTreeMap::new();
@@ -95,7 +105,7 @@ pub(super) async fn preview(
         .as_object()
         .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
-    Ok(Json(json!({
+    Ok(json!({
         "ok": true,
         "prompt": crate::agent::prompt::render(&spec, &vars, args.prompt.as_deref(), args.skill.as_deref()),
         "files": crate::agent::prompt::workspace_files(&spec, &skills),
@@ -105,8 +115,8 @@ pub(super) async fn preview(
         "disallowed_tools": crate::agent::prompt::disallowed(&spec),
         "endpoints": spec.endpoints,
         "runner": {"labels": spec.runner.labels},
-        "env": preview_env(&spec, &slug),
-    })))
+        "env": preview_env(&spec, slug),
+    }))
 }
 
 /// The agent process's environment as a preview shows it: every scope variable and the run
@@ -155,13 +165,27 @@ pub(super) async fn test(
     Path(slug): Path<String>,
     Json(args): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let scope = access::readable(&state, &caller, Kind::Agent, &slug).await?;
-    let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
+    Ok(Json(test_as(&state, &caller, &slug, args, None).await?))
+}
+
+/// Test-runs agent `slug` under the rules above. A oneshot waits at most `max_wait` (`None`: to
+/// its end — the admin API) and answers its result, or `{run_id, status, pending: true}` when
+/// it is still going; a session agent's test starts the session and answers
+/// `{session_id, run_id}` at once (it goes on in the chat).
+pub(crate) async fn test_as(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+    args: Value,
+    max_wait: Option<Duration>,
+) -> Result<Value, ApiError> {
+    let scope = access::readable(state, caller, Kind::Agent, slug).await?;
+    let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
     let draft = if scope.is_space() {
-        draft_plan(&state, &caller, &parsed).await?
+        draft_plan(state, caller, &parsed).await?
     } else {
         // A personal agent is its owner's alone; an admin reads it but never runs it.
-        access::writable(&state, &caller, Kind::Agent, &slug).await?;
+        access::writable(state, caller, Kind::Agent, slug).await?;
         None
     };
     let is_draft = draft.is_some();
@@ -202,29 +226,42 @@ pub(super) async fn test(
         .is_some_and(|a| a.def.spec.is_session());
     if session {
         // A session is a conversation, not a call: it answers at once (Fáze 8).
-        let spec = super::test_run::spec(&caller, Arc::new(plan), parsed.as_str(), args);
+        let spec = super::test_run::spec(caller, Arc::new(plan), parsed.as_str(), args);
         let handle = state
             .runs
             .launch(state.executor(), spec)
             .await
             .map_err(|_| ApiError::Internal)?;
-        super::agent_sessions_core::await_session(&state, handle.id()).await;
-        return Ok(Json(json!({
+        super::agent_sessions_core::await_session(state, handle.id()).await;
+        return Ok(json!({
             "session_id": handle.id(),
             "run_id": handle.id(),
             "draft": is_draft,
-        })));
+        }));
     }
-    let result =
-        super::test_run::run_test(&state, &caller, Arc::new(plan), parsed.as_str(), args, None)
-            .await?;
+    let waited = super::test_run::run_test_bounded(
+        state,
+        caller,
+        Arc::new(plan),
+        parsed.as_str(),
+        args,
+        None,
+        max_wait,
+    )
+    .await?;
+    let result = match waited {
+        super::test_run::Waited::Done(r) => r,
+        super::test_run::Waited::Pending(run_id) => {
+            return Ok(json!({"run_id": run_id, "pending": true, "draft": is_draft}));
+        }
+    };
     let cost = state
         .stores()
         .run()
         .cost_of(result.run_id)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(json!({
+    Ok(json!({
         "run_id": result.run_id,
         "status": result.status,
         "outcome": result.outcome,
@@ -233,5 +270,5 @@ pub(super) async fn test(
         "error": result.error,
         "cost_usd": cost,
         "draft": is_draft,
-    })))
+    }))
 }
