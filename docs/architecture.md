@@ -170,20 +170,14 @@ breaks a trigger goes through and stores its `problems`, and every fire while br
 
 The cookie/bearer split is structural (design §2): `Caller`'s extractor never inspects
 `Authorization`, and the bearer paths never read the cookie (`/api/v1/*` included). Tokens and
-session cookies are 256-bit CSPRNG output stored
-as sha256; passwords get argon2id.
+session cookies are 256-bit CSPRNG output stored as sha256; passwords get argon2id.
 
-The MCP control plane (bare `/mcp`) writes the caller's personal space by default; `scope: space`
-works for an `editor` or `admin` and proposes a draft (2c; the 2a/O6 transition rule is gone). No
-MCP tool, token or CLI command decides a change set. Since Fáze 12 it also writes, previews and
-test-runs **commands, skills and agents** (`server::mcp::control::{commands,skills,agents}`, shared
-fragments in `schema_exec`, the `initialize` text in `instructions`) through the very functions
-the `/api` handlers call (`server::api::{commands,commands_run,agents,agents_run}`: `*_visible`,
-`*_as`, `preview_as`, `test_as`), so the rights are identical — a draft test only for its
-approver/admin author. A test waits at most `wait_s` (≤ 100 s, under the 120 s request timeout;
-`test_run::run_test_bounded`) and then answers `{run_id, pending: true}` while the run goes on;
-a session agent's test answers `{session_id, run_id}` at once. `var.list` lists scope variable
-names; no tool writes a value, a hook, a schedule or a pack import.
+**The MCP control plane** (bare `/mcp`) writes the caller's personal space by default; `scope:
+space` (`editor`/`admin`) proposes a draft, and nothing on it decides a change set. Its commands,
+skills and agents (Fáze 12, `server::mcp::control::*`) call the `/api` handlers' own functions
+(`*_visible`, `*_as`, `preview_as`, `test_as`), so the rights are identical; `*.test` waits
+`wait_s` (≤ 100 s, `test_run::run_test_bounded`), then answers `{run_id, pending: true}` — a
+session agent's at once `{session_id, run_id}`. `var.list` lists names; no tool writes a value.
 
 **Versions and approval** (roadmap 2c, [`approvals.md`](approvals.md)). Live tables hold only the
 approved state; a space change is a pending version (`versioning::propose`, at most one per
@@ -256,30 +250,27 @@ consents point at their MCP grant). The schema is a squashed baseline (`m0001_id
 the sub-phases may edit the baseline until the first switchyard release.
 
 **Secrets are sealed** (identity §8) through the `secret::SecretBackend` seam — today the local
-`Keyring`: AES-256-GCM with keys from `SY_SECRET_KEYS` (`kid:base64,…`, the first active), stored
-as `{kid, nonce, ct}` JSONB with AAD `(table, column, row id)` so a ciphertext cannot be moved to
-another row. The sealed columns — `authorizations.credential`, `external_apps.client_secret`,
-`grants.refresh_token`, `hooks.secret`, `scope_vars.value` (F12), `versions.sealed` — are `COMMENT … 'sealed'` and listed in `store::sealed::SEALED_COLUMNS`
-(a test keeps the two equal); `switchyard secrets status|rotate` counts and rewraps them. There is
-no credential from the environment any more (`SY_CRED_*` is gone, 2b O3); the login IdP's client
-secret is the one environment-only credential. A Vault/OpenBao Transit backend is an optional later
-component behind the same seam (a `vault:` key id can never collide with a local one).
+`Keyring`: AES-256-GCM, keys from `SY_SECRET_KEYS` (`kid:base64,…`, the first active), stored as
+`{kid, nonce, ct}` JSONB with AAD `(table, column, row id)` so a ciphertext cannot move rows. The
+sealed columns (`authorizations.credential`, `external_apps.client_secret`, `grants.refresh_token`,
+`hooks.secret`, `scope_vars.value`, `versions.sealed`) are `COMMENT … 'sealed'` and listed in
+`store::sealed::SEALED_COLUMNS` (tested equal); `switchyard secrets status|rotate` counts and
+rewraps them. No credential comes from the environment (`SY_CRED_*` is gone, 2b O3) except the login
+IdP's client secret. A Vault/OpenBao Transit backend is optional later (`vault:` kids never clash).
 
 I4 forbids a credential reaching a model-visible surface, not persistence, and a stored value is
 write-only from every surface: the store reads it back only as a `secret::Secret` (no `Display`,
 `Serialize` or `Deref`; its exits are a sensitive outgoing header, a token-request form and its own
 column), the API reports `has_credential` / `has_client_secret`, the MCP control plane only lists
-instance and authorization metadata (`instance.list`, `authorization.list`) and scope variable
-names (`var.list`) and cannot create or change any of them, a pack carries no authorization, and a run's definition snapshot records an instance
-only by its authorization's slug and kind. `script_instances` (and, for `endpoint()`,
-`script_endpoints`) is I1's declarative half.
+instance, authorization and scope variable metadata (`instance.list`, `authorization.list`,
+`var.list`) and changes none of them, a pack carries no authorization, and a run's definition
+snapshot records an instance only by its authorization's slug and kind. `script_instances` (and,
+for `endpoint()`, `script_endpoints`) is I1's declarative half.
 
-List-valued columns (`origin_allowlist`, `scopes`, `redirect_uris`) are **`JSONB`, not `TEXT[]`**.
-SeaORM's Postgres array support sits behind a feature flag, and the schema is already JSONB-heavy
-(`query_fixed`, `body_template`, `projection`, `pagination`, `errors`, `definition_snapshot`), so
-one representation for every structured column is the simpler thing to hold in your head. These
-lists are always read whole and never queried by element, so the GIN-indexability of a real array
-buys nothing here. Switching later needs a migration — the two are wire-incompatible.
+List-valued columns (`origin_allowlist`, `scopes`, `redirect_uris`) are **`JSONB`, not `TEXT[]`**:
+SeaORM's Postgres arrays sit behind a feature flag, the schema is already JSONB-heavy, and these
+lists are always read whole, never queried by element, so a real array's GIN index buys nothing.
+Switching later needs a migration — the two are wire-incompatible.
 
 `runs` (2d) is written when a run **starts**: `status` is its lifecycle (`running` →
 `succeeded | failed | timed_out | cancelled | interrupted`; a command's run starts `queued`, goes
