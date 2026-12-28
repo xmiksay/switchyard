@@ -39,6 +39,7 @@ mod agent_sessions_resume;
 mod agent_sessions_rights;
 mod agent_sessions_script;
 mod agent_sessions_store;
+mod agent_sessions_vars;
 mod agents_api;
 mod agents_authz;
 mod agents_packs;
