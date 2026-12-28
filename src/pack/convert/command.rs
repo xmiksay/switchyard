@@ -36,6 +36,7 @@ pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
         setup: c.setup.clone(),
         output_schema: c.output_schema.clone(),
         state: c.state.clone(),
+        env_from: None,
     }
 }
 

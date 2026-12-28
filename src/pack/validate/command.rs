@@ -21,6 +21,9 @@ pub(super) fn validate_command(
             message,
         })
     };
+    if let Some(message) = command.removed_key() {
+        push(errors, message.to_owned());
+    }
     let setup = crate::model::setup::setup_instances(&command.setup);
     for instance in &setup {
         if !pack.instances.contains_key(instance) {
@@ -128,6 +131,35 @@ scripts:
         ] {
             assert!(all.contains(needle), "{needle:?} not in:\n{all}");
         }
+    }
+
+    /// Rozhodnutí 12/Q1: `env_from` is refused by name, never silently dropped.
+    #[test]
+    fn a_command_with_env_from_is_refused() {
+        let p = pack(
+            r#"
+commands:
+  old:
+    script: ["true"]
+    runner: {labels: []}
+    env_from: {TOKEN: svc-inst}
+    max_duration_ms: 5000
+    queue_ttl_ms: 5000
+    output_schema: {}
+"#,
+        );
+        let errors: Vec<String> = validate(&p)
+            .unwrap_err()
+            .iter()
+            .map(|e| e.to_string())
+            .collect();
+        let all = errors.join("\n");
+        assert!(
+            all.contains("commands.old: `env_from` was removed") && all.contains("`vars`"),
+            "{all}"
+        );
+        let yaml = serde_norway::to_string(&p).expect("yaml");
+        assert!(!yaml.contains("env_from"), "never written back: {yaml}");
     }
 
     #[test]

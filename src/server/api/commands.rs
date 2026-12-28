@@ -126,6 +126,7 @@ pub(crate) async fn create_as(
     def: PackCommand,
 ) -> Result<CommandView, ApiError> {
     let scope = access::create_scope(caller, Kind::Command, scope)?;
+    refuse_removed_keys(&def)?;
     if scope.is_space() {
         super::space::put_command(state, caller, slug, def, true).await
     } else {
@@ -140,10 +141,20 @@ pub(crate) async fn update_as(
     def: PackCommand,
 ) -> Result<CommandView, ApiError> {
     let scope = access::writable(state, caller, Kind::Command, slug).await?;
+    refuse_removed_keys(&def)?;
     if scope.is_space() {
         return super::space::put_command(state, caller, slug, def, false).await;
     }
     put_personal(state, scope, slug, def, false).await
+}
+
+/// A key Fáze 12 removed (`env_from`) is refused, never dropped: a space draft is stored without
+/// it, so the pack check after the store would no longer see it.
+fn refuse_removed_keys(def: &PackCommand) -> Result<(), ApiError> {
+    match def.removed_key() {
+        Some(message) => Err(ApiError::Validation(vec![message.to_owned()])),
+        None => Ok(()),
+    }
 }
 
 /// `204` (personal, gone) or `202` (space, a deletion draft).

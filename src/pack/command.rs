@@ -62,6 +62,21 @@ pub struct PackCommand {
     /// State keys read as variables and written through `$SY_STATE`.
     #[serde(default, skip_serializing_if = "crate::model::StateDecl::is_empty")]
     pub state: crate::model::StateDecl,
+    /// Removed in Fáze 12 (Rozhodnutí 12/Q1). This struct cannot deny unknown fields, so the key
+    /// is caught by name and refused ([`PackCommand::removed_key`]) rather than silently dropped
+    /// — a command would otherwise run without the secret it expected.
+    #[serde(default, skip_serializing)]
+    pub env_from: Option<serde::de::IgnoredAny>,
+}
+
+impl PackCommand {
+    /// Why a removed key this command still carries is refused, if it carries one.
+    pub fn removed_key(&self) -> Option<&'static str> {
+        self.env_from.is_some().then_some(
+            "`env_from` was removed: name scope variables in `vars` and set their values on the \
+             Variables page",
+        )
+    }
 }
 
 /// A command's runner selector: every label must be on the runner (none: any runner of the

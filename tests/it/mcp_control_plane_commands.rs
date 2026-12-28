@@ -1,7 +1,7 @@
 //! Commands and scope variables on the MCP control plane (roadmap Fáze 12): a personal command's
 //! round trip, a space write only as a draft (editor/admin), a preview that masks every scope
 //! variable, test runs under `/api`'s rules (approved: approver/admin; a draft: its
-//! approver/admin author), a bounded wait answering `pending`, and `var.list` without a value.
+//! approver/admin author), a bounded wait answering `pending`, `var.list` without a value, and `env_from` refused.
 
 use std::time::Duration;
 
@@ -200,5 +200,34 @@ async fn a_bounded_wait_answers_pending_and_the_run_goes_on() -> Result<()> {
         assert!(std::time::Instant::now() < until, "never ended: {run:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    w.db.teardown().await
+}
+
+/// Rozhodnutí 12/Q1: a command still carrying `env_from` is refused by name — personal or a
+/// space draft, created or updated — never stored without it.
+#[tokio::test]
+async fn env_from_is_refused_not_dropped() -> Result<()> {
+    let w = command_support::world().await?;
+    let (me, editor) = token(&w, &["member", "editor"]).await?;
+    for (slug, scope) in [("old-mine", "personal"), ("old-space", "space")] {
+        let mut old = body(slug, scope);
+        old["env_from"] = json!({"TOKEN": "some-instance"});
+        let (err, refused) = call(&w, &editor, "command.create", old).await;
+        assert!(err, "{refused:?}");
+        assert!(refused.to_string().contains("env_from"), "{refused:?}");
+    }
+    assert!(
+        w.stores
+            .command()
+            .get(Scope::User(me), &"old-mine".parse()?)
+            .await?
+            .is_none()
+    );
+    let (err, created) = call(&w, &editor, "command.create", body("mine", "personal")).await;
+    assert!(!err, "{created:?}");
+    let mut changed = body("mine", "personal");
+    changed["env_from"] = json!({"TOKEN": "some-instance"});
+    let (err, refused) = call(&w, &editor, "command.update", changed).await;
+    assert!(err && refused.to_string().contains("`vars`"), "{refused:?}");
     w.db.teardown().await
 }
