@@ -1,6 +1,7 @@
 //! A runner's leases after the server ended one (roadmap Fáze 6): frames the runner queued for a
 //! lease the server cancelled are dropped quietly — the connection stays open and another lease's
-//! `finish` on it still lands — and a heartbeat keeps `last_seen_at` moving.
+//! `finish` on it still lands — a heartbeat keeps `last_seen_at` moving, and frames sent while
+//! the server was held up on the database are read before it ever calls the runner silent.
 
 use crate::command_support;
 
@@ -172,5 +173,51 @@ async fn the_server_caps_live_output_per_stream() -> Result<()> {
         detail.exec.unwrap_or_default()["truncated"]["events"],
         json!(true)
     );
+    w.db.teardown().await
+}
+
+/// The server's session loop waits on the database for a heartbeat (here: the run's row locked)
+/// past the lease TTL while the runner goes on sending. Those frames wait in the socket; closing
+/// on "silence" without reading them lost a `finish` the runner counted as sent, and its run
+/// stayed open until its deadline (a flaky `timed_out` under a loaded CI database).
+#[tokio::test]
+async fn frames_sent_while_the_server_waited_on_the_database_are_not_lost() -> Result<()> {
+    use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
+
+    let (w, addr, token) = raw_world().await?;
+    let (_, a_token) = register(&w, "a", Scope::Space, &["raw"]).await?;
+    let (mut a, _) = Raw::hello(addr, &a_token, PROTOCOL).await?;
+    let run_id = start_held(&w, &token).await;
+    let lease = take_lease(&mut a).await?;
+    a.send(&RunnerFrame::Started { lease }).await?;
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while wait_run(&w, &token, &run_id, Duration::ZERO).await["status"] != json!("running") {
+        assert!(tokio::time::Instant::now() < until, "never running");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let lock = w.db.conn.begin().await?;
+    lock.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "SELECT 1 FROM runs WHERE id = $1 FOR UPDATE",
+        [run_id.parse::<uuid::Uuid>()?.into()],
+    ))
+    .await?;
+    // Renewing the lease waits for the lock; the finish queues behind it.
+    a.send(&RunnerFrame::Heartbeat {
+        leases: BTreeSet::from([lease]),
+    })
+    .await?;
+    a.send(&RunnerFrame::Finish {
+        lease,
+        result: exited("kept"),
+    })
+    .await?;
+    tokio::time::sleep(command_support::runner::LEASE_TTL * 2).await;
+    lock.rollback().await?;
+
+    let done = wait_run(&w, &token, &run_id, Duration::from_secs(10)).await;
+    assert_eq!(done["status"], json!("succeeded"), "{done:?}");
+    assert_eq!(done["value"], json!("kept"), "{done:?}");
     w.db.teardown().await
 }

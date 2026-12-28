@@ -230,7 +230,11 @@ async fn serve(
     // server sends must not keep a half-open connection alive.
     let mut heard = tokio::time::Instant::now();
     loop {
+        // Biased, the silence check last: after `handle` was held up (a slow database), frames
+        // the runner sent meanwhile wait in the socket, and closing on them unread would lose
+        // a `finish` the runner already counts as sent.
         tokio::select! {
+            biased;
             out = rx.recv() => match out {
                 Some(ConnMsg::Frame(frame)) => {
                     if !send(sink, &frame).await {
@@ -242,8 +246,6 @@ async fn serve(
                 }
                 None => return,
             },
-            // Silent past a lease TTL.
-            () = tokio::time::sleep_until(heard + silence) => return,
             incoming = stream.next() => {
                 heard = tokio::time::Instant::now();
                 let text = match incoming {
@@ -263,6 +265,8 @@ async fn serve(
                     return;
                 }
             }
+            // Silent past a lease TTL.
+            () = tokio::time::sleep_until(heard + silence) => return,
         }
     }
 }

@@ -76,7 +76,8 @@ runner (také `turn`); jinak `error unknown_lease` (rámec se zahodí, spojení 
 Tři odmítnutí za minutu spojení zavřou. Rámce k leasu, který server sám ukončil (cancel, ztracený
 lease, revokace), server po dobu lease TTL tiše zahazuje a nepočítá je: runner je mohl odeslat,
 než `cancel` zpracoval. Heartbeat zapisuje `last_seen_at` nejvýš jednou za šest heartbeatů. Na runner smí být **jedno živé spojení**: druhé dostane
-`already_connected` a zaloguje se. Spojení bez rámce déle než lease TTL server zavře. Velikost
+`already_connected` a zaloguje se. Spojení bez rámce déle než lease TTL server zavře — až po
+přečtení všeho, co už v socketu čeká (pomalá DB nezahodí `finish`, který runner odeslal). Velikost
 rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` agenta nejvýš 2 MiB).
 
 ## Dispatch, lease a stavy
