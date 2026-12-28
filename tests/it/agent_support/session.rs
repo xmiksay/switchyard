@@ -133,3 +133,74 @@ pub fn workspace(session_id: &str) -> Option<std::path::PathBuf> {
         p.is_dir().then_some(p)
     })
 }
+
+/// The fake CLI's `linger:` (see its header): after EOF the process waits for [`Self::release`],
+/// so a test can send a message while the runner's idle timeout has closed stdin but the run
+/// has not ended — the race Rozhodnutí 8's auto-continue answers.
+pub struct Linger {
+    path: std::path::PathBuf,
+}
+
+impl Linger {
+    pub fn new() -> Self {
+        let name = format!("linger-{}", uuid::Uuid::new_v4());
+        Self {
+            path: std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name),
+        }
+    }
+
+    /// The token for a message's text.
+    pub fn arg(&self) -> String {
+        format!("linger:{}", self.path.display())
+    }
+
+    /// Waits until the process read EOF: the runner closed its stdin.
+    pub async fn closed(&self) -> Result<()> {
+        let eof = self.path.with_extension("eof");
+        let until = Instant::now() + Duration::from_secs(60);
+        while !eof.exists() {
+            if Instant::now() > until {
+                bail!("the session's stdin never closed");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
+    }
+
+    /// Lets the process exit.
+    pub fn release(&self) -> Result<()> {
+        std::fs::write(&self.path, b"").context("releasing the fake CLI")
+    }
+}
+
+impl Drop for Linger {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(self.path.with_extension("eof"));
+    }
+}
+
+/// Waits until message `message_id` of the session was handed to its run.
+pub async fn delivered(w: &World, id: &str, message_id: &Value) -> Result<Value> {
+    wait(w, id, |v| {
+        v["messages"].as_array().is_some_and(|ms| {
+            ms.iter()
+                .any(|m| &m["message_id"] == message_id && !m["delivered_at"].is_null())
+        })
+    })
+    .await
+}
+
+/// Waits until run `run_id` left the registry: its end — and whatever settling its session
+/// started — is done.
+pub async fn run_gone(w: &World, run_id: &str) -> Result<()> {
+    let id: uuid::Uuid = run_id.parse()?;
+    let until = Instant::now() + Duration::from_secs(60);
+    while w.state.runs.running().contains(&id) {
+        if Instant::now() > until {
+            bail!("run {run_id} never ended");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(())
+}

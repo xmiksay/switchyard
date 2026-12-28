@@ -11,6 +11,12 @@
 //! same `404 {"error":"not_found"}`. A message: `413 message_too_large`, `429 session_busy` (ten
 //! wait already), `409 session_not_resumable` / `session_definition_changed`, and a continuation's
 //! start-time limits (`409 agent_busy`, `429 daily_budget_exceeded`).
+//!
+//! The `202` body is `{message_id, seq, run_id, continued}`: `continued: false` — the live run
+//! `run_id` took it; `true` — it started the continuation `run_id`. A message taken by a live
+//! run that the idle timeout ended before it opened a turn is answered by a continuation the
+//! server starts for its author (`runtime::agent_session_resume`), so `run_id` is then not the
+//! run that answers it — the session's `messages[].run_id` is.
 
 use axum::Json;
 use axum::body::Bytes;

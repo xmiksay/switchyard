@@ -168,6 +168,7 @@ impl AppState {
                 .with_max_duration(self.cfg.run_max_duration)
                 .with_agents(self.cfg.agents)
                 .with_runs(self.runs.clone())
+                .with_account_gate(self.account_gate())
                 .with_commands(
                     self.commands.clone(),
                     self.cfg.commands.clone(),
@@ -181,6 +182,23 @@ impl AppState {
                         .map_or(std::time::Duration::ZERO, |k| k.start_timeout),
                 ),
         )
+    }
+
+    /// `principal::load_principal` over this state, for a user who is not on a request.
+    fn account_gate(&self) -> crate::runtime::AccountGate {
+        let (stores, cfg) = (self.stores(), self.cfg.clone());
+        Arc::new(move |user| {
+            let (stores, cfg) = (stores.clone(), cfg.clone());
+            Box::pin(async move {
+                super::principal::load_principal(
+                    &stores,
+                    &cfg,
+                    user,
+                    crate::authz::EndpointGrants::All,
+                )
+                .await
+            })
+        })
     }
 
     /// One façade per aggregate, built fresh from the shared connection — see `store::Stores`'s

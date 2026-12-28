@@ -224,7 +224,22 @@ session spustil (`not_found` jinak, `draft_call_denied` z draftu); runner v2 →
   testy rychlé, limit `max_duration` zůstává). Session nemá entity v `src/entity/` (raw SQL jako
   `run_agent`), SPA nemá zvláštní Pinia store (pohled volá API přímo) a řádek subagenta neukazuje
   délku (chat nenese časy). Zpráva, kterou runner dostal právě ve chvíli, kdy idle zavřel stdin,
-  se při uzavření session vrátí do fronty a doručí se s další zprávou.
+  se při uzavření session vrátí do fronty.
+- **Auto-continue (0.2.1):** taková zpráva už nečeká na další zprávu. Když run session skončí
+  idle timeoutem (`ended_by: idle`), session smí pokračovat a ve frontě je nedoručená zpráva,
+  server session sám pokračuje novým runem (stejná cesta jako zpráva do ukončené session:
+  nový resolve, kontrola digestu, startovní limity autora, `--resume`) za autora nejstarší
+  zprávy (`runtime::agent_session_resume`, volá se po `settle` v `drive` i ve sweepu runs
+  supervisoru). Autor se kontroluje, jako by zprávu poslal teď: uživatel přes account gate
+  (`load_principal`) a `authz::can_write_agent_session`; skript (`agent_send`) musí pořád
+  být tím, kdo session spustil, mít agenta ve schváleném manifestu a jeho spouštěč musí smět
+  jednat (uživatel přes gate, hook či schedule existuje a je zapnutý, CLI vždy; space token
+  ne). Claim je týž zámek řádku jako u `post` (`AgentSessionStore::claim_queued`): souběžná
+  zpráva a auto-continue spustí jeden run, ten doručí všechny čekající zprávy postupně. Když
+  autor psát nesmí, kontrola odmítne (definice, limity) nebo session skončila jinak (Stop,
+  timeout, budget, revoke), zpráva zůstane ve frontě viditelná a doručí se s další zprávou
+  jako dřív. Odpověď na takovou zprávu zůstává `202 continued: false` s `run_id` živého runu;
+  který run ji zodpověděl, ukazuje `messages[].run_id`.
 
 ### Fáze 9 — k8s Job runner
 Server zakládá Job (image z definice, init container s runnerem, jednorázový token

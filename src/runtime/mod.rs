@@ -27,6 +27,7 @@ pub mod agent;
 mod agent_args;
 mod agent_result;
 pub mod agent_session;
+pub mod agent_session_resume;
 pub mod agent_session_send;
 pub(crate) mod body;
 pub mod budget;
@@ -72,6 +73,18 @@ use partial::{BatchEntry, BatchStatus};
 pub(crate) use command_output::Received;
 pub use registry::{RunEvent, RunEvents, RunHandle, RunRegistry};
 pub use run::{ParentRun, RunLink, RunSpec, TriggerEvent};
+
+/// The account gate (`server::principal::load_principal`) for a user who is not on a request:
+/// the author of a message the server continues a session for (Fáze 8). `Ok(None)`: the
+/// account may not act now.
+pub type AccountGate = Arc<
+    dyn Fn(
+            Uuid,
+        )
+            -> futures::future::BoxFuture<'static, anyhow::Result<Option<crate::authz::Principal>>>
+        + Send
+        + Sync,
+>;
 
 /// Errors that keep a run from starting at all — an unknown tool name, or its `runs` row could
 /// not be written. Everything after the start (bad arguments, upstream failure, a budget trip, a
@@ -157,6 +170,8 @@ pub struct Executor {
     agent_cfg: crate::agent::config::AgentConfig,
     /// The run registry, for runs this one starts detached (a script's `agent()`, Fáze 7).
     runs: Option<Arc<registry::RunRegistry>>,
+    /// Without it (the CLI) the server never continues a session on a message's behalf.
+    account_gate: Option<AccountGate>,
 }
 
 impl Executor {
@@ -176,6 +191,7 @@ impl Executor {
             k8s_start: Duration::ZERO,
             agent_cfg: Default::default(),
             runs: None,
+            account_gate: None,
         }
     }
 
@@ -189,6 +205,12 @@ impl Executor {
     /// is `unsupported` (the CLI).
     pub fn with_runs(mut self, runs: Arc<registry::RunRegistry>) -> Self {
         self.runs = Some(runs);
+        self
+    }
+
+    /// How a queued message's author is checked when the server continues a session for it.
+    pub fn with_account_gate(mut self, gate: AccountGate) -> Self {
+        self.account_gate = Some(gate);
         self
     }
 

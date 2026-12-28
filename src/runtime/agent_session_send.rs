@@ -165,7 +165,7 @@ pub async fn send(
 }
 
 /// Starts the continuation's run (the session was claimed for it).
-async fn continue_run(
+pub(super) async fn continue_run(
     exec: Arc<Executor>,
     session: &AgentSession,
     from: SendAs,

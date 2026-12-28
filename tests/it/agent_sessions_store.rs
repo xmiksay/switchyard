@@ -1,8 +1,8 @@
 //! `store::AgentSessionStore` (roadmap Fáze 8) against Postgres: a session written with its first
 //! run, a turn's cost split to the session, the run and the message's author (and so the author's
 //! daily load), the queue cap, settling (why it ended, until when it may continue, a message
-//! caught by the idle timeout queued again), claiming an ended session for one continuation, and
-//! retention.
+//! caught by the idle timeout queued again), claiming an ended session for one continuation — by
+//! a message or by the server for the message the idle timeout caught — and retention.
 
 use crate::common;
 
@@ -166,6 +166,51 @@ async fn a_session_from_start_to_purge() -> Result<()> {
         "queued again"
     );
     assert!(sessions.settle(None).await?.is_empty(), "settled once");
+
+    // The server claims it for that message (auto-continue) once; a racing message just queues.
+    exec(
+        &db,
+        "DELETE FROM agent_messages WHERE session_id = $1 AND delivered_at IS NULL AND id <> $2",
+        vec![run.into(), caught.id.into()],
+    )
+    .await?;
+    let window = s.resumable_until;
+    assert_eq!(
+        sessions.claim_queued(run, Uuid::new_v4()).await?,
+        None,
+        "not its oldest"
+    );
+    let claimed = sessions.claim_queued(run, caught.id).await?;
+    assert_eq!(claimed, Some(Some(run)), "the run it had");
+    assert_eq!(sessions.claim_queued(run, caught.id).await?, None, "once");
+    assert!(matches!(
+        sessions
+            .post(run, &MessageAuthor::user(Some(alice)), "racing")
+            .await?,
+        Posted::Queued { .. }
+    ));
+    sessions.release_claim(run, Some(run)).await?;
+    let s = sessions.get(run).await?.expect("session");
+    assert_eq!(s.phase, SessionPhase::Ended);
+    assert_eq!(s.resumable_until, window, "released as it was");
+    assert_eq!(
+        sessions.next_pending(run).await?.map(|m| m.id),
+        Some(caught.id),
+        "still queued"
+    );
+    // A message first: its continuation takes the queued one too, and the server claims nothing.
+    let Posted::Continue {
+        message,
+        previous_run,
+        ..
+    } = sessions
+        .post(run, &MessageAuthor::user(Some(bob)), "first")
+        .await?
+    else {
+        panic!("continue")
+    };
+    assert_eq!(sessions.claim_queued(run, caught.id).await?, None);
+    sessions.undo_continue(run, message, previous_run).await?;
 
     // An ended session is claimed by one message; the next one just queues.
     exec(

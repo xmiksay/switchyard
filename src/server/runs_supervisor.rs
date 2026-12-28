@@ -38,11 +38,16 @@ pub async fn interrupt_leftovers(runs: &RunStore) {
     settle_sessions(runs).await;
 }
 
-/// Ends every session whose run ended without settling it (a crash between the two).
-pub async fn settle_sessions(runs: &RunStore) {
-    if let Err(e) = runs.sessions().settle(None).await {
-        tracing::error!(error = %e, "settling agent sessions failed");
-        crate::observe::sweep_error(crate::observe::Sweep::Runs);
+/// Ends every session whose run ended without settling it (a crash between the two); the
+/// sessions settled.
+pub async fn settle_sessions(runs: &RunStore) -> Vec<uuid::Uuid> {
+    match runs.sessions().settle(None).await {
+        Ok(settled) => settled,
+        Err(e) => {
+            tracing::error!(error = %e, "settling agent sessions failed");
+            crate::observe::sweep_error(crate::observe::Sweep::Runs);
+            Vec::new()
+        }
     }
 }
 
@@ -93,7 +98,10 @@ pub fn spawn(state: AppState, acting: Vec<AbortHandle>) -> JoinHandle<()> {
                 }
             }
             sweep_once(&runs, &registry).await;
-            settle_sessions(&runs).await;
+            // A session the idle timeout ended with a message caught in it continues (Fáze 8).
+            for id in settle_sessions(&runs).await {
+                crate::runtime::agent_session_resume::continue_queued(state.executor(), id).await;
+            }
             super::runners::supervisor::sweep(&state, chrono::Utc::now()).await;
         }
     })

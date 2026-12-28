@@ -12,6 +12,9 @@
 # (half a turn, then exit 1) or `slow` (30 s first); `pidfile:<path>` writes its pid there. It
 # ends at EOF (the runner's idle timeout). `mcpjson:<endpoint>/<tool>/<base64 JSON>` in a message
 # calls that tool with those arguments (Fáze 10); every message dumps the env to env-dump.txt.
+# `linger:<path>` in a message keeps the process alive after EOF: it creates `<path>.eof`, then
+# waits (at most 60 s) for `<path>` before it exits — a test sends a message into that window,
+# where the runner's idle timeout has closed stdin but the run has not ended yet.
 # `--resume <id>` needs the marker the first run left in the workspace, else it fails like the
 # real CLI, and reports `resumed:<id>` on stderr.
 dir=$(dirname "$0")
@@ -19,6 +22,7 @@ prompt=""
 prev=""
 input_format=""
 resume=""
+linger=""
 for a in "$@"; do
   if [ "$prev" = "--" ]; then prompt="$a"; fi
   if [ "$prev" = "--input-format" ]; then input_format="$a"; fi
@@ -87,6 +91,8 @@ if [ "$input_format" = "stream-json" ]; then
     fi
     pidfile=$(printf '%s' "$line" | sed -n 's/.*pidfile:\([^ "]*\).*/\1/p')
     [ -z "$pidfile" ] || echo "$$" > "$pidfile"
+    l=$(printf '%s' "$line" | sed -n 's/.*linger:\([^ "]*\).*/\1/p')
+    [ -z "$l" ] || linger="$l"
     case "$scenario" in
       crash_mid_turn)
         sed -n "1s/@N@/$n/gp" "$dir/session_turn.jsonl"
@@ -96,6 +102,14 @@ if [ "$input_format" = "stream-json" ]; then
     esac
     sed "s/@N@/$n/g; s/@TOTAL@/$total/g" "$dir/session_turn.jsonl"
   done
+  if [ -n "$linger" ]; then
+    : > "$linger.eof"
+    i=0
+    while [ ! -f "$linger" ] && [ "$i" -lt 600 ]; do
+      sleep 0.1
+      i=$((i + 1))
+    done
+  fi
   exit 0
 fi
 scenario=$(printf '%s' "$prompt" | sed -n 's/.*scenario:\([a-z_]*\).*/\1/p')

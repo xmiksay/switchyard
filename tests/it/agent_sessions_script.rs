@@ -1,7 +1,8 @@
 //! `agent_send()` and a session's `agent_status()` from a script (roadmap Fáze 8): the script
 //! that started a session writes into it (its message wrapped as data, a write, its turn's cost on
 //! the script's caller) and reads it (`waiting_input`, turns, last text); another script with the
-//! same manifest gets `not_found`; a draft run gets `draft_call_denied`.
+//! same manifest gets `not_found`; a draft run gets `draft_call_denied`. Its message caught by the
+//! idle timeout continues the session on the script's behalf (Rozhodnutí 8, auto-continue).
 
 use crate::agent_support::{self, session};
 use crate::command_support;
@@ -19,7 +20,7 @@ use switchyard::model::{EndpointItem, Scope};
 
 const SOURCE: &str = r#"
 let r = if op == "start" {
-    agent("chatty", #{ vars: #{ scenario: "turn" } }).await
+    agent("chatty", #{ vars: #{ scenario: "turn", extra: text } }).await
 } else if op == "send" {
     agent_send(id, text).await
 } else {
@@ -151,5 +152,37 @@ async fn the_starting_script_writes_into_its_session() -> Result<()> {
     let next = v["ok"]["run_id"].as_str().context("run_id")?.to_owned();
     assert_ne!(next, id);
     session::wait(&w, &id, session::turns(3)).await?;
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_script_s_message_caught_by_the_idle_timeout_is_answered() -> Result<()> {
+    let w = agent_support::world().await?;
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![versions::script(&script("chatter"))],
+    )
+    .await?;
+    let linger = session::Linger::new();
+    let start = json!({"op": "start", "id": "", "text": linger.arg()});
+    let v = run(&w, "chatter", start, false).await?;
+    let id = v["ok"].as_str().context("session id")?.to_owned();
+    session::wait(&w, &id, session::turns(1)).await?;
+    linger.closed().await?;
+    let send = json!({"op": "send", "id": id, "text": "late"});
+    let v = run(&w, "chatter", send, false).await?;
+    assert_eq!(v["ok"]["run_id"], json!(id), "the live run took it: {v:?}");
+    let mid = v["ok"]["message_id"].clone();
+    session::delivered(&w, &id, &mid).await?;
+    linger.release()?;
+    let s = session::wait(&w, &id, |v| v["turns"].as_i64() >= Some(2)).await?;
+    let m = s["messages"]
+        .as_array()
+        .and_then(|ms| ms.iter().find(|m| m["message_id"] == mid))
+        .context("the message")?;
+    assert_eq!(m["author"]["script"], json!("chatter"), "{s:#}");
+    assert_eq!(m["answered_turn"], json!(2), "{m:#}");
+    assert_eq!(s["runs"].as_array().map(Vec::len), Some(2), "{s:#}");
     w.db.teardown().await
 }

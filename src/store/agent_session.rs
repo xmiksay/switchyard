@@ -297,9 +297,7 @@ impl AgentSessionStore {
         .await
         .map_err(db_err(ctx))?;
         txn.execute(stmt(
-            "UPDATE agent_sessions SET phase = 'ended', updated_at = now() \
-             WHERE id = $1 AND phase = 'starting' AND resumable_until IS NOT NULL \
-               AND current_run_id IS NOT DISTINCT FROM $2",
+            super::agent_session_claim::RELEASE_CLAIM,
             vec![session_id.into(), previous_run.into()],
         ))
         .await

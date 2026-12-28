@@ -35,6 +35,7 @@ mod wire;
 
 mod agent_sessions;
 mod agent_sessions_api;
+mod agent_sessions_idle_race;
 mod agent_sessions_resume;
 mod agent_sessions_rights;
 mod agent_sessions_script;

@@ -15,6 +15,7 @@
 
 mod agent;
 mod agent_session;
+mod agent_session_claim;
 mod agent_session_rows;
 mod api_call;
 mod api_call_params;

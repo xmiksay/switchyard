@@ -87,6 +87,9 @@ nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté ve
   `waiting_input` po eventu `result` je **fáze session**, run zůstává `running`. Konec: Stop,
   `idle_timeout_ms` (runner zavře stdin a CLI skončí samo, run `succeeded`, `ended_by: idle`),
   `max_duration` nebo konec procesu (`crash`). Session se po pádu nikdy neobnovuje sama.
+  Výjimka je zpráva, kterou idle timeout zachytil (runner už zavřel stdin): po konci runu se
+  vrátí do fronty a server session za jejího autora sám pokračuje, pokud ten pořád smí psát
+  (Rozhodnutí 8, auto-continue). Jinak zpráva čeká ve frontě na další zprávu.
   Zpráva do ukončené session ji **pokračuje**: nový run s `--resume` ve stejném workspace
   (`{workdir}/sessions/{id}`) na témže runneru, bez setupu, ale s **novým resolve** — znovu
   ověří schválení a digest, a pokud nesedí, odmítne (`session_definition_changed`). Okno
