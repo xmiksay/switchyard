@@ -157,6 +157,7 @@ mod tests {
             trigger: None,
             agent: Some((agent_scope, &slug)),
             session: false,
+            test: false,
         };
         let initiator = user(someone, &["member"]);
         let reader = user(someone, &["member", "agent.rev.read"]);
@@ -173,6 +174,34 @@ mod tests {
         assert!(can_read_run(
             &user(Uuid::new_v4(), &["member", "admin"]),
             personal_child
+        ));
+    }
+
+    /// Fáze 12: a oneshot agent test may answer `pending`, so its tester reads the test run — a
+    /// session's test run and other channels stay the agent rule's.
+    #[test]
+    fn a_oneshot_agent_test_run_is_its_testers() {
+        use crate::authz::{RunRef, can_read_run};
+        let slug: Slug = "rev".parse().unwrap();
+        let (tester, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let run = |test, session| RunRef {
+            scope: &Scope::Space,
+            initiator: Some(tester),
+            initiator_token: None,
+            endpoint_slug: None,
+            ancestor_endpoints: &[],
+            trigger: None,
+            agent: Some((&Scope::Space, &slug)),
+            session,
+            test,
+        };
+        let approver = user(tester, &["member", "approver"]);
+        assert!(can_read_run(&approver, run(true, false)));
+        assert!(!can_read_run(&approver, run(false, false)));
+        assert!(!can_read_run(&approver, run(true, true)));
+        assert!(!can_read_run(
+            &user(other, &["member", "approver"]),
+            run(true, false)
         ));
     }
 
@@ -224,6 +253,7 @@ mod tests {
             trigger: None,
             agent: Some((&space, &slug)),
             session,
+            test: false,
         };
         assert!(can_read_run(&writer, run(true)));
         assert!(!can_read_run(&writer, run(false)));

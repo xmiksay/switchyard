@@ -170,6 +170,7 @@ async fn a_personal_agents_tree_is_its_owners_and_a_space_agents_its_readers() -
                 trigger: None,
                 agent: Some((agent_scope, &slug)),
                 session,
+                test: false,
             },
         )
     };
@@ -255,5 +256,68 @@ async fn a_personal_agents_tree_is_its_owners_and_a_space_agents_its_readers() -
         false
     ));
     assert!(!visible(writer(&["other"]), agent).await?);
+    db.teardown().await
+}
+
+/// Fáze 12: `agent.test` may answer `pending`, so a oneshot agent test run is its tester's to
+/// read — never its children, nor a session's test run (a session is read by `read`/`write`).
+#[tokio::test]
+async fn a_oneshot_agent_test_run_is_its_testers() -> anyhow::Result<()> {
+    use crate::model::Scope;
+    let Some(db) = crate::store::test_support::ScratchDb::create().await? else {
+        return Ok(());
+    };
+    let (tester, other) = (db.create_user().await?, db.create_user().await?);
+    let store = RunStore::new(db.db.clone());
+    let test_tree = || async {
+        let mut root = NewRun::for_tests(Scope::Space, Some(tester), "cmds");
+        root.endpoint_slug = None;
+        root.target_kind = RunTargetKind::Agent;
+        root.agent_slug = Some("rev".to_owned());
+        root.channel = RunChannel::Test;
+        let root_id = store.start(&root).await?;
+        let mut child = NewRun::for_tests(Scope::Space, Some(tester), "cmds");
+        child.parent_run_id = Some(root_id);
+        child.channel = RunChannel::Nested;
+        anyhow::Ok((root_id, store.start(&child).await?))
+    };
+    let visible = |user, id| {
+        let store = store.clone();
+        async move {
+            store
+                .get(&for_user(user, &[]), id)
+                .await
+                .map(|r| r.is_some())
+        }
+    };
+    let (root, child) = test_tree().await?;
+    assert!(
+        visible(tester, root).await?,
+        "the tester reads the test run"
+    );
+    assert!(!visible(other, root).await?, "nobody else without a claim");
+    assert!(
+        !visible(tester, child).await?,
+        "the agent's own calls stay `read`'s"
+    );
+
+    // A session agent's test run: the session's, not the tester's.
+    let (session_root, _) = test_tree().await?;
+    crate::store::AgentSessionStore::new(db.db.clone())
+        .create(&crate::model::NewSession {
+            id: session_root,
+            scope: Scope::Space,
+            agent_slug: "rev".into(),
+            definition_digest: "d".into(),
+            draft: false,
+            started_by: Some(tester),
+            started_by_script: None,
+            idle_timeout_ms: 1000,
+            workspace_ttl_ms: 1000,
+            prompt: "hi".into(),
+            author: crate::model::MessageAuthor::user(Some(tester)),
+        })
+        .await?;
+    assert!(!visible(tester, session_root).await?);
     db.teardown().await
 }

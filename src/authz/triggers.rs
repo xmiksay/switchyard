@@ -90,6 +90,7 @@ mod tests {
             trigger: Some((TriggerKind::Hook, &gh)),
             agent: None,
             session: false,
+            test: false,
         };
         let claims = |c: &[&str]| {
             let c: Vec<String> = c.iter().map(|s| (*s).to_owned()).collect();

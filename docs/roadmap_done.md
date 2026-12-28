@@ -370,7 +370,10 @@ nahradily zapečetěné **proměnné scope**.
   `test_as`.
 - **Q3/Q4 agenti z MCP:** `agent.test` pro oneshot ano (rozpočtové limity platí); pro session
   agenta session spustí a vrátí `{session_id, run_id}` bez čekání, pokračuje se v UI. Žádné
-  `agent.session.*` tooly.
+  `agent.session.*` tooly. Oneshot test, který do `wait_s` neskončí, vrátí `{run_id, pending:
+  true}`; ten test run (`channel = test`, ne session) proto čte i jeho iniciátor bez
+  `agent.<slug>.read` (`authz::can_read_run`, `store::run::visibility_cond`) — jinak by výsledek
+  viděl jen při včasném konci. Podřízené runy agenta dál jen `read`/admin/vlastník.
 - **Q5 rozsah:** jen commandy, agenti, skills a `var.list`. Hooky, plány a import packu ne.
 - **Q6 `permission_mode: bypassPermissions` z MCP: povolen** (jako v `/api`), žádný guard
   v adaptéru.

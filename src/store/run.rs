@@ -317,6 +317,14 @@ pub(super) fn visibility_cond(visibility: &RunVisibility) -> Condition {
                     Condition::all()
                         .add(runs::Column::InitiatorUserId.eq(*user_id))
                         .add(not_agent),
+                )
+                // Fáze 12: a oneshot agent test is its tester's — `agent.test` may answer
+                // `pending`, and `run.get` then reads the result.
+                .add(
+                    Condition::all()
+                        .add(runs::Column::InitiatorUserId.eq(*user_id))
+                        .add(runs::Column::Channel.eq(channel_to_str(RunChannel::Test)))
+                        .add(Expr::cust("runs.session_id IS NULL")),
                 );
             // A personal agent's tree is its owner's; a claim never reaches a personal agent.
             any = any.add(Expr::cust_with_values(

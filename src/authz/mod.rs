@@ -313,13 +313,17 @@ pub struct RunRef<'a> {
     pub agent: Option<(&'a Scope, &'a Slug)>,
     /// One of a session's own runs (`runs.session_id`, Fáze 8): its writers read it too.
     pub session: bool,
+    /// A test run (`runs.channel = test`): its initiator reads it even in an agent's tree — the
+    /// answer the test would have given had it ended within `wait_s` (Fáze 12).
+    pub test: bool,
 }
 
 /// The initiator, the owner of a personal run, `admin`, and — for a space run made through an
 /// endpoint — the holder of that endpoint's `review` or of any ancestor run's endpoint's (R2d/O3:
 /// a child run's log flows up to its parents, never down). A space token reads only the runs it
 /// started. A run of an agent's tree is read by [`can_read_agent_run`]'s holders instead of its
-/// initiator (Fáze 7), a session's own run also by [`can_write_agent_session`]'s (Fáze 8).
+/// initiator (Fáze 7), a session's own run also by [`can_write_agent_session`]'s (Fáze 8); only a
+/// oneshot agent test run is also its initiator's (Fáze 12: `agent.test` may answer `pending`).
 pub fn can_read_run(caller: &Principal, run: RunRef<'_>) -> bool {
     if caller.is_admin() {
         return true;
@@ -327,6 +331,15 @@ pub fn can_read_run(caller: &Principal, run: RunRef<'_>) -> bool {
     match run.agent {
         Some((scope, slug)) if can_read_agent_run(caller, scope, slug) => return true,
         Some((scope, slug)) if run.session && can_write_agent_session(caller, scope, slug) => {
+            return true;
+        }
+        // A oneshot agent test answers `pending` past `wait_s`; its tester reads the result.
+        Some(_)
+            if run.test
+                && !run.session
+                && caller.user_id().is_some()
+                && run.initiator == caller.user_id() =>
+        {
             return true;
         }
         Some(_) => {}

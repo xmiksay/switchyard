@@ -267,6 +267,7 @@ fn run_visibility() {
         trigger: None,
         agent: None,
         session: false,
+        test: false,
     };
     let member = principal(me, &["member"]);
     assert!(
@@ -298,6 +299,7 @@ fn run_visibility() {
         trigger: None,
         agent: None,
         session: false,
+        test: false,
     };
     assert!(
         !can_read_run(&reviewer, personal_run),
@@ -314,6 +316,7 @@ fn run_visibility() {
         trigger: None,
         agent: None,
         session: false,
+        test: false,
     };
     assert!(can_read_run(&member, my_run));
 }
@@ -335,6 +338,7 @@ fn run_visibility_flows_up_the_tree() {
         trigger: None,
         agent: None,
         session: false,
+        test: false,
     };
     let parent = RunRef {
         endpoint_slug: Some(&a),
@@ -372,6 +376,7 @@ fn a_space_token_calls_only_its_space_endpoints_and_reads_only_its_runs() {
         trigger: None,
         agent: None,
         session: false,
+        test: false,
     };
     assert!(can_read_run(&p, own(Some(token))));
     assert!(!can_read_run(&p, own(Some(Uuid::new_v4()))));

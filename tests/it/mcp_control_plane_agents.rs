@@ -1,5 +1,6 @@
 //! Skills and agents on the MCP control plane (roadmap Fáze 12): a personal round trip, a
-//! preview that masks the run token and every scope variable, a oneshot test with its cost, a
+//! preview that masks the run token and every scope variable, a oneshot test with its cost (and
+//! a pending one its tester reads), a
 //! session agent's test that starts the session (whose process gets its scope variables), a
 //! missing variable refusing the run, and a run token that never reaches the control plane —
 //! nor does any tool answer carry one.
@@ -126,6 +127,38 @@ async fn a_oneshot_test_answers_its_value_and_cost() -> Result<()> {
     assert!(!err, "{ran:?}");
     assert_eq!(ran["draft"], json!(true));
     assert!(ran["error"].to_string().contains("missing_var"), "{ran:?}");
+    w.db.teardown().await
+}
+
+/// A oneshot test past `wait_s` answers `pending`; its tester — an approver without
+/// `agent.<slug>.read` — then reads the run with `run.get`, another approver does not.
+#[tokio::test]
+async fn a_pending_oneshot_test_is_read_by_its_tester() -> Result<()> {
+    let w = agent_support::world().await?;
+    let (_, approver) = token(&w, &["member", "approver"]).await?;
+    let args = json!({"slug": "reviewer", "vars": {"scenario": "timeout"}, "wait_s": 1});
+    let (err, ran) = call(&w, &approver, "agent.test", args).await;
+    assert!(!err, "{ran:?}");
+    assert_eq!(ran["pending"], json!(true), "{ran:?}");
+    let id = ran["run_id"].as_str().context("run_id")?.to_owned();
+    let (_, someone) = token(&w, &["member", "approver"]).await?;
+    let (err, hidden) = call(&w, &someone, "run.get", json!({"id": id})).await;
+    assert!(err, "another approver reads it: {hidden:?}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let (err, run) = call(&w, &approver, "run.get", json!({"id": id})).await;
+        assert!(!err, "the tester cannot read the pending test: {run:?}");
+        let text = run.to_string();
+        if !["\"queued\"", "\"dispatched\"", "\"running\""]
+            .iter()
+            .any(|s| text.contains(&format!("\"status\":{s}")))
+        {
+            assert!(text.contains("timed_out"), "{run:?}");
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "never ended: {run:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
     w.db.teardown().await
 }
 
