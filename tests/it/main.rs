@@ -13,6 +13,8 @@ mod forge_support;
 // Shared with tests/http_upstream.rs: each binary uses a different part of it.
 #[path = "mcp_control_plane_support/harness.rs"]
 mod cp_harness;
+#[path = "mcp_control_plane_support/world.rs"]
+mod cp_world;
 #[allow(dead_code)]
 mod fixture;
 #[path = "oidc_support/flow.rs"]
@@ -94,7 +96,9 @@ mod leader;
 mod mcp;
 mod mcp_authz;
 mod mcp_control_plane;
+mod mcp_control_plane_agents;
 mod mcp_control_plane_auth;
+mod mcp_control_plane_commands;
 mod mcp_endpoint_grants;
 mod mcp_grant;
 mod mcp_grant_expiry;
