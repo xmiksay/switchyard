@@ -1,6 +1,6 @@
 [package]
 name = "switchyard"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "MCP Tool Factory — turns curated HTTP API calls into MCP tools"
 default-run = "switchyard"
