@@ -9,7 +9,7 @@ use crate::nested_support;
 
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
@@ -114,12 +114,19 @@ async fn a_failing_process_is_an_error_with_its_output() -> Result<()> {
 async fn a_command_past_its_max_duration_times_out() -> Result<()> {
     let w = world().await?;
     let cookie = w.admin_cookie.clone();
+    // `sleepy` sleeps 30 s under a 3 s `max_duration`: killed at its deadline, not when the
+    // sleep ends. The process's own duration (measured by the runner) is the bound; the wall
+    // clock also holds queueing and the shim's start, which a loaded CI machine stretches.
     let started = std::time::Instant::now();
     let (_, body) = test_run(&w, &cookie, "sleepy", json!({})).await;
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(30), "{body:?}");
     assert_eq!(body["status"], json!("timed_out"), "{body:?}");
     assert_eq!(body["outcome"], json!("timeout"));
     assert_eq!(body["exec"]["killed_by"], json!("timeout"));
+    let ran = body["exec"]["duration_ms"]
+        .as_u64()
+        .context("duration_ms")?;
+    assert!((3000..15_000).contains(&ran), "ran {ran} ms: {body:?}");
     w.db.teardown().await
 }
 

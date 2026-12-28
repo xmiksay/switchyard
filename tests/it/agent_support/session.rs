@@ -74,9 +74,10 @@ pub async fn stop(w: &World, cookie: &str, id: &str) -> (StatusCode, Value) {
     w.json(Method::POST, &path, None, Some(cookie), None).await
 }
 
-/// Polls the session (as the admin) until `done` holds; its last view.
+/// Polls the session (as the admin) until `done` holds; its last view. The deadline only bounds
+/// a hung test: a loaded CI runner has taken over 20 s for a fake turn.
 pub async fn wait(w: &World, id: &str, done: impl Fn(&Value) -> bool) -> Result<Value> {
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     loop {
         let (status, v) = get(w, &w.admin_cookie, id).await;
         if status == StatusCode::OK && done(&v) {

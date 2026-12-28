@@ -109,12 +109,17 @@ async fn write_implies_reading_the_session_but_not_the_reverse() -> Result<()> {
         .await;
     assert_eq!(status, StatusCode::OK, "the session's own run");
 
-    // Writing: too big, then fine.
+    // Writing: too big, then fine. Into the session once its idle timeout ended it, so the
+    // message deterministically continues it: sent into the live one, it could land just as the
+    // runner's idle clock closes stdin, and then it waits for the next message (Rozhodnutí 8).
     let big = "x".repeat(32 * 1024 + 1);
     let (status, body) = session::send(&w, &writer, &id, &big).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body:?}");
+    let v = session::wait(&w, &id, session::ended).await?;
+    assert_eq!(v["ended_by"], json!("idle"), "{v:#}");
     let (status, body) = session::send(&w, &writer, &id, "fine").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body:?}");
+    assert_eq!(body["continued"], json!(true), "{body:?}");
     session::wait(&w, &id, session::turns(2)).await?;
     assert_eq!(
         session::stop(&w, &writer, &id).await.0,
