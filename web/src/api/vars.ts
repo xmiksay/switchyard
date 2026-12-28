@@ -12,10 +12,13 @@ export interface VarView {
   updated_by?: string;
 }
 
-const path = (name: string, scope: ScopeKind) => `/api/vars/${encodeURIComponent(name)}?scope=${scope}`;
+/** `/api/vars/{name}?scope=` — the name is encoded, the scope always explicit. */
+export function varPath(name: string, scope: ScopeKind): string {
+  return `/api/vars/${encodeURIComponent(name)}?scope=${encodeURIComponent(scope)}`;
+}
 
 export const varsApi = {
   list: (): Promise<VarView[]> => api.get("/api/vars"),
-  set: (name: string, scope: ScopeKind, value: string): Promise<VarView> => api.put(path(name, scope), { value }),
-  remove: (name: string, scope: ScopeKind): Promise<void> => api.delete(path(name, scope)),
+  set: (name: string, scope: ScopeKind, value: string): Promise<VarView> => api.put(varPath(name, scope), { value }),
+  remove: (name: string, scope: ScopeKind): Promise<void> => api.delete(varPath(name, scope)),
 };

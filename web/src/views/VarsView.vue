@@ -14,6 +14,7 @@ import FormField from "@/components/form/FormField.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
+import { mayWriteVar, updatedByLabel } from "@/lib/vars";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
@@ -39,7 +40,7 @@ async function load(): Promise<void> {
 onMounted(load);
 
 function mayWrite(v: VarView): boolean {
-  return v.scope === "space" ? isAdmin.value : true;
+  return mayWriteVar(session.me, v);
 }
 
 function openForm(v?: VarView): void {
@@ -116,6 +117,7 @@ async function remove(v: VarView): Promise<void> {
         <th>scope</th>
         <th>value</th>
         <th>updated</th>
+        <th>updated by</th>
         <th />
       </tr>
     </thead>
@@ -125,6 +127,7 @@ async function remove(v: VarView): Promise<void> {
         <td>{{ v.scope }}</td>
         <td class="font-mono text-ink-dim">***</td>
         <td class="text-ink-dim">{{ v.updated_at.slice(0, 16).replace("T", " ") }}</td>
+        <td class="font-mono text-ink-dim" :title="v.updated_by">{{ updatedByLabel(session.me, v) }}</td>
         <td class="flex gap-2 py-1">
           <template v-if="mayWrite(v)">
             <button type="button" :class="ghostButtonClass" @click="openForm(v)">replace</button>
