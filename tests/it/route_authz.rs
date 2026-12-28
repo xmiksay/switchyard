@@ -301,6 +301,15 @@ async fn alices(h: &Harness) -> Result<Mine> {
             std::time::Duration::from_secs(60),
         )
         .await?;
+    h.stores
+        .var()
+        .set(
+            scope,
+            "A_VAR",
+            &switchyard::secret::Secret::for_tests("v"),
+            Some(owner),
+        )
+        .await?;
     let token = h
         .stores
         .service_token()
@@ -332,6 +341,7 @@ async fn alices(h: &Harness) -> Result<Mine> {
             ("/api/runners/", runner.id.to_string()),
             ("/api/tokens/", token.record.id.to_string()),
             ("/api/runs/", run),
+            ("/api/vars/", "A_VAR".into()),
         ],
     })
 }

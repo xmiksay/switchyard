@@ -47,6 +47,7 @@ pub mod runners;
 pub mod runs;
 pub mod schedule_firings;
 pub mod schedules;
+pub mod scope_vars;
 pub mod script_commands;
 pub mod script_endpoints;
 pub mod script_instances;

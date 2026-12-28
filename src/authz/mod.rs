@@ -23,6 +23,7 @@ mod plugins;
 mod runners;
 pub mod scope_rules;
 mod triggers;
+mod vars;
 
 pub use agents::{
     can_read_agent_run, can_read_agent_session, can_start_agent, can_write_agent_session,
@@ -36,6 +37,7 @@ pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};
 pub use runners::{can_manage_runner, can_read_runner, sees_token_prefix};
 pub use triggers::{can_manage_trigger, can_read_trigger};
+pub use vars::{can_read_vars, can_write_vars};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

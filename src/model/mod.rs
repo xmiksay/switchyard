@@ -24,6 +24,7 @@ mod slug;
 mod state;
 mod tag;
 pub mod trigger;
+pub mod var;
 mod version;
 
 pub use agent_session::{
@@ -56,4 +57,5 @@ pub use state::{
 };
 pub use tag::Tag;
 pub use trigger::{HookDef, HookLimits, Preset, ScheduleDef, TriggerKind, TriggerTarget, Verify};
+pub use var::ScopeVar;
 pub use version::{Decision, ObjectKey, ObjectKind, VersionRecord, VersionStatus};

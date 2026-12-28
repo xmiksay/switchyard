@@ -53,6 +53,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "script_commands",
     "runners",
     "run_events",
+    "scope_vars",
 ];
 
 #[tokio::test]

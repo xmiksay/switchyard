@@ -63,6 +63,7 @@ mod tokens;
 mod triggers;
 mod v1;
 pub(crate) mod validate_write;
+pub(crate) mod vars;
 
 use axum::Router;
 use axum::routing::get;
@@ -86,6 +87,7 @@ pub fn router() -> Router<AppState> {
         .merge(agents::router())
         .merge(agent_sessions::router())
         .merge(runners::router())
+        .merge(vars::router())
         .merge(runs_output::router())
         .merge(endpoints::router())
         .merge(tags::router())

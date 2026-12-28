@@ -1,0 +1,137 @@
+<script setup lang="ts">
+// Variables (Fáze 12): a scope's secrets, like CI/CD variables. A command or agent names the ones
+// its process receives in `vars`. The value is write-only: once saved it is never shown again —
+// replace or delete it. The space's are admin's; your personal ones are yours. Not versioned.
+import { computed, onMounted, ref } from "vue";
+import { errorMessages, varsApi } from "@/api";
+import type { ScopeKind, VarView } from "@/api";
+import { useSessionStore } from "@/stores/session";
+import PageHeader from "@/components/PageHeader.vue";
+import DetailSection from "@/components/DetailSection.vue";
+import LoadingState from "@/components/LoadingState.vue";
+import EmptyState from "@/components/EmptyState.vue";
+import FormField from "@/components/form/FormField.vue";
+import ConfirmButton from "@/components/form/ConfirmButton.vue";
+import ValidationErrors from "@/components/form/ValidationErrors.vue";
+import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
+
+const session = useSessionStore();
+const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
+const vars = ref<VarView[]>([]);
+const loading = ref(true);
+const errors = ref<string[]>([]);
+const showForm = ref(false);
+const name = ref("");
+const value = ref("");
+const scope = ref<ScopeKind>("personal");
+const busy = ref<string | null>(null);
+
+async function load(): Promise<void> {
+  loading.value = true;
+  try {
+    vars.value = await varsApi.list();
+  } catch (e) {
+    errors.value = errorMessages(e);
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(load);
+
+function mayWrite(v: VarView): boolean {
+  return v.scope === "space" ? isAdmin.value : true;
+}
+
+function openForm(v?: VarView): void {
+  name.value = v?.name ?? "";
+  scope.value = v?.scope ?? "personal";
+  value.value = "";
+  showForm.value = true;
+}
+
+async function save(): Promise<void> {
+  errors.value = [];
+  try {
+    await varsApi.set(name.value, scope.value, value.value);
+    showForm.value = false;
+    value.value = "";
+    await load();
+  } catch (e) {
+    errors.value = errorMessages(e);
+  } finally {
+    value.value = "";
+  }
+}
+
+async function remove(v: VarView): Promise<void> {
+  busy.value = `${v.scope}/${v.name}`;
+  errors.value = [];
+  try {
+    await varsApi.remove(v.name, v.scope);
+    await load();
+  } catch (e) {
+    errors.value = errorMessages(e);
+  } finally {
+    busy.value = null;
+  }
+}
+</script>
+
+<template>
+  <PageHeader title="Variables" subtitle="Secrets a command or agent names in vars — write-only, masked in every output.">
+    <template #actions>
+      <button v-if="!showForm" type="button" :class="writeButtonClass" @click="openForm()">set variable</button>
+    </template>
+  </PageHeader>
+
+  <ValidationErrors :errors="errors" />
+
+  <DetailSection v-if="showForm" title="set a variable">
+    <form class="flex flex-col gap-3" autocomplete="off" @submit.prevent="save">
+      <FormField label="name" required>
+        <input v-model="name" class="max-w-64 font-mono" :class="fieldClass" placeholder="GITHUB_TOKEN" />
+      </FormField>
+      <FormField label="scope">
+        <select v-model="scope" class="max-w-64" :class="fieldClass">
+          <option value="personal">personal (your personal commands and agents)</option>
+          <option v-if="isAdmin" value="space">space (approved space commands and agents)</option>
+        </select>
+      </FormField>
+      <FormField label="value (never shown again)" required>
+        <textarea v-model="value" rows="3" class="max-w-xl font-mono" :class="fieldClass" spellcheck="false" />
+      </FormField>
+      <div class="flex gap-3">
+        <button type="submit" :class="writeButtonClass">save</button>
+        <button type="button" :class="ghostButtonClass" @click="showForm = false">cancel</button>
+      </div>
+    </form>
+  </DetailSection>
+
+  <LoadingState v-if="loading" label="loading variables" />
+  <EmptyState v-else-if="!vars.length" title="no variables" hint="A definition naming a missing variable is refused before it runs." />
+  <table v-else class="w-full text-left text-xs">
+    <thead class="text-ink-faint">
+      <tr>
+        <th class="py-1">name</th>
+        <th>scope</th>
+        <th>value</th>
+        <th>updated</th>
+        <th />
+      </tr>
+    </thead>
+    <tbody>
+      <tr v-for="v in vars" :key="`${v.scope}/${v.name}`" class="border-t border-border">
+        <td class="py-1 font-mono">{{ v.name }}</td>
+        <td>{{ v.scope }}</td>
+        <td class="font-mono text-ink-dim">***</td>
+        <td class="text-ink-dim">{{ v.updated_at.slice(0, 16).replace("T", " ") }}</td>
+        <td class="flex gap-2 py-1">
+          <template v-if="mayWrite(v)">
+            <button type="button" :class="ghostButtonClass" @click="openForm(v)">replace</button>
+            <ConfirmButton label="delete" :pending="busy === `${v.scope}/${v.name}`" @confirm="remove(v)" />
+          </template>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</template>

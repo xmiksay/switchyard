@@ -155,6 +155,7 @@ mod store_oidc_identity;
 mod store_service_token_endpoints;
 mod store_user_delete;
 mod trigger_check;
+mod vars_api;
 mod versions_api;
 mod versions_apply;
 mod versions_change_set;

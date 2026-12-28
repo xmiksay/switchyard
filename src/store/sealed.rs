@@ -48,6 +48,10 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "secret",
     },
     SealedColumn {
+        table: "scope_vars",
+        column: "value",
+    },
+    SealedColumn {
         table: "versions",
         column: "sealed",
     },

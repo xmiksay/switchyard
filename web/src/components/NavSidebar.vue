@@ -41,6 +41,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
     items: [
       { to: "/tokens", label: "tokens" },
       { to: "/runners", label: "runners" },
+      { to: "/vars", label: "variables" },
       { to: "/mcp-clients", label: "delegation" },
     ],
   },

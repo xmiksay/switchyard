@@ -86,6 +86,10 @@ impl Stores {
         GrantStore::new(self.db.clone(), self.secrets.clone())
     }
 
+    pub fn var(&self) -> VarStore {
+        VarStore::new(self.db.clone(), self.secrets.clone())
+    }
+
     pub fn session(&self) -> SessionStore {
         SessionStore::new(self.db.clone())
     }

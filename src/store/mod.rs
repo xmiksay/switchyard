@@ -68,6 +68,7 @@ mod tag;
 pub(crate) mod test_support;
 mod trigger_save;
 mod user;
+mod var;
 mod version;
 
 pub use agent::{AgentStore, SkillStore};
@@ -110,6 +111,7 @@ pub use state_batch::{BatchOutcome, BatchWrite};
 pub use stores::Stores;
 pub use tag::TagStore;
 pub use user::{NewUser, OidcLogin, UserRecord, UserStore};
+pub use var::VarStore;
 pub use version::VersionStore;
 
 use std::collections::{BTreeMap, BTreeSet};
