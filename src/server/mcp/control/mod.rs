@@ -41,6 +41,7 @@ mod schema;
 mod schema_exec;
 mod scripts;
 mod services;
+mod skills;
 mod support;
 
 use serde_json::{Value, json};
@@ -195,6 +196,9 @@ async fn dispatch(
         return Some(o);
     }
     if let Some(o) = commands::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = skills::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
     if let Some(o) = endpoints::dispatch(state, caller, name, args.clone()).await {
