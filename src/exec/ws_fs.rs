@@ -21,33 +21,42 @@ use std::ffi::{CString, OsStr};
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use walk::{Last, dir_flags, kind_at, walk};
 
 const FILE_MODE: u32 = 0o600;
 
+/// A run's `ws/`: its path and, beside it, the same path under the runner's work directory
+/// canonicalized once when the workspace was made — from the runner's own configuration, never
+/// from what is in the workspace. An absolute link may name `ws/` by either: under a symlinked
+/// work directory a process's `getcwd` gives the canonical one.
+pub(super) struct WsRoot {
+    pub(super) path: PathBuf,
+    pub(super) real: Option<PathBuf>,
+}
+
 /// `root/<rel>` as a real directory, made where missing (`rel` empty: `root`); its path with
 /// every link resolved. A process gets that plain path, so what holds for it is this check
 /// only: nothing else runs in `ws/` while the runner prepares the next step.
-pub(super) fn create_dirs(root: &Path, rel: &str) -> Result<PathBuf, String> {
+pub(super) fn create_dirs(root: &WsRoot, rel: &str) -> Result<PathBuf, String> {
     match walk(root, rel, Last::Dir, true)? {
-        Some((w, _)) => Ok(root.join(w.rel())),
+        Some((w, _)) => Ok(root.path.join(w.rel())),
         None => Err(format!("creating {rel:?} in the workspace failed")),
     }
 }
 
 /// The existing directory `root/<rel>`, its path with every link resolved (see [`create_dirs`]).
-pub(super) fn existing_dir(root: &Path, rel: &str) -> Result<PathBuf, String> {
+pub(super) fn existing_dir(root: &WsRoot, rel: &str) -> Result<PathBuf, String> {
     match walk(root, rel, Last::Dir, false)? {
-        Some((w, _)) => Ok(root.join(w.rel())),
+        Some((w, _)) => Ok(root.path.join(w.rel())),
         None => Err(format!("{rel:?} does not exist in the workspace")),
     }
 }
 
 /// Writes `text` to `root/<rel>` as a new file, its directories created (see the module doc).
-pub(super) fn write_file(root: &Path, rel: &str, text: &[u8]) -> Result<(), String> {
+pub(super) fn write_file(root: &WsRoot, rel: &str, text: &[u8]) -> Result<(), String> {
     let Some((w, Some(file))) = walk(root, rel, Last::File, true)? else {
         return Err(format!("path {rel:?} names no file"));
     };
@@ -72,7 +81,7 @@ pub(super) fn write_file(root: &Path, rel: &str, text: &[u8]) -> Result<(), Stri
 
 /// Removes each of `names` from the directory `root/<dir>` (nothing: done). A link there is
 /// unlinked itself, a directory removed with its contents — neither followed.
-pub(super) fn remove_entries(root: &Path, dir: &str, names: &[&str]) -> Result<(), String> {
+pub(super) fn remove_entries(root: &WsRoot, dir: &str, names: &[&str]) -> Result<(), String> {
     let Some((w, _)) = walk(root, dir, Last::Dir, false)? else {
         return Ok(());
     };

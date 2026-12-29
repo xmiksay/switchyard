@@ -49,9 +49,13 @@ commands:
   draft 2020-12): that value is what every caller gets — the MCP tool result (`outputSchema` +
   `structuredContent` for an object schema), `/api/v1` and `command()`. No file is `null`
   (fine for `{}`); invalid JSON, a file over `max_output_bytes` or a value the schema refuses
-  is `output_schema_violation`. Secrets are masked in the parsed value, not its text
-  (`command::output::finish_json`): in strings and keys, and a number or boolean only when its
-  whole text is a secret (it becomes `"***"`), so `1423` stays a number beside a secret `42`.
+  is `output_schema_violation`. Secrets are masked in the parsed value
+  (`command::output::finish_json`) only when every occurrence of each in the file lies wholly
+  inside a string or key — then the result stays valid JSON (`"token abc***"`). A secret that
+  touches a number, `true`/`false`/`null` or the structure (`{"id": 42}` beside a secret `42`,
+  a secret written as `1.50`, twenty digits serde would round) masks the file's **text**, as any
+  other output: `{"id": ***}` is no longer JSON, and the run fails `output_schema_violation`
+  rather than store a number that still shows part of a secret.
 - **State (Fáze 7).** `state: {read: [ns/key…], write: [ns/key…]}` declares the script-state keys
   it uses (in the hash, shown at approval). A read key arrives as the variable
   `SY_STATE_<NS>_<KEY>` (upper-cased, other characters `_`; its JSON; unset when absent; a
@@ -102,7 +106,9 @@ commands:
 
 stdout and stderr are read in full (the process never blocks on a full pipe) but only the first
 `max_output_bytes` (plus the longest credential) are kept; every occurrence of a scope
-variable's value or a setup credential becomes `***`; then each stream is cut to `max_output_bytes` **in the original byte
+variable's value or a setup credential becomes `***` — also as a JSON string writes it (a value
+with a `"`, `\`, a newline or another control character, such as a PEM key, printed through
+`jq`); then each stream is cut to `max_output_bytes` **in the original byte
 positions** — a credential that starts before the cut is replaced whole — and decoded as lossy
 UTF-8. The runner does this and the server does it again. `truncated.stdout` /
 `truncated.stderr` say a stream was cut. **Live output:** every line (masked by the runner and

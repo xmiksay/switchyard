@@ -5,6 +5,7 @@
 
 pub mod check;
 pub mod output;
+mod output_json;
 pub mod render;
 
 pub use check::check_def;

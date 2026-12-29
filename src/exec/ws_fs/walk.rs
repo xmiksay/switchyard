@@ -17,6 +17,8 @@ use std::path::{Component, Path, PathBuf};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
+use super::WsRoot;
+
 /// As Linux's `MAXSYMLINKS`: a loop of links ends here.
 const MAX_LINKS: usize = 40;
 const DIR_MODE: u32 = 0o700;
@@ -58,10 +60,25 @@ fn outside(link: &Path) -> String {
     )
 }
 
-/// A link's target as components to walk next; `true`: from `ws/` itself (an absolute target).
-fn target_parts(target: &Path, root: &Path, link: &Path) -> Result<(bool, Vec<OsString>), String> {
+/// A link's target as components to walk next; `true`: from `ws/` itself (an absolute target
+/// under either of its paths, [`WsRoot`]). An empty target is an error, never `.`.
+fn target_parts(
+    target: &Path,
+    root: &WsRoot,
+    link: &Path,
+) -> Result<(bool, Vec<OsString>), String> {
+    if target.as_os_str().is_empty() {
+        return Err(format!(
+            "workspace path {} is a symlink with an empty target",
+            link.display()
+        ));
+    }
     let (from_root, rest) = if target.is_absolute() {
-        let rest = target.strip_prefix(root).map_err(|_| outside(link))?;
+        let rest = [Some(root.path.as_path()), root.real.as_deref()]
+            .into_iter()
+            .flatten()
+            .find_map(|r| target.strip_prefix(r).ok())
+            .ok_or_else(|| outside(link))?;
         (true, rest)
     } else {
         (false, target)
@@ -132,7 +149,7 @@ pub(super) enum Last {
 /// a real one once links are resolved; `create` makes the missing ones, else a missing one
 /// answers `Ok(None)`. With [`Last::File`] the last name comes back beside the walk.
 pub(super) fn walk(
-    root: &Path,
+    root: &WsRoot,
     rel: &str,
     last: Last,
     create: bool,
@@ -141,7 +158,7 @@ pub(super) fn walk(
     if last == Last::File && todo.is_empty() {
         return Err(format!("path {rel:?} names no file"));
     }
-    let root_fd = rustix::fs::openat(CWD, root, dir_flags(), Mode::empty())
+    let root_fd = rustix::fs::openat(CWD, &root.path, dir_flags(), Mode::empty())
         .map_err(|e| format!("opening the workspace: {e}"))?;
     let mut w = Walk {
         root: root_fd,
@@ -189,4 +206,26 @@ pub(super) fn walk(
         return Err(format!("path {rel:?} resolves to a directory"));
     }
     Ok(Some((w, None)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_absolute_target_under_either_root_path_and_an_empty_one() {
+        let root = WsRoot {
+            path: PathBuf::from("/link/ws"),
+            real: Some(PathBuf::from("/real/ws")),
+        };
+        let link = Path::new("l");
+        for t in ["/link/ws/a/b", "/real/ws/a/b"] {
+            let (from_root, parts) = target_parts(Path::new(t), &root, link).unwrap();
+            assert!(from_root, "{t}");
+            assert_eq!(parts, ["a", "b"], "{t}");
+        }
+        assert!(target_parts(Path::new("/other/ws/a"), &root, link).is_err());
+        let e = target_parts(Path::new(""), &root, link).unwrap_err();
+        assert!(e.contains("empty target"), "{e}");
+    }
 }

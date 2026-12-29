@@ -82,7 +82,7 @@ pub fn observe(state: &mut Observed, raw: &str, shown: &str) -> Seen {
         (Some("system"), Some("init")) => {
             state.cli_version = s("claude_code_version").or(state.cli_version.take());
             state.model = s("model").or(state.model.take());
-            state.session_id = str_of(&v, "session_id").or(state.session_id.take());
+            state.session_id = stream_chat::s(&v, "session_id").or(state.session_id.take());
             let servers = v.get("mcp_servers").and_then(Value::as_array);
             let failed: Vec<(usize, String)> = servers
                 .into_iter()
@@ -91,22 +91,21 @@ pub fn observe(state: &mut Observed, raw: &str, shown: &str) -> Seen {
                 .filter(|(_, m)| m.get("status").and_then(Value::as_str) != Some("connected"))
                 .filter_map(|(i, m)| Some((i, m.get("name")?.as_str()?.to_owned())))
                 .collect();
-            // A name the scrubbed line lost (a short secret in a key on its path) is hidden.
+            // A name scrubbing changed (a secret in it, or a short one in a key on its path) is
+            // hidden whole.
             state.mcp_failed_shown = failed
                 .iter()
-                .map(|(i, _)| {
-                    shown
-                        .pointer(&format!("/mcp_servers/{i}/name"))
-                        .and_then(Value::as_str)
-                        .unwrap_or(CONTAINS_SECRET)
-                        .to_owned()
+                .map(|(i, name)| {
+                    let at = format!("/mcp_servers/{i}/name");
+                    stream_chat::whole(Some(name), shown.pointer(&at).and_then(Value::as_str))
+                        .unwrap_or_else(|| CONTAINS_SECRET.to_owned())
                 })
                 .collect();
             state.mcp_failed = failed.into_iter().map(|(_, n)| n).collect();
         }
         (Some("result"), _) => {
             if v.get("is_error").and_then(Value::as_bool) == Some(true)
-                && str_of(&v, "result").is_some_and(|r| mentions_login(&r))
+                && stream_chat::s(&v, "result").is_some_and(|r| mentions_login(&r))
             {
                 state.not_logged_in = true;
             }
@@ -126,10 +125,6 @@ pub fn observe(state: &mut Observed, raw: &str, shown: &str) -> Seen {
     Seen { turn, chat }
 }
 
-fn str_of(v: &Value, k: &str) -> Option<String> {
-    v.get(k).and_then(Value::as_str).map(str::to_owned)
-}
-
 /// A `result` event as a turn: the cost is what the cumulative total grew by (a total below the
 /// last one — a CLI that reports per turn — counts whole).
 fn turn_report(state: &mut Observed, v: &Value, shown: &Value) -> TurnReport {
@@ -144,14 +139,18 @@ fn turn_report(state: &mut Observed, v: &Value, shown: &Value) -> TurnReport {
         state.last_total = t;
         delta
     });
-    if let Some(id) = str_of(v, "session_id") {
+    if let Some(id) = stream_chat::s(v, "session_id") {
         state.session_id = Some(id);
     }
     TurnReport {
         turn: state.turns,
-        subtype: str_of(shown, "subtype").map(|t| chat::cut(&t, 64)),
+        subtype: stream_chat::whole(
+            v.get("subtype").and_then(Value::as_str),
+            shown.get("subtype").and_then(Value::as_str),
+        )
+        .map(|t| chat::cut(&t, 64)),
         is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-        text: str_of(shown, "result").map(|t| chat::cut(&t, 4096)),
+        text: stream_chat::s(shown, "result").map(|t| chat::cut(&t, 4096)),
         cost_usd,
         total_cost_usd: total,
         session_id: state.session_id.clone(),
@@ -169,16 +168,16 @@ pub fn report(state: Observed, stderr: &str) -> AgentReport {
     AgentReport {
         cli_version: state.cli_version,
         model: state.model,
-        subtype: str_of(&r, "subtype"),
+        subtype: stream_chat::s(&r, "subtype"),
         is_error: r.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-        text: str_of(&shown, "result"),
+        text: stream_chat::s(&shown, "result"),
         structured_output: r.get("structured_output").filter(|v| !v.is_null()).cloned(),
         total_cost_usd: r.get("total_cost_usd").and_then(Value::as_f64),
         num_turns: r
             .get("num_turns")
             .and_then(Value::as_u64)
             .and_then(|n| u32::try_from(n).ok()),
-        session_id: str_of(&r, "session_id").or(state.session_id),
+        session_id: stream_chat::s(&r, "session_id").or(state.session_id),
         mcp_failed: state.mcp_failed,
         not_logged_in,
         idle_closed: false,
@@ -311,8 +310,8 @@ mod tests {
     }
 
     #[test]
-    fn the_subtype_and_mcp_status_come_raw_and_the_chat_shows_them_scrubbed() {
-        use crate::command::output::Scrub;
+    fn the_subtype_and_mcp_status_come_raw_and_the_chat_hides_them_whole() {
+        use crate::command::output::{CONTAINS_SECRET, Scrub};
         // `ess` garbles `success`, `nec` `connected` and `sy-` every switchyard server's name.
         let scrub = Scrub::new(["ess", "nec", "sy-"]);
         let mut st = Observed::default();
@@ -324,14 +323,15 @@ mod tests {
             r#"{"type":"system","subtype":"init","model":"m","mcp_servers":[{"name":"sy-a","status":"connected"},{"name":"sy-b","status":"failed"}]}"#,
         );
         assert!(
-            matches!(&seen.chat[..], [ChatItem::System { mcp_failed, .. }] if mcp_failed == &["***b"]),
+            matches!(&seen.chat[..], [ChatItem::System { mcp_failed, .. }] if mcp_failed == &[CONTAINS_SECRET]),
             "{:?}",
             seen.chat
         );
         let seen = feed(r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#);
         assert!(
-            matches!(&seen.chat[..], [ChatItem::Turn { subtype: Some(t), .. }] if t == "succ***")
+            matches!(&seen.chat[..], [ChatItem::Turn { subtype: Some(t), .. }] if t == CONTAINS_SECRET)
         );
+        assert_eq!(seen.turn.unwrap().subtype.as_deref(), Some(CONTAINS_SECRET));
         let r = report(st, "");
         assert_eq!(r.subtype.as_deref(), Some("success"));
         assert_eq!(r.mcp_failed, vec!["sy-b".to_owned()]);

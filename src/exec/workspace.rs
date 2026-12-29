@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 
 pub struct Workspace {
     root: PathBuf,
+    /// `root` under the work directory canonicalized when the workspace was made (`ws_fs`).
+    real_root: Option<PathBuf>,
     /// A session's: kept on drop for this long.
     keep_for: Option<std::time::Duration>,
 }
@@ -38,6 +40,7 @@ impl Workspace {
         b.recursive(false).create(&root)?;
         let ws = Self {
             root,
+            real_root: real(workdir, &[&run_id.to_string()]),
             keep_for: None,
         };
         for dir in [ws.ws(), ws.home(), ws.sy()] {
@@ -58,8 +61,9 @@ impl Workspace {
     ) -> Result<Self, String> {
         let sessions = workdir.join(SESSIONS_DIR);
         let root = sessions.join(session_id.to_string());
-        let ws = Self {
+        let mut ws = Self {
             root,
+            real_root: None,
             keep_for: Some(keep_for),
         };
         let mut b = std::fs::DirBuilder::new();
@@ -83,6 +87,7 @@ impl Workspace {
         }
         b.create(ws.sy())
             .map_err(|e| format!("creating the workspace: {e}"))?;
+        ws.real_root = real(workdir, &[SESSIONS_DIR, &session_id.to_string()]);
         ws.write_expiry(busy_until);
         Ok(ws)
     }
@@ -119,6 +124,13 @@ impl Workspace {
         self.root.join("ws")
     }
 
+    fn ws_root(&self) -> super::ws_fs::WsRoot {
+        super::ws_fs::WsRoot {
+            path: self.ws(),
+            real: self.real_root.as_ref().map(|r| r.join("ws")),
+        }
+    }
+
     pub fn home(&self) -> PathBuf {
         self.root.join("home")
     }
@@ -139,25 +151,25 @@ impl Workspace {
     /// files: a symlink on the way is used only while it stays in `ws/`, one out of it is an
     /// error naming it (`ws_fs`, #60).
     pub fn write_file(&self, rel: &str, text: &str) -> Result<(), String> {
-        super::ws_fs::write_file(&self.ws(), rel, text.as_bytes())
+        super::ws_fs::write_file(&self.ws_root(), rel, text.as_bytes())
     }
 
     /// `ws/<rel>` as a directory inside `ws/`, made where missing, for a checkout's target; its
     /// path with every symlink resolved (`ws_fs`, #60). git gets that plain path: the check
     /// holds because nothing else runs in `ws/` between it and the step's start.
     pub fn create_dir(&self, rel: &str) -> Result<PathBuf, String> {
-        super::ws_fs::create_dirs(&self.ws(), rel)
+        super::ws_fs::create_dirs(&self.ws_root(), rel)
     }
 
     /// The existing directory `ws/<rel>` (a setup step's `cwd`), resolved as [`Self::create_dir`].
     pub fn dir(&self, rel: &str) -> Result<PathBuf, String> {
-        super::ws_fs::existing_dir(&self.ws(), rel)
+        super::ws_fs::existing_dir(&self.ws_root(), rel)
     }
 
     /// Removes each of `names` from `ws/<dir>` if there; a symlink among them is unlinked, its
     /// target untouched (`ws_fs`, #60).
     pub fn remove_files(&self, dir: &str, names: &[&str]) -> Result<(), String> {
-        super::ws_fs::remove_entries(&self.ws(), dir, names)
+        super::ws_fs::remove_entries(&self.ws_root(), dir, names)
     }
 
     /// The first `keep` bytes of a file under `.sy/` (`None`: it does not exist).
@@ -172,6 +184,13 @@ impl Workspace {
             kept,
         })
     }
+}
+
+/// `workdir/<parts>` with the work directory (the runner's configuration, never a workspace's
+/// contents) canonicalized; `None` when it cannot be.
+fn real(workdir: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let base = workdir.canonicalize().ok()?;
+    Some(parts.iter().fold(base, |p, part| p.join(part)))
 }
 
 impl Drop for Workspace {

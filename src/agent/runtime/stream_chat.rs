@@ -21,8 +21,18 @@ pub struct ChatState {
     next_text: u32,
 }
 
-fn s(v: &Value, k: &str) -> Option<String> {
+pub(super) fn s(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A CLI-generated name (a subtype, an MCP server's name) as shown: the raw value when scrubbing
+/// left it as it was, else hidden whole as [`CONTAINS_SECRET`] — a short secret masked in place
+/// inside a known word (`succ***`) would spell it out (as `runtime::agent_result` shows them).
+pub(super) fn whole(raw: Option<&str>, shown: Option<&str>) -> Option<String> {
+    raw.map(|r| match shown {
+        Some(s) if s == r => r.to_owned(),
+        _ => CONTAINS_SECRET.to_owned(),
+    })
 }
 
 /// A tool result's `content`: a string, or blocks whose text is joined.
@@ -142,7 +152,11 @@ pub fn items(
             let (turn, cost_usd) = turn.unwrap_or((0, None));
             vec![ChatItem::Turn {
                 turn,
-                subtype: s(shown, "subtype").map(|t| chat::cut(&t, 64)),
+                subtype: whole(
+                    raw.get("subtype").and_then(Value::as_str),
+                    shown.get("subtype").and_then(Value::as_str),
+                )
+                .map(|t| chat::cut(&t, 64)),
                 is_error: raw
                     .get("is_error")
                     .and_then(Value::as_bool)

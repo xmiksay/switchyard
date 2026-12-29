@@ -220,39 +220,48 @@ async fn a_checkout_uses_its_instance_and_stays_on_its_origin() -> Result<()> {
     w.db.teardown().await
 }
 
-/// A scope variable `42` (#59): a number holding its digits stays a number, one that *is* it
-/// becomes `"***"` — never a `$SY_RESULT` that no longer parses or fails its schema.
+/// A scope variable in `$SY_RESULT` (#59): only inside strings the result is masked as JSON and
+/// still parses; one touching a number (`912345678` beside `12345678`) masks the text, which
+/// then fails as no JSON — never a stored number that shows part of the secret.
 #[tokio::test]
-async fn a_number_is_masked_only_when_it_is_the_secret() -> Result<()> {
+async fn a_result_is_masked_as_json_only_when_its_secrets_are_in_strings() -> Result<()> {
     let w = world().await?;
     w.stores
         .var()
         .set(
             Scope::Space,
             "NUM",
-            &switchyard::secret::Secret::for_tests("42"),
+            &switchyard::secret::Secret::for_tests("12345678"),
             Some(w.admin_id),
         )
         .await?;
-    let mut c = command(
-        "counts",
-        &[
-            "printf '{\"count\": 1423, \"id\": %s, \"s\": \"x%s\"}' \"$NUM\" \"$NUM\" > \"$SY_RESULT\"",
-        ],
+    let in_strings = command(
+        "in-strings",
+        &["printf '{\"count\": 1423, \"s\": \"x%s\"}' \"$NUM\" > \"$SY_RESULT\""],
         Vec::new(),
     );
-    c.vars = BTreeSet::from(["NUM".to_owned()]);
-    c.output_schema = json!({
-        "type": "object",
-        "required": ["count"],
-        "properties": {"count": {"type": "integer"}},
-    });
-    versions::put(&w.stores, w.admin_id, vec![versions::command(&c)]).await?;
-    let (_, body) = test_run(&w, &w.admin_cookie, "counts", json!({})).await;
-    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
-    assert_eq!(
-        body["value"],
-        json!({"count": 1423, "id": "***", "s": "x***"})
+    let in_number = command(
+        "in-number",
+        &["printf '{\"count\": 9%s}' \"$NUM\" > \"$SY_RESULT\""],
+        Vec::new(),
     );
+    let mut defs = Vec::new();
+    for mut c in [in_strings, in_number] {
+        c.vars = BTreeSet::from(["NUM".to_owned()]);
+        c.output_schema = json!({
+            "type": "object",
+            "required": ["count"],
+            "properties": {"count": {"type": "integer"}},
+        });
+        defs.push(versions::command(&c));
+    }
+    versions::put(&w.stores, w.admin_id, defs).await?;
+    let (_, body) = test_run(&w, &w.admin_cookie, "in-strings", json!({})).await;
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert_eq!(body["value"], json!({"count": 1423, "s": "x***"}));
+    let (_, body) = test_run(&w, &w.admin_cookie, "in-number", json!({})).await;
+    assert_eq!(body["status"], json!("failed"), "{body:?}");
+    assert_eq!(body["exec"]["error_kind"], json!("output_schema_violation"));
+    assert!(!body.to_string().contains("12345678"), "{body}");
     w.db.teardown().await
 }

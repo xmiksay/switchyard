@@ -38,12 +38,17 @@ pub fn scrub_line(line: &str, scrub: &Scrub) -> String {
 /// The JSON pointers of a line's free-text fields: each content block's text, thinking, tool
 /// input (any block's `input`: `tool_use`, `server_tool_use`, `mcp_tool_use`, …) or tool result
 /// (the `content` of any `*_result` block), a message whose `content` is one string, the CLI's
-/// top-level copy of a tool's output (`tool_use_result`), a `result` event's answer and the
-/// tool input of each of its `permission_denials`.
+/// top-level copy of a tool's output (`tool_use_result`), a `result` event's answer, each of its
+/// `errors` and the tool input of each of its `permission_denials`.
 fn free_text(v: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if v.get("type").and_then(Value::as_str) == Some("result") {
         out.push("/result".to_owned());
+        let errors = v
+            .get("errors")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        out.extend((0..errors).map(|i| format!("/errors/{i}")));
         let denials = v.get("permission_denials").and_then(Value::as_array);
         for (i, d) in denials.into_iter().flatten().enumerate() {
             if d.get("tool_input").is_some() {
@@ -244,6 +249,36 @@ mod tests {
             "tool_use_result": {"stdout": "echo pw42", "stderr": "", "interrupted": false}}));
         assert_eq!(v["tool_use_result"], json!(CONTAINS_SECRET));
         assert_eq!(v["message"]["content"][0]["content"], json!("ok"));
+    }
+
+    #[test]
+    fn a_result_events_errors_are_free_text() {
+        let scrub = Scrub::new(["pw42"]);
+        let line = json!({"type": "result", "subtype": "error_during_execution",
+            "errors": ["failed with pw42 set", "other"]});
+        let v: Value = serde_json::from_str(&scrub_line(&line.to_string(), &scrub)).unwrap();
+        assert_eq!(v["errors"], json!([CONTAINS_SECRET, "other"]));
+    }
+
+    #[test]
+    fn a_secret_json_escapes_is_found_in_the_line() {
+        // A PEM-like key (newlines) and a short secret with a quote: the line holds both only
+        // escaped.
+        let pem = "-----BEGIN KEY-----\nMIIBOgIBAAJB\n-----END KEY-----";
+        let scrub = Scrub::new([pem, "a\"b"]);
+        let line = assistant(json!([
+            {"type": "text", "text": format!("the key: {pem}")},
+            {"type": "text", "text": "say a\"b now"},
+        ]));
+        assert!(line.contains("\\n") && line.contains("a\\\"b"), "{line}");
+        let shown = scrub_line(&line, &scrub);
+        assert!(
+            !shown.contains("MIIBOgIBAAJB") && !shown.contains("a\\\"b"),
+            "{shown}"
+        );
+        let v: Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(v["message"]["content"][0]["text"], json!("the key: ***"));
+        assert_eq!(v["message"]["content"][1]["text"], json!(CONTAINS_SECRET));
     }
 
     #[test]
