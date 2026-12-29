@@ -81,7 +81,7 @@ mod resolve_user_tests {
             .user()
             .create(NewUser {
                 email: "alice@example.com".into(),
-                password: "correct horse battery staple".into(),
+                password: crate::secret::Secret::for_tests("correct horse battery staple"),
                 perms: vec!["member".to_owned()],
             })
             .await

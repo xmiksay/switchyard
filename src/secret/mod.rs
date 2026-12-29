@@ -107,7 +107,8 @@ impl Secret {
 
     /// A raw credential handed to a command's process through its environment, and the bytes
     /// its output is masked against (roadmap Fáze 4, the I4 exception of design §12) — only
-    /// `exec` and `command::output` read it, and neither ever formats it.
+    /// `exec`, `command::output` and `agent::runtime::claude_code` (the passthrough of the
+    /// daemon's Claude login) read it, and none ever formats it.
     pub(crate) fn expose_for_process(&self) -> &str {
         self.0.as_str()
     }
@@ -116,6 +117,12 @@ impl Secret {
     /// `config::redact_db_url` for a log line — never stored back as a `String`.
     pub(crate) fn expose_for_connection(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// A local password going into its KDF (`store::user`), or measured for its minimum length
+    /// (`cli::user`) — only the hash is kept.
+    pub(crate) fn expose_for_hashing(&self) -> &[u8] {
+        self.0.as_bytes()
     }
 
     /// Whether the value is empty — a fact about its shape, not the value.

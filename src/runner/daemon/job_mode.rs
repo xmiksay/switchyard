@@ -22,7 +22,7 @@ use crate::exec::{CommandConfig, JobExecutor, LocalExecutor};
 use crate::runner::protocol::{PROTOCOL, RunnerFrame, ServerFrame};
 use crate::secret::Secret;
 
-use super::config::{claude_config, job_connect_url};
+use super::config::{claude_config, job_server_urls};
 use super::{conn, jobs, queue};
 
 /// How long reaching the server is retried.
@@ -50,14 +50,12 @@ impl JobConfig {
                 .trim()
                 .to_owned(),
         );
-        let connect_url = job_connect_url(&server)?;
-        let base = url::Url::parse(server.trim_end_matches('/'))
-            .with_context(|| format!("SY_RUNNER_SERVER {server:?} is not a URL"))?;
+        let urls = job_server_urls("SY_RUNNER_SERVER", &server)?;
         Ok(Self {
-            connect_url,
+            connect_url: urls.connect,
             token,
             exec: CommandConfig::from_lookup(&get)?,
-            claude: claude_config(&get, base)?,
+            claude: claude_config(&get, urls.base)?,
         })
     }
 }

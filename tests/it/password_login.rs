@@ -30,7 +30,7 @@ async fn user(db: &ScratchDb, email: &str, perms: &[&str]) -> Result<uuid::Uuid>
     let user = UserStore::new(db.conn.clone())
         .create(NewUser {
             email: email.to_owned(),
-            password: PASSWORD.to_owned(),
+            password: switchyard::secret::Secret::for_tests(PASSWORD),
             perms: perms.iter().map(|p| p.to_string()).collect(),
         })
         .await?;

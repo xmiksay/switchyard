@@ -27,39 +27,55 @@ pub struct DaemonConfig {
     pub home: Option<PathBuf>,
 }
 
-/// The connect URL of a server base URL: `https` → `wss`, `http` only on loopback.
-pub fn connect_url(server: &str) -> Result<url::Url> {
-    let base = parse_server(server)?;
+/// A runner's server, parsed and checked once: its HTTP base (what an agent's `.mcp.json` points
+/// at) and the `ws(s)://…/runner/connect` URL derived from it.
+#[derive(Debug, Clone)]
+pub struct ServerUrls {
+    pub base: url::Url,
+    pub connect: url::Url,
+}
+
+/// A daemon's server (`key`, e.g. `SY_RUNNER_SERVER`): `https` → `wss`, `http` only on loopback.
+pub fn server_urls(key: &str, server: &str) -> Result<ServerUrls> {
+    let base = parse_server(key, server)?;
     let scheme = match base.scheme() {
         "https" => "wss",
         "http" if crate::config::is_tls_or_loopback(base.as_str()) => "ws",
-        "http" => bail!("SY_RUNNER_SERVER must be https:// (http:// only for a loopback server)"),
-        other => bail!("SY_RUNNER_SERVER: unsupported scheme {other:?}"),
+        "http" => bail!("{key} must be https:// (http:// only for a loopback server)"),
+        other => bail!("{key}: unsupported scheme {other:?}"),
     };
-    ws_url(&base, scheme)
+    let connect = ws_url(&base, scheme)?;
+    Ok(ServerUrls { base, connect })
 }
 
-/// The connect URL of a k8s Job's runner (`switchyard-runner job`, Rozhodnutí 9): like
-/// [`connect_url`], and `http` also to an in-cluster Service (`*.svc`, `*.svc.cluster.local`) —
-/// the operator's opt-in through `SY_K8S_SERVER_URL`; the NetworkPolicy guards that hop.
-pub fn job_connect_url(server: &str) -> Result<url::Url> {
-    let base = parse_server(server)?;
+/// The connect URL of a daemon's `SY_RUNNER_SERVER` (see [`server_urls`]).
+pub fn connect_url(server: &str) -> Result<url::Url> {
+    server_urls("SY_RUNNER_SERVER", server).map(|s| s.connect)
+}
+
+/// A k8s Job's runner's server (`switchyard-runner job`, Rozhodnutí 9; `key` is the variable it
+/// came from): like [`server_urls`], and `http` also to an in-cluster Service (`*.svc`,
+/// `*.svc.cluster.local`) — the operator's opt-in through `SY_K8S_SERVER_URL`; the NetworkPolicy
+/// guards that hop.
+pub fn job_server_urls(key: &str, server: &str) -> Result<ServerUrls> {
+    let base = parse_server(key, server)?;
     let in_cluster = base.scheme() == "http"
         && matches!(base.host(), Some(url::Host::Domain(d))
             if d.ends_with(".svc") || d.ends_with(".svc.cluster.local"));
     if !in_cluster {
-        return connect_url(server);
+        return server_urls(key, server);
     }
-    ws_url(&base, "ws")
+    let connect = ws_url(&base, "ws")?;
+    Ok(ServerUrls { base, connect })
 }
 
 /// The server's base URL, refused with credentials in it (it is logged and `Debug`-printed); an
-/// error shows it only redacted.
-fn parse_server(server: &str) -> Result<url::Url> {
-    crate::config::refuse_userinfo("SY_RUNNER_SERVER", server)?;
+/// error names `key` and shows the value only redacted.
+fn parse_server(key: &str, server: &str) -> Result<url::Url> {
+    crate::config::refuse_userinfo(key, server)?;
     url::Url::parse(server.trim_end_matches('/')).with_context(|| {
         format!(
-            "SY_RUNNER_SERVER {:?} is not a URL",
+            "{key} {:?} is not a URL",
             crate::config::redact_db_url(server)
         )
     })
@@ -76,12 +92,6 @@ fn ws_url(base: &url::Url, scheme: &str) -> Result<url::Url> {
     ));
     url.set_query(None);
     Ok(url)
-}
-
-/// The server's HTTP base (what an agent's `.mcp.json` points at), checked like the connect URL.
-pub fn http_base(server: &str) -> Result<url::Url> {
-    connect_url(server)?;
-    parse_server(server)
 }
 
 /// The agent CLI's settings (`SY_RUNNER_CLAUDE`, `SY_RUNNER_CLAUDE_CONFIG_DIR`, the passed-through
@@ -137,11 +147,12 @@ impl DaemonConfig {
             Some(p) => p,
             None => default_token_file(&get)?,
         };
+        let urls = server_urls("SY_RUNNER_SERVER", &server)?;
         Ok(Self {
-            connect_url: connect_url(&server)?,
+            connect_url: urls.connect,
             token_file,
             exec: CommandConfig::from_lookup(&get)?,
-            claude: claude_config(&get, http_base(&server)?)?,
+            claude: claude_config(&get, urls.base)?,
             home: get("HOME").map(PathBuf::from),
         })
     }
@@ -171,6 +182,7 @@ mod tests {
 
     #[test]
     fn a_job_may_use_plain_http_to_an_in_cluster_service_only() {
+        let job_connect_url = |s: &str| job_server_urls("SY_K8S_SERVER_URL", s).map(|u| u.connect);
         assert_eq!(
             job_connect_url("http://switchyard.switchyard.svc:8080")
                 .unwrap()
@@ -211,6 +223,21 @@ mod tests {
             DaemonConfig::from_lookup(get, Some("https://u:hunter2@sy.example.com".into()), None)
                 .unwrap_err();
         assert!(!format!("{e:#}").contains("hunter2"));
-        assert!(job_connect_url("http://u:hunter2@sy.ns.svc").is_err());
+        assert!(job_server_urls("SY_X", "http://u:hunter2@sy.ns.svc").is_err());
+    }
+
+    #[test]
+    fn errors_name_the_variable_they_came_from() {
+        let e = job_server_urls("SY_K8S_SERVER_URL", "http://sy.example.com").unwrap_err();
+        assert!(format!("{e:#}").contains("SY_K8S_SERVER_URL"), "{e:#}");
+        let e = job_server_urls("SY_K8S_SERVER_URL", "not a url").unwrap_err();
+        assert!(format!("{e:#}").contains("SY_K8S_SERVER_URL"), "{e:#}");
+        assert!(!format!("{e:#}").contains("SY_RUNNER_SERVER"), "{e:#}");
+        let urls = job_server_urls("SY_RUNNER_SERVER", "https://sy.example.com/base/").unwrap();
+        assert_eq!(urls.base.as_str(), "https://sy.example.com/base");
+        assert_eq!(
+            urls.connect.as_str(),
+            "wss://sy.example.com/base/runner/connect"
+        );
     }
 }

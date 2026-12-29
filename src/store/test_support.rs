@@ -74,7 +74,7 @@ impl ScratchDb {
         let user = crate::store::UserStore::new(self.db.clone())
             .create(crate::store::NewUser {
                 email,
-                password: "correct horse battery staple".to_owned(),
+                password: crate::secret::Secret::for_tests("correct horse battery staple"),
                 perms: vec!["member".to_owned()],
             })
             .await

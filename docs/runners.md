@@ -133,7 +133,8 @@ rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` ag
 ## Daemon
 
 `switchyard-runner daemon [--server URL] [--token-file PATH]` (`make runner` proti lokálnímu
-serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback), `SY_RUNNER_TOKEN_FILE`
+serveru). Prostředí: `SY_RUNNER_SERVER` (https; http jen loopback; bez `user:password@` —
+URL se loguje, start ho odmítne), `SY_RUNNER_TOKEN_FILE`
 (výchozí `$XDG_CONFIG_HOME/switchyard-runner/token`), `SY_RUNNER_CAPACITY` (2),
 `SY_RUNNER_WORKDIR` (`/tmp/sy-runner`), `SY_RUNNER_MEMORY_BYTES`, `SY_RUNNER_MAX_FILE_BYTES`,
 `SY_COMMAND_MAX_DURATION`, `SY_COMMAND_MAX_OUTPUT_BYTES`, a od Fáze 7 `SY_RUNNER_GIT`

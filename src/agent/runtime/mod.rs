@@ -5,6 +5,7 @@
 
 mod claude_code;
 mod claude_ws;
+mod passthrough;
 pub mod stream;
 mod stream_chat;
 
@@ -14,12 +15,12 @@ pub use claude_code::{ClaudeCode, ClaudeConfig};
 
 /// The daemon variables an agent's CLI receives.
 pub fn claude_code_passthrough() -> &'static [&'static str] {
-    claude_code::PASSTHROUGH
+    passthrough::PASSTHROUGH
 }
 
 /// Of [`claude_code_passthrough`], the ones that log the CLI in (credentials).
 pub fn claude_code_login_vars() -> &'static [&'static str] {
-    claude_code::SECRET_PASSTHROUGH
+    passthrough::SECRET_PASSTHROUGH
 }
 pub use stream::{Observed, Seen};
 pub use stream_chat::ChatState;

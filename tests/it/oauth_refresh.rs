@@ -41,7 +41,7 @@ async fn setup_with_initial_pair() -> Result<(Harness, String, String)> {
         .user()
         .create(NewUser {
             email: "refresh@example.com".into(),
-            password: "correct horse battery staple".into(),
+            password: switchyard::secret::Secret::for_tests("correct horse battery staple"),
             perms: vec!["member".to_owned()],
         })
         .await?;

@@ -24,28 +24,18 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::{authorizations, endpoints, external_apps, instances, scripts, users};
+use crate::secret::Secret;
 
 use super::meta::MetaStore;
 use super::{StoreError, db_err, json_string_array, strings_to_json};
 
-/// No derived `Debug`: it would print the plaintext password (the impl below redacts it).
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct NewUser {
     pub email: String,
-    /// Plaintext, hashed inside [`UserStore::create`]. Never stored or logged as-is.
-    pub password: String,
+    /// Plaintext, hashed inside [`UserStore::create`]; a [`Secret`], so `Debug` redacts it.
+    pub password: Secret,
     /// The local permission list, same strings as the IdP claim.
     pub perms: Vec<String>,
-}
-
-impl std::fmt::Debug for NewUser {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NewUser")
-            .field("email", &self.email)
-            .field("password", &"<redacted>")
-            .field("perms", &self.perms)
-            .finish()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,7 +309,7 @@ impl UserStore {
     }
 
     /// Replaces a password user's hash. [`StoreError::NotFound`] when no password user has it.
-    pub async fn set_password(&self, email: &str, password: &str) -> Result<(), StoreError> {
+    pub async fn set_password(&self, email: &str, password: &Secret) -> Result<(), StoreError> {
         let hash = hash_password(password)?;
         let res = users::Entity::update_many()
             .col_expr(users::Column::PasswordHash, Expr::value(Some(hash)))
@@ -361,9 +351,9 @@ impl UserStore {
     }
 }
 
-fn hash_password(password: &str) -> Result<String, StoreError> {
+fn hash_password(password: &Secret) -> Result<String, StoreError> {
     Argon2::default()
-        .hash_password(password.as_bytes())
+        .hash_password(password.expose_for_hashing())
         .map(|h| h.to_string())
         .map_err(|e| StoreError::Internal(format!("hashing password: {e}")))
 }

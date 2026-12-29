@@ -17,7 +17,7 @@ pub async fn token(w: &World, perms: &[&str]) -> Result<(Uuid, String)> {
         .user()
         .create(NewUser {
             email: format!("{}@example.com", Uuid::new_v4()),
-            password: "correct horse battery staple".to_owned(),
+            password: switchyard::secret::Secret::for_tests("correct horse battery staple"),
             perms: perms.iter().map(|p| (*p).to_owned()).collect(),
         })
         .await?;

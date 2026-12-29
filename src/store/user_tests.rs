@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn hash_and_verify_roundtrip() {
-    let hash = hash_password("correct horse battery staple").unwrap();
+    let hash = hash_password(&Secret::for_tests("correct horse battery staple")).unwrap();
     let parsed = PasswordHash::new(&hash).unwrap();
     assert!(
         Argon2::default()
@@ -20,7 +20,7 @@ fn hash_and_verify_roundtrip() {
 fn new_user_debug_never_prints_the_password() {
     let new = NewUser {
         email: "a@example.com".into(),
-        password: "user-hunter2".into(),
+        password: Secret::for_tests("user-hunter2"),
         perms: vec!["member".into()],
     };
     let out = format!("{new:?}");

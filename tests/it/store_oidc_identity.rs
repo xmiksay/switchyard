@@ -75,7 +75,7 @@ async fn an_email_never_claims_another_account() -> Result<()> {
     let local = users
         .create(NewUser {
             email: "shared@example.com".into(),
-            password: "correct horse battery".into(),
+            password: switchyard::secret::Secret::for_tests("correct horse battery"),
             perms: vec!["member".into()],
         })
         .await?;

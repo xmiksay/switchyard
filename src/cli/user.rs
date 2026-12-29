@@ -16,6 +16,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::cli::UserAction;
 use crate::config::Config;
+use crate::secret::Secret;
 use crate::store::{NewUser, Stores, UserRecord};
 
 pub async fn run(action: UserAction) -> Result<()> {
@@ -27,7 +28,7 @@ pub async fn run(action: UserAction) -> Result<()> {
         UserAction::Add { email, perms } => {
             let password = read_new_password()?;
             validate_password(&password)?;
-            add(&stores, &email, &password, perms).await
+            add(&stores, &email, password, perms).await
         }
         UserAction::Perms { user, set } => set_perms(&stores, &user, &set).await,
         UserAction::Passwd { email } => passwd(&stores, &email).await,
@@ -64,12 +65,12 @@ async fn list(stores: &Stores) -> Result<()> {
     Ok(())
 }
 
-async fn add(stores: &Stores, email: &str, password: &str, perms: Vec<String>) -> Result<()> {
+async fn add(stores: &Stores, email: &str, password: Secret, perms: Vec<String>) -> Result<()> {
     stores
         .user()
         .create(NewUser {
             email: email.to_owned(),
-            password: password.to_owned(),
+            password,
             perms,
         })
         .await
@@ -174,11 +175,11 @@ fn last_user_guard(total: usize, force: bool) -> Result<()> {
 }
 
 /// `SY_CLI_PASSWORD` for scripted use, else an (unmasked) stdin prompt.
-fn read_new_password() -> Result<String> {
+fn read_new_password() -> Result<Secret> {
     if let Ok(v) = std::env::var("SY_CLI_PASSWORD")
         && !v.is_empty()
     {
-        return Ok(v);
+        return Ok(Secret::from_raw(v));
     }
     print!("new password: ");
     io::stdout().flush().context("flushing prompt")?;
@@ -186,11 +187,13 @@ fn read_new_password() -> Result<String> {
     io::stdin()
         .read_line(&mut line)
         .context("reading password from stdin")?;
-    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+    // Trimmed in place, so no plain copy of the password is left behind.
+    line.truncate(line.trim_end_matches(['\r', '\n']).len());
+    Ok(Secret::from_raw(line))
 }
 
-fn validate_password(password: &str) -> Result<()> {
-    if password.len() < 8 {
+fn validate_password(password: &Secret) -> Result<()> {
+    if password.expose_for_hashing().len() < 8 {
         bail!("password must be at least 8 characters");
     }
     Ok(())

@@ -23,13 +23,21 @@ pub fn is_tls_or_loopback(raw: &str) -> bool {
 
 /// Refuses a URL carrying `user:password@`: the settings this guards are plain `String`/`Url`
 /// fields, logged and `Debug`-printed, so a credential in one would be printed with it. The error
-/// names only the variable, never the value.
+/// names only the variable, never the value. Judged by the WHATWG parse the connection itself
+/// uses (it reads `https:u:pw@h` and `https:/u:pw@h` as userinfo too); the textual check is only
+/// the fallback for a value that does not parse at all.
 pub(crate) fn refuse_userinfo(key: &str, raw: &str) -> Result<()> {
-    if let Some((_, rest)) = raw.split_once("://") {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        if authority.contains('@') {
-            bail!("{key} must not carry credentials (user:password@)");
-        }
+    let has_userinfo = match url::Url::parse(raw) {
+        Ok(u) => !u.username().is_empty() || u.password().is_some(),
+        Err(_) => raw.split_once("://").is_some_and(|(_, rest)| {
+            rest.split(['/', '?', '#'])
+                .next()
+                .unwrap_or_default()
+                .contains('@')
+        }),
+    };
+    if has_userinfo {
+        bail!("{key} must not carry credentials (user:password@)");
     }
     Ok(())
 }
@@ -41,15 +49,21 @@ pub fn redact_db_url(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return "<not a URL, redacted>".to_owned();
     };
-    // The last `@`: a password with an unencoded `@` is redacted whole, not cut at its `@`.
-    let rest = match rest.rsplit_once('@') {
-        Some((creds, tail)) => match creds.split_once(':') {
-            Some((user, _)) => format!("{user}:***@{tail}"),
-            None => format!("{creds}@{tail}"),
+    // Credentials live only in the authority (up to the first `/`, `?` or `#`), so an `@` in the
+    // query is not one; within it the last `@`, so a password with an unencoded `@` is redacted
+    // whole, not cut at its `@`.
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let authority = match authority.rsplit_once('@') {
+        Some((creds, host)) => match creds.split_once(':') {
+            Some((user, _)) => format!("{user}:***@{host}"),
+            None => format!("{creds}@{host}"),
         },
-        None => rest.to_owned(),
+        None => authority.to_owned(),
     };
-    format!("{scheme}://{}", redact_query_password(&rest))
+    format!(
+        "{scheme}://{}",
+        redact_query_password(&format!("{authority}{tail}"))
+    )
 }
 
 fn redact_query_password(s: &str) -> String {
@@ -90,6 +104,18 @@ mod tests {
     }
 
     #[test]
+    fn an_at_sign_in_the_query_is_not_a_credential_separator() {
+        assert_eq!(
+            redact_db_url("postgres://sy:pw@db/sy?application_name=a@b"),
+            "postgres://sy:***@db/sy?application_name=a@b"
+        );
+        assert_eq!(
+            redact_db_url("postgres://db/sy?application_name=a@b"),
+            "postgres://db/sy?application_name=a@b"
+        );
+    }
+
+    #[test]
     fn tls_or_loopback() {
         assert!(is_tls_or_loopback("https://idp.example.com/token"));
         assert!(is_tls_or_loopback("http://127.0.0.2/token"));
@@ -106,5 +132,14 @@ mod tests {
         assert!(refuse_userinfo("SY_X", "https://u@h").is_err());
         assert!(refuse_userinfo("SY_X", "https://h/p?q=a@b").is_ok());
         assert!(refuse_userinfo("SY_X", "https://h:8443/").is_ok());
+        // WHATWG parsing (what `url::Url` and so the connection uses) reads these as userinfo too.
+        for raw in [
+            "https:u:hunter2@h",
+            "https:/u:hunter2@h",
+            "https:\\\\u:hunter2@h",
+        ] {
+            let err = refuse_userinfo("SY_X", raw).expect_err(raw);
+            assert!(!format!("{err:#}").contains("hunter2"));
+        }
     }
 }

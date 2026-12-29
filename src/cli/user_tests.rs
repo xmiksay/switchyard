@@ -5,8 +5,8 @@ use crate::store::test_support::ScratchDb;
 
 #[test]
 fn validate_password_needs_eight_chars() {
-    assert!(validate_password("short").is_err());
-    assert!(validate_password("longenough").is_ok());
+    assert!(validate_password(&Secret::for_tests("short")).is_err());
+    assert!(validate_password(&Secret::for_tests("longenough")).is_ok());
 }
 
 #[test]
@@ -26,14 +26,19 @@ async fn add_then_perms_then_authenticate() {
     add(
         &stores,
         "dev@example.com",
-        "correct horse",
+        Secret::for_tests("correct horse"),
         vec!["member".into()],
     )
     .await
     .unwrap();
-    let err = add(&stores, "dev@example.com", "another one", vec![])
-        .await
-        .unwrap_err();
+    let err = add(
+        &stores,
+        "dev@example.com",
+        Secret::for_tests("another one"),
+        vec![],
+    )
+    .await
+    .unwrap_err();
     assert!(format!("{err:#}").contains("already exists"));
     set_perms(
         &stores,
@@ -101,9 +106,14 @@ async fn delete_refuses_the_last_user_without_force() {
         return;
     };
     let stores = scratch.stores();
-    add(&stores, "only@example.com", "correct horse", vec![])
-        .await
-        .unwrap();
+    add(
+        &stores,
+        "only@example.com",
+        Secret::for_tests("correct horse"),
+        vec![],
+    )
+    .await
+    .unwrap();
     assert!(delete(&stores, "only@example.com", false).await.is_err());
     delete(&stores, "only@example.com", true).await.unwrap();
     assert!(stores.user().list().await.unwrap().is_empty());

@@ -120,8 +120,7 @@ impl K8sConfig {
         }
         let server_url = get("SY_K8S_SERVER_URL").map(|v| v.trim().to_owned());
         if let Some(url) = &server_url {
-            crate::runner::daemon::config::job_connect_url(url)
-                .map_err(|e| anyhow::anyhow!("SY_K8S_SERVER_URL: {e:#}"))?;
+            crate::runner::daemon::config::job_server_urls("SY_K8S_SERVER_URL", url)?;
         }
         let api_url = text("SY_K8S_API_URL", IN_CLUSTER_API);
         crate::config::refuse_userinfo("SY_K8S_API_URL", &api_url)?;

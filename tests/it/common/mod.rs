@@ -83,7 +83,7 @@ impl ScratchDb {
         let user = switchyard::store::UserStore::new(self.conn.clone())
             .create(switchyard::store::NewUser {
                 email,
-                password: "correct horse battery staple".to_owned(),
+                password: switchyard::secret::Secret::for_tests("correct horse battery staple"),
                 perms: perms.iter().map(|p| p.to_string()).collect(),
             })
             .await

@@ -65,7 +65,7 @@ async fn setup() -> Result<Grants> {
         .user()
         .create(NewUser {
             email: "grants@example.com".to_owned(),
-            password: "correct horse battery staple".to_owned(),
+            password: switchyard::secret::Secret::for_tests("correct horse battery staple"),
             perms: vec!["member".to_owned()],
         })
         .await?;

@@ -23,28 +23,11 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::claude_ws::{drop_settings, is_settings_file};
+use super::passthrough::masked_values;
 use super::{AgentRuntime, Observed, Prepared, Seen, stream};
 use crate::exec::Workspace;
 use crate::runner::protocol::{AgentJob, AgentReport};
 use crate::secret::Secret;
-
-/// The daemon's own variables an agent's CLI receives (its operator's login and proxy).
-pub const PASSTHROUGH: &[&str] = &[
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "NO_PROXY",
-];
-
-/// Of [`PASSTHROUGH`], the ones that are credentials.
-pub(super) const SECRET_PASSTHROUGH: &[&str] = &[
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-];
 
 #[derive(Debug, Clone)]
 pub struct ClaudeConfig {
@@ -55,8 +38,9 @@ pub struct ClaudeConfig {
     /// `SY_RUNNER_CLAUDE_CONFIG_DIR`: where the operator logged the CLI in (`None`: the run's
     /// own empty `home/.claude`).
     pub config_dir: Option<PathBuf>,
-    /// [`PASSTHROUGH`] variables of the daemon's environment — all [`Secret`]s (the derived
-    /// `Debug` redacts them): the login ones are credentials, and a proxy URL may carry one.
+    /// [`super::claude_code_passthrough`] variables of the daemon's environment — all
+    /// [`Secret`]s (the derived `Debug` redacts them): the login ones are credentials, and a
+    /// proxy URL may carry one.
     pub passthrough: BTreeMap<String, Secret>,
 }
 
@@ -190,9 +174,7 @@ impl AgentRuntime for ClaudeCode {
         for (k, v) in &self.cfg.passthrough {
             let v = v.expose_for_process();
             env.insert(k.clone(), v.to_owned());
-            if SECRET_PASSTHROUGH.contains(&k.as_str()) && !v.is_empty() {
-                secrets.push(v.to_owned());
-            }
+            secrets.extend(masked_values(k, v));
         }
         Ok(Prepared {
             argv: self.argv(job),
@@ -262,7 +244,13 @@ mod tests {
             program: "/usr/local/bin/claude".into(),
             server: "http://127.0.0.1:8080/".parse().unwrap(),
             config_dir: None,
-            passthrough: BTreeMap::from([("ANTHROPIC_API_KEY".into(), Secret::for_tests("sk-x"))]),
+            passthrough: BTreeMap::from([
+                ("ANTHROPIC_API_KEY".into(), Secret::for_tests("sk-x")),
+                (
+                    "HTTPS_PROXY".into(),
+                    Secret::for_tests("http://u:px@proxy:3128"),
+                ),
+            ]),
         });
         let p = rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
         let mcp = std::fs::read_to_string(ws.ws().join(".mcp.json")).unwrap();
@@ -270,7 +258,7 @@ mod tests {
         assert!(!mcp.contains("sy_run_x"));
         assert!(ws.ws().join(".claude/agents/r.md").is_file());
         assert!(p.env["CLAUDE_CONFIG_DIR"].starts_with(&ws.home().display().to_string()));
-        assert_eq!(p.secrets, vec!["sk-x".to_owned()]);
+        assert_eq!(p.secrets, ["sk-x", "http://u:px@proxy:3128", "px"]);
         let argv = p.argv.join(" ");
         for needle in [
             "--setting-sources project",
