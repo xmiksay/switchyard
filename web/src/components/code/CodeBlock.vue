@@ -19,12 +19,12 @@ const GRAMMAR: Record<CodeLabel, CodeLang> = {
   text: "text",
 };
 
-// `label`: shown instead of the language (a run output block's stream).
-const props = withDefaults(defineProps<{ code: string; lang?: CodeLabel; collapseAfterLines?: number; label?: string }>(), {
-  lang: "rune",
-  collapseAfterLines: 24,
-  label: undefined,
-});
+// `label`: shown instead of the language (a run output block's stream). `error`: the block holds a
+// failure (a failed tool call's output) and is framed as one.
+const props = withDefaults(
+  defineProps<{ code: string; lang?: CodeLabel; collapseAfterLines?: number; label?: string; error?: boolean }>(),
+  { lang: "rune", collapseAfterLines: 24, label: undefined, error: false },
+);
 
 const segments = computed(() => [{ text: props.code, lang: GRAMMAR[props.lang] }]);
 const lineCount = computed(() => props.code.split("\n").length);
@@ -33,9 +33,9 @@ const { copied, copy: copyText } = useClipboard();
 </script>
 
 <template>
-  <div class="relative border border-border bg-surface">
-    <div class="flex items-center justify-between border-b border-border px-2 py-1">
-      <span class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">{{ label ?? lang }}</span>
+  <div class="relative border" :class="error ? 'border-error/60 bg-error/5' : 'border-border bg-surface'">
+    <div class="flex items-center justify-between border-b px-2 py-1" :class="error ? 'border-error/40' : 'border-border'">
+      <span class="text-[10px] tracking-[0.15em] uppercase" :class="error ? 'text-error' : 'text-ink-faint'">{{ label ?? lang }}</span>
       <button
         type="button"
         class="text-[10px] tracking-wide text-ink-dim uppercase hover:text-read"

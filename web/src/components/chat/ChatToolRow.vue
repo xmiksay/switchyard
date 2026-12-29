@@ -25,6 +25,7 @@ const output = computed(() => (props.row.output === null ? null : toolOutputView
       class="mt-1"
       :code="output.code"
       :lang="output.lang"
+      :error="row.isError"
       :label="`${row.isError ? 'error' : 'output'} · ${output.lang}`"
     />
   </details>

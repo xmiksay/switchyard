@@ -39,4 +39,18 @@ describe("ChatToolRow", () => {
     expect(text.findAll("pre")[1]!.text()).toBe('{"cut…');
     expect(text.text()).toContain("error · text");
   });
+
+  it("frames a failed tool's output as an error, a successful one plainly", () => {
+    const failed = mount(ChatToolRow, { props: { row: { ...row("{}", "boom"), isError: true } } });
+    const block = failed.findAll("pre")[1]!.element.parentElement!;
+    expect(block.className).toContain("border-error/60");
+    expect(block.className).not.toContain("border-border");
+
+    const ok = mount(ChatToolRow, { props: { row: row("{}", "fine") } });
+    const plain = ok.findAll("pre")[1]!.element.parentElement!;
+    expect(plain.className).toContain("border-border");
+    expect(plain.className).not.toContain("error");
+    // Classes only: the CSP forbids inline styles.
+    expect(failed.html()).not.toContain("style=");
+  });
 });

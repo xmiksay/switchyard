@@ -35,11 +35,21 @@ describe("script problems", () => {
       "line 6 starts a heredoc, but each line runs as a separate item: the lines after it are not its body",
       "line 7 starts a heredoc, but each line runs as a separate item: the lines after it are not its body",
     ]);
-    expect(splitItemWarnings("echo a \\  ")).toHaveLength(1);
+    expect(splitItemWarnings("echo a\\\\\\")).toHaveLength(1);
   });
 
   it("does not warn about a here-string, a shift or an escaped character mid-line", () => {
     expect(splitItemWarnings('cat <<< "$x"\necho $((1<<2))\necho a\\ b\necho "<<"')).toEqual([]);
+  });
+
+  it("does not warn about a shift without spaces in arithmetic", () => {
+    expect(splitItemWarnings("echo $((a<<b))\n((n<<=1))\nx=$(( a<<b )) && cat <<EOF")).toEqual([
+      "line 3 starts a heredoc, but each line runs as a separate item: the lines after it are not its body",
+    ]);
+  });
+
+  it("does not warn about an escaped trailing space or an escaped trailing backslash", () => {
+    expect(splitItemWarnings("cp a\\ \necho a \\  \necho \\\\")).toEqual([]);
   });
 
   it("knows a script with an item spanning lines", () => {
