@@ -160,12 +160,32 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
 - **Agent (F7):** runtime `ClaudeCode` zapíše `files` do `ws/.claude/`, `ws/.mcp.json`
   (`sy-<endpoint>` → `{SY_RUNNER_SERVER}/mcp/<endpoint>`, `Authorization: Bearer
   ${SY_RUN_TOKEN}` — token jen v env procesu) a spustí `claude -p … --output-format stream-json
-  --setting-sources project --strict-mcp-config …`. Stdout čte po řádcích (stream `agent`),
+  --setting-sources project --strict-mcp-config --permission-mode … [--allowedTools …]
+  [--disallowedTools …]`. Pravidla nástrojů jsou **jen flagy** (#49): workspace je pro CLI
+  nedůvěřovaný adresář a `permissions.allow` z `.claude/settings.json` by ignoroval, proto se
+  žádný `settings.json` nepíše. Stdout čte po řádcích (stream `agent`),
   z posledního `system/init` a `result` sestaví hlášení. **Přihlášení CLI je věc provozovatele**
   (Rozhodnutí 7/Q2): buď `claude login` pro uživatele daemonu a `SY_RUNNER_CLAUDE_CONFIG_DIR`
   na jeho konfigurační adresář, nebo `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` v prostředí
   daemonu (jen tyto a proxy proměnné projdou, maskované). Bez nich `CLAUDE_CONFIG_DIR` je
   prázdný `home/.claude` a run skončí `runner_not_logged_in`.
+- **Konfigurace CLI (#49):** CLI čte globální konfiguraci z `$CLAUDE_CONFIG_DIR/.claude.json`
+  (bez proměnné z `~/.claude.json`) a přihlášení z `$CLAUDE_CONFIG_DIR/.credentials.json`;
+  runner nastaví `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR`. Přihlas proto CLI jako
+  uživatel daemonu **se stejnou proměnnou**:
+  `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=/var/lib/switchyard-runner/.claude claude login`
+  (cesta z unitu / `env`). `claude login` bez ní zapíše `~/.claude.json` a každý run pak na
+  stderr hlásí `Claude configuration file not found at: …/.claude/.claude.json` (a `A backup
+  file exists at: …/backups/.claude.json.backup.<ts>`). Oprava: zkopírovat nejnovější
+  `$CLAUDE_CONFIG_DIR/backups/.claude.json.backup.<ts>` na `$CLAUDE_CONFIG_DIR/.claude.json`
+  (vlastník uživatel daemonu, `0600`), nebo se přihlásit znovu s proměnnou. Kontrola:
+  `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=… claude doctor`. Daemon při startu
+  (`runner::daemon::claude_check`, jen když `SY_RUNNER_CLAUDE` existuje) varuje v logu, když
+  `.claude.json` chybí (jmenuje nejnovější zálohu), když chybí `SY_RUNNER_CLAUDE_CONFIG_DIR`
+  adresář, nebo když CLI nevypadá přihlášené (žádný `.credentials.json` ani
+  `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`/`CLAUDE_CODE_OAUTH_TOKEN`) — kontroluje jen
+  existenci, obsah credentials nečte. Start nikdy neselže; k8s Job (`switchyard-runner job`)
+  kontrolu nedělá (login je Secret `SY_K8S_CLAUDE_SECRET`).
 - Výstup posílá po řádcích (`event`), maskovaný proti hodnotám z `mask`; server maskuje znovu
   (obrana do hloubky) a ukládá `run_events`. Řádek se nejdřív maskuje a teprve pak řeže na
   4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý

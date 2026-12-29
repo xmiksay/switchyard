@@ -17,7 +17,7 @@ const agent: AgentRunInputs = {
   permission_mode: "default",
   allowed_tools: ["Read"],
   disallowed_tools: ["AskUserQuestion"],
-  files: [".claude/settings.json"],
+  files: [".claude/skills/review-pr/SKILL.md"],
   reach: { crm: ["get-item", "list-items"] },
   env: { API_KEY: "***", MODE: "fast" },
   session: null,
@@ -42,7 +42,7 @@ describe("RunInputsPanel", () => {
     expect(text).toContain("Say kolecko.");
     expect(text).toContain("word");
     expect(text).toContain("get-item, list-items");
-    expect(text).toContain(".claude/settings.json");
+    expect(text).toContain(".claude/skills/review-pr/SKILL.md");
     const values = w.findAll("[data-value]").map((v) => v.text());
     expect(values).toContain("***");
     expect(values).toContain("fast");

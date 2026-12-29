@@ -4,7 +4,7 @@
 účet, rozhraní zpráv a zobrazení session. Identita a práva: [`identity.md`](identity.md).
 
 **Stav po Fázi 7** ([Rozhodnutí 7](roadmap.md#rozhodnutí-7)): hotový je `oneshot` — workspace
-`{run}/ws` s `.claude/{agents,skills,settings.json}` a `.mcp.json` (run token), setup
+`{run}/ws` s `.claude/{agents,skills}` a `.mcp.json` (run token), setup
 (`checkout`, `run`), `ClaudeCode` runtime, výsledek = `structured_output` proti `output_schema`,
 cena a limity, `agent()` / `agent_status()`, `/api/v1/agents/{agent}`, skills jako MCP prompty.
 **Účet se liší od textu níže:** switchyard Claude credential nedrží ani `runner_login`
@@ -28,10 +28,16 @@ Každý run agenta dostane vlastní kořenový adresář `{runner_workdir_root}/
   .claude/
     agents/<slug>.md          ← subagenti z definice (z DB)
     skills/<slug>/SKILL.md    ← skills z definice + z volání (z DB)
-    settings.json             ← generované: permissions z allowed/disallowed_tools
   .mcp.json                   ← switchyard endpoint s run tokenem + externí MCP z definice
   <checkouty ze setup kroků>  ← např. app/, infra/
 ```
+
+**Žádný `.claude/settings.json`** (#49): každý run má čerstvý adresář, kterému CLI nikdy
+nedůvěřuje, a `permissions.allow` z projektového souboru proto ignoruje (s varováním na
+stderr). Pravidla nástrojů a režim jdou jen jako flagy — `--allowedTools` (`allowed_tools`),
+`--disallowedTools` (`disallowed_tools` + vždy `AskUserQuestion`) a `--permission-mode`
+(`permission_mode`) — které CLI respektuje bez ohledu na důvěru adresáře. Preview i vstupy runu
+je ukazují jako pole, ne jako soubor.
 
 Agent startuje v kořeni, takže skills a subagenti platí nad všemi checkouty a do cizího repa
 se nic nezapíše. Session pokračující přes `--resume` použije týž adresář (runner ho drží

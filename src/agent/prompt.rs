@@ -4,15 +4,20 @@
 //! The prompt is `prompt_template` with each `{{param}}` replaced by the run's value (strings
 //! verbatim, anything else as JSON), then the caller's free text wrapped in `<input>…</input>` —
 //! data marked as data (roadmap risk 1); a `skill` call starts with `/<skill> `. The files are
-//! `.claude/agents/<subagent>.md`, `.claude/skills/<skill>/SKILL.md` (+ its files) and
-//! `.claude/settings.json` (permissions; `AskUserQuestion` always denied in oneshot).
+//! `.claude/agents/<subagent>.md` and `.claude/skills/<skill>/SKILL.md` (+ its files).
+//!
+//! No `.claude/settings.json` (#49): every run gets a fresh workspace the CLI has never trusted,
+//! so it ignores a project file's `permissions.allow` (and warns). The tool rules and the
+//! permission mode travel only as flags (`--allowedTools`, `--disallowedTools` with
+//! [`disallowed`], `--permission-mode`; `agent::runtime::claude_code`), which the CLI honours
+//! whatever the directory.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::spec::{AgentSpec, SkillSpec};
 
@@ -121,14 +126,6 @@ pub fn workspace_files(
             files.insert(format!(".claude/skills/{name}/{path}"), body.clone());
         }
     }
-    let settings = json!({
-        "permissions": {
-            "allow": spec.allowed_tools,
-            "deny": disallowed(spec),
-            "defaultMode": spec.permission_mode,
-        }
-    });
-    files.insert(".claude/settings.json".into(), settings.to_string());
     files
 }
 
@@ -136,6 +133,7 @@ pub fn workspace_files(
 mod tests {
     use super::*;
     use crate::agent::check::tests::spec;
+    use serde_json::json;
 
     #[test]
     fn the_prompt_fills_params_and_marks_input_as_data() {
@@ -179,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn files_hold_subagents_skills_and_settings() {
+    fn files_hold_subagents_and_skills_but_no_settings() {
         let mut s = spec();
         s.subagents.insert(
             "reader".into(),
@@ -205,7 +203,12 @@ mod tests {
         );
         assert!(f[".claude/skills/review-pr/SKILL.md"].ends_with("---\n\nDo it."));
         assert_eq!(f[".claude/skills/review-pr/check.md"], "- [ ]");
-        let settings: Value = serde_json::from_str(&f[".claude/settings.json"]).unwrap();
-        assert_eq!(settings["permissions"]["deny"], json!(["AskUserQuestion"]));
+        // The tool rules are flags only (#49): an untrusted workspace ignores its settings.
+        assert!(!f.contains_key(".claude/settings.json"), "{f:?}");
+        assert!(workspace_files(&spec(), &BTreeMap::new()).is_empty());
+        s.disallowed_tools = vec!["Bash".into(), "AskUserQuestion".into()];
+        assert_eq!(disallowed(&s), ["Bash", "AskUserQuestion"]);
+        s.disallowed_tools.clear();
+        assert_eq!(disallowed(&s), ["AskUserQuestion"]);
     }
 }

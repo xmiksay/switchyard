@@ -227,3 +227,28 @@ Commit hlásí runner novým rámcem `setup`, proto se protokol runneru zvedl na
    sedí) — přepsaný pin zvednout taky.
 2. **Migrace m0019** přidá sloupec `runs.inputs` (bez dat). Runy z doby před upgradem mají
    `inputs: null`; jejich definice zůstává v `definition_snapshot`.
+
+## 11. Přihlášení Claude CLI na runneru (#49)
+
+Agent běží jako `claude` na runneru; přihlášení je věc provozovatele ([`runners.md`](runners.md#daemon)).
+Daemon dá CLI `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` a CLI v něm hledá
+`.claude.json` (konfigurace) a `.credentials.json` (přihlášení).
+
+1. **Přihlásit se stejnou proměnnou**, jako uživatel daemonu (cesta z unitu / `env`):
+   `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=/var/lib/switchyard-runner/.claude claude login`.
+   Bez `CLAUDE_CONFIG_DIR` zapíše CLI `~/.claude.json`, který run nikdy nečte.
+2. **Ověřit:** `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=… claude doctor`; soubor
+   `$CLAUDE_CONFIG_DIR/.claude.json` musí existovat. Po restartu daemonu nesmí log obsahovat
+   varování `runner: agent CLI …` (startovní kontrola jen existence souborů a proměnných
+   `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN`; start neblokuje).
+3. **Chybějící `.claude.json`** (stderr runu: `Claude configuration file not found at:
+   <home>/.claude/.claude.json`, `A backup file exists at: <home>/.claude/backups/.claude.json.backup.<ts>`):
+   jako uživatel daemonu zkopírovat nejnovější zálohu
+   (`ls -t $CLAUDE_CONFIG_DIR/backups/.claude.json.backup.* | head -1`) na
+   `$CLAUDE_CONFIG_DIR/.claude.json` (`0600`), nebo se přihlásit znovu podle bodu 1. Run sám
+   projde i bez něj, jen každý hlásí varování.
+
+Od #49 workspace agenta nemá `.claude/settings.json`: pravidla nástrojů jdou jen jako flagy
+CLI (`--allowedTools`, `--disallowedTools`, `--permission-mode`), takže zmizí i varování
+`Ignoring … permissions.allow entries from .claude/settings.json: this workspace has not been
+trusted`. Upgrade nic nevyžaduje — runner zapíše, co mu server pošle, protokol se nemění.

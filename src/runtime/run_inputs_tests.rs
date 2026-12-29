@@ -64,7 +64,7 @@ fn agent_job(prompt: String, env: BTreeMap<String, String>) -> JobMain {
         allowed_tools: vec!["Read".into()],
         disallowed_tools: vec!["Bash".into()],
         permission_mode: "default".into(),
-        files: BTreeMap::from([(".claude/settings.json".into(), "{}".into())]),
+        files: BTreeMap::from([(".claude/skills/s/SKILL.md".into(), "x".into())]),
         mcp: vec!["cmds".into()],
         env,
         session: None,
@@ -107,7 +107,7 @@ fn an_agents_inputs_show_everything_but_a_secret() {
     assert_eq!(v["env"]["SY_RUN_TOKEN"], json!("***"));
     assert_eq!(v["env"]["SY_AGENT"], json!("x"));
     assert_eq!(v["reach"], json!({"cmds": ["echo-tok"]}));
-    assert_eq!(v["files"], json!([".claude/settings.json"]));
+    assert_eq!(v["files"], json!([".claude/skills/s/SKILL.md"]));
     assert_eq!(v["setup"][0]["authenticated"], json!(true));
     assert!(v["setup"][0].get("env").is_none());
     assert_eq!(v["setup"][1]["script"], json!("make"));

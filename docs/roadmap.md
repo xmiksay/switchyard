@@ -163,7 +163,8 @@ timeout, pád, překročení limitu; workspace nenačte `~/.claude` hostitele. *
   v prostředí daemonu — jen tyto proměnné projdou, maskované). Bez přihlášení run skončí
   `runner_not_logged_in` s jasnou hláškou. Žádný `runner_login`, žádný Claude token v leasu.
 - **Agent:** verzovaný balíček (`spec` celý v jsonb), jen `oneshot`. Workspace: `.claude/agents`,
-  `.claude/skills`, `.claude/settings.json` (`AskUserQuestion` vždy zakázaný), `.mcp.json` se
+  `.claude/skills`, `AskUserQuestion` vždy zakázaný (od #49 jen flagem `--disallowedTools`, žádný
+  `.claude/settings.json`: nedůvěřovaný workspace jeho `allow` ignoruje), `.mcp.json` se
   `sy-<endpoint>` a `Bearer ${SY_RUN_TOKEN}` (token jen v env), `--setting-sources project`,
   `CLAUDE_CONFIG_DIR` nikdy hostitelův. Agent nemá práva uživatele: nic delegovaného ani
   tranzitivně (plán, schválení, každý start), space agent nic osobního.

@@ -215,7 +215,7 @@ export interface AgentRunInputs extends RunInputsBase {
   permission_mode: string;
   allowed_tools: string[];
   disallowed_tools: string[];
-  /** Workspace-relative paths of the files written (`.claude/settings.json`, skills, subagents). */
+  /** Workspace-relative paths of the files written (`.claude/skills/**`, `.claude/agents/*.md`). */
   files: string[];
   /** Endpoint slug → the tools the agent reaches there. */
   reach: Record<string, string[]>;

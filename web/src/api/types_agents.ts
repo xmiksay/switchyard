@@ -72,6 +72,7 @@ export type AgentPreview =
       files: Record<string, string>;
       setup: unknown;
       model: string;
+      permission_mode: string;
       allowed_tools: string[];
       disallowed_tools: string[];
       endpoints: string[];

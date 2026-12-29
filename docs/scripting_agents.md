@@ -15,7 +15,10 @@ if s.status == "succeeded" { /* s.result is the agent's output, checked against 
 ```
 
 An agent (and a skill) can also be defined, previewed and test-run over the MCP control plane
-(`agent.create`, `agent.preview`, `agent.test`, `skill.create`; [`agents.md`](agents.md)).
+(`agent.create`, `agent.preview`, `agent.test`, `skill.create`; [`agents.md`](agents.md)). The
+preview shows the rendered prompt, the workspace files (subagents and skills — no
+`.claude/settings.json` since #49), `permission_mode`, `allowed_tools` and `disallowed_tools`
+(the CLI gets those three as flags only).
 
 ## `agent(name, #{prompt?, skill?, vars?})`
 

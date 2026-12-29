@@ -47,13 +47,17 @@ async fn the_scenarios_end_as_designed() -> Result<()> {
         ".claude/agents/reader.md",
         ".claude/skills/review-pr/SKILL.md",
         ".claude/skills/review-pr/checklist.md",
-        ".claude/settings.json",
         "/mcp/cmds",
+        // The tool rules are flags only (#49), never a workspace settings.json.
+        "--allowedTools Read,mcp__sy-cmds__*",
+        "--disallowedTools AskUserQuestion",
+        "--permission-mode default",
         "${SY_RUN_TOKEN}",
         "<input>",
     ] {
         assert!(err.contains(needle), "{needle:?} not in {err}");
     }
+    assert!(!err.contains("settings.json"), "{err}");
     let lines = agent_support::agent_lines(&w, body["run_id"].as_str().unwrap_or_default()).await?;
     assert!(
         lines.iter().any(|l| l.contains("\"type\":\"result\"")),

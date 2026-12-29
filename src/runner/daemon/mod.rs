@@ -14,6 +14,7 @@
 //! The daemon's code — and every command it runs — has the rights of the OS user it runs as
 //! (Rozhodnutí 6/O4): run it as a dedicated user that owns nothing else, the token file `0600`.
 
+pub mod claude_check;
 pub mod config;
 pub mod conn;
 pub mod job_mode;
@@ -84,6 +85,10 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
         );
     }
     token_file::read(&cfg.token_file)?;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    for warning in claude_check::warnings(&cfg.claude, home.as_deref()) {
+        tracing::warn!("runner: {warning}");
+    }
     let claude = crate::agent::runtime::ClaudeCode::new(cfg.claude.clone());
     let exec = Arc::new(LocalExecutor::new(cfg.exec.clone()).with_agents(Arc::new(claude)));
     exec.clean_workdir()

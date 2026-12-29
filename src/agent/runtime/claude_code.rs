@@ -36,7 +36,7 @@ pub const PASSTHROUGH: &[&str] = &[
 ];
 
 /// Of [`PASSTHROUGH`], the ones that are credentials.
-const SECRET_PASSTHROUGH: &[&str] = &[
+pub const SECRET_PASSTHROUGH: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -248,6 +248,8 @@ mod tests {
             "--strict-mcp-config",
             "--effort high",
             "--allowedTools Read,mcp__sy-e__*",
+            "--disallowedTools AskUserQuestion",
+            "--permission-mode default",
             "--max-budget-usd 2.5",
         ] {
             assert!(argv.contains(needle), "{needle}");

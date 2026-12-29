@@ -183,9 +183,16 @@ async fn an_agent_runs_inputs_show_its_rendered_prompt_and_reach() -> Result<()>
     let reach = inputs["reach"]["cmds"].as_array().context("the reach")?;
     assert!(reach.contains(&json!("echo-tok")), "{reach:?}");
     let files = inputs["files"].as_array().context("the files")?;
-    for f in [".claude/settings.json", ".claude/skills/review-pr/SKILL.md"] {
+    for f in [
+        ".claude/agents/reader.md",
+        ".claude/skills/review-pr/SKILL.md",
+    ] {
         assert!(files.contains(&json!(f)), "{f} not in {files:?}");
     }
+    assert!(
+        !files.contains(&json!(".claude/settings.json")),
+        "an untrusted workspace's settings are ignored (#49): {files:?}"
+    );
     assert_eq!(inputs["env"]["SY_RUN_TOKEN"], json!("***"));
     let stored = stored_inputs(&w, &run_id).await?;
     assert!(

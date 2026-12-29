@@ -81,6 +81,17 @@ async fn skills_and_agents_round_trip_and_preview_masks_secrets() -> Result<()> 
         preview["files"].to_string().contains("my-skill"),
         "{preview:?}"
     );
+    // The tool rules are flags (#49): the preview shows them, no workspace settings.json.
+    assert!(
+        preview["files"].get(".claude/settings.json").is_none(),
+        "{preview:?}"
+    );
+    assert_eq!(preview["permission_mode"], json!("default"), "{preview:?}");
+    assert_eq!(
+        preview["disallowed_tools"],
+        json!(["AskUserQuestion"]),
+        "{preview:?}"
+    );
     seen.push_str(&preview.to_string());
 
     let (_, list) = call(&w, &tok, "agent.list", json!({})).await;

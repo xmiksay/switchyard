@@ -9,7 +9,8 @@ SY_RUNNER_CLAUDE=/usr/bin/claude
 HOME=/var/lib/switchyard-runner
 
 # Přihlášení Claude Code je věc provozovatele (docs/runners.md). Jedna z možností:
-# a) po `sudo -u switchyard-runner -H claude login`:
+# a) po `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=/var/lib/switchyard-runner/.claude claude login`
+#    (stejná cesta jako níže, jinak CLI nenajde svoje .claude.json):
 #SY_RUNNER_CLAUDE_CONFIG_DIR=/var/lib/switchyard-runner/.claude
 # b) token z `claude setup-token` nebo API klíč:
 #CLAUDE_CODE_OAUTH_TOKEN=

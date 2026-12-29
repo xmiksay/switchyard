@@ -111,6 +111,7 @@ pub(crate) async fn preview_as(
         "files": crate::agent::prompt::workspace_files(&spec, &skills),
         "setup": setup,
         "model": spec.model,
+        "permission_mode": spec.permission_mode,
         "allowed_tools": spec.allowed_tools,
         "disallowed_tools": crate::agent::prompt::disallowed(&spec),
         "endpoints": spec.endpoints,

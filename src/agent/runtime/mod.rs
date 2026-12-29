@@ -15,6 +15,11 @@ pub use claude_code::{ClaudeCode, ClaudeConfig};
 pub fn claude_code_passthrough() -> &'static [&'static str] {
     claude_code::PASSTHROUGH
 }
+
+/// Of [`claude_code_passthrough`], the ones that log the CLI in (credentials).
+pub fn claude_code_login_vars() -> &'static [&'static str] {
+    claude_code::SECRET_PASSTHROUGH
+}
 pub use stream::{Observed, Seen};
 pub use stream_chat::ChatState;
 
