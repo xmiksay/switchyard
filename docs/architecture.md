@@ -250,7 +250,8 @@ consents point at their MCP grant). A code and a refresh token redeem exactly on
 (`store::oauth_redeem`, #73: a conditional `UPDATE … RETURNING` burns the row in the
 transaction that inserts the new pair); a used code presented again revokes the token family
 its redemption issued (`oauth_codes.family_id`, m0022), a raced or reused refresh token its
-family; both grants require the public client's `client_id` and refuse another client's. The schema is a squashed baseline (`m0001_identity`,
+family. Every rotation and revocation of a family first takes its advisory lock
+(`oauth_tokens::lock_family`), so a revocation never misses a successor committed beside it; both grants require the public client's `client_id` and refuse another client's. The schema is a squashed baseline (`m0001_identity`,
 `m0002_definitions`, `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`); Fáze 2 recreates the database, and
 the sub-phases may edit the baseline until the first switchyard release.
 

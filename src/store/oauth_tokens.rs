@@ -14,13 +14,18 @@ use std::time::Duration;
 use chrono::Utc;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
 use super::oauth::OauthStore;
 use super::service_token::generate_plaintext;
+use super::state_sql::stmt;
 use super::{StoreError, db_err, sha256_hex};
+
+/// Advisory lock class of a token family (`lock_family`).
+const FAMILY_LOCK_CLASS: i32 = 0x5359_4F46; // "SYOF"
 use crate::entity::oauth_tokens;
 
 /// A freshly issued (or rotated) pair. Both token strings exist only here — they are never
@@ -93,7 +98,11 @@ impl OauthStore {
     /// Revokes every token descended from `family_id` — the whole-family response to
     /// detected refresh-token reuse.
     pub async fn revoke_family(&self, family_id: Uuid) -> Result<(), StoreError> {
-        revoke_family_in(&self.db, family_id).await
+        let ctx = "oauth::revoke_family";
+        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        lock_family(&txn, family_id).await?;
+        revoke_family_in(&txn, family_id).await?;
+        txn.commit().await.map_err(db_err(ctx))
     }
 
     /// `user disable`: every OAuth token of the user is deleted, so MCP clients must sign in
@@ -199,17 +208,35 @@ pub(super) async fn insert_token<C: ConnectionTrait>(
     })
 }
 
-/// Revokes every token of `family_id` in one statement, on the pool or a redemption's
-/// transaction.
-pub(super) async fn revoke_family_in<C: ConnectionTrait>(
-    db: &C,
+/// Serialises everything that changes `family_id` until `txn` ends: a rotation (burn + insert of
+/// the successor) and a revocation. Without it a revoking `UPDATE` under READ COMMITTED takes its
+/// snapshot before a concurrent rotation's successor exists, waits on the burned row's lock, skips
+/// it as revoked and never sees the successor — which stays live. Taken before any row lock or
+/// conditional `UPDATE` on the family's tokens, so the lock order is always family, then rows.
+pub(super) async fn lock_family(
+    txn: &DatabaseTransaction,
+    family_id: Uuid,
+) -> Result<(), StoreError> {
+    txn.execute(stmt(
+        "SELECT pg_advisory_xact_lock($1, hashtext($2))",
+        vec![FAMILY_LOCK_CLASS.into(), family_id.to_string().into()],
+    ))
+    .await
+    .map_err(db_err("oauth::lock_family"))?;
+    Ok(())
+}
+
+/// Revokes every token of `family_id` in one statement, inside a transaction that already holds
+/// [`lock_family`].
+pub(super) async fn revoke_family_in(
+    txn: &DatabaseTransaction,
     family_id: Uuid,
 ) -> Result<(), StoreError> {
     oauth_tokens::Entity::update_many()
         .col_expr(oauth_tokens::Column::Revoked, Expr::value(true))
         .filter(oauth_tokens::Column::FamilyId.eq(family_id))
         .filter(oauth_tokens::Column::Revoked.eq(false))
-        .exec(db)
+        .exec(txn)
         .await
         .map_err(db_err("oauth::revoke_family"))?;
     Ok(())

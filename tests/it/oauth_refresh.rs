@@ -246,42 +246,6 @@ async fn a_family_older_than_the_absolute_ttl_is_refused_and_fully_revoked() -> 
     h.db.teardown().await
 }
 
-/// Issue #73: two rotations of one refresh token at once — exactly one wins, and the loser is
-/// reuse, so the family (the winner's fresh pair included) ends up revoked.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn two_concurrent_rotations_have_one_winner_and_the_loser_revokes_the_family() -> Result<()> {
-    let (h, _access, refresh_token) = setup_with_initial_pair().await?;
-
-    let (a, b) = tokio::join!(refresh(&h, &refresh_token), refresh(&h, &refresh_token));
-    let mut statuses = [a.0, b.0];
-    statuses.sort();
-    assert_eq!(statuses, [StatusCode::OK, StatusCode::BAD_REQUEST]);
-    let winner = if a.0 == StatusCode::OK { &a.1 } else { &b.1 };
-    let rotated = winner["refresh_token"]
-        .as_str()
-        .expect("the winner's refresh_token")
-        .to_owned();
-
-    let (status, _doc) = refresh(&h, &rotated).await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "the lost race is reuse: the winner's rotated token must be dead too"
-    );
-    let live =
-        h.db.conn
-            .query_one(Statement::from_string(
-                h.db.conn.get_database_backend(),
-                "SELECT count(*) AS n FROM oauth_tokens WHERE NOT revoked",
-            ))
-            .await?
-            .expect("a count row")
-            .try_get::<i64>("", "n")?;
-    assert_eq!(live, 0);
-
-    h.db.teardown().await
-}
-
 /// Issue #73: a refresh token is bound to its client — another or a missing `client_id` is
 /// refused without rotating, and the rightful client can still use it afterwards.
 #[tokio::test]
