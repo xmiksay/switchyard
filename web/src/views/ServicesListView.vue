@@ -38,7 +38,7 @@ function open(row: ServiceView): void {
   </PageHeader>
 
   <LoadingState v-if="store.loading" label="loading services" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no services defined"

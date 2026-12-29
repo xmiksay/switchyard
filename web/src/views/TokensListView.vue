@@ -71,7 +71,7 @@ function dismissReveal(): void {
   </DetailSection>
 
   <LoadingState v-if="store.loading" label="loading tokens" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no tokens yet"

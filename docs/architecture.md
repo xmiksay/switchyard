@@ -376,6 +376,14 @@ definitions are mutable and last-write-wins, and the run's snapshot is their rec
   first-class entity; a single fixed path would give it no transport.
 - **Login and OAuth consent are server-rendered**, not SPA views, so the auth flow does not depend
   on `web/dist` holding a real bundle — which it does not on a fresh clone or in CI.
+- **SPA lists are stale-while-revalidate, never cached for the page's life** (#47): objects appear
+  over MCP in another client while the tab stays open. Every cached Pinia list (`stores/cachedList`:
+  definitions, tags, tokens; the endpoint plans) re-reads on each view's mount (the `RouterView` is
+  keyed by path, so every navigation), on every successful write, Changes decision and plugin
+  apply (`lib/freshness::invalidateLists`), and when the tab comes back (`focus` /
+  `visibilitychange`, coalesced). A refresh shows the cached list meanwhile, keeps it on failure,
+  shares one request in flight and never applies a read that predates a local write. Views that
+  read the API directly re-read on mount; Changes and Runs also on return (`useRefreshOnReturn`).
 - **Plans are cached, registries are not.** A client calls `tools/list` on every session start;
   rebuilding a plan each time means re-querying, re-compiling every template and re-generating
   every schema. The cache is keyed on a `meta.definitions_generation` counter.

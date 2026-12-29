@@ -19,6 +19,7 @@ import { objectRoute, runnerLabel, splitEntries, toolsDelta } from "@/lib/change
 import { pluginLabel } from "@/lib/plugins";
 import { canApprove, canDiscard } from "@/lib/scope";
 import { primaryButtonClass, ghostButtonClass } from "@/lib/formStyle";
+import { invalidateLists } from "@/lib/freshness";
 
 const props = defineProps<{ versionId: string }>();
 const session = useSessionStore();
@@ -60,6 +61,7 @@ async function decide(decision: Decision): Promise<void> {
   decisionErrors.value = [];
   try {
     await changesApi.decide(props.versionId, decision, detail.value.set_hash);
+    invalidateLists();
     router.push("/changes");
   } catch (e) {
     decisionErrors.value = errorMessages(e);

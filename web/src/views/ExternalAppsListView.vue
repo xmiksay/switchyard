@@ -38,7 +38,7 @@ function open(row: ExternalAppView): void {
     </template>
   </PageHeader>
   <LoadingState v-if="store.loading" label="loading external apps" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState v-else-if="store.items.length === 0" title="no external apps defined" hint="Delegated authorizations use the built-in login app and need none." />
   <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
     <template #cell-slug="{ row }">

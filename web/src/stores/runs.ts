@@ -21,9 +21,16 @@ export const useRunsStore = defineStore("runs", () => {
   /** One past the end of the current page implies more; the API returns no total count. */
   const hasMore = ref(false);
 
-  async function fetchList(): Promise<void> {
-    loading.value = true;
-    error.value = null;
+  // A filter or page change may overtake a read in flight; only the latest read is applied.
+  let latest = 0;
+
+  /** `quiet`: a refresh when the tab comes back — the page stays shown, a failure keeps it. */
+  async function fetchList(quiet = false): Promise<void> {
+    const seq = ++latest;
+    if (!quiet) {
+      loading.value = true;
+      error.value = null;
+    }
     try {
       const params: RunFilterParams = {
         limit: PAGE_SIZE + 1,
@@ -32,12 +39,14 @@ export const useRunsStore = defineStore("runs", () => {
       if (filter.endpoint) params.endpoint = filter.endpoint;
       if (filter.status) params.status = filter.status;
       const rows = await runsApi.list(params);
+      if (seq !== latest) return;
+      error.value = null;
       hasMore.value = rows.length > PAGE_SIZE;
       items.value = rows.slice(0, PAGE_SIZE);
     } catch (e) {
-      error.value = errorMessage(e);
+      if (seq === latest && !quiet) error.value = errorMessage(e);
     } finally {
-      loading.value = false;
+      if (seq === latest) loading.value = false;
     }
   }
 

@@ -12,6 +12,7 @@ import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { runTone } from "@/lib/tone";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import type { Column } from "@/lib/table";
 import type { RunStatus, RunSummaryView } from "@/api";
@@ -24,6 +25,7 @@ onMounted(() => {
   endpoints.fetchList();
   store.resetAndFetch();
 });
+useRefreshOnReturn(() => store.fetchList(true));
 
 const STATUSES: RunStatus[] = [
   "queued",
@@ -75,7 +77,7 @@ function open(row: RunSummaryView): void {
   </PageHeader>
 
   <LoadingState v-if="store.loading" label="loading runs" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="store.fetchList" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no runs recorded yet"

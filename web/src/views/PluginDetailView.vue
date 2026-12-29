@@ -17,6 +17,7 @@ import PluginApplyPanel from "@/components/plugins/PluginApplyPanel.vue";
 import PluginHooks from "@/components/plugins/PluginHooks.vue";
 import { objectRoute } from "@/lib/changes";
 import { pluginBadges } from "@/lib/plugins";
+import { invalidateLists } from "@/lib/freshness";
 
 const props = defineProps<{ slug: string }>();
 const session = useSessionStore();
@@ -46,6 +47,7 @@ watch(() => props.slug, load);
 
 async function applied(report: PluginApplyReport): Promise<void> {
   const drafted = report.objects.filter((o) => o.change !== "unchanged").length;
+  if (drafted > 0) invalidateLists();
   notice.value = drafted > 0 ? `${drafted} draft(s) proposed — approve them in Changes.` : "nothing to change.";
   await load();
 }
@@ -55,6 +57,7 @@ async function uninstall(): Promise<void> {
   errors.value = [];
   try {
     const report = await pluginsApi.uninstall(props.slug);
+    invalidateLists();
     if (report.removed) {
       router.push("/plugins");
       return;

@@ -41,7 +41,7 @@ function open(row: InstanceView): void {
   </PageHeader>
 
   <LoadingState v-if="store.loading" label="loading instances" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState v-else-if="store.items.length === 0" title="no instances defined" hint="An endpoint lists instances; create one per service and authorization.">
     <RouterLink to="/instances/new" :class="writeButtonClass">new instance</RouterLink>
   </EmptyState>

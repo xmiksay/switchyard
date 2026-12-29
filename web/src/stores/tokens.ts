@@ -1,31 +1,14 @@
 // Tokens don't fit `createResourceStore`'s shape: it's id-keyed (not slug), and `create`'s
 // response carries a plaintext field (`token`) that the list view's `TokenView` never has. That
 // plaintext is deliberately not part of this store's state — see `create` below.
-import { ref } from "vue";
 import { defineStore } from "pinia";
-import { errorMessage, tokensApi } from "@/api";
+import { tokensApi } from "@/api";
 import type { TokenCreateRequest, TokenCreateResponse, TokenView } from "@/api";
+import { cachedList } from "./cachedList";
 
 
 export const useTokensStore = defineStore("tokens", () => {
-  const items = ref<TokenView[]>([]);
-  const loaded = ref(false);
-  const loading = ref(false);
-  const error = ref<string | null>(null);
-
-  async function fetchList(force = false): Promise<void> {
-    if (loaded.value && !force) return;
-    loading.value = true;
-    error.value = null;
-    try {
-      items.value = await tokensApi.list();
-      loaded.value = true;
-    } catch (e) {
-      error.value = errorMessage(e);
-    } finally {
-      loading.value = false;
-    }
-  }
+  const { items, loaded, loading, error, fetchList, mutate } = cachedList<TokenView>("tokens", () => tokensApi.list());
 
   /**
    * Throws `ApiError` on failure — same contract as `createResourceStore`'s writes, so the form
@@ -48,7 +31,7 @@ export const useTokensStore = defineStore("tokens", () => {
       endpoints: created.endpoints,
       control_plane: created.control_plane,
     };
-    items.value = [view, ...items.value];
+    mutate((list) => [view, ...list]);
     return created;
   }
 
@@ -56,7 +39,7 @@ export const useTokensStore = defineStore("tokens", () => {
     await tokensApi.revoke(id);
     // Revoked tokens stay listed (the whole point of `revoked_at`) — mark rather than remove.
     const revokedAt = new Date().toISOString();
-    items.value = items.value.map((t) => (t.id === id ? { ...t, revoked_at: revokedAt } : t));
+    mutate((list) => list.map((t) => (t.id === id ? { ...t, revoked_at: revokedAt } : t)));
   }
 
   return { items, loaded, loading, error, fetchList, create, revoke };

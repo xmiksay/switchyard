@@ -3,7 +3,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endpointsApi, tokensApi } from "@/api";
-import type { TokenCreateResponse } from "@/api";
+import type { EndpointView, TokenCreateResponse } from "@/api";
+import { installRefreshOnReturn, resetFreshness } from "@/lib/freshness";
 import TokenGenerateForm from "./TokenGenerateForm.vue";
 
 const minted: TokenCreateResponse = {
@@ -16,8 +17,20 @@ const minted: TokenCreateResponse = {
   control_plane: true,
 };
 
+const ep = (slug: string) => ({ slug }) as EndpointView;
+
+async function picker() {
+  const w = mount(TokenGenerateForm);
+  await flushPromises();
+  await w.find('input[value="specific"]').setValue(true);
+  return w;
+}
+
 describe("TokenGenerateForm", () => {
-  beforeEach(() => setActivePinia(createPinia()));
+  beforeEach(() => {
+    resetFreshness();
+    setActivePinia(createPinia());
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it("a control-plane token hides the endpoint grants and sends none", async () => {
@@ -37,5 +50,29 @@ describe("TokenGenerateForm", () => {
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ control_plane: true, endpoints: [] }),
     );
+  });
+
+  // #47: an endpoint created elsewhere (over MCP) shows in the picker without a reload.
+  it("shows an endpoint created meanwhile after a remount", async () => {
+    const list = vi.spyOn(endpointsApi, "list").mockResolvedValueOnce([ep("a")]);
+    const first = await picker();
+    expect(first.text()).not.toContain("fresh");
+    first.unmount();
+
+    list.mockResolvedValueOnce([ep("a"), ep("fresh")]);
+    const second = await picker();
+    expect(second.text()).toContain("fresh");
+  });
+
+  it("shows an endpoint created meanwhile after the tab comes back", async () => {
+    installRefreshOnReturn();
+    const list = vi.spyOn(endpointsApi, "list").mockResolvedValueOnce([ep("a")]);
+    const w = await picker();
+    expect(w.text()).not.toContain("fresh");
+
+    list.mockResolvedValueOnce([ep("a"), ep("fresh")]);
+    window.dispatchEvent(new Event("focus"));
+    await flushPromises();
+    expect(w.text()).toContain("fresh");
   });
 });

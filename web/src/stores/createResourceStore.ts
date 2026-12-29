@@ -1,11 +1,15 @@
 // Shared shape behind every slug-addressed definition store (services, instances, authorizations, external apps, api_calls,
 // scripts, endpoints): a cached list plus per-slug detail fetch/upsert. Extracted once five stores
 // turned out to need the identical loading/error/cache dance — see `stores/services.ts` etc. for
-// the thin instantiations.
-import { computed, ref, shallowRef } from "vue";
+// the thin instantiations. The list is `cachedList`'s: fresh on every view's mount and when the
+// tab comes back, and every successful write invalidates every cached list (a space write re-pins
+// dependents; save-and-apply materializes a whole change set).
+import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { errorMessage } from "@/api";
 import type { Creatable, WriteOpts } from "@/api";
+import { invalidateLists } from "@/lib/freshness";
+import { cachedList } from "./cachedList";
 
 export interface SlugResourceApi<T> {
   list(): Promise<T[]>;
@@ -20,6 +24,10 @@ export interface WritableResourceApi<T, D> extends SlugResourceApi<T> {
   remove(slug: string, opts?: WriteOpts): Promise<void>;
 }
 
+function upsert<T extends { slug: string }>(list: T[], item: T): T[] {
+  const idx = list.findIndex((i) => i.slug === item.slug);
+  return idx >= 0 ? list.map((existing, i) => (i === idx ? item : existing)) : [...list, item];
+}
 
 /**
  * Builds a Pinia store definition for one slug-addressed resource. Called once per resource at
@@ -36,30 +44,10 @@ export function createResourceStore<T extends { slug: string }, D>(
   resource: WritableResourceApi<T, D>,
 ) {
   return defineStore(id, () => {
-    // `shallowRef`, not `ref`: with a generic element type, `ref<T[]>` collides with Vue's
-    // `UnwrapRefSimple<T>` machinery (a known limitation, not a real reactivity need here — every
-    // update below replaces the array wholesale anyway).
-    const items = shallowRef<T[]>([]);
-    const loaded = ref(false);
-    const loading = ref(false);
-    const error = ref<string | null>(null);
+    const { items, loaded, loading, error, fetchList, mutate } = cachedList<T>(id, () => resource.list());
 
     const detailLoading = ref(false);
     const detailError = ref<string | null>(null);
-
-    async function fetchList(force = false): Promise<void> {
-      if (loaded.value && !force) return;
-      loading.value = true;
-      error.value = null;
-      try {
-        items.value = await resource.list();
-        loaded.value = true;
-      } catch (e) {
-        error.value = errorMessage(e);
-      } finally {
-        loading.value = false;
-      }
-    }
 
     /** Always hits the network — a direct navigation to a detail URL can't rely on the list cache. */
     async function fetchOne(slug: string): Promise<T | null> {
@@ -67,11 +55,7 @@ export function createResourceStore<T extends { slug: string }, D>(
       detailError.value = null;
       try {
         const item = await resource.get(slug);
-        const idx = items.value.findIndex((i) => i.slug === slug);
-        items.value =
-          idx >= 0
-            ? items.value.map((existing, i) => (i === idx ? item : existing))
-            : [...items.value, item];
+        mutate((list) => upsert(list, item));
         return item;
       } catch (e) {
         detailError.value = errorMessage(e);
@@ -88,20 +72,22 @@ export function createResourceStore<T extends { slug: string }, D>(
     /** Throws `ApiError` on failure — see this factory's own doc for why that's deliberate. */
     async function create(slug: string, def: Creatable<D>, opts?: WriteOpts): Promise<T> {
       const item = await resource.create(slug, def, opts);
-      items.value = [...items.value, item];
+      mutate((list) => upsert(list, item));
+      invalidateLists();
       return item;
     }
 
     async function update(slug: string, def: D, opts?: WriteOpts): Promise<T> {
       const item = await resource.update(slug, def, opts);
-      const idx = items.value.findIndex((i) => i.slug === slug);
-      items.value = idx >= 0 ? items.value.map((existing, i) => (i === idx ? item : existing)) : [...items.value, item];
+      mutate((list) => upsert(list, item));
+      invalidateLists();
       return item;
     }
 
     async function remove(slug: string, opts?: WriteOpts): Promise<void> {
       await resource.remove(slug, opts);
-      items.value = items.value.filter((i) => i.slug !== slug);
+      mutate((list) => list.filter((i) => i.slug !== slug));
+      invalidateLists();
     }
 
     return {

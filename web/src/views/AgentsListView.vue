@@ -38,7 +38,7 @@ function open(row: AgentView): void {
     </template>
   </PageHeader>
   <LoadingState v-if="store.loading" label="loading agents" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no agents defined"

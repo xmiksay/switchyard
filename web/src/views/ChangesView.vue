@@ -11,23 +11,29 @@ import ErrorState from "@/components/ErrorState.vue";
 import { splitEntries } from "@/lib/changes";
 import { pluginLabel } from "@/lib/plugins";
 import { formatDateTime } from "@/lib/format";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const sets = ref<ChangeSetView[]>([]);
 const loading = ref(false);
 const error = ref<string | null>(null);
 
-async function load(): Promise<void> {
-  loading.value = true;
-  error.value = null;
+/** `quiet`: a refresh when the tab comes back — keeps the sets shown, a failure included. */
+async function load(quiet = false): Promise<void> {
+  if (!quiet) {
+    loading.value = true;
+    error.value = null;
+  }
   try {
     sets.value = await changesApi.list();
+    error.value = null;
   } catch (e) {
-    error.value = errorMessage(e);
+    if (!quiet) error.value = errorMessage(e);
   } finally {
-    loading.value = false;
+    if (!quiet) loading.value = false;
   }
 }
-onMounted(load);
+onMounted(() => load());
+useRefreshOnReturn(() => load(true));
 </script>
 
 <template>
@@ -37,7 +43,7 @@ onMounted(load);
   />
 
   <LoadingState v-if="loading" label="loading changes" />
-  <ErrorState v-else-if="error" :message="error" @retry="load" />
+  <ErrorState v-else-if="error" :message="error" @retry="() => load()" />
   <EmptyState v-else-if="sets.length === 0" title="nothing pending" hint="Every change to a space object shows up here as a draft." />
   <template v-else>
     <DetailSection v-for="set in sets" :key="set.set_hash" :title="`change set · ${set.entries.length} version(s)`">

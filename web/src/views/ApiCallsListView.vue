@@ -42,7 +42,7 @@ function open(row: ApiCallView): void {
   </PageHeader>
 
   <LoadingState v-if="store.loading" label="loading api calls" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no api calls defined"

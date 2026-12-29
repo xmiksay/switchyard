@@ -37,7 +37,7 @@ function open(row: SkillView): void {
     </template>
   </PageHeader>
   <LoadingState v-if="store.loading" label="loading skills" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState v-else-if="store.items.length === 0" title="no skills defined" hint="A skill is a SKILL.md with files.">
     <RouterLink to="/skills/new" :class="writeButtonClass">new skill</RouterLink>
   </EmptyState>

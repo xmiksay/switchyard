@@ -40,7 +40,7 @@ function open(row: AuthorizationView): void {
     </template>
   </PageHeader>
   <LoadingState v-if="store.loading" label="loading authorizations" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList(true)" />
+  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState v-else-if="store.items.length === 0" title="no authorizations defined" hint="An instance without one sends no credential.">
     <RouterLink to="/authorizations/new" :class="writeButtonClass">new authorization</RouterLink>
   </EmptyState>
