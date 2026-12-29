@@ -298,3 +298,12 @@ Migrace m0021 jen rozšíří tagování o pluginy a proměnné scope (bez dat).
 api_callů a skriptů se nepřepisuje (`tags: []` v nich zůstane, hash sedí); porovnání „je obsah
 beze změny" pole ignoruje, takže opětovné uložení, `make seed`, `import --space` ani přeaplikování
 pluginu po upgradu nevytvoří novou čekající verzi ([Tagy (#53)](approvals.md#tagy-53)).
+
+## 13. Upgrade OAuth tokenového endpointu (#73)
+
+**`POST /oauth/token` nově vyžaduje `client_id` u obou grantů** (`authorization_code` i
+`refresh_token`) a odmítne cizí: chybějící je `400 invalid_request`, cizí `400 invalid_grant`.
+Všichni klienti jsou veřejní (DCR, `token_endpoint_auth_method: none`) a MCP klienti `client_id`
+posílají podle specifikace; klient, který ho vynechával, se musí přihlásit znovu. Migrace m0022
+jen přidá `oauth_codes.family_id` (bez dat): kód i refresh token se vyměňují právě jednou, opakované
+předložení použitého kódu zneplatní tokeny, které z něj vznikly.

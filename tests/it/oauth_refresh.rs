@@ -27,6 +27,7 @@ const REDIRECT_URI: &str = "http://client.example/callback";
 struct Harness {
     db: ScratchDb,
     router: Router,
+    client_id: String,
 }
 
 /// Registers a client + user, drives the authorize/consent/code/token dance once through the
@@ -112,7 +113,11 @@ async fn setup_with_initial_pair() -> Result<(Harness, String, String)> {
             .expect("code value"),
     );
 
-    let token_body = format!("grant_type=authorization_code&code={code}&code_verifier={verifier}");
+    let token_body = format!(
+        "grant_type=authorization_code&code={}&code_verifier={verifier}&client_id={}",
+        urlenc(&code),
+        client.id
+    );
     let (status, _headers, body) = post_form(&router, "/oauth/token", &token_body, None).await;
     assert_eq!(status, StatusCode::OK, "initial code exchange must succeed");
     let doc: Value = serde_json::from_slice(&body)?;
@@ -125,7 +130,15 @@ async fn setup_with_initial_pair() -> Result<(Harness, String, String)> {
         .expect("refresh_token")
         .to_owned();
 
-    Ok((Harness { db, router }, access, refresh))
+    Ok((
+        Harness {
+            db,
+            router,
+            client_id: client.id.to_string(),
+        },
+        access,
+        refresh,
+    ))
 }
 
 /// No outbound HTTP happens in any test in this file (only the token endpoint is exercised),
@@ -139,9 +152,17 @@ fn dummy_upstream_pool() -> switchyard::http::UpstreamPool {
     )
 }
 
-async fn refresh(router: &Router, refresh_token: &str) -> (StatusCode, Value) {
-    let body = format!("grant_type=refresh_token&refresh_token={refresh_token}");
-    let (status, _headers, body) = post_form(router, "/oauth/token", &body, None).await;
+async fn refresh(h: &Harness, refresh_token: &str) -> (StatusCode, Value) {
+    refresh_as(h, refresh_token, &h.client_id).await
+}
+
+async fn refresh_as(h: &Harness, refresh_token: &str, client_id: &str) -> (StatusCode, Value) {
+    let body = format!(
+        "grant_type=refresh_token&refresh_token={}&client_id={}",
+        urlenc(refresh_token),
+        urlenc(client_id)
+    );
+    let (status, _headers, body) = post_form(&h.router, "/oauth/token", &body, None).await;
     let doc = serde_json::from_slice(&body).unwrap_or(Value::Null);
     (status, doc)
 }
@@ -150,7 +171,7 @@ async fn refresh(router: &Router, refresh_token: &str) -> (StatusCode, Value) {
 async fn refresh_rotates_and_the_old_token_stops_working() -> Result<()> {
     let (h, _access, refresh_token) = setup_with_initial_pair().await?;
 
-    let (status, doc) = refresh(&h.router, &refresh_token).await;
+    let (status, doc) = refresh(&h, &refresh_token).await;
     assert_eq!(status, StatusCode::OK);
     let new_refresh = doc["refresh_token"]
         .as_str()
@@ -161,7 +182,7 @@ async fn refresh_rotates_and_the_old_token_stops_working() -> Result<()> {
 
     // The old refresh token is gone the moment it rotated — using it again is reuse, not "one
     // of two valid tokens".
-    let (status, _doc) = refresh(&h.router, &refresh_token).await;
+    let (status, _doc) = refresh(&h, &refresh_token).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     h.db.teardown().await
@@ -171,7 +192,7 @@ async fn refresh_rotates_and_the_old_token_stops_working() -> Result<()> {
 async fn reusing_a_rotated_refresh_token_revokes_the_whole_family() -> Result<()> {
     let (h, _access, refresh_token) = setup_with_initial_pair().await?;
 
-    let (status, doc) = refresh(&h.router, &refresh_token).await;
+    let (status, doc) = refresh(&h, &refresh_token).await;
     assert_eq!(status, StatusCode::OK);
     let rotated = doc["refresh_token"]
         .as_str()
@@ -181,12 +202,12 @@ async fn reusing_a_rotated_refresh_token_revokes_the_whole_family() -> Result<()
     // Replaying the now-revoked original: refused, and must revoke the *entire* family —
     // the one behaviour that turns a stolen token from a persistent compromise into a
     // detected one.
-    let (status, _doc) = refresh(&h.router, &refresh_token).await;
+    let (status, _doc) = refresh(&h, &refresh_token).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     // Proof the whole family died, not just the reused row: the token that *did* rotate
     // successfully a moment ago must now also be dead.
-    let (status, _doc) = refresh(&h.router, &rotated).await;
+    let (status, _doc) = refresh(&h, &rotated).await;
     assert_eq!(
         status,
         StatusCode::BAD_REQUEST,
@@ -213,14 +234,76 @@ async fn a_family_older_than_the_absolute_ttl_is_refused_and_fully_revoked() -> 
         ))
         .await?;
 
-    let (status, doc) = refresh(&h.router, &refresh_token).await;
+    let (status, doc) = refresh(&h, &refresh_token).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(doc["error"], serde_json::json!("invalid_grant"));
 
     // The family must be dead outright, not merely "this attempt failed" — a second, entirely
     // fresh presentation of the same (still only known) refresh token must also fail.
-    let (status, _doc) = refresh(&h.router, &refresh_token).await;
+    let (status, _doc) = refresh(&h, &refresh_token).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    h.db.teardown().await
+}
+
+/// Issue #73: two rotations of one refresh token at once — exactly one wins, and the loser is
+/// reuse, so the family (the winner's fresh pair included) ends up revoked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_concurrent_rotations_have_one_winner_and_the_loser_revokes_the_family() -> Result<()> {
+    let (h, _access, refresh_token) = setup_with_initial_pair().await?;
+
+    let (a, b) = tokio::join!(refresh(&h, &refresh_token), refresh(&h, &refresh_token));
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::BAD_REQUEST]);
+    let winner = if a.0 == StatusCode::OK { &a.1 } else { &b.1 };
+    let rotated = winner["refresh_token"]
+        .as_str()
+        .expect("the winner's refresh_token")
+        .to_owned();
+
+    let (status, _doc) = refresh(&h, &rotated).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "the lost race is reuse: the winner's rotated token must be dead too"
+    );
+    let live =
+        h.db.conn
+            .query_one(Statement::from_string(
+                h.db.conn.get_database_backend(),
+                "SELECT count(*) AS n FROM oauth_tokens WHERE NOT revoked",
+            ))
+            .await?
+            .expect("a count row")
+            .try_get::<i64>("", "n")?;
+    assert_eq!(live, 0);
+
+    h.db.teardown().await
+}
+
+/// Issue #73: a refresh token is bound to its client — another or a missing `client_id` is
+/// refused without rotating, and the rightful client can still use it afterwards.
+#[tokio::test]
+async fn a_refresh_by_another_or_no_client_is_refused_without_rotating() -> Result<()> {
+    let (h, _access, refresh_token) = setup_with_initial_pair().await?;
+
+    for wrong in [uuid::Uuid::new_v4().to_string(), "garbage".to_owned()] {
+        let (status, doc) = refresh_as(&h, &refresh_token, &wrong).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+        assert_eq!(doc["error"], serde_json::json!("invalid_grant"), "{wrong}");
+    }
+    let body = format!(
+        "grant_type=refresh_token&refresh_token={}",
+        urlenc(&refresh_token)
+    );
+    let (status, _headers, body) = post_form(&h.router, "/oauth/token", &body, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let doc: Value = serde_json::from_slice(&body)?;
+    assert_eq!(doc["error"], serde_json::json!("invalid_request"));
+
+    let (status, _doc) = refresh(&h, &refresh_token).await;
+    assert_eq!(status, StatusCode::OK, "a refused attempt must not burn it");
 
     h.db.teardown().await
 }

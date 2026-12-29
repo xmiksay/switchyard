@@ -66,9 +66,11 @@ fn script(scope: Scope, name: &str) -> ScriptDef {
 async fn m0020_moves_old_tags_into_the_store() -> Result<()> {
     let db = ScratchDb::create().await?;
     // A scratch database is a copy of the migrated template: step back to before m0020.
-    Migrator::down(&db.conn, Some(2))
+    // Relative to the end, so a later migration does not move the target.
+    let after_m0019 = (Migrator::migrations().len() - 19) as u32;
+    Migrator::down(&db.conn, Some(after_m0019))
         .await
-        .context("down to m0019 (before m0020 and m0021)")?;
+        .context("down to m0019 (before m0020 and later)")?;
     let stores = Stores::for_tests(db.conn.clone());
     let scope = Scope::User(db.create_user().await?);
     let svc = service(scope, "old-svc");

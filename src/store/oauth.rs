@@ -1,6 +1,6 @@
 //! OAuth 2.1 AS façade, minus the token table (see [`super::oauth_tokens`], split out to
 //! keep both files under the line cap): dynamically registered clients, single-use PKCE
-//! codes, standing consents and the consent-request state the server-rendered consent
+//! codes (redeemed in `oauth_redeem`), standing consents and the consent-request state the server-rendered consent
 //! screen round-trips through `/oauth/authorize`.
 //!
 //! Like `service_tokens`, a client secret and an authorization code are both
@@ -14,7 +14,6 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 use uuid::Uuid;
 
 use crate::entity::{oauth_clients, oauth_codes, oauth_consent_requests, oauth_consents};
-use crate::secret::Secret;
 
 use super::service_token::generate_plaintext;
 use super::{StoreError, db_err, json_string_array, sha256_hex, strings_to_json};
@@ -180,39 +179,6 @@ impl OauthStore {
         Ok(plaintext)
     }
 
-    /// Redeems a code: `Ok(None)` for "no such code", "already used" and "expired" alike —
-    /// same reasoning as `service_token::resolve`. Marks the code used on a successful
-    /// redemption; a code is single-use even on the happy path.
-    pub async fn consume_code(&self, code: &Secret) -> Result<Option<OauthCode>, StoreError> {
-        let hash = sha256_hex(code.expose_for_hashing());
-        let Some(row) = oauth_codes::Entity::find_by_id(hash)
-            .one(&self.db)
-            .await
-            .map_err(db_err("oauth::consume_code"))?
-        else {
-            return Ok(None);
-        };
-        if row.used || row.expires_at.with_timezone(&Utc) <= Utc::now() {
-            return Ok(None);
-        }
-        let mut active: oauth_codes::ActiveModel = row.clone().into();
-        active.used = Set(true);
-        active
-            .update(&self.db)
-            .await
-            .map_err(db_err("oauth::consume_code"))?;
-        Ok(Some(OauthCode {
-            client_id: row.client_id,
-            user_id: row.user_id,
-            redirect_uri: row.redirect_uri,
-            code_challenge: row.code_challenge,
-            code_challenge_method: row.code_challenge_method,
-            resource: row.resource,
-            scope: row.scope,
-            grant_id: row.grant_id,
-        }))
-    }
-
     pub async fn has_consent(
         &self,
         user_id: Uuid,
@@ -324,6 +290,20 @@ impl OauthStore {
             .await
             .map_err(db_err("oauth::delete_consent_request"))?;
         Ok(())
+    }
+}
+
+/// The redeemable part of a code row (`oauth_redeem::redeem_code` hands it to its check).
+pub(super) fn code_to_model(row: oauth_codes::Model) -> OauthCode {
+    OauthCode {
+        client_id: row.client_id,
+        user_id: row.user_id,
+        redirect_uri: row.redirect_uri,
+        code_challenge: row.code_challenge,
+        code_challenge_method: row.code_challenge_method,
+        resource: row.resource,
+        scope: row.scope,
+        grant_id: row.grant_id,
     }
 }
 

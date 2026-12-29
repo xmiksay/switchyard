@@ -90,6 +90,7 @@ async fn full_round_trip_register_authorize_consent_token_and_call_mcp() -> Resu
             "not-the-real-verifier-not-the-real-verifier",
         ),
         ("redirect_uri", REDIRECT_URI),
+        ("client_id", &client_id),
     ]);
     let (status, _headers, body) = post_form(&h.router, "/oauth/token", &wrong_body, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -104,6 +105,7 @@ async fn full_round_trip_register_authorize_consent_token_and_call_mcp() -> Resu
         ("code", &code),
         ("code_verifier", &verifier),
         ("redirect_uri", REDIRECT_URI),
+        ("client_id", &client_id),
     ]);
     let (status, _headers, _body) = post_form(&h.router, "/oauth/token", &right_body, None).await;
     assert_eq!(
@@ -162,6 +164,7 @@ async fn code_cannot_be_replayed_after_a_successful_exchange() -> Result<()> {
         ("grant_type", "authorization_code"),
         ("code", &code),
         ("code_verifier", &verifier),
+        ("client_id", &client.id.to_string()),
     ]);
     let (status, _headers, _body) = post_form(&h.router, "/oauth/token", &body, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -224,6 +227,7 @@ async fn an_issued_access_token_authenticates_on_mcp() -> Result<()> {
         ("grant_type", "authorization_code"),
         ("code", &code),
         ("code_verifier", &verifier),
+        ("client_id", &client.id.to_string()),
     ]);
     let (status, _headers, body) = post_form(&h.router, "/oauth/token", &body, None).await;
     assert_eq!(status, StatusCode::OK);

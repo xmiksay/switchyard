@@ -2,8 +2,9 @@
 //! named seam.
 //!
 //! [`crate::store::OauthStore::rotate_refresh_token`] already implements rotation and reuse
-//! detection (RFC 9700 §6.1): presenting an already-rotated-away (`revoked`) refresh token
-//! revokes its whole family before this function is ever called. What it does *not* do is
+//! detection (RFC 9700 §6.1): presenting an already-rotated-away (`revoked`) refresh token —
+//! or losing a race to rotate it — revokes its whole family; a token presented with another
+//! client's `client_id` is not rotated. What it does *not* do is
 //! enforce an **absolute** family lifetime, because it only ever carries a token's own TTL
 //! *duration* forward across a rotation — never an absolute deadline — so a family could
 //! otherwise live forever by rotating just before each per-token expiry. [`ABSOLUTE_FAMILY_TTL`]
@@ -17,7 +18,7 @@ use chrono::{Duration, Utc};
 use crate::server::state::AppState;
 
 use super::shared::{OAuthError, token_response};
-use super::token::{ACCESS_TOKEN_TTL_SECS, TokenRequest};
+use super::token::{ACCESS_TOKEN_TTL_SECS, TokenRequest, client_id_of};
 
 /// Hard ceiling on a refresh-token family's lifetime, regardless of how many times it has
 /// rotated since the original authorization. This is what turns a stolen-and-replayed refresh
@@ -29,15 +30,20 @@ pub async fn grant(state: &AppState, req: TokenRequest) -> Result<Response, OAut
         .refresh_token
         .as_ref()
         .ok_or_else(|| OAuthError::bad("invalid_request", "refresh_token is required"))?;
+    // A refresh token is bound to the client it was issued to (RFC 6749 §6): another client's
+    // `client_id` finds nothing to rotate, like an unknown token.
+    let Some(client_id) = client_id_of(&req)? else {
+        return Err(OAuthError::bad("invalid_grant", "client_id mismatch"));
+    };
 
     let store = state.stores().oauth();
     let issued = store
-        .rotate_refresh_token(refresh_token)
+        .rotate_refresh_token(refresh_token, client_id)
         .await?
         .ok_or_else(|| {
             OAuthError::bad(
                 "invalid_grant",
-                "unknown, reused, revoked, or expired refresh token",
+                "unknown, reused, revoked, expired, or another client's refresh token",
             )
         })?;
 

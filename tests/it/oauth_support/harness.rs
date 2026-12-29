@@ -113,3 +113,59 @@ pub async fn login_cookie(h: &Harness, email: &str) -> Result<String> {
     .await?;
     Ok(format!("{SESSION_COOKIE_NAME}={token}"))
 }
+
+/// Registers a public (PKCE-only) client allowed both grants, through the store.
+pub async fn register_public_client(h: &Harness) -> Result<uuid::Uuid> {
+    let (client, _) = h
+        .stores
+        .oauth()
+        .register_client(
+            switchyard::store::NewOauthClient {
+                client_name: "cc".into(),
+                redirect_uris: vec![REDIRECT_URI.into()],
+                grant_types: vec!["authorization_code".into(), "refresh_token".into()],
+                token_endpoint_auth_method: "none".into(),
+                scope: None,
+            },
+            false,
+        )
+        .await?;
+    Ok(client.id)
+}
+
+/// Drives authorize → consent (approve, unless already given) for `client_id` as the session in `cookie` and returns
+/// the issued `(code, verifier)`, the code already percent-decoded.
+pub async fn authorize_code(
+    h: &Harness,
+    cookie: &str,
+    client_id: uuid::Uuid,
+) -> Result<(String, String)> {
+    use crate::wire::{get, location, pkce_pair, post_form, qs, urldecode};
+
+    let (verifier, challenge) = pkce_pair();
+    let authorize_uri = format!(
+        "/oauth/authorize?{}",
+        qs(&[
+            ("response_type", "code"),
+            ("client_id", &client_id.to_string()),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+        ])
+    );
+    let (_status, headers, _body) = get(&h.router, &authorize_uri, Some(cookie)).await;
+    let mut redirect = location(&headers);
+    // A standing consent (an earlier approval) redirects straight back with the code.
+    if let Some(request_id) = redirect.strip_prefix("/oauth/consent?request_id=") {
+        let form = format!("request_id={request_id}&decision=approve");
+        let (_status, headers, _body) =
+            post_form(&h.router, "/oauth/consent", &form, Some(cookie)).await;
+        redirect = location(&headers);
+    }
+    let code = redirect
+        .split("code=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .ok_or_else(|| anyhow::anyhow!("no code in {redirect}"))?;
+    Ok((urldecode(code), verifier))
+}

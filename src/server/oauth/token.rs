@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::secret::Secret;
 use crate::server::identity::SCOPE_MCP;
 use crate::server::state::AppState;
-use crate::store::TokenGrant;
+use crate::store::{CodeRedemption, OauthCode, TokenGrant};
 
 use super::refresh;
 use super::shared::{OAuthError, token_response, verify_pkce_s256};
@@ -62,17 +62,68 @@ async fn exchange_code(state: &AppState, req: TokenRequest) -> Result<Response, 
         .code_verifier
         .as_ref()
         .ok_or_else(|| OAuthError::bad("invalid_request", "code_verifier is required (PKCE)"))?;
+    // Every client is public (`token_endpoint_auth_methods_supported: ["none"]`), so the
+    // `client_id` it sends is what binds the code to the client it was issued to (RFC 6749
+    // §4.1.3) — required, not checked only when present.
+    let client_id = client_id_of(&req)?;
 
-    let store = state.stores().oauth();
-    // `consume_code` marks the code used in the same atomic step as reading it, so even a
-    // wrong `code_verifier` below burns it — a stricter single-attempt semantics than
-    // check-then-burn, and it closes the window a check-then-burn design leaves open for
-    // brute-forcing the verifier against a still-valid code.
-    let consumed = store
-        .consume_code(code)
-        .await?
-        .ok_or_else(|| OAuthError::bad("invalid_grant", "unknown, used, or expired code"))?;
+    // `redeem_code` burns the code before `check_code` runs, so even a wrong `code_verifier`
+    // or `client_id` burns it — a stricter single-attempt semantics than check-then-burn,
+    // closing the window a check-then-burn design leaves open for brute-forcing the verifier
+    // against a still-valid code. It also issues the pair in that same transaction, so exactly
+    // one of two racing redemptions gets tokens, and a replay revokes them.
+    let redemption = state
+        .stores()
+        .oauth()
+        .redeem_code(
+            code,
+            |consumed| check_code(consumed, client_id, verifier, req.redirect_uri.as_deref()),
+            std::time::Duration::from_secs(ACCESS_TOKEN_TTL_SECS),
+            Some(std::time::Duration::from_secs(
+                60 * 60 * 24 * REFRESH_TOKEN_TTL_DAYS,
+            )),
+        )
+        .await?;
+    let (grant, issued) = match redemption {
+        CodeRedemption::Invalid => {
+            return Err(OAuthError::bad(
+                "invalid_grant",
+                "unknown, used, or expired code",
+            ));
+        }
+        CodeRedemption::Refused(refusal) => return Err(refusal),
+        CodeRedemption::Issued { grant, issued } => (grant, issued),
+    };
 
+    Ok(token_response(
+        &issued.access_token,
+        issued.refresh_token.as_deref(),
+        ACCESS_TOKEN_TTL_SECS as i64,
+        grant.scope.as_deref(),
+    ))
+}
+
+/// The `client_id` a public client must send on both grants (`invalid_request` when missing,
+/// RFC 6749 §5.2). `None` for a value that is no uuid: it cannot be any grant's client, so the
+/// grant's own check answers `invalid_grant` like any other mismatch.
+pub(super) fn client_id_of(req: &TokenRequest) -> Result<Option<Uuid>, OAuthError> {
+    let raw = req
+        .client_id
+        .as_deref()
+        .ok_or_else(|| OAuthError::bad("invalid_request", "client_id is required"))?;
+    Ok(raw.parse().ok())
+}
+
+/// Decides, on the already-burned code, whether to issue — and the grant to issue.
+fn check_code(
+    consumed: &OauthCode,
+    client_id: Option<Uuid>,
+    verifier: &Secret,
+    redirect_uri: Option<&str>,
+) -> Result<TokenGrant, OAuthError> {
+    if client_id != Some(consumed.client_id) {
+        return Err(OAuthError::bad("invalid_grant", "client_id mismatch"));
+    }
     if consumed.code_challenge_method != "S256" {
         // Unreachable in practice: `authorize` already refuses any method but S256 before a
         // code is ever minted. Kept as defence in depth against a future code path that
@@ -85,43 +136,23 @@ async fn exchange_code(state: &AppState, req: TokenRequest) -> Result<Response, 
     if !verify_pkce_s256(verifier, &consumed.code_challenge) {
         return Err(OAuthError::bad("invalid_grant", "PKCE verification failed"));
     }
-    if let Some(rd) = req.redirect_uri.as_deref()
+    if let Some(rd) = redirect_uri
         && rd != consumed.redirect_uri
     {
         return Err(OAuthError::bad("invalid_grant", "redirect_uri mismatch"));
     }
-    if let Some(cid) = req.client_id.as_deref() {
-        let cid: Uuid = cid
-            .parse()
-            .map_err(|_| OAuthError::bad("invalid_grant", "client_id mismatch"))?;
-        if cid != consumed.client_id {
-            return Err(OAuthError::bad("invalid_grant", "client_id mismatch"));
-        }
-    }
-
-    let scope = consumed.scope.unwrap_or_else(|| SCOPE_MCP.to_owned());
-    let issued = store
-        .issue_token(
-            TokenGrant {
-                client_id: consumed.client_id,
-                user_id: consumed.user_id,
-                grant_id: consumed.grant_id,
-                scope: Some(scope.clone()),
-                resource: consumed.resource,
-            },
-            std::time::Duration::from_secs(ACCESS_TOKEN_TTL_SECS),
-            Some(std::time::Duration::from_secs(
-                60 * 60 * 24 * REFRESH_TOKEN_TTL_DAYS,
-            )),
-        )
-        .await?;
-
-    Ok(token_response(
-        &issued.access_token,
-        issued.refresh_token.as_deref(),
-        ACCESS_TOKEN_TTL_SECS as i64,
-        Some(&scope),
-    ))
+    Ok(TokenGrant {
+        client_id: consumed.client_id,
+        user_id: consumed.user_id,
+        grant_id: consumed.grant_id,
+        scope: Some(
+            consumed
+                .scope
+                .clone()
+                .unwrap_or_else(|| SCOPE_MCP.to_owned()),
+        ),
+        resource: consumed.resource.clone(),
+    })
 }
 
 #[cfg(test)]

@@ -246,7 +246,11 @@ client; the Fáze 3 `trigger` grant is gone since Fáze H), `sessions` (hashed c
 sweep deletes an expired session together with its grant, `session` grants left with no session
 after an hour, and an `mcp` grant an hour after its last OAuth token), `service_tokens` +
 `service_token_endpoints`, and the OAuth AS's `oauth_*` tables (codes, tokens and remembered
-consents point at their MCP grant). The schema is a squashed baseline (`m0001_identity`,
+consents point at their MCP grant). A code and a refresh token redeem exactly once
+(`store::oauth_redeem`, #73: a conditional `UPDATE … RETURNING` burns the row in the
+transaction that inserts the new pair); a used code presented again revokes the token family
+its redemption issued (`oauth_codes.family_id`, m0022), a raced or reused refresh token its
+family; both grants require the public client's `client_id` and refuse another client's. The schema is a squashed baseline (`m0001_identity`,
 `m0002_definitions`, `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`); Fáze 2 recreates the database, and
 the sub-phases may edit the baseline until the first switchyard release.
 

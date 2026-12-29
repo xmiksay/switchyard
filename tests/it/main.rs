@@ -114,6 +114,7 @@ mod mcp_tool_calls;
 mod migrations;
 mod nested_endpoints;
 mod oauth;
+mod oauth_code_races;
 mod oauth_consent;
 mod oauth_flow;
 mod oauth_refresh;

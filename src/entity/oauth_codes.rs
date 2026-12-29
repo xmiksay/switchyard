@@ -21,6 +21,9 @@ pub struct Model {
     /// The MCP grant (2b) this row delegates through, if any.
     pub grant_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    /// The `oauth_tokens` family the code's redemption issued (m0022), so a replay of the
+    /// used code can revoke it; NULL until redeemed.
+    pub family_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
