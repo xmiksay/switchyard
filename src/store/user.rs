@@ -12,9 +12,6 @@
 //! Local passwords are hashed argon2id — a human-chosen password needs a slow KDF, unlike the
 //! 256-bit tokens [`super::service_token`] hashes with sha256.
 
-use argon2::Argon2;
-use argon2::password_hash::phc::PasswordHash;
-use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -27,6 +24,7 @@ use crate::entity::{authorizations, endpoints, external_apps, instances, scripts
 use crate::secret::Secret;
 
 use super::meta::MetaStore;
+use super::user_password::{dummy_verify, hash_password, verify_stored};
 use super::{StoreError, db_err, json_string_array, strings_to_json};
 
 #[derive(Debug, Clone)]
@@ -325,37 +323,27 @@ impl UserStore {
     }
 
     /// `Ok(None)` uniformly for "no such user", "wrong password" and "not a password account",
-    /// so a caller cannot tell them apart from the return shape.
+    /// so a caller cannot tell them apart from the return shape — nor from the time it takes:
+    /// a miss runs [`dummy_verify`], as costly as a real verify (#73).
     pub async fn verify_password(
         &self,
         email: &str,
         password: &Secret,
     ) -> Result<Option<UserRecord>, StoreError> {
         let Some(row) = self.get_password_user(email).await? else {
+            dummy_verify(password);
             return Ok(None);
         };
         let Some(stored_hash) = &row.password_hash else {
+            dummy_verify(password);
             return Ok(None);
         };
-        let parsed = PasswordHash::new(stored_hash).map_err(|e| {
-            StoreError::Internal(format!("stored password hash is unparsable: {e}"))
-        })?;
-        if Argon2::default()
-            .verify_password(password.expose_for_hashing(), &parsed)
-            .is_ok()
-        {
+        if verify_stored(stored_hash, password)? {
             to_model(row).map(Some)
         } else {
             Ok(None)
         }
     }
-}
-
-fn hash_password(password: &Secret) -> Result<String, StoreError> {
-    Argon2::default()
-        .hash_password(password.expose_for_hashing())
-        .map(|h| h.to_string())
-        .map_err(|e| StoreError::Internal(format!("hashing password: {e}")))
 }
 
 fn to_model(row: users::Model) -> Result<UserRecord, StoreError> {

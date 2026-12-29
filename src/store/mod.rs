@@ -71,6 +71,7 @@ mod tag_backing;
 pub(crate) mod test_support;
 mod trigger_save;
 mod user;
+mod user_password;
 mod var;
 mod version;
 
