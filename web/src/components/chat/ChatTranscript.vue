@@ -4,7 +4,7 @@
 import { computed } from "vue";
 import type { ChatItem } from "@/api";
 import { groupChat } from "@/lib/chat";
-import { formatCost } from "@/lib/agents";
+import { formatCost } from "@/lib/format";
 import ChatToolRow from "./ChatToolRow.vue";
 import ChatSubagentRow from "./ChatSubagentRow.vue";
 

@@ -2,7 +2,6 @@
 // Schedules (roadmap Fáze 3): cron triggers starting an approved script. No catch-up after an
 // outage; an overlapping firing is skipped.
 import { onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
 import { schedulesApi } from "@/api";
 import type { ScheduleView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
@@ -17,7 +16,6 @@ import { writeButtonClass } from "@/lib/formStyle";
 import { useLatestLoad } from "@/composables/useLatestLoad";
 import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
-const router = useRouter();
 const schedules = ref<ScheduleView[]>([]);
 const { loading, error, load } = useLatestLoad(() => schedulesApi.list(), (v) => (schedules.value = v), { loading: true });
 useRefreshOnReturn(() => load(true));
@@ -41,7 +39,7 @@ const columns: Column[] = [
   <LoadingState v-if="loading" label="loading schedules" />
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="schedules.length === 0" title="no schedules" hint="A schedule runs a script on a cron expression in a time zone." />
-  <DataTable v-else :columns="columns" :rows="schedules" :row-key="(r) => r.slug" @row-click="(r: ScheduleView) => router.push(`/schedules/${r.slug}`)">
+  <DataTable v-else :columns="columns" :rows="schedules" :row-key="(r) => r.slug" :row-to="(r: ScheduleView) => `/schedules/${r.slug}`">
     <template #cell-slug="{ row }"><span class="font-medium text-ink">{{ row.slug }}</span></template>
     <template #cell-script="{ row }"><span class="font-mono text-xs text-ink-dim">{{ row.script ?? "—" }}</span></template>
     <template #cell-cron="{ row }"><span class="font-mono text-xs">{{ row.cron }} · {{ row.timezone }}</span></template>

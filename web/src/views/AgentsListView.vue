@@ -2,7 +2,6 @@
 // Agents (Fáze 7): oneshot Claude Code packages that run on a runner with a prepared workspace
 // and reach switchyard endpoints over MCP with a run token.
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useAgentsStore } from "@/stores/agents";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -15,7 +14,6 @@ import type { AgentView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useAgentsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -26,8 +24,8 @@ const columns: Column[] = [
   { key: "budget", label: "budget / run", class: "text-right" },
 ];
 
-function open(row: AgentView): void {
-  router.push(`/agents/${row.slug}`);
+function rowTo(row: AgentView): string {
+  return `/agents/${row.slug}`;
 }
 </script>
 
@@ -46,7 +44,7 @@ function open(row: AgentView): void {
   >
     <RouterLink to="/agents/new" :class="writeButtonClass">new agent</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }"><span class="font-medium text-ink">{{ row.slug }}</span></template>
     <template #cell-scope="{ row }"><ScopeBadge :item="row" /></template>
     <template #cell-model="{ row }"><span class="font-mono text-xs text-ink-dim">{{ row.model }}</span></template>

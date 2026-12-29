@@ -2,52 +2,20 @@
 //! restart interrupts what was running, a disabled initiator's runs are cancelled), and a parent
 //! ending its unfinished children. Split from `run.rs` to keep it under the line cap.
 
-use std::collections::BTreeMap;
-
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
 };
 use uuid::Uuid;
 
 use crate::entity::runs;
 
 use super::run::visibility_cond;
-use super::run_codec::{state_to_str, str_to_outcome, str_to_state};
+use super::run_codec::state_to_str;
 use super::run_rows::summary_to_model;
-use super::run_types::{RunOutcome, RunState, RunSummary, RunVisibility};
+use super::run_types::{RunState, RunSummary, RunVisibility};
 use super::{RunStore, StoreError, db_err};
 
 impl RunStore {
-    /// The state and outcome of each run of `ids` that exists, in one query — what a page of
-    /// trigger firings or deliveries shows of the runs it started.
-    pub async fn states(
-        &self,
-        ids: &[Uuid],
-    ) -> Result<BTreeMap<Uuid, (RunState, Option<RunOutcome>)>, StoreError> {
-        if ids.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let rows: Vec<(Uuid, String, Option<String>)> = runs::Entity::find()
-            .select_only()
-            .columns([
-                runs::Column::Id,
-                runs::Column::Status,
-                runs::Column::Outcome,
-            ])
-            .filter(runs::Column::Id.is_in(ids.iter().copied()))
-            .into_tuple()
-            .all(&self.db)
-            .await
-            .map_err(db_err("run::states"))?;
-        rows.into_iter()
-            .map(|(id, status, outcome)| {
-                let outcome = outcome.as_deref().map(str_to_outcome).transpose()?;
-                Ok((id, (str_to_state(&status)?, outcome)))
-            })
-            .collect()
-    }
-
     /// Stamps `first_write_at` on `ids` that have none yet (Fáze 3, R3/T7).
     pub async fn mark_write(&self, ids: &[Uuid]) -> Result<(), StoreError> {
         use sea_orm::sea_query::Expr;

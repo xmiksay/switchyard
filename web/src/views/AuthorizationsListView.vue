@@ -2,7 +2,6 @@
 // Authorizations: how an instance obtains its token. The credential is write-only — only its
 // presence, status and expiry are ever shown (I4).
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useAuthorizationsStore } from "@/stores/authorizations";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -16,7 +15,6 @@ import type { AuthorizationView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useAuthorizationsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -28,8 +26,8 @@ const columns: Column[] = [
   { key: "expires_at", label: "expires" },
 ];
 
-function open(row: AuthorizationView): void {
-  router.push(`/authorizations/${row.slug}/edit`);
+function rowTo(row: AuthorizationView): string {
+  return `/authorizations/${row.slug}/edit`;
 }
 </script>
 
@@ -44,7 +42,7 @@ function open(row: AuthorizationView): void {
   <EmptyState v-else-if="store.items.length === 0" title="no authorizations defined" hint="An instance without one sends no credential.">
     <RouterLink to="/authorizations/new" :class="writeButtonClass">new authorization</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>

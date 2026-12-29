@@ -59,7 +59,6 @@ const slugInput = ref(props.slug ?? "");
 const scope = ref<ScopeKind>("personal");
 const form = ref<PackApiCall>(blank());
 const bodyTemplateText = ref("");
-const bodyTemplateError = ref<string | null>(null);
 const submitting = ref(false);
 const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
@@ -116,20 +115,16 @@ const pathMismatch = computed(() => {
   return JSON.stringify(a) !== JSON.stringify(b);
 });
 
+/** False on a parse error, which the body template's editor already shows under it. */
 function syncBodyTemplate(): boolean {
   const text = bodyTemplateText.value.trim();
   if (text.length === 0) {
     form.value.body_template = undefined;
-    bodyTemplateError.value = null;
     return true;
   }
   const parsed = parseStructured(text);
-  if ("error" in parsed) {
-    bodyTemplateError.value = parsed.error.line ? `line ${parsed.error.line}: ${parsed.error.message}` : parsed.error.message;
-    return false;
-  }
+  if ("error" in parsed) return false;
   form.value.body_template = parsed.value;
-  bodyTemplateError.value = null;
   return true;
 }
 
@@ -216,7 +211,7 @@ async function submit(apply = false): Promise<void> {
             <KeyValueEditor v-model="form.query_fixed" />
           </FormField>
 
-          <FormField label="body template (YAML or JSON, optional)" :errors="bodyTemplateError ? [bodyTemplateError] : []">
+          <FormField label="body template (YAML or JSON, optional)">
             <CodeEditor v-model="bodyTemplateText" lang="structured" :rows="4" label="body template" placeholder="{}" />
           </FormField>
 

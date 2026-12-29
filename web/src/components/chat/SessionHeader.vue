@@ -4,7 +4,7 @@
 import { computed } from "vue";
 import type { SessionView } from "@/api";
 import StatusPill from "@/components/StatusPill.vue";
-import { formatCost } from "@/lib/agents";
+import { formatCost } from "@/lib/format";
 import { formatSpan, msUntil } from "@/lib/chat";
 import { ghostButtonClass } from "@/lib/formStyle";
 import type { Tone } from "@/lib/tone";

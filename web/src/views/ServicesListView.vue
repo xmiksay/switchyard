@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useServicesStore } from "@/stores/services";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -13,7 +12,6 @@ import type { ServiceView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useServicesStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -25,8 +23,8 @@ const columns: Column[] = [
   { key: "max_response_bytes", label: "max bytes", class: "text-right" },
 ];
 
-function open(row: ServiceView): void {
-  router.push(`/services/${row.slug}`);
+function rowTo(row: ServiceView): string {
+  return `/services/${row.slug}`;
 }
 </script>
 
@@ -51,7 +49,7 @@ function open(row: ServiceView): void {
     :columns="columns"
     :rows="store.items"
     :row-key="(r) => r.slug"
-    @row-click="open"
+    :row-to="rowTo"
   >
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

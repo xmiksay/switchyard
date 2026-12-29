@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useCommandsStore } from "@/stores/commands";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -15,7 +14,6 @@ import type { CommandView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useCommandsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -28,8 +26,8 @@ const columns: Column[] = [
   { key: "limits", label: "max duration", class: "text-right" },
 ];
 
-function open(row: CommandView): void {
-  router.push(`/commands/${row.slug}`);
+function rowTo(row: CommandView): string {
+  return `/commands/${row.slug}`;
 }
 </script>
 
@@ -49,7 +47,7 @@ function open(row: CommandView): void {
   >
     <RouterLink to="/commands/new" :class="writeButtonClass">new command</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>

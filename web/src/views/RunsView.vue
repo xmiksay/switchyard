@@ -2,7 +2,6 @@
 // The run log. `RunsView`/`RunDetailView` are — together with `EndpointPlanView` — the only
 // screens showing something a pack.yaml can't: what actually happened, not what was declared.
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useRunsStore } from "@/stores/runs";
 import { useEndpointsStore } from "@/stores/endpoints";
 import PageHeader from "@/components/PageHeader.vue";
@@ -19,7 +18,6 @@ import type { RunStatus, RunSummaryView } from "@/api";
 
 const store = useRunsStore();
 const endpoints = useEndpointsStore();
-const router = useRouter();
 
 onMounted(() => {
   endpoints.fetchList();
@@ -49,8 +47,8 @@ const columns: Column[] = [
   { key: "pages_fetched", label: "pages", class: "text-right" },
 ];
 
-function open(row: RunSummaryView): void {
-  router.push(`/runs/${row.id}`);
+function rowTo(row: RunSummaryView): string {
+  return `/runs/${row.id}`;
 }
 </script>
 
@@ -84,7 +82,7 @@ function open(row: RunSummaryView): void {
     hint="Call a tool through /mcp/{endpoint}, /api/v1/{endpoint}/{tool} or a test panel and it will show up here."
   />
   <template v-else>
-    <DataTable :columns="columns" :rows="store.items" :row-key="(r) => r.id" @row-click="open">
+    <DataTable :columns="columns" :rows="store.items" :row-key="(r) => r.id" :row-to="rowTo">
       <template #cell-created_at="{ row }">
         <span class="font-mono text-xs text-ink-dim">{{ formatDateTime(row.created_at) }}</span>
       </template>

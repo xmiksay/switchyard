@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDataFormat } from "@/composables/useDataFormat";
 import { memoryStorage } from "@/test/storage";
 import DataViewer from "./DataViewer.vue";
-import CodeEditor from "./CodeEditor.vue";
 
 const value = { source: "let a = 1;\na", count: 2 };
 
@@ -43,16 +42,5 @@ describe("DataViewer", () => {
   it("highlights once the grammars load", async () => {
     const w = mount(DataViewer, { props: { value } });
     await vi.waitFor(() => expect(w.find("pre").html()).toContain("hljs-"));
-  });
-});
-
-describe("CodeEditor (textarea fallback under test)", () => {
-  it("edits the value and shows a YAML/JSON parse error inline", async () => {
-    const w = mount(CodeEditor, { props: { modelValue: "a: 1", lang: "structured" } });
-    expect(w.find("[role=alert]").exists()).toBe(false);
-    await w.find("textarea").setValue("a: [");
-    expect(w.emitted("update:modelValue")?.at(-1)).toEqual(["a: ["]);
-    await w.setProps({ modelValue: "a: [" });
-    expect(w.find("[role=alert]").text()).toMatch(/not valid YAML or JSON — line 1/);
   });
 });

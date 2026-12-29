@@ -7,7 +7,8 @@ import { ApiError, agentSessionsApi } from "@/api";
 import type { SessionSummary } from "@/api";
 import StatusPill from "@/components/StatusPill.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import { formatCost } from "@/lib/agents";
+import { parseJsonField } from "@/lib/agents";
+import { formatCost } from "@/lib/format";
 import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { useLatestLoad } from "@/composables/useLatestLoad";
 import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
@@ -32,10 +33,14 @@ useRefreshOnReturn(() => load(true));
 
 async function start(): Promise<void> {
   errors.value = [];
+  const vars = parseJsonField<Record<string, unknown>>("vars", varsText.value.trim() || "{}", "object");
+  if ("error" in vars) {
+    errors.value = [vars.error];
+    return;
+  }
   starting.value = true;
   try {
-    const vars = JSON.parse(varsText.value || "{}") as Record<string, unknown>;
-    const s = await agentSessionsApi.start(props.slug, { prompt: prompt.value || undefined, vars });
+    const s = await agentSessionsApi.start(props.slug, { prompt: prompt.value || undefined, vars: vars.value });
     router.push(`/agents/${props.slug}/sessions/${s.session_id}`);
   } catch (e) {
     errors.value = e instanceof ApiError ? e.messages : [e instanceof Error ? e.message : "request failed"];
@@ -50,7 +55,7 @@ async function start(): Promise<void> {
     <ValidationErrors :errors="errors" />
     <textarea v-model="prompt" rows="2" placeholder="first message (data, given as <input>)" :class="textareaClass" />
     <div class="flex gap-3">
-      <input v-model="varsText" placeholder="vars JSON" class="flex-1 font-mono" :class="fieldClass" />
+      <input v-model="varsText" placeholder="vars (YAML or JSON)" class="flex-1 font-mono" :class="fieldClass" />
       <button type="button" :class="primaryButtonClass" :disabled="starting" @click="start">
         {{ starting ? "starting…" : "new session" }}
       </button>

@@ -162,12 +162,21 @@ function plainSafe(s: string): boolean {
 /** One scalar on a line: a JSON number/bool/null, a plain string, or a double-quoted one. */
 function scalar(v: unknown): string {
   if (v === null || v === undefined) return "null";
-  if (typeof v === "boolean" || typeof v === "number") return String(v);
+  if (typeof v === "boolean") return String(v);
+  if (typeof v === "number") return number(v);
   if (isMap(v)) return "{}";
   if (Array.isArray(v)) return "[]";
   const s = String(v);
   if (plainSafe(s)) return s;
-  // JSON's escapes are valid YAML double-quoted escapes; escape what JSON leaves raw but YAML
-  // must not see raw.
+  // A string with a CR (or another control in UNSAFE) lands here on purpose rather than in a block
+  // scalar: a block scalar normalises line breaks and cannot carry one. JSON's escapes are valid
+  // YAML double-quoted escapes; escape what JSON leaves raw but YAML must not see raw.
   return JSON.stringify(s).replace(UNSAFE_ALL, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** A JSON number as both YAML 1.1 and 1.2 read it back: JS writes `1e+21` and `1e-7`, which a
+ * YAML 1.1 reader takes for strings, since its float needs a dot. */
+function number(n: number): string {
+  const s = String(n);
+  return s.includes("e") && !s.includes(".") ? s.replace("e", ".0e") : s;
 }

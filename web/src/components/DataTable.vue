@@ -9,25 +9,37 @@
 // interface as-is — TS interfaces without their own index signature aren't structurally
 // assignable to an indexed type, even when every property matches. The dynamic `row[key]` lookup
 // this needs is confined to `cell()` below instead.
+import { useRouter } from "vue-router";
 import type { Column } from "@/lib/table";
 
-// `onRowClick` is a prop rather than an emit so the table knows whether anyone listens: a table
-// nobody opens rows of must not look clickable.
+// `rowTo` names where a row leads (a route path, `null` for a row that leads nowhere). A row that
+// leads somewhere is a link: Enter or Space opens it, and Ctrl/⌘/Shift-click or a middle click
+// opens it in a new tab like any link would. A table nobody opens rows of does not look clickable.
 const props = defineProps<{
   columns: Column[];
   rows: T[];
   rowKey: (row: T) => string;
-  onRowClick?: (row: T) => void;
-  /** Which rows open something; every row when absent. */
-  rowClickable?: (row: T) => boolean;
+  rowTo?: (row: T) => string | null;
+  /** The accessible name of a row that is a link; `open <row key>` when absent. */
+  rowLabel?: (row: T) => string;
 }>();
 
-function clickable(row: T): boolean {
-  return props.onRowClick !== undefined && (props.rowClickable?.(row) ?? true);
+// Only a table whose rows lead somewhere needs the router (a component test of the others may
+// mount them without one).
+const router = props.rowTo ? useRouter() : null;
+
+function target(row: T): string | null {
+  return props.rowTo?.(row) ?? null;
 }
 
-function open(row: T): void {
-  if (clickable(row)) props.onRowClick?.(row);
+function open(row: T, e: MouseEvent | KeyboardEvent): void {
+  const to = target(row);
+  if (!to || !router) return;
+  // A link or button inside the row does its own thing.
+  if (e.target instanceof Element && e.target.closest("a, button, input, select, textarea")) return;
+  const newTab = e instanceof MouseEvent && (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1);
+  if (newTab) window.open(router.resolve(to).href, "_blank", "noopener");
+  else void router.push(to);
 }
 
 function cell(row: T, key: string): unknown {
@@ -55,10 +67,14 @@ function cell(row: T, key: string): unknown {
           v-for="row in rows"
           :key="rowKey(row)"
           class="border-b border-border last:border-b-0"
-          :class="clickable(row) ? 'cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none' : ''"
-          :tabindex="clickable(row) ? 0 : undefined"
-          @click="open(row)"
-          @keydown.enter.self="open(row)"
+          :class="target(row) ? 'cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none' : ''"
+          :tabindex="target(row) ? 0 : undefined"
+          :role="target(row) ? 'link' : undefined"
+          :aria-label="target(row) ? (rowLabel?.(row) ?? `open ${rowKey(row)}`) : undefined"
+          @click="open(row, $event)"
+          @auxclick="$event.button === 1 && open(row, $event)"
+          @keydown.enter.self="open(row, $event)"
+          @keydown.space.self.prevent="open(row, $event)"
         >
           <td v-for="col in columns" :key="col.key" class="px-3 py-2 align-top" :class="col.class">
             <slot :name="`cell-${col.key}`" :row="row" :value="cell(row, col.key)">

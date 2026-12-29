@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blankAgent, formatCost, parseJsonField, unknownPlaceholders } from "./agents";
+import { blankAgent, parseJsonField, unknownPlaceholders } from "./agents";
+import { formatCost } from "./format";
 
 describe("agents lib", () => {
   it("parses JSON fields by shape", () => {

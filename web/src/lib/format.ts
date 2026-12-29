@@ -32,3 +32,8 @@ export function formatMillis(ms: number | null | undefined): string {
   if (ms < 1000) return `${ms} ms`;
   return `${(ms / 1000).toFixed(2)} s`;
 }
+
+/** The cost of a run as the UI shows it. */
+export function formatCost(usd: unknown): string {
+  return typeof usd === "number" ? `$${usd.toFixed(4)}` : "—";
+}

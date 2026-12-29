@@ -1,8 +1,12 @@
-//! `runs` / `run_calls` rows to and from the store's own types — split from `run.rs` to keep it
-//! under the line cap.
+//! `runs` / `run_calls` rows to and from the store's own types, and the narrow read of a few
+//! columns of many runs (`RunStore::states`) — split from `run.rs` to keep it under the line cap.
+
+use std::collections::BTreeMap;
 
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
+};
 use uuid::Uuid;
 
 use crate::entity::{run_calls, runs};
@@ -11,8 +15,39 @@ use crate::model::Scope;
 use super::run_codec::{
     str_to_caller_kind, str_to_channel, str_to_outcome, str_to_state, str_to_target_kind,
 };
-use super::run_types::{NewRunCall, RunCall, RunDetail, RunSummary};
-use super::{StoreError, db_err, parse_slug};
+use super::run_types::{NewRunCall, RunCall, RunDetail, RunOutcome, RunState, RunSummary};
+use super::{RunStore, StoreError, db_err, parse_slug};
+
+impl RunStore {
+    /// The state and outcome of each run of `ids` that exists, in one query — what a page of
+    /// trigger firings or deliveries shows of the runs it started.
+    pub async fn states(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, (RunState, Option<RunOutcome>)>, StoreError> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let rows: Vec<(Uuid, String, Option<String>)> = runs::Entity::find()
+            .select_only()
+            .columns([
+                runs::Column::Id,
+                runs::Column::Status,
+                runs::Column::Outcome,
+            ])
+            .filter(runs::Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(&self.db)
+            .await
+            .map_err(db_err("run::states"))?;
+        rows.into_iter()
+            .map(|(id, status, outcome)| {
+                let outcome = outcome.as_deref().map(str_to_outcome).transpose()?;
+                Ok((id, (str_to_state(&status)?, outcome)))
+            })
+            .collect()
+    }
+}
 
 pub(super) fn summary_to_model(row: runs::Model) -> Result<RunSummary, StoreError> {
     Ok(RunSummary {

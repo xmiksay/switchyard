@@ -2,7 +2,6 @@
 // Skills (Fáze 7): a shared, versioned SKILL.md with files — agents load them into their
 // workspace, endpoints offer them as MCP prompts.
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useSkillsStore } from "@/stores/agents";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -15,7 +14,6 @@ import type { SkillView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useSkillsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -25,8 +23,8 @@ const columns: Column[] = [
   { key: "files", label: "files", class: "text-right" },
 ];
 
-function open(row: SkillView): void {
-  router.push(`/skills/${row.slug}/edit`);
+function rowTo(row: SkillView): string {
+  return `/skills/${row.slug}/edit`;
 }
 </script>
 
@@ -41,7 +39,7 @@ function open(row: SkillView): void {
   <EmptyState v-else-if="store.items.length === 0" title="no skills defined" hint="A skill is a SKILL.md with files.">
     <RouterLink to="/skills/new" :class="writeButtonClass">new skill</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }"><span class="font-medium text-ink">{{ row.slug }}</span></template>
     <template #cell-scope="{ row }"><ScopeBadge :item="row" /></template>
     <template #cell-description="{ row }"><span class="text-xs text-ink-dim">{{ row.description }}</span></template>

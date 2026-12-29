@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // Instances: a service bound to an authorization (or none) and a human-set origin (I5).
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useInstancesStore } from "@/stores/instances";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -14,7 +13,6 @@ import type { InstanceView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useInstancesStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -25,8 +23,8 @@ const columns: Column[] = [
   { key: "bound_origin", label: "bound origin" },
 ];
 
-function open(row: InstanceView): void {
-  router.push(`/instances/${row.slug}/edit`);
+function rowTo(row: InstanceView): string {
+  return `/instances/${row.slug}/edit`;
 }
 </script>
 
@@ -45,7 +43,7 @@ function open(row: InstanceView): void {
   <EmptyState v-else-if="store.items.length === 0" title="no instances defined" hint="An endpoint lists instances; create one per service and authorization.">
     <RouterLink to="/instances/new" :class="writeButtonClass">new instance</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>

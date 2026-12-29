@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useApiCallsStore } from "@/stores/apiCalls";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -16,7 +15,6 @@ import type { ApiCallView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useApiCallsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -29,8 +27,8 @@ const columns: Column[] = [
   { key: "tags", label: "tags" },
 ];
 
-function open(row: ApiCallView): void {
-  router.push(`/api-calls/${row.slug}`);
+function rowTo(row: ApiCallView): string {
+  return `/api-calls/${row.slug}`;
 }
 </script>
 
@@ -50,7 +48,7 @@ function open(row: ApiCallView): void {
   >
     <RouterLink to="/api-calls/new" :class="writeButtonClass">new api call</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>

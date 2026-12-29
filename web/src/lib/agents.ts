@@ -53,8 +53,3 @@ export function unknownPlaceholders(template: string, params: string[]): string[
   }
   return out;
 }
-
-/** The cost of a run as the UI shows it. */
-export function formatCost(usd: unknown): string {
-  return typeof usd === "number" ? `$${usd.toFixed(4)}` : "—";
-}

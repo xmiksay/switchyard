@@ -4,6 +4,7 @@
 // subagent (everything under its `parent_tool_use_id`, folded into one row expandable one level)
 // and a turn's end as a separator. Pure: the components only render the rows.
 import type { ChatAuthor, ChatItem } from "@/api";
+import { toYamlSegments, type Segment } from "./yaml";
 
 export type ToolRow = {
   kind: "tool";
@@ -37,6 +38,27 @@ export type ChatRow =
     }
   | { kind: "turn"; key: string; turn: number; costUsd: number | null; isError: boolean; subtype: string | null }
   | { kind: "system"; key: string; model: string | null; cliVersion: string | null; mcpFailed: string[] };
+
+/** A tool call's input as the row shows it (#50): the server's preview is the input's JSON text,
+ * cut with `…` when long. Whole, it reads as YAML so a multi-line string shows as written; cut,
+ * it cannot parse, and its JSON escapes are undone so it still reads as text. */
+export function toolInputSegments(input: string): Segment[] {
+  try {
+    const value: unknown = JSON.parse(input);
+    if (typeof value === "object" && value !== null) return toYamlSegments(value);
+  } catch {
+    // Cut (or not JSON at all): shown as text below.
+  }
+  return [{ text: unescapeJson(input), lang: "text" }];
+}
+
+const JSON_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" };
+
+function unescapeJson(s: string): string {
+  return s.replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g, (_, hex: string | undefined, c: string | undefined) =>
+    hex ? String.fromCharCode(parseInt(hex, 16)) : (JSON_ESCAPES[c ?? ""] ?? ""),
+  );
+}
 
 /** Stored lines as chat items; a line that is not a chat item is skipped. */
 export function parseChatLines(lines: string[]): ChatItem[] {

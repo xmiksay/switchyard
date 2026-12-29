@@ -2,7 +2,6 @@
 // External apps: OIDC client registrations `app` authorizations use. `login` (the login IdP) is
 // built in and never listed here.
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useExternalAppsStore } from "@/stores/externalApps";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -15,7 +14,6 @@ import type { ExternalAppView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useExternalAppsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -26,8 +24,8 @@ const columns: Column[] = [
   { key: "client_auth", label: "client auth" },
 ];
 
-function open(row: ExternalAppView): void {
-  router.push(`/external-apps/${row.slug}/edit`);
+function rowTo(row: ExternalAppView): string {
+  return `/external-apps/${row.slug}/edit`;
 }
 </script>
 
@@ -40,7 +38,7 @@ function open(row: ExternalAppView): void {
   <LoadingState v-if="store.loading" label="loading external apps" />
   <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState v-else-if="store.items.length === 0" title="no external apps defined" hint="Delegated authorizations use the built-in login app and need none." />
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>

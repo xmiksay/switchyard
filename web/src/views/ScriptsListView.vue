@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useScriptsStore } from "@/stores/scripts";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -16,7 +15,6 @@ import type { ScriptView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useScriptsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -28,8 +26,8 @@ const columns: Column[] = [
   { key: "tags", label: "tags" },
 ];
 
-function open(row: ScriptView): void {
-  router.push(`/scripts/${row.slug}`);
+function rowTo(row: ScriptView): string {
+  return `/scripts/${row.slug}`;
 }
 </script>
 
@@ -52,7 +50,7 @@ function open(row: ScriptView): void {
   >
     <RouterLink to="/scripts/new" :class="writeButtonClass">new script</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>

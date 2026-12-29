@@ -33,8 +33,9 @@ describe("scriptProblems", () => {
 });
 
 describe("scriptLines", () => {
-  it("splits the editor's text into lines, dropping trailing blank ones", () => {
-    expect(scriptLines("echo a\n\necho b\n\n  \n")).toEqual(["echo a", "", "echo b"]);
+  it("splits the editor's text into lines, dropping blank ones anywhere", () => {
+    expect(scriptLines("\necho a\n\n \t\necho b\n\n  \n")).toEqual(["echo a", "echo b"]);
+    expect(scriptLines("  indented\n")).toEqual(["  indented"]);
     expect(scriptLines("")).toEqual([]);
   });
 });

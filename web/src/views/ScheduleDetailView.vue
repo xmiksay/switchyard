@@ -108,8 +108,8 @@ const columns: Column[] = [
         :columns="columns"
         :rows="firings"
         :row-key="(r) => r.id"
-        :row-clickable="(r) => r.run_id !== null"
-        @row-click="(r) => router.push(`/runs/${r.run_id}`)"
+        :row-to="(r) => (r.run_id && r.run_status ? `/runs/${r.run_id}` : null)"
+        :row-label="(r) => `open run ${r.run_id}`"
       >
         <template #cell-scheduled_for="{ row }"><span class="font-mono text-xs">{{ formatDateTime(row.scheduled_for) }}</span></template>
         <template #cell-fired_at="{ row }"><span class="font-mono text-xs">{{ formatDateTime(row.fired_at) }}</span></template>

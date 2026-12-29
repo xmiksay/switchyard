@@ -9,6 +9,7 @@ import type { DeliveryView, ScriptTestResult } from "@/api";
 import { runTone } from "@/lib/tone";
 import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import { parseStructured } from "@/lib/structured";
+import { replayHeaders } from "@/lib/replayHeaders";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 import DataViewer from "@/components/code/DataViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
@@ -24,9 +25,15 @@ const running = ref(false);
 const errors = ref<string[]>([]);
 const result = ref<ScriptTestResult | null>(null);
 
-function parse(text: string, what: string): unknown {
+function parseBody(text: string): unknown {
   const r = parseStructured(text);
-  if ("error" in r) throw new ApiError(400, [`${what} is not valid YAML or JSON: ${r.error.message}`]);
+  if ("error" in r) throw new ApiError(400, [`body is not valid YAML or JSON: ${r.error.message}`]);
+  return r.value;
+}
+
+function parseHeaders(text: string): Record<string, string> {
+  const r = replayHeaders(text);
+  if ("error" in r) throw new ApiError(400, [r.error]);
   return r.value;
 }
 
@@ -38,8 +45,8 @@ async function replay(): Promise<void> {
       source.value === "paste"
         ? {
             payload: {
-              headers: parse(headers.value, "headers") as Record<string, string>,
-              body: parse(body.value, "body"),
+              headers: parseHeaders(headers.value),
+              body: parseBody(body.value),
             },
           }
         : { delivery: source.value };

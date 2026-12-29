@@ -119,8 +119,8 @@ const columns: Column[] = [
         :columns="columns"
         :rows="deliveries"
         :row-key="(r) => r.id"
-        :row-clickable="(r) => r.run_id !== null"
-        @row-click="(r) => router.push(`/runs/${r.run_id}`)"
+        :row-to="(r) => (r.run_id && r.run_status ? `/runs/${r.run_id}` : null)"
+        :row-label="(r) => `open run ${r.run_id}`"
       >
         <template #cell-received_at="{ row }"><span class="font-mono text-xs">{{ formatDateTime(row.received_at) }}</span></template>
         <template #cell-delivery_id="{ row }"><span class="font-mono text-xs">{{ row.delivery_id }}</span></template>

@@ -44,6 +44,14 @@ describe("toYaml", () => {
     expect(toYaml({ a: 1, b: 1.5, c: false, d: null, e: -0 })).toBe("a: 1\nb: 1.5\nc: false\nd: null\ne: 0\n");
   });
 
+  it("writes exponent floats with a dot so a YAML 1.1 reader keeps them numbers", () => {
+    expect(toYaml({ big: 1e21, small: 1e-7, neg: -2e-9, frac: 1.5e300 })).toBe(
+      "big: 1.0e+21\nfrac: 1.5e+300\nneg: -2.0e-9\nsmall: 1.0e-7\n",
+    );
+    roundTrips({ big: 1e21, small: 1e-7, neg: -2e-9, frac: 1.5e300, max: Number.MAX_VALUE, min: Number.MIN_VALUE });
+    roundTrips([1e21, 1e-7]);
+  });
+
   it("renders empty collections inline", () => {
     expect(toYaml({ a: {}, b: [] })).toBe("a: {}\nb: []\n");
     expect(toYaml({})).toBe("{}\n");

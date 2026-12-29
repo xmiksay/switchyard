@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatItem } from "@/api";
-import { formatSpan, groupChat, msUntil, parseChatLines, readAllPages } from "./chat";
+import { formatSpan, groupChat, msUntil, parseChatLines, readAllPages, toolInputSegments } from "./chat";
 
 const author = { kind: "user", user_id: "u1" };
 
@@ -103,5 +103,13 @@ describe("chat lib", () => {
     expect(all.map((l) => l.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(calls).toEqual([0, 3, 6]);
     expect(await readAllPages(page, 7, 3)).toEqual([]);
+  });
+});
+
+describe("toolInputSegments", () => {
+  it("reads a whole JSON input as YAML and undoes a cut one's escapes", () => {
+    expect(toolInputSegments('{"a":"x\\ny","b":1}').map((s) => s.text).join("")).toBe("a: |-\n  x\n  y\nb: 1\n");
+    expect(toolInputSegments('{"a":"x\\ny\\u00e9\\\\…')).toEqual([{ text: '{"a":"x\nyé\\…', lang: "text" }]);
+    expect(toolInputSegments("plain")).toEqual([{ text: "plain", lang: "text" }]);
   });
 });

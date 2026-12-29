@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
-import { useRouter } from "vue-router";
 import { useEndpointsStore } from "@/stores/endpoints";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -15,7 +14,6 @@ import type { EndpointView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const store = useEndpointsStore();
-const router = useRouter();
 onMounted(() => store.fetchList());
 
 const columns: Column[] = [
@@ -26,8 +24,8 @@ const columns: Column[] = [
   { key: "enabled", label: "enabled" },
 ];
 
-function open(row: EndpointView): void {
-  router.push(`/endpoints/${row.slug}`);
+function rowTo(row: EndpointView): string {
+  return `/endpoints/${row.slug}`;
 }
 </script>
 
@@ -50,7 +48,7 @@ function open(row: EndpointView): void {
   >
     <RouterLink to="/endpoints/new" :class="writeButtonClass">new endpoint</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" @row-click="open">
+  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>

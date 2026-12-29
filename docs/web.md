@@ -1,0 +1,38 @@
+# The SPA (`web/`)
+
+Design decisions of the Vue admin UI that are not obvious from its code. The server-side map is
+[`architecture.md`](architecture.md); the UI is served from `web/dist` by `rust-embed`.
+
+- **SPA lists are stale-while-revalidate, never cached for the page's life** (#47): objects appear
+  over MCP in another client while the tab stays open. Every cached Pinia value
+  (`stores/cachedValue`: the lists of `stores/cachedList` — definitions, tags, tokens — and each
+  endpoint plan) re-reads on each view's mount (the `RouterView` is keyed by path, so every
+  navigation), on every successful write, Changes decision and plugin apply
+  (`lib/freshness::invalidateLists`), and when the tab comes back (`focus` / `visibilitychange`,
+  coalesced; a value read less than `MIN_RETURN_AGE_MS` ago, a failed read too, is skipped — that
+  bounds the fan-out and a failing backend). A background refresh shows the cached value meanwhile,
+  never flips a shown error to a spinner, keeps the value on a transient failure, shares one request
+  in flight, re-reads after an invalidation that arrived during it and never applies a read that
+  predates a local write. A plan the server now refuses (`422`) drops its old tools and shows why; a
+  `404`, or its endpoint leaving the list, retires it. Views that read the API directly
+  (`composables/useLatestLoad`: the latest load wins, a quiet one never overtakes a load the user
+  started) re-read on mount and on return (`useRefreshOnReturn`). Return refreshes are background
+  reads (`api::inBackground`): a `401` there fails quietly instead of redirecting to `/login`.
+- **The SPA shows structured data as YAML and edits code in CodeMirror** (#50).
+  `components/code/DataViewer` renders every JSON value (a run's args, value and snapshot, schemas,
+  plans, test results, the change-set diff) as YAML by default — `lib/yaml`, an own emitter:
+  key-sorted like the server's JSON, multi-line strings as literal block scalars, every string a
+  YAML 1.1/1.2 reader could take for something else quoted — with a JSON toggle remembered per
+  browser (`composables/useDataFormat`, `localStorage` guarded) and copy as JSON. A run's
+  stdout/stderr and an agent's final text (parsed when it is JSON) show as text
+  (`components/code/ExecView`), a non-JSON upstream body as text (`BodyViewer`). Highlighting is
+  highlight.js core with Rust (for Rune), bash, YAML, JSON and Markdown, loaded lazily
+  (`lib/highlight`); purely presentational — masking stays the server's. Code and structured
+  fields are `components/code/CodeEditor`: CodeMirror 6 in lazy chunks (`lib/editor/codemirror`,
+  one chunk per grammar), a plain textarea until it loads and under vitest. A structured field
+  takes YAML or JSON (`lib/structured::parseStructured`, JSON first, then YAML 1.2 core) and the
+  API always gets JSON; the `yaml` parser loads with the field (or the editor chunk), so a route
+  that only shows data never carries it. A replayed delivery's headers keep each scalar's written
+  text (`lib/replayHeaders`), since the server takes strings.
+- **A table row that leads somewhere is a link** (`DataTable`'s `rowTo`): `role="link"`, Enter or
+  Space opens it, Ctrl/⌘/Shift-click and a middle click open a new tab.

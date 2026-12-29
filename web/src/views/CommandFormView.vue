@@ -209,7 +209,7 @@ async function submit(apply = false): Promise<void> {
           Shell lines, run in order as one <code>/bin/sh -e</code> script (like a CI job): variables and <code>cd</code>
           carry over, the first failing line ends it with its exit code, each line is echoed to stdout as
           <code>$ line</code>. Parameters arrive only as environment variables of their name (<code>"$name"</code>) —
-          never as text in the script.
+          never as text in the script. Blank lines are only separators and are dropped.
         </p>
         <CodeEditor v-model="scriptText" lang="shell" :rows="8" label="script" placeholder="echo &quot;$name&quot;" />
         <ul v-if="problems.length" class="mt-2 flex flex-col gap-0.5 text-xs text-error">
