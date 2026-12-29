@@ -3,12 +3,14 @@
 // hidden for a secret shows only the badge, a truncated one its kept part and the badge.
 import { computed } from "vue";
 import { markedText } from "@/lib/runInputs";
+import type { InputMarks } from "@/lib/runInputs";
 import CodeBlock from "@/components/code/CodeBlock.vue";
 import type { CodeLabel } from "@/components/code/CodeBlock.vue";
 import InputMarker from "./InputMarker.vue";
 
-const props = defineProps<{ code: string; lang: CodeLabel }>();
-const marked = computed(() => markedText(props.code));
+/** `at`: the text's JSON pointer in the record, for its `marks`. */
+const props = defineProps<{ code: string; lang: CodeLabel; at: string; marks?: InputMarks }>();
+const marked = computed(() => markedText(props.code, props.marks, props.at));
 </script>
 
 <template>

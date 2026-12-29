@@ -1,21 +1,52 @@
 import { describe, expect, it } from "vitest";
 import { INPUT_CONTAINS_SECRET, INPUT_STATE, INPUT_TRUNCATED } from "@/api";
 import type { RunSetupInput, RunSetupResult } from "@/api";
-import { markedText, promptParts, setupStepStates, snapshotTemplate } from "./runInputs";
+import { markedText, pointer, promptParts, setupStepStates, snapshotTemplate } from "./runInputs";
 
 const step = (result?: RunSetupResult): RunSetupInput => ({ kind: "run", cwd: ".", script: "x", env: {}, max_duration_ms: 1000, result });
 const done = (exit_code: number | null, timed_out = false): RunSetupResult => ({ exit_code, timed_out, duration_ms: 5 });
 
-describe("markedText", () => {
-  it("reads the server's markers", () => {
-    expect(markedText(INPUT_CONTAINS_SECRET)).toEqual({ text: "", marker: "secret" });
-    expect(markedText(`echo hi${INPUT_TRUNCATED}`)).toEqual({ text: "echo hi", marker: "truncated" });
-    expect(markedText(INPUT_STATE, true)).toEqual({ text: "", marker: "state" });
-    expect(markedText("plain")).toEqual({ text: "plain", marker: null });
+describe("pointer", () => {
+  it("escapes ~ and / per RFC 6901", () => {
+    expect(pointer("setup", 1, "env", "A/B~C")).toBe("/setup/1/env/A~1B~0C");
+    expect(pointer("env") + pointer("NAME")).toBe("/env/NAME");
+  });
+});
+
+describe("markedText with marks", () => {
+  const marks = {
+    "/prompt": "truncated",
+    "/script": "secret",
+    "/env/KEY": "masked",
+    "/env/SY_STATE_N": "state",
+  } as const;
+
+  it("takes the marker from marks at the pointer", () => {
+    expect(markedText(`hi${INPUT_TRUNCATED}`, marks, "/prompt")).toEqual({ text: "hi", marker: "truncated" });
+    expect(markedText(INPUT_CONTAINS_SECRET, marks, "/script")).toEqual({ text: "", marker: "secret" });
+    expect(markedText("***", marks, "/env/KEY", true)).toEqual({ text: "***", marker: "masked" });
+    expect(markedText(INPUT_STATE, marks, "/env/SY_STATE_N", true)).toEqual({ text: "", marker: "state" });
+  });
+
+  it("leaves an unmarked value that only looks like a marker plain", () => {
+    for (const v of [INPUT_STATE, INPUT_CONTAINS_SECRET, `x${INPUT_TRUNCATED}`, "***"]) {
+      expect(markedText(v, marks, "/env/PARAM", true)).toEqual({ text: v, marker: null });
+    }
+    expect(markedText(`x${INPUT_TRUNCATED}`, {}, "/prompt")).toEqual({ text: `x${INPUT_TRUNCATED}`, marker: null });
+  });
+});
+
+describe("markedText without marks (a record from before them)", () => {
+  it("reads the markers from the text", () => {
+    expect(markedText(INPUT_CONTAINS_SECRET, undefined, "/script")).toEqual({ text: "", marker: "secret" });
+    expect(markedText(`echo hi${INPUT_TRUNCATED}`, undefined, "/script")).toEqual({ text: "echo hi", marker: "truncated" });
+    expect(markedText(INPUT_STATE, undefined, "/env/S", true)).toEqual({ text: "", marker: "state" });
+    expect(markedText("***", undefined, "/env/K", true)).toEqual({ text: "***", marker: null });
+    expect(markedText("plain", undefined, "/prompt")).toEqual({ text: "plain", marker: null });
   });
 
   it("takes <state> as a marker only in an environment", () => {
-    expect(markedText(INPUT_STATE)).toEqual({ text: INPUT_STATE, marker: null });
+    expect(markedText(INPUT_STATE, undefined, "/prompt")).toEqual({ text: INPUT_STATE, marker: null });
   });
 });
 

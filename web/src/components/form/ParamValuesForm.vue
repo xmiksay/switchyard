@@ -2,13 +2,19 @@
 // One typed field per param of an agent (#51): an enum is a select, a boolean a select of
 // unset / true / false (an unset one is not sent), a number a number input, a list one item per line, anything else text. The fields are the
 // parent's (`lib/paramForm`: `initialFields` prefills defaults, `paramValues` converts and checks);
-// this only draws them and the problem each has.
+// this only draws them and the problem (an error) or doubt (a warning) each has.
 import type { PackCommandParam } from "@/api";
 import { enumKey } from "@/lib/paramForm";
 import type { ParamField } from "@/lib/paramForm";
 import { fieldClass, textareaClass } from "@/lib/formStyle";
 
-const props = defineProps<{ params: PackCommandParam[]; fields: Record<string, ParamField>; errors: Record<string, string> }>();
+const props = defineProps<{
+  params: PackCommandParam[];
+  fields: Record<string, ParamField>;
+  errors: Record<string, string>;
+  /** Not blocking: a pattern the value seems not to match (`lib/paramForm`). */
+  warnings?: Record<string, string>;
+}>();
 const emit = defineEmits<{ "update:fields": [Record<string, ParamField>] }>();
 
 function set(name: string, value: ParamField): void {
@@ -73,6 +79,7 @@ function text(name: string): string {
         />
         <span v-if="p.description" class="text-[11px] text-ink-faint">{{ p.description }}</span>
         <span v-if="errors[p.name]" class="text-xs text-error">{{ errors[p.name] }}</span>
+        <span v-else-if="warnings?.[p.name]" class="text-xs text-write" data-warning>{{ warnings[p.name] }}</span>
       </div>
     </div>
   </div>

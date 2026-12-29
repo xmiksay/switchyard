@@ -302,9 +302,22 @@ impl Executor {
             session: None,
             setup_reports: None,
         };
-        let reach = super::run_inputs::reach(plan, agent);
-        self.record_inputs(&job, &secrets, Some(&reach), &Default::default())
-            .await;
+        // What the run token will see: a space agent's token is the run's own (definer rights),
+        // a personal agent's its owner — whoever started the run (`server::run_token`).
+        let who = match agent.def.scope {
+            crate::model::Scope::Space => crate::authz::Principal::run_token(
+                link.run_id,
+                a.endpoints.iter().filter_map(|e| e.parse().ok()).collect(),
+            ),
+            crate::model::Scope::User(_) => spec.who.clone(),
+        };
+        let reach = super::run_inputs::reach(plan, &a.endpoints, &who);
+        let vars = super::run_inputs::EnvVars {
+            reach: Some(&reach),
+            state: BTreeSet::new(),
+            params: agent.params.iter().map(|p| p.param.name.clone()).collect(),
+        };
+        self.record_inputs(&job, &secrets, &vars).await;
         let (outcome, events_cut) = match &session {
             Some(s) => {
                 self.dispatch_session(job, lines_rx, link, secrets.clone(), max_duration, s)

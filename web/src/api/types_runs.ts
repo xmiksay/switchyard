@@ -145,7 +145,7 @@ export interface RunDetailView extends RunSummaryView {
 export const INPUT_CONTAINS_SECRET = "*** (contains a secret)";
 /** `runtime::run_inputs::STATE`: a command's script-state variable (`SY_STATE_*`), value hidden. */
 export const INPUT_STATE = "<state>";
-/** `runtime::run_inputs::TRUNCATED`: ends a free-text field cut at 64 KiB. */
+/** `runtime::run_inputs::TRUNCATED`: ends a free-text field cut at 64 KiB (marker included). */
 export const INPUT_TRUNCATED = "… (truncated)";
 
 /** How a setup step ended, as the runner reported it (protocol v4); `exit_code: null` and not
@@ -179,7 +179,15 @@ export type RunSetupInput =
       result?: RunSetupResult;
     };
 
+/** What the server did to one recorded value: `masked` (`***`), `state` ({@link INPUT_STATE}),
+ * `secret` ({@link INPUT_CONTAINS_SECRET}), `truncated` (ends {@link INPUT_TRUNCATED}). */
+export type RunInputMark = "masked" | "state" | "secret" | "truncated";
+
 interface RunInputsBase {
+  /** JSON pointer (RFC 6901, e.g. `/prompt`, `/env/NAME`, `/setup/1/env/NAME`) → what the
+   * server replaced there. The only reliable marker signal: a value that merely reads like a
+   * marker (a param `<state>`) is not listed. Absent on records from before round 3 of #51. */
+  marks?: Record<string, RunInputMark>;
   setup: RunSetupInput[];
   /** Setup and main process together. */
   max_duration_ms: number;

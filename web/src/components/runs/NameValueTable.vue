@@ -1,15 +1,19 @@
 <script setup lang="ts">
 // `name = value` rows of a run's inputs (#51): its params and its environment. A value is shown
 // exactly as the server recorded it — a masked variable stays `***`; a non-string as JSON. An
-// environment (`env`) value may carry the server's marker instead (`lib/runInputs::markedText`).
+// environment value (`at`: its JSON pointer in the record) may carry the server's marker
+// (`lib/runInputs::markedText`); params never do.
 import { computed } from "vue";
-import { markedText } from "@/lib/runInputs";
+import { markedText, pointer } from "@/lib/runInputs";
+import type { InputMarks } from "@/lib/runInputs";
 import InputMarker from "./InputMarker.vue";
 
-const props = defineProps<{ entries: Record<string, unknown>; empty: string; env?: boolean }>();
+const props = defineProps<{ entries: Record<string, unknown>; empty: string; at?: string; marks?: InputMarks }>();
 const rows = computed(() =>
   Object.entries(props.entries).map(([name, v]) =>
-    typeof v === "string" && props.env ? { name, ...markedText(v, true) } : { name, text: typeof v === "string" ? v : JSON.stringify(v), marker: null },
+    typeof v === "string" && props.at !== undefined
+      ? { name, ...markedText(v, props.marks, props.at + pointer(name), true) }
+      : { name, text: typeof v === "string" ? v : JSON.stringify(v), marker: null },
   ),
 );
 </script>

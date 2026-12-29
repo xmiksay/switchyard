@@ -1,7 +1,9 @@
 // The typed param form of an agent's test panel (#51): one field per param, prefilled with its
-// default, checked like `command::render::render_params` checks it on the server (required, and
-// a `pattern` matched in full against the value's text, every item of a list) — so a mistake
-// shows while typing. The server stays the authority: it checks again on every preview and run.
+// default, checked like `command::render::render_params` checks it on the server — so a mistake
+// shows while typing. A missing required value or a wrong type blocks; a `pattern` (matched in
+// full against the value's text, every item of a list) only warns, since JavaScript's `\d`, `\w`
+// and `\b` are ASCII where Rust's `regex` is Unicode. The server checks again on every preview
+// and run.
 import type { PackCommandParam } from "@/api";
 
 /** A field's raw state, always text: a text or number input's, a list's (one item per line), a
@@ -77,14 +79,17 @@ function scalarText(v: unknown): string {
 export interface ParamFormResult {
   /** The `vars` body: only the params given a value. */
   values: Record<string, unknown>;
-  /** Param name → why its value would be refused. */
+  /** Param name → why its value would be refused (blocks preview and run). */
   errors: Record<string, string>;
+  /** Param name → a pattern it seems not to match here; the value is still sent. */
+  warnings: Record<string, string>;
 }
 
-/** The params' values for the API, and what the server would refuse. */
+/** The params' values for the API, what the server would refuse, and what it may refuse. */
 export function paramValues(params: PackCommandParam[], fields: Record<string, ParamField>): ParamFormResult {
   const values: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
+  const warnings: Record<string, string> = {};
   for (const p of params) {
     const c = convert(p, fields[p.name] ?? initialField(p));
     if ("error" in c) {
@@ -98,12 +103,11 @@ export function paramValues(params: PackCommandParam[], fields: Record<string, P
     const re = fullMatch(p.pattern);
     const texts = Array.isArray(c.value) ? c.value.map(scalarText) : [scalarText(c.value)];
     if (re && !p.enum_values?.length && texts.some((t) => !re.test(t))) {
-      errors[p.name] = `does not match ${p.pattern}`;
-      continue;
+      warnings[p.name] = `may not match ${p.pattern} (the server decides)`;
     }
     values[p.name] = c.value;
   }
-  return { values, errors };
+  return { values, errors, warnings };
 }
 
 /** `prompt_template` with each `{{param}}` replaced by its value (a string verbatim, anything

@@ -73,7 +73,7 @@ const labelClass = "text-[10px] tracking-[0.15em] text-ink-faint uppercase";
     <ValidationErrors :errors="errors" />
     <div class="flex flex-col gap-1">
       <span :class="labelClass">params</span>
-      <ParamValuesForm v-model:fields="fields" :params="agent.params" :errors="checked.errors" />
+      <ParamValuesForm v-model:fields="fields" :params="agent.params" :errors="checked.errors" :warnings="checked.warnings" />
     </div>
     <label class="flex flex-col gap-1">
       <span :class="labelClass">skill</span>

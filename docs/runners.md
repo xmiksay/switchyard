@@ -107,15 +107,27 @@ rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` ag
   jména `files`, `reach` (endpoint → jeho nástroje z plánu) a `env`; obojí `setup` kroky. Každá
   proměnná z `mask` (proměnné scope, credential setupu, `SY_RUN_TOKEN`) je `***`, stav skriptu
   commandu (`SY_STATE_*`) jen jménem s hodnotou `<state>`, credential checkoutu jen
-  `authenticated: true`. Proti tajným hodnotám runu se maskuje **jen volný text** — `prompt`,
-  `system_prompt`, `script`, hodnoty `env`, URL checkoutu —, nikdy klíče ani strukturní pole
-  (`kind`, cesty, `git_ref`, jména nástrojů a souborů, `reach`). Tajemství o aspoň 8 bajtech se
-  nahradí `***` tam, kde je; kratší se jako podřetězec nemaskuje (`***` uprostřed textu, který
-  čtenář zná ze šablony a parametrů, by hodnotu vyzradilo) — pole, které ho obsahuje, se celé
-  nahradí `*** (contains a secret)`. Každé textové pole se po maskování zkrátí na 64 KiB
-  (konec `… (truncated)`). Rámec `setup` doplní `result` kroku (s `commit`; krok, který se ani
+  `authenticated: true`. Hodnoty, které čtenář zná doslova — `SY_RUN_ID`, `SY_COMMAND`,
+  `SY_AGENT` a proměnné parametrů (v hlavním `env` i v `env` kroku `run`; `input_redacted` je
+  ukazuje nemaskované) —, se zapíšou, jak jsou, a s tajemstvími se nesrovnávají: jinak by byly
+  sondou („je krátké tajemství podřetězcem mého run id / parametru?"). Proti tajným hodnotám
+  runu se maskuje **jen ostatní volný text** — `prompt`, `system_prompt`, `script`, hodnoty
+  `env` z definice, URL checkoutu —, nikdy klíče ani strukturní pole (`kind`, `path`, `cwd`,
+  `git_ref`, `username`, jména nástrojů a souborů, `reach`); ta mohou nést hodnotu parametru,
+  která je známá tak jako tak. Tajemství o aspoň 8 bajtech se nahradí `***` tam, kde je; kratší
+  se jako podřetězec nemaskuje (`***` uprostřed textu, který čtenář zná ze šablony a parametrů,
+  by hodnotu vyzradilo) — pole, které ho obsahuje, se celé nahradí `*** (contains a secret)`.
+  Zbytkový případ: prompt agenta (šablona + parametry + `<input>`) a URL checkoutu (šablona +
+  parametry) mísí text definice s parametry; je-li krátké tajemství jen v části z parametru, pole
+  se skryje celé a ten, kdo parametr zvolil, se dozví, že tajemství je podřetězcem jemu známého
+  textu (jen pro tajemství pod 8 bajtů). Každé textové pole se po maskování zkrátí na 64 KiB
+  včetně konce `… (truncated)`. Co server nahradil, říká mimo text `marks` (JSON pointer →
+  `masked` | `state` | `secret` | `truncated`), takže hodnota, která značku jen připomíná
+  (parametr `<state>`, prompt končící `… (truncated)`), se jako značka nečte; `***` maskované
+  uvnitř textu se neoznačuje. Záznam z doby před `marks` ho nemá. Rámec `setup` doplní `result` kroku (s `commit`; krok, který se ani
   nespustil — špatná cesta, ref, spawn —, má `exit_code: null`); server ho zapisuje mimo smyčku
-  leasu, v pořadí, a před výsledkem runu. Čte se v `GET /api/runs/{id}` i v `run.get` control
+  leasu, v pořadí, jen první hlášení kroku, který lease uvádí (jiné ignoruje), a výsledek runu
+  na zápis čeká nejvýš 5 s. Čte se v `GET /api/runs/{id}` i v `run.get` control
   plane (`inputs`) se stejnými právy jako run.
 
 ## Daemon

@@ -21,9 +21,10 @@ use tokio::sync::oneshot;
 use crate::command::Captured;
 use crate::runner::Hub;
 use crate::runner::hub::LeaseMsg;
-use crate::runner::protocol::{JobResult, ServerFrame, SetupReport, StreamResult};
+use crate::runner::protocol::{JobResult, ServerFrame, StreamResult};
 use crate::store::RunStore;
 
+use super::setup_writer::SetupWriter;
 use super::{ExecOutcome, Finished, Job, JobExecutor, OutputLine};
 
 pub struct RunnerExecutor {
@@ -214,7 +215,7 @@ impl JobExecutor for RunnerExecutor {
             None => (None, None),
         };
         let mut input_seq = 0;
-        let setup = SetupWriter::spawn(self.runs.clone(), job.run_id);
+        let mut setup = SetupWriter::spawn(self.runs.clone(), job.run_id, job.setup.len());
         let ended = loop {
             let next = async {
                 match input.as_mut() {
@@ -281,37 +282,6 @@ impl JobExecutor for RunnerExecutor {
 
     async fn shutdown(&self) {
         self.hub.cancel_all();
-    }
-}
-
-/// Records the lease's `setup` reports on the run's inputs in arrival order, off the lease's
-/// message loop so a slow write never holds back its output, turns or input.
-struct SetupWriter {
-    tx: tokio::sync::mpsc::UnboundedSender<SetupReport>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl SetupWriter {
-    fn spawn(runs: RunStore, run_id: uuid::Uuid) -> Self {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SetupReport>();
-        let task = tokio::spawn(async move {
-            while let Some(report) = rx.recv().await {
-                if let Err(e) = runs.record_setup_step(run_id, report).await {
-                    tracing::error!(error = %e, %run_id, "recording a setup step failed");
-                }
-            }
-        });
-        Self { tx, task }
-    }
-
-    fn send(&self, report: SetupReport) {
-        let _ = self.tx.send(report);
-    }
-
-    /// Waits for the reports already sent to be written.
-    async fn flush(self) {
-        drop(self.tx);
-        let _ = self.task.await;
     }
 }
 

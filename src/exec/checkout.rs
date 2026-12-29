@@ -150,7 +150,10 @@ mod tests {
 
     #[test]
     fn the_head_commit_is_read_only_when_detached() {
-        let dir = std::env::temp_dir().join(format!("sy-head-{}", uuid::Uuid::new_v4()));
+        // Under `target/`, never `/tmp` (RAM on the dev machines).
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("sy-head-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         assert_eq!(head_commit(&dir), None, "no HEAD");
         let sha = "0123456789abcdef0123456789abcdef01234567";

@@ -4,8 +4,10 @@
 use std::collections::BTreeMap;
 
 use chrono::Utc;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DerivePartialModel, EntityTrait,
+    FromQueryResult, QueryFilter, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -49,7 +51,55 @@ impl RunStore {
     }
 }
 
-pub(super) fn summary_to_model(row: runs::Model) -> Result<RunSummary, StoreError> {
+/// The columns of a run a list shows: `.into_partial_model::<SummaryRow>()` reads only these,
+/// never the run's snapshot, input, output or inputs (issue #51) — a page of runs stays small.
+#[derive(DerivePartialModel, FromQueryResult)]
+#[sea_orm(entity = "runs::Entity")]
+pub(super) struct SummaryRow {
+    id: Uuid,
+    owner_id: Option<Uuid>,
+    initiator_user_id: Option<Uuid>,
+    initiator_token_id: Option<Uuid>,
+    endpoint_slug: Option<String>,
+    tool_name: String,
+    target_kind: String,
+    target_slug: String,
+    status: String,
+    outcome: Option<String>,
+    parent_run_id: Option<Uuid>,
+    channel: String,
+    calls_made: i32,
+    bytes_in: i64,
+    pages_fetched: i32,
+    created_at: DateTimeWithTimeZone,
+    finished_at: Option<DateTimeWithTimeZone>,
+}
+
+impl From<runs::Model> for SummaryRow {
+    fn from(r: runs::Model) -> Self {
+        Self {
+            id: r.id,
+            owner_id: r.owner_id,
+            initiator_user_id: r.initiator_user_id,
+            initiator_token_id: r.initiator_token_id,
+            endpoint_slug: r.endpoint_slug,
+            tool_name: r.tool_name,
+            target_kind: r.target_kind,
+            target_slug: r.target_slug,
+            status: r.status,
+            outcome: r.outcome,
+            parent_run_id: r.parent_run_id,
+            channel: r.channel,
+            calls_made: r.calls_made,
+            bytes_in: r.bytes_in,
+            pages_fetched: r.pages_fetched,
+            created_at: r.created_at,
+            finished_at: r.finished_at,
+        }
+    }
+}
+
+pub(super) fn summary_to_model(row: SummaryRow) -> Result<RunSummary, StoreError> {
     Ok(RunSummary {
         id: row.id,
         scope: Scope::from_owner(row.owner_id),
@@ -71,10 +121,8 @@ pub(super) fn summary_to_model(row: runs::Model) -> Result<RunSummary, StoreErro
     })
 }
 
-/// Builds the detail-route model. Clones `row` into [`summary_to_model`] rather than splitting
-/// its fields by hand — `runs::Model` is a plain data row (`Clone`-derived, no I/O), so the clone
-/// costs nothing worth avoiding, and this keeps the summary's own field mapping defined in
-/// exactly one place.
+/// Builds the detail-route model; its summary goes through [`SummaryRow`], so the summary's own
+/// field mapping is defined in exactly one place.
 pub(super) fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError> {
     let caller_kind = str_to_caller_kind(&row.caller_kind)?;
     let caller_id = row.caller_id.clone();
@@ -97,7 +145,7 @@ pub(super) fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError>
     let exec = row.exec.clone();
     let inputs = row.inputs.clone();
     Ok(RunDetail {
-        summary: summary_to_model(row)?,
+        summary: summary_to_model(row.into())?,
         caller_kind,
         caller_id,
         delegation,
@@ -175,4 +223,29 @@ pub(super) fn call_to_model(row: run_calls::Model) -> Result<RunCall, StoreError
         error: row.error,
         response_body: row.body_redacted,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::DatabaseBackend;
+
+    use super::*;
+
+    #[test]
+    fn a_list_reads_no_large_column() {
+        let sql = runs::Entity::find()
+            .into_partial_model::<SummaryRow>()
+            .into_statement(DatabaseBackend::Postgres)
+            .to_string();
+        for col in [
+            "inputs",
+            "definition_snapshot",
+            "input_redacted",
+            "output_redacted",
+            "exec",
+        ] {
+            assert!(!sql.contains(&format!("\"{col}\"")), "{col} in {sql}");
+        }
+        assert!(sql.contains("\"created_at\""), "{sql}");
+    }
 }

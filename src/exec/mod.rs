@@ -20,6 +20,7 @@ mod local_steps;
 mod process;
 mod reader;
 pub mod runner;
+mod setup_writer;
 pub mod shim;
 mod workspace;
 

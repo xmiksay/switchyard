@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The server's marker on a recorded input (#51) as a muted badge: a value hidden because it held
-// a secret, a text cut at 64 KiB, or a script-state variable shown by name only.
+// a secret, a text cut at 64 KiB, a script-state variable shown by name only, or a masked `***`.
 import { MARKER_LABELS } from "@/lib/runInputs";
 import type { InputMarker } from "@/lib/runInputs";
 

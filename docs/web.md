@@ -42,10 +42,15 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`NameValueTable`: values exactly as recorded, a masked one stays `***`) and the setup
   (`RunSetupSteps`: each step's exit code, duration and a checkout's commit; "failed to start" for
   `exit_code: null` without a timeout; without a result "pending" — the first one "running…" —
-  while the run is live, "not run" once it ended). The server's markers (`lib/runInputs`) show as
-  muted badges (`InputMarker`): "hidden: contains a secret", "truncated" (the kept part shown) and,
-  for an environment value, "script state". The prompt highlights each param where it was
-  substituted — only when the run's own template (`definition_snapshot.agent.spec`) re-rendered
+  while the run is live, "not run" once it ended). The server's markers show as muted badges
+  (`InputMarker`), taken from the record's `marks` (RFC 6901 pointer → `masked` | `state` |
+  `secret` | `truncated`; `lib/runInputs::markedText`, `pointer`) and never from the text, so a
+  value that only reads like a marker (a param `<state>`) stays plain: "masked" beside a `***`
+  environment value, "hidden: contains a secret", "truncated" (the kept part shown, its
+  `… (truncated)` stripped) and "script state". Params, `SY_RUN_ID`, `SY_COMMAND` and `SY_AGENT`
+  are recorded raw and never marked. Only a record without `marks` (from before them) falls back
+  to comparing the text (no "masked" badge; `<state>` only in an environment). The prompt
+  highlights each param where it was substituted — only when the run's own template (`definition_snapshot.agent.spec`) re-rendered
   with its recorded `vars` and skill reproduces the prompt's start exactly; an override, a
   continued session, a masked value or a truncation shows it plain. The transcript stays the chat
   panel over `?stream=chat`.
@@ -57,9 +62,11 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   holding the member's JSON, not its index, so a reordered `enum_values` keeps the value; boolean
   → select of not set / true / false, an unset optional one not sent; number → number input taking
   plain decimals only, an integer only within ±2^53; a list one item per line), prefilled with
-  defaults, required and `pattern` (full match, every list item) checked client-side by `lib/paramForm`,
-  which also renders the prompt preview like `agent::prompt::render`. The skill is a select of the
-  agent's own skills plus "none". The UI calls these values **params** — the detail's "scope
+  defaults and checked client-side by `lib/paramForm`: a missing required value or a wrong type is
+  an error that disables preview and run; a `pattern` mismatch (full match, every list item) is
+  only a warning and the value is still sent, since JavaScript's `\d`/`\w`/`\b` are ASCII where
+  Rust's `regex` is Unicode — the server decides. `lib/paramForm` also renders the prompt preview
+  like `agent::prompt::render`. The skill is a select of the agent's own skills plus "none". The UI calls these values **params** — the detail's "scope
   variables" row is the definition's `vars` (secret names); only the API body keeps `vars`.
 - **A table row that leads somewhere is a link** (`DataTable`'s `rowTo`): `role="link"`, Enter or
   Space opens it, Ctrl/⌘/Shift-click and a middle click open a new tab.

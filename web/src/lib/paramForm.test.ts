@@ -19,6 +19,7 @@ describe("paramForm", () => {
     expect(paramValues(params, fields)).toEqual({
       values: { word: "kolecko", n: 3, ratio: 0.5, flag: true, tags: ["a", "b"], color: "green" },
       errors: {},
+      warnings: {},
     });
   });
 
@@ -33,8 +34,9 @@ describe("paramForm", () => {
     expect(paramValues(params, initialFields(params))).toEqual({
       values: {},
       errors: { req: "required", pick: "required" },
+      warnings: {},
     });
-    expect(paramValues(params, { opt: "", req: "x", pick: "1" })).toEqual({ values: { req: "x", pick: 1 }, errors: {} });
+    expect(paramValues(params, { opt: "", req: "x", pick: "1" })).toEqual({ values: { req: "x", pick: 1 }, errors: {}, warnings: {} });
   });
 
   it("keeps an enum's value, not its position, across a reorder", () => {
@@ -51,7 +53,7 @@ describe("paramForm", () => {
   it("sends an optional boolean only when set", () => {
     const params = [p("flag", { type: "boolean" }), p("must", { type: "boolean", required: true })];
     expect(initialFields(params)).toEqual({ flag: "", must: "" });
-    expect(paramValues(params, initialFields(params))).toEqual({ values: {}, errors: { must: "required" } });
+    expect(paramValues(params, initialFields(params))).toEqual({ values: {}, errors: { must: "required" }, warnings: {} });
     expect(paramValues(params, { flag: "false", must: "true" }).values).toEqual({ flag: false, must: true });
     expect(initialFields([p("off", { type: "boolean", default: false })])).toEqual({ off: "false" });
   });
@@ -69,17 +71,38 @@ describe("paramForm", () => {
     expect(paramValues(params, { n: " 42 ", x: "3." }).values).toEqual({ n: 42, x: 3 });
   });
 
-  it("matches a pattern in full, every item of a list", () => {
+  it("warns when a pattern does not match in full, every item of a list, and still sends it", () => {
     const params = [p("slug", { pattern: "[a-z]+" }), p("ids", { type: "string_array", pattern: "[0-9]+" })];
-    expect(paramValues(params, { slug: "abc", ids: "1\n22" }).errors).toEqual({});
-    expect(paramValues(params, { slug: "abc1", ids: "1\nx" }).errors).toEqual({
-      slug: "does not match [a-z]+",
-      ids: "does not match [0-9]+",
+    expect(paramValues(params, { slug: "abc", ids: "1\n22" })).toEqual({ values: { slug: "abc", ids: ["1", "22"] }, errors: {}, warnings: {} });
+    expect(paramValues(params, { slug: "abc1", ids: "1\nx" })).toEqual({
+      values: { slug: "abc1", ids: ["1", "x"] },
+      errors: {},
+      warnings: {
+        slug: "may not match [a-z]+ (the server decides)",
+        ids: "may not match [0-9]+ (the server decides)",
+      },
+    });
+  });
+
+  it("does not block on a pattern JavaScript reads differently from Rust", () => {
+    // `\d` is ASCII in JavaScript, Unicode in Rust's `regex`: "٣" (Arabic-Indic three) passes there.
+    const r = paramValues([p("n", { pattern: "\\d+" })], { n: "٣" });
+    expect(r.errors).toEqual({});
+    expect(r.values).toEqual({ n: "٣" });
+    expect(Object.keys(r.warnings)).toEqual(["n"]);
+  });
+
+  it("still blocks a type error or a missing required value beside a pattern", () => {
+    const params = [p("n", { type: "integer", pattern: "[0-9]+" }), p("s", { required: true, pattern: "[a-z]+" })];
+    expect(paramValues(params, { n: "x", s: "" })).toEqual({
+      values: {},
+      errors: { n: "not a whole number", s: "required" },
+      warnings: {},
     });
   });
 
   it("leaves a pattern JavaScript cannot compile to the server", () => {
-    expect(paramValues([p("s", { pattern: "(?P<x>a)" })], { s: "b" }).errors).toEqual({});
+    expect(paramValues([p("s", { pattern: "(?P<x>a)" })], { s: "b" })).toEqual({ values: { s: "b" }, errors: {}, warnings: {} });
   });
 
   it("renders the template like the server", () => {

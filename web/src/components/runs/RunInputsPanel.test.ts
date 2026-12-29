@@ -67,7 +67,7 @@ describe("RunInputsPanel", () => {
     expect(results("cancelled")[1]).toBe("not run");
   });
 
-  it("shows the server's markers as badges", () => {
+  it("reads the markers from the text on a record without marks", () => {
     const command: CommandRunInputs = {
       kind: "command",
       script: `echo long${INPUT_TRUNCATED}`,
@@ -82,6 +82,43 @@ describe("RunInputsPanel", () => {
     expect(w.text()).not.toContain(INPUT_TRUNCATED);
     expect(w.text()).not.toContain(INPUT_CONTAINS_SECRET);
     expect(w.find("[data-result]").text()).toContain("failed to start");
+  });
+
+  it("takes every badge from marks, by JSON pointer", () => {
+    const command: CommandRunInputs = {
+      kind: "command",
+      script: `echo long${INPUT_TRUNCATED}`,
+      env: { TOKEN: "***", SY_STATE_COUNT: INPUT_STATE, WHO: INPUT_STATE, NOTE: `x${INPUT_TRUNCATED}`, SY_RUN_ID: INPUT_CONTAINS_SECRET },
+      state_file: true,
+      max_duration_ms: 1000,
+      setup: [
+        { kind: "checkout", path: "r", url: INPUT_CONTAINS_SECRET, git_ref: "main", depth: null, username: null, authenticated: false },
+        { kind: "run", cwd: "r", script: null, env: { "A/B": "***", PLAIN: "***" }, max_duration_ms: 1000 },
+      ],
+      marks: {
+        "/script": "truncated",
+        "/env/TOKEN": "masked",
+        "/env/SY_STATE_COUNT": "state",
+        "/setup/0/url": "secret",
+        "/setup/1/env/A~1B": "masked",
+      },
+    };
+    const w = mountPanel(command, { WHO: INPUT_STATE });
+    expect(w.findAll("[data-marker]").map((m) => m.attributes("data-marker"))).toEqual(["truncated", "masked", "state", "secret", "masked"]);
+    const values = w.findAll("[data-value]").map((v) => v.text());
+    // The param, and env values that only look like markers, stay as they are.
+    expect(values).toEqual([INPUT_STATE, "***masked", "script state", INPUT_STATE, `x${INPUT_TRUNCATED}`, INPUT_CONTAINS_SECRET, "***masked", "***"]);
+    expect(w.text()).not.toContain(`echo long${INPUT_TRUNCATED}`);
+  });
+
+  it("shows an agent's truncated prompt by its mark only", () => {
+    const long = { ...agent, prompt: `Say kolecko.${INPUT_TRUNCATED}`, marks: { "/prompt": "truncated" as const } };
+    const w = mountPanel(long, { vars: {} });
+    expect(w.findAll("[data-marker]").map((m) => m.attributes("data-marker"))).toEqual(["truncated"]);
+    expect(w.text()).not.toContain(INPUT_TRUNCATED);
+    const unmarked = mountPanel({ ...long, marks: {} }, { vars: {} });
+    expect(unmarked.find("[data-marker]").exists()).toBe(false);
+    expect(unmarked.text()).toContain(INPUT_TRUNCATED);
   });
 
   it("highlights the params where the run's template substituted them", () => {

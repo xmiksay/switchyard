@@ -50,8 +50,11 @@ describe("AgentTestPanel", () => {
     expect(previewButton.attributes("disabled")).toBeDefined();
 
     await w.find("#param-word").setValue("Kolo");
-    expect(w.find("[data-param=word]").text()).toContain("does not match [a-z]+");
+    expect(w.find("[data-param=word] [data-warning]").text()).toContain("may not match [a-z]+");
+    expect(previewButton.attributes("disabled")).toBeUndefined();
+    expect(w.findAll("button").find((b) => b.text() === "run on a runner")!.attributes("disabled")).toBeUndefined();
     await w.find("#param-word").setValue("kolo");
+    expect(w.find("[data-param=word] [data-warning]").exists()).toBe(false);
     await w.find("#param-loud").setValue(true);
     await w.find("[data-test=skill]").setValue("review");
     expect(w.text()).toContain("/review Say kolo 2 times.");

@@ -3,7 +3,7 @@
 // to a runner: an agent's rendered prompt, its params, reach, files and environment; a command's
 // rendered script; the setup of both with each step's result (a checkout's commit). Every secret
 // was masked by the server (`***`, a checkout's credential only as a flag) — this shows the
-// record as it is, its markers (a hidden secret, a truncation, script state) as badges. Nothing
+// record as it is, its `marks` (masked, a hidden secret, a truncation, script state) as badges. Nothing
 // at all when the run has no recorded inputs.
 import { computed } from "vue";
 import type { RunInputs, RunStatus } from "@/api";
@@ -35,17 +35,17 @@ const reach = computed(() => (props.inputs?.kind === "agent" ? Object.entries(pr
     <dl>
       <template v-if="inputs.kind === 'agent'">
         <FieldRow label="prompt">
-          <RunPrompt :prompt="inputs.prompt" :template="snapshotTemplate(snapshot)" :vars="params" :skill="skill" />
+          <RunPrompt :prompt="inputs.prompt" :template="snapshotTemplate(snapshot)" :vars="params" :skill="skill" :marks="inputs.marks" />
         </FieldRow>
         <FieldRow v-if="inputs.system_prompt" label="system prompt">
           <details>
             <summary class="cursor-pointer text-xs text-ink-dim hover:text-read">show</summary>
-            <MarkedCode class="mt-1" :code="inputs.system_prompt" lang="markdown" />
+            <MarkedCode class="mt-1" :code="inputs.system_prompt" lang="markdown" at="/system_prompt" :marks="inputs.marks" />
           </details>
         </FieldRow>
       </template>
       <FieldRow v-else label="script">
-        <MarkedCode v-if="inputs.script" :code="inputs.script" lang="shell" />
+        <MarkedCode v-if="inputs.script" :code="inputs.script" lang="shell" at="/script" :marks="inputs.marks" />
         <span v-else class="text-xs text-ink-faint italic">none</span>
       </FieldRow>
       <FieldRow label="params"><NameValueTable :entries="params" empty="no params" /></FieldRow>
@@ -77,8 +77,8 @@ const reach = computed(() => (props.inputs?.kind === "agent" ? Object.entries(pr
         </FieldRow>
       </template>
       <FieldRow v-else label="state">{{ inputs.state_file ? "reads and writes script state ($SY_STATE)" : "none" }}</FieldRow>
-      <FieldRow label="environment"><NameValueTable :entries="inputs.env" empty="none" env /></FieldRow>
-      <FieldRow label="setup"><RunSetupSteps :steps="inputs.setup" :status="status" /></FieldRow>
+      <FieldRow label="environment"><NameValueTable :entries="inputs.env" empty="none" at="/env" :marks="inputs.marks" /></FieldRow>
+      <FieldRow label="setup"><RunSetupSteps :steps="inputs.setup" :status="status" :marks="inputs.marks" /></FieldRow>
       <FieldRow label="max duration">{{ formatMillis(inputs.max_duration_ms) }}</FieldRow>
     </dl>
   </DetailSection>

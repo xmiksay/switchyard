@@ -3,11 +3,13 @@
 //! ending its unfinished children. Split from `run.rs` to keep it under the line cap.
 
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Statement,
 };
 use uuid::Uuid;
 
 use crate::entity::runs;
+use crate::model::Slug;
 
 use super::run::visibility_cond;
 use super::run_codec::state_to_str;
@@ -168,6 +170,25 @@ impl RunStore {
         Ok(())
     }
 
+    /// The latest `limit` runs through `endpoint_slug` the caller may see, newest first.
+    pub async fn list_for_endpoint(
+        &self,
+        visibility: &RunVisibility,
+        endpoint_slug: &Slug,
+        limit: u64,
+    ) -> Result<Vec<RunSummary>, StoreError> {
+        let rows = runs::Entity::find()
+            .filter(visibility_cond(visibility))
+            .filter(runs::Column::EndpointSlug.eq(endpoint_slug.as_str()))
+            .order_by_desc(runs::Column::CreatedAt)
+            .limit(limit)
+            .into_partial_model()
+            .all(&self.db)
+            .await
+            .map_err(db_err("run::list_for_endpoint"))?;
+        rows.into_iter().map(summary_to_model).collect()
+    }
+
     /// The direct children of `id` the caller may see, oldest first.
     pub async fn children(
         &self,
@@ -178,6 +199,7 @@ impl RunStore {
             .filter(visibility_cond(visibility))
             .filter(runs::Column::ParentRunId.eq(id))
             .order_by_asc(runs::Column::CreatedAt)
+            .into_partial_model()
             .all(&self.db)
             .await
             .map_err(db_err("run::children"))?;

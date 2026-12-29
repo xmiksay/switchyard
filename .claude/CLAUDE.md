@@ -183,8 +183,10 @@ HTTP API, test runs (`channel = test`) and `switchyard script run` all go throug
 only with `include_raw` (the UI asks), `status_code`/`response_bytes` always. **Run inputs** (#51, m0019): a command's or agent's
 job is recorded in `runs.inputs` as it goes to the runner (`runtime::run_inputs`: rendered
 script/prompt, env with every masked variable `***` and script state as `<state>`, setup, files,
-an agent's reach; only free text is masked — a secret under 8 bytes hides its whole field as
-`*** (contains a secret)` instead of being masked in place; each text field cut at 64 KiB), each setup
+an agent's reach as its run token sees it; values the reader knows — `SY_RUN_ID`, `SY_COMMAND`,
+`SY_AGENT`, the params' variables — recorded as they are, never probed; other free text is masked —
+a secret under 8 bytes hides its whole field as `*** (contains a secret)` instead of being masked
+in place; each text field cut at 64 KiB; `marks` names every replaced value by JSON pointer), each setup
 step's end added from the runner's `setup` frame (`RunStore::record_setup_step`, a checkout's
 `commit`); `GET /api/runs/{id}` returns it as `inputs` (same rights as the run).
 

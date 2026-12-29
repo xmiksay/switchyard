@@ -13,7 +13,6 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::entity::{run_calls, runs};
-use crate::model::Slug;
 
 use super::run_codec::{
     caller_kind_to_str, channel_to_str, outcome_to_str, state_to_str, target_kind_to_str,
@@ -198,23 +197,6 @@ impl RunStore {
         Ok(Some((detail_to_model(row)?, calls)))
     }
 
-    pub async fn list_for_endpoint(
-        &self,
-        visibility: &RunVisibility,
-        endpoint_slug: &Slug,
-        limit: u64,
-    ) -> Result<Vec<RunSummary>, StoreError> {
-        let rows = runs::Entity::find()
-            .filter(visibility_cond(visibility))
-            .filter(runs::Column::EndpointSlug.eq(endpoint_slug.as_str()))
-            .order_by_desc(runs::Column::CreatedAt)
-            .limit(limit)
-            .all(&self.db)
-            .await
-            .map_err(db_err("run::list_for_endpoint"))?;
-        rows.into_iter().map(summary_to_model).collect()
-    }
-
     /// `server::api`'s `GET /api/runs`: an optional endpoint/status filter plus offset paging —
     /// [`Self::list_for_endpoint`] alone can't express either, and neither is a rule this crate's
     /// admin UI can do without once the run log has more than a page's worth of history.
@@ -241,6 +223,7 @@ impl RunStore {
             .order_by_desc(runs::Column::CreatedAt)
             .limit(filter.limit)
             .offset(filter.offset)
+            .into_partial_model()
             .all(&self.db)
             .await
             .map_err(db_err("run::list"))?;

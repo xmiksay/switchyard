@@ -2,7 +2,8 @@
 //! variable's name, `<state>`), a short scope variable — which hides the whole free-text field
 //! it occurs in instead of being masked in place, and never mangles a key or a structural field
 //! like `kind: "agent"` — and that the control plane's `run.get` and a continued session's run
-//! carry the same inputs.
+//! carry the same inputs. Round 3: values the reader knows (the run id, the slug, the params) are
+//! recorded as they are, never probed against a short secret; `marks` says what was replaced.
 
 use std::collections::BTreeSet;
 
@@ -14,7 +15,7 @@ use switchyard::model::{Scope, StateWrite};
 use switchyard::secret::Secret;
 
 use crate::agent_support::{self, session};
-use crate::command_support::{self, TOKEN, command, test_run};
+use crate::command_support::{self, TOKEN, command, param, test_run};
 use crate::common::versions;
 use crate::cp_world::{call, token};
 use crate::nested_support::World;
@@ -137,6 +138,54 @@ async fn a_short_scope_variable_hides_its_field_and_keeps_the_shape() -> Result<
     let stored: Value = serde_json::from_str(&stored_inputs(&w, &id).await?)?;
     assert_eq!(&stored, inputs, "the row is what the API shows");
     assert!(!stored.to_string().contains("generous"), "{stored}");
+    w.db.teardown().await
+}
+
+/// A 1-byte scope variable `-` occurs in every run id, in the slug and in the param: those stay
+/// as they are (no oracle), while definition text holding it is hidden whole.
+#[tokio::test]
+async fn known_values_are_recorded_as_they_are() -> Result<()> {
+    let w = command_support::world().await?;
+    w.stores
+        .var()
+        .set(
+            Scope::Space,
+            "SHORT",
+            &Secret::for_tests("-"),
+            Some(w.admin_id),
+        )
+        .await?;
+    let mut probe = command(
+        "probe-run",
+        &["echo 1 > \"$SY_RESULT\""],
+        vec![param("target", true)],
+    );
+    probe.vars.insert("SHORT".into());
+    probe.env.insert("DEF".into(), "a-b".into());
+    versions::put(&w.stores, w.admin_id, vec![versions::command(&probe)]).await?;
+    let (_, body) = test_run(
+        &w,
+        &w.admin_cookie,
+        "probe-run",
+        json!({"target": "host-a"}),
+    )
+    .await;
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    let id = run_id(&body)?;
+    let inputs = &detail(&w, &id).await["inputs"];
+    let env = &inputs["env"];
+    assert_eq!(env["SY_RUN_ID"], json!(id), "{inputs:?}");
+    assert_eq!(env["SY_COMMAND"], json!("probe-run"));
+    assert_eq!(env["target"], json!("host-a"));
+    assert_eq!(env["SHORT"], json!("***"));
+    assert_eq!(env["DEF"], json!(CONTAINS_SECRET));
+    let marks = &inputs["marks"];
+    assert_eq!(marks["/env/DEF"], json!("secret"), "{marks:?}");
+    assert_eq!(marks["/env/SHORT"], json!("masked"));
+    for known in ["/env/SY_RUN_ID", "/env/SY_COMMAND", "/env/target"] {
+        assert!(marks.get(known).is_none(), "{known}: {marks:?}");
+    }
+    assert!(!inputs.to_string().contains("a-b"), "{inputs}");
     w.db.teardown().await
 }
 

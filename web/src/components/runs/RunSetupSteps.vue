@@ -5,16 +5,18 @@
 import { computed } from "vue";
 import type { RunSetupInput, RunStatus } from "@/api";
 import { formatMillis } from "@/lib/format";
-import { markedText, setupStepStates } from "@/lib/runInputs";
-import type { StepTone } from "@/lib/runInputs";
+import { markedText, pointer, setupStepStates } from "@/lib/runInputs";
+import type { InputMarks, StepTone } from "@/lib/runInputs";
 import NameValueTable from "./NameValueTable.vue";
 import MarkedCode from "./MarkedCode.vue";
 import InputMarker from "./InputMarker.vue";
 
-const props = defineProps<{ steps: RunSetupInput[]; status: RunStatus }>();
+const props = defineProps<{ steps: RunSetupInput[]; status: RunStatus; marks?: InputMarks }>();
 const states = computed(() => setupStepStates(props.steps, props.status));
 /** A checkout URL may carry the server's marker (a secret in it hid the whole URL). */
-const urls = computed(() => props.steps.map((s) => markedText(s.kind === "checkout" ? s.url : "")));
+const urls = computed(() =>
+  props.steps.map((s, i) => markedText(s.kind === "checkout" ? s.url : "", props.marks, pointer("setup", i, "url"))),
+);
 
 const TONE: Record<StepTone, string> = {
   ok: "text-read",
@@ -53,8 +55,8 @@ const TONE: Record<StepTone, string> = {
         </template>
       </div>
       <template v-if="s.kind === 'run'">
-        <MarkedCode v-if="s.script" :code="s.script" lang="shell" />
-        <NameValueTable v-if="Object.keys(s.env).length" :entries="s.env" empty="" env />
+        <MarkedCode v-if="s.script" :code="s.script" lang="shell" :at="pointer('setup', i, 'script')" :marks="marks" />
+        <NameValueTable v-if="Object.keys(s.env).length" :entries="s.env" empty="" :at="pointer('setup', i, 'env')" :marks="marks" />
       </template>
     </li>
   </ol>

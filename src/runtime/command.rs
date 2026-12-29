@@ -113,6 +113,8 @@ impl Executor {
             .chain(rendered.params_env.iter())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        // Recorded as they are (`runtime::run_inputs`): the reader knows the params.
+        let params_vars: BTreeSet<String> = rendered.params_env.keys().cloned().collect();
         env.insert("SY_RUN_ID".into(), link.run_id.to_string());
         env.insert("SY_COMMAND".into(), command.def.slug.as_str().to_owned());
         let setup = match super::setup::render(
@@ -178,7 +180,12 @@ impl Executor {
             session: None,
             setup_reports: None,
         };
-        self.record_inputs(&job, &secrets, None, &state_vars).await;
+        let vars = super::run_inputs::EnvVars {
+            reach: None,
+            state: state_vars,
+            params: params_vars,
+        };
+        self.record_inputs(&job, &secrets, &vars).await;
         let (outcome, events_cut) = self
             .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration, None)
             .await;

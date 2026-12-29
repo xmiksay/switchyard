@@ -4,6 +4,7 @@
 // else as plain markdown.
 import { computed } from "vue";
 import { markedText, promptParts } from "@/lib/runInputs";
+import type { InputMarks } from "@/lib/runInputs";
 import CodeBlock from "@/components/code/CodeBlock.vue";
 import InputMarker from "./InputMarker.vue";
 
@@ -12,8 +13,9 @@ const props = defineProps<{
   template: string | null;
   vars: Record<string, unknown>;
   skill: string | null;
+  marks?: InputMarks;
 }>();
-const marked = computed(() => markedText(props.prompt));
+const marked = computed(() => markedText(props.prompt, props.marks, "/prompt"));
 const parts = computed(() => (marked.value.marker ? [] : promptParts(props.prompt, props.template, props.vars, props.skill)));
 </script>
 

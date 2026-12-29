@@ -1,26 +1,49 @@
-// How a run's recorded inputs (#51) read on its page: the server's markers in free text, each
+// How a run's recorded inputs (#51) read on its page: the server's markers on its values, each
 // setup step's state while the run goes and after it ended, and where the params landed in an
 // agent's prompt. The record is the server's — this only reads it.
 import { INPUT_CONTAINS_SECRET, INPUT_STATE, INPUT_TRUNCATED } from "@/api";
-import type { RunSetupInput, RunStatus } from "@/api";
+import type { RunInputMark, RunSetupInput, RunStatus } from "@/api";
 import { renderTemplate } from "./paramForm";
 import { runIsLive } from "./tone";
 
-export type InputMarker = "secret" | "truncated" | "state";
+export type InputMarker = RunInputMark;
+/** The record's `marks`: JSON pointer → what the server replaced there. */
+export type InputMarks = Record<string, RunInputMark>;
 
 export const MARKER_LABELS: Record<InputMarker, string> = {
   secret: "hidden: contains a secret",
   truncated: "truncated",
   state: "script state",
+  masked: "masked",
 };
 
-/** A recorded text without the server's marker, and which marker it had. `env`: an environment
- * value, the only place a script-state variable (`<state>`) can stand. */
-export function markedText(v: string, env = false): { text: string; marker: InputMarker | null } {
-  if (v === INPUT_CONTAINS_SECRET) return { text: "", marker: "secret" };
-  if (env && v === INPUT_STATE) return { text: "", marker: "state" };
-  if (v.endsWith(INPUT_TRUNCATED)) return { text: v.slice(0, -INPUT_TRUNCATED.length), marker: "truncated" };
-  return { text: v, marker: null };
+/** An RFC 6901 JSON pointer to a value of the record (`~` → `~0`, `/` → `~1`). */
+export function pointer(...tokens: (string | number)[]): string {
+  return tokens.map((t) => `/${String(t).replace(/~/g, "~0").replace(/\//g, "~1")}`).join("");
+}
+
+/** A recorded text without the server's marker, and which marker it had. The marker is
+ * `marks[at]`, so a value that only reads like one (a param `<state>`) stays plain; a record
+ * from before `marks` falls back to comparing the text, where `<state>` counts only in an
+ * environment (`env`). A masked value keeps its `***` beside the badge. */
+export function markedText(v: string, marks: InputMarks | undefined, at: string, env = false): { text: string; marker: InputMarker | null } {
+  const marker = marks ? (marks[at] ?? null) : legacyMarker(v, env);
+  switch (marker) {
+    case "secret":
+    case "state":
+      return { text: "", marker };
+    case "truncated":
+      return { text: v.endsWith(INPUT_TRUNCATED) ? v.slice(0, -INPUT_TRUNCATED.length) : v, marker };
+    default:
+      return { text: v, marker };
+  }
+}
+
+function legacyMarker(v: string, env: boolean): InputMarker | null {
+  if (v === INPUT_CONTAINS_SECRET) return "secret";
+  if (env && v === INPUT_STATE) return "state";
+  if (v.endsWith(INPUT_TRUNCATED)) return "truncated";
+  return null;
 }
 
 export type StepTone = "ok" | "error" | "live" | "muted";

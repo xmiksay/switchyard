@@ -95,14 +95,19 @@ impl ChatItem {
 
 /// `s` cut to at most `max` bytes on a character boundary, `…` marking a cut.
 pub fn cut(s: &str, max: usize) -> String {
+    cut_marked(s, max, "…")
+}
+
+/// `s` cut to at most `max` bytes, `mark` included, on a character boundary; `mark` ends a cut.
+pub fn cut_marked(s: &str, max: usize, mark: &str) -> String {
     if s.len() <= max {
         return s.to_owned();
     }
-    let mut end = max.saturating_sub('…'.len_utf8());
+    let mut end = max.saturating_sub(mark.len());
     while end > 0 && !s.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}…", &s[..end])
+    format!("{}{mark}", &s[..end])
 }
 
 /// A preview: at most [`MAX_PREVIEW_BYTES`] of JSON-escaped text.
@@ -194,6 +199,8 @@ mod tests {
         assert_eq!(preview("short"), "short");
         assert_eq!(cut("abcdef", 4), "a…");
         assert_eq!(cut("abc", 4), "abc");
+        assert_eq!(cut_marked("ééé", 5, "+"), "éé+");
+        assert_eq!(cut_marked("abcdef", 6, "--"), "abcdef");
         let author = ChatAuthor {
             kind: "user".into(),
             user_id: Some("u".into()),
