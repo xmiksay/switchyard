@@ -1,8 +1,8 @@
 //! Scratch-database lifecycle shared by this crate's unit tests (`store::test_support`) and the
 //! integration tests (`tests/it/common`, which includes this file and `scratch_owner` by
-//! `#[path]`): naming, the startup sweep of dead runs' leftovers, the drop itself and the
-//! [`Guard`] that owns one database. The including module provides `db` (`crate::db` /
-//! `switchyard::db`) and `scratch_owner`.
+//! `#[path]`): naming, creating one ([`create`]), the startup sweep of dead runs' leftovers, the
+//! drop itself and the [`Guard`] that owns one database. The including module provides `db`
+//! (`crate::db` / `switchyard::db`), `scratch_owner` and `with_db_name(url, database)`.
 //!
 //! A scratch name carries its process's owner key: `<prefix><owner:08x>_<uuid>`. The process
 //! holds the session advisory lock `(OWNER_LOCK_CLASS, owner)` for its whole life
@@ -10,7 +10,8 @@
 //! a lock that can be taken proves its owner gone — and only then, and only when no client is
 //! still connected to it, does [`sweep`] drop the owner's databases. A concurrent `cargo test` on
 //! the same Postgres (`make test` runs the lib and the `it` binary, another checkout) holds its
-//! own lock, so its databases are never touched.
+//! own lock, so its databases are not touched — unless its owner session is lost, and then that
+//! run aborts itself within a ping (`scratch_owner`).
 
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use anyhow::{Context, Result, anyhow};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement, Value};
 use uuid::Uuid;
 
-use super::db;
+use super::{db, scratch_owner, with_db_name};
 
 /// The integration tests' scratch databases (`tests/it`).
 pub(crate) const IT_PREFIX: &str = "switchyard_test_";
@@ -32,7 +33,7 @@ const PREFIXES: [&str; 2] = [IT_PREFIX, STORE_PREFIX];
 pub(crate) const OWNER_LOCK_CLASS: i32 = 0x5357_0001;
 
 /// How long a dropping guard waits for its connection pool to close before it drops anyway.
-const CLOSE_WAIT: Duration = Duration::from_secs(1);
+const CLOSE_WAIT: Duration = Duration::from_millis(200);
 
 /// A random 31-bit owner key (non-negative, so its `{:08x}` is the name's owner part).
 pub(crate) fn random_key() -> i32 {
@@ -57,6 +58,49 @@ pub(super) fn owner_of(name: &str) -> Option<i32> {
         return None;
     }
     i32::try_from(u32::from_str_radix(owner, 16).ok()?).ok()
+}
+
+/// A freshly created scratch database: its connection, its URL and the guard that drops it.
+pub(crate) struct Created {
+    pub(crate) conn: DatabaseConnection,
+    pub(crate) url: String,
+    pub(crate) guard: Guard,
+}
+
+/// Creates `<prefix><owner>_<uuid>` on `base_url`'s server — a copy of `template` when given —
+/// under this process's owner key (registered by the first call) and connects to it. The guard
+/// owns it from right after its `CREATE DATABASE`, so any later failure drops it again.
+pub(crate) async fn create(
+    base_url: &str,
+    prefix: &str,
+    template: Option<&str>,
+) -> Result<Created> {
+    let admin_url = with_db_name(base_url, "postgres")?;
+    let owner = scratch_owner::owner(&admin_url).await?;
+    let name = name(prefix, owner);
+    let from = template
+        .map(|t| format!(r#" TEMPLATE "{t}""#))
+        .unwrap_or_default();
+
+    let admin = db::connect(&admin_url)
+        .await
+        .context("connecting to the admin (postgres) database")?;
+    exec(&admin, &format!(r#"CREATE DATABASE "{name}"{from}"#))
+        .await
+        .with_context(|| format!("creating scratch database {name}"))?;
+    // From here on, any `?` drops the database again.
+    let mut guard = Guard::new(admin_url, name.clone());
+    admin
+        .close()
+        .await
+        .context("closing the admin connection")?;
+
+    let url = with_db_name(base_url, &name)?;
+    let conn = db::connect(&url)
+        .await
+        .with_context(|| format!("connecting to scratch database {name}"))?;
+    guard.attach(&conn);
+    Ok(Created { conn, url, guard })
 }
 
 /// A `LIKE` pattern matching names that start with `prefix`, `_` taken literally.
@@ -131,14 +175,14 @@ pub(crate) async fn databases_like(
         .collect()
 }
 
-/// Client sessions connected to `name` (autovacuum and other workers do not count: a plain
-/// `DROP DATABASE` ends those itself).
+/// Sessions connected to `name` other than autovacuum workers (a plain `DROP DATABASE` ends
+/// those itself). Fail-safe: a row of any other or unknown (`NULL`) type counts as a client.
 async fn client_backends(admin: &DatabaseConnection, name: &str) -> Result<i64> {
     let row = admin
         .query_one(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "SELECT count(*) AS n FROM pg_stat_activity \
-             WHERE datname = $1 AND backend_type = 'client backend'",
+             WHERE datname = $1 AND backend_type IS DISTINCT FROM 'autovacuum worker'",
             [name.into()],
         ))
         .await

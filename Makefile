@@ -75,6 +75,7 @@ test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<mod
 # Every scratch database is a copy of a migrated template named after the migrations' content
 # (tests/it/common/template.rs); a test run drops an old one once no run uses it.
 TEST_ADMIN_URL = $(shell echo "$(TEST_DATABASE_URL)" | sed 's|/[^/]*$$|/postgres|')
+# The name reaches SQL only as a psql variable (`:"db"` quotes it; `-c` would not interpolate it).
 # Every test run already drops its databases and sweeps dead runs' leftovers at start; this drops
 # all of them, live ones too (FORCE), plus legacy names the sweep cannot prove dead. Run it only
 # when no test run is active.
@@ -82,7 +83,8 @@ test-db-clean: ## Drop every test template and scratch database, legacy ones too
 	@test -n "$$TEST_DATABASE_URL" || { echo "TEST_DATABASE_URL is required"; exit 1; }
 	@psql "$(TEST_ADMIN_URL)" -tAc "SELECT datname FROM pg_database WHERE datname LIKE 'switchyard\_tpl\_%' OR datname LIKE 'switchyard\_test\_%' OR datname LIKE 'switchyard\_store\_test\_%' OR datname LIKE 'api2mcp\_test\_%' OR datname LIKE 'api2mcp\_store\_test\_%'" \
 	  | while read -r db; do \
-	      psql "$(TEST_ADMIN_URL)" -q -c "ALTER DATABASE \"$$db\" WITH IS_TEMPLATE false" -c "DROP DATABASE IF EXISTS \"$$db\" WITH (FORCE)" && echo "dropped $$db"; \
+	      printf '%s\n' 'ALTER DATABASE :"db" WITH IS_TEMPLATE false;' 'DROP DATABASE IF EXISTS :"db" WITH (FORCE);' \
+	        | psql "$(TEST_ADMIN_URL)" -q -v ON_ERROR_STOP=1 -v db="$$db" && echo "dropped $$db"; \
 	    done
 
 test-ui: ## Frontend unit tests

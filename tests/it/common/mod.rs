@@ -1,7 +1,7 @@
 //! Scratch-Postgres harness shared by integration tests.
 
 use anyhow::{Context, Result};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use sea_orm::DatabaseConnection;
 use switchyard::db;
 use uuid::Uuid;
 
@@ -25,39 +25,10 @@ impl ScratchDb {
             .filter(|v| !v.trim().is_empty())
             .context("TEST_DATABASE_URL is required for the integration tests")?;
 
-        let admin_url = with_db_name(&base_url, "postgres")?;
-        let owner = scratch_owner::owner(&admin_url).await?;
-        let name = scratch::name(scratch::IT_PREFIX, owner);
         let template = template::name(&base_url).await?;
-
-        let admin = db::connect(&admin_url)
-            .await
-            .context("connecting to the admin (postgres) database")?;
-        admin
-            .execute(Statement::from_string(
-                admin.get_database_backend(),
-                format!(r#"CREATE DATABASE "{name}" TEMPLATE "{template}""#),
-            ))
-            .await
-            .with_context(|| format!("creating scratch database {name}"))?;
-        // From here on, any `?` drops the database again.
-        let mut guard = scratch::Guard::new(admin_url, name.clone());
-        admin
-            .close()
-            .await
-            .context("closing the admin connection")?;
-
-        let scratch_url = with_db_name(&base_url, &name)?;
-        let conn = db::connect(&scratch_url)
-            .await
-            .with_context(|| format!("connecting to scratch database {name}"))?;
-        guard.attach(&conn);
-
-        Ok(Self {
-            conn,
-            url: scratch_url,
-            guard,
-        })
+        let scratch::Created { conn, url, guard } =
+            scratch::create(&base_url, scratch::IT_PREFIX, Some(&template)).await?;
+        Ok(Self { conn, url, guard })
     }
 
     /// The scratch database's name.

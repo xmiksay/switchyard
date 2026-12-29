@@ -24,19 +24,25 @@ the SPA's; `make verify` runs all of them after the linters.
   the unit tests), `<owner>` the process's random key: before it creates anything, a test
   process takes the session advisory lock `(owner class, owner)` on the `postgres` database and
   holds it until it exits, on one raw connection (never a pool, which would reconnect without
-  the lock) with `idle_session_timeout` and `idle_in_transaction_session_timeout` off. A
-  watchdog checks the lock every 2 s and **aborts the test process** if the session was lost (a
-  terminated backend, a network drop): another run's sweep could otherwise drop its live
-  databases. A `scratch::Guard` owns each database from right after its `CREATE DATABASE`, so
+  the lock) with `statement_timeout`, `lock_timeout`, `idle_session_timeout` and
+  `idle_in_transaction_session_timeout` off. A watchdog checks the lock every second and
+  **aborts the test process** if the session no longer holds it or the connection is gone (a
+  terminated backend, a network drop; any other failed check is logged and retried): another
+  run's sweep could otherwise drop its live databases. A `scratch::Guard` owns each database from right after its `CREATE DATABASE`, so
   a failed connect or migration drops it too; `ScratchDb::teardown()` is the preferred end, and
   `Drop` (also while a panicking test unwinds) drops it on a thread with its own runtime. What a
-  killed run left behind is swept when the next process creates its first scratch database: a
-  database is dropped only when its owner lock can be taken — its process is gone — **and** no
-  client is connected to it (then without `FORCE`), so a concurrent run (`make test`'s lib tests
-  and `it`, another checkout) is never touched. Likewise a process holds its template's use lock
-  shared, and a stale template (another fingerprint) is dropped only when nobody holds it — also
-  another checkout's template, deliberately: it is cheap to rebuild, and that checkout's next run
-  does so. Names without an owner (before #34, `api2mcp_*`) are left to `make test-db-clean`,
+  killed run left behind is swept, on a background thread, once the next process creates its
+  first scratch database: a database is dropped only when its owner lock can be taken — its
+  process is gone — **and** no client is connected to it (then without `FORCE`), so a concurrent
+  run (`make test`'s lib tests and `it`, another checkout) is not touched. The one exception is a
+  live run whose owner session is lost: a sweep may then drop a database it is not connected to
+  at that moment, and that run aborts within about a second. Likewise a process holds its
+  template's use lock shared, and a stale template (another fingerprint) is dropped only when
+  nobody holds it — also another checkout's template, deliberately: it is cheap to rebuild, and
+  that checkout's next run does so. Only templates carrying the comment
+  `switchyard-test-template:v2` are ever swept: a template built before that marker may be cloned
+  by older code that takes no use lock. Unmarked templates and names without an owner (before
+  #34, `api2mcp_*`) are left to `make test-db-clean`,
   which drops every test database including a live run's — run it only when no test run is
   active. Advisory locks are per session, so `TEST_DATABASE_URL` must reach Postgres directly
   (or through a session-mode pooler), never a transaction-mode pooler.

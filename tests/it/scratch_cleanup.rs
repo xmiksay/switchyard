@@ -175,6 +175,8 @@ async fn the_owner_session_never_idles_out_and_a_lost_one_is_seen() -> Result<()
     let admin = db::connect_session(&admin_url).await?;
     let mut session = scratch_owner::connect_session(&admin_url).await?;
     for setting in [
+        "statement_timeout",
+        "lock_timeout",
         "idle_session_timeout",
         "idle_in_transaction_session_timeout",
     ] {
@@ -198,20 +200,24 @@ async fn the_owner_session_never_idles_out_and_a_lost_one_is_seen() -> Result<()
     assert!(scratch_owner::holds_owner_lock(&mut session, key).await?);
 
     // The backend dies under the process (a terminate, a network drop): the check must not pass
-    // on a reconnected session without the lock — the raw connection does not reconnect at all.
-    scratch::exec(&admin, &format!("SELECT pg_terminate_backend({pid})")).await?;
-    let after = scratch_owner::holds_owner_lock(&mut session, key).await;
-    assert!(
-        !matches!(after, Ok(true)),
-        "a terminated owner session still reports the lock"
-    );
+    // on a reconnected session without the lock — the raw connection does not reconnect at all —
+    // and the watchdog must read the failure as a lost session. The timeout waits for the exit.
+    scratch::exec(&admin, &format!("SELECT pg_terminate_backend({pid}, 5000)")).await?;
+    match scratch_owner::holds_owner_lock(&mut session, key).await {
+        Ok(held) => assert!(!held, "a terminated owner session still reports the lock"),
+        Err(e) => assert!(
+            scratch_owner::connection_lost(&e)
+                || sea_orm::sqlx::Connection::ping(&mut session).await.is_err(),
+            "a terminated owner session reads as a passing failure: {e}"
+        ),
+    }
 
     admin.close().await?;
     Ok(())
 }
 
 #[tokio::test]
-async fn a_stale_template_is_dropped_only_once_nobody_uses_it() -> Result<()> {
+async fn a_stale_marked_template_is_dropped_only_once_nobody_uses_it() -> Result<()> {
     let admin_url = admin_url()?;
     let current = template::name(&base_url()?).await?;
     let admin = db::connect_session(&admin_url).await?;
@@ -223,12 +229,18 @@ async fn a_stale_template_is_dropped_only_once_nobody_uses_it() -> Result<()> {
     );
     for name in [&unused, &used] {
         create(&admin, name).await?;
+        template::mark(&admin, name).await?;
         scratch::exec(
             &admin,
             &format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false"#),
         )
         .await?;
     }
+    // Built by code from before #34, which clones without the use lock: never swept. Not a real
+    // template, so its guard can drop it however this test ends.
+    let legacy = format!("switchyard_tpl_{}", fingerprint());
+    create(&admin, &legacy).await?;
+    let legacy_guard = scratch::Guard::new(admin_url.clone(), legacy.clone());
     // Another checkout's run cloning from `used`: it holds that template's use lock, shared.
     let user = db::connect_session(&admin_url).await?;
     let key = template::template_key(&used).context("a template name")?;
@@ -251,6 +263,10 @@ async fn a_stale_template_is_dropped_only_once_nobody_uses_it() -> Result<()> {
         exists(&admin, &current).await?,
         "the current template was dropped"
     );
+    assert!(
+        exists(&admin, &legacy).await?,
+        "the unmarked {legacy} was dropped"
+    );
 
     close_and_reap(&admin, user).await?;
     template::sweep_stale(&admin, &current).await?;
@@ -258,6 +274,11 @@ async fn a_stale_template_is_dropped_only_once_nobody_uses_it() -> Result<()> {
         !exists(&admin, &used).await?,
         "{used} outlived its last user"
     );
+    assert!(
+        exists(&admin, &legacy).await?,
+        "the unmarked {legacy} was dropped"
+    );
+    legacy_guard.release().await?;
     admin.close().await?;
     Ok(())
 }

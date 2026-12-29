@@ -1,14 +1,14 @@
 //! A minimal scratch-Postgres harness for `#[cfg(test)]` unit tests *inside* this crate —
 //! needed because `store::instance`'s write methods are `pub(crate)` (I5): an
 //! integration test under `tests/` is a separate crate and can't see them at all, so the
-//! only place they can be exercised is a unit test here. Deliberately a smaller duplicate of
-//! `tests/it/common::ScratchDb` rather than a shared dependency between the two — `tests/` is a
-//! separate compilation unit from the library and can't be imported from it. The lifecycle both
-//! need (naming, the owner lock, the sweep, the drop guard) is two files, `scratch` and
-//! `scratch_owner`, that `tests/it` includes by `#[path]`.
+//! only place they can be exercised is a unit test here. `tests/it/common::ScratchDb` is its
+//! integration-test counterpart (a template copy instead of migrating here); `#[cfg(test)]` code
+//! cannot be imported by `tests/`, so the lifecycle both need (naming, creating, the owner lock,
+//! the sweep, the drop guard) lives in two files, `scratch` and `scratch_owner`, that
+//! `tests/it/common` includes by `#[path]`.
 
 use anyhow::{Context, Result};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::db;
@@ -33,33 +33,10 @@ impl ScratchDb {
             return Ok(None);
         };
 
-        let admin_url = with_db_name(&base_url, "postgres")?;
-        let owner = scratch_owner::owner(&admin_url).await?;
-        let name = scratch::name(scratch::STORE_PREFIX, owner);
-
-        let admin = db::connect(&admin_url)
-            .await
-            .context("connecting to the admin (postgres) database")?;
-        admin
-            .execute(Statement::from_string(
-                admin.get_database_backend(),
-                format!(r#"CREATE DATABASE "{name}""#),
-            ))
-            .await
-            .with_context(|| format!("creating scratch database {name}"))?;
-        // From here on, any `?` drops the database again.
-        let mut guard = scratch::Guard::new(admin_url, name.clone());
-        admin
-            .close()
-            .await
-            .context("closing the admin connection")?;
-
-        let scratch_url = with_db_name(&base_url, &name)?;
-        let conn = db::connect(&scratch_url)
-            .await
-            .with_context(|| format!("connecting to scratch database {name}"))?;
-        guard.attach(&conn);
-        let session = db::connect_session(&scratch_url).await?;
+        // From here on, any `?` drops the database again (the guard).
+        let scratch::Created { conn, url, guard } =
+            scratch::create(&base_url, scratch::STORE_PREFIX, None).await?;
+        let session = db::connect_session(&url).await?;
         let migrated = db::run_migrations_locked(&session).await;
         session
             .close()
@@ -181,6 +158,21 @@ mod tests {
             owner_of(&format!("switchyard_store_test_80000000_{id}")),
             None
         );
+    }
+
+    #[test]
+    fn only_a_broken_session_counts_as_lost() {
+        use super::scratch_owner::connection_lost;
+        use sea_orm::sqlx::Error;
+        let io = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset");
+        assert!(connection_lost(&Error::Io(io)));
+        assert!(connection_lost(&Error::Protocol(
+            "unexpected message".into()
+        )));
+        assert!(connection_lost(&Error::PoolClosed));
+        assert!(connection_lost(&Error::WorkerCrashed));
+        assert!(!connection_lost(&Error::RowNotFound));
+        assert!(!connection_lost(&Error::ColumnNotFound("got".into())));
     }
 
     #[test]

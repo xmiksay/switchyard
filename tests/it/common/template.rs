@@ -3,7 +3,10 @@
 //! the baseline yields a fresh template. A process holds a shared advisory lock on the template
 //! it clones from for its whole life (on the owner session, `scratch_owner::on_owner_session`),
 //! and drops a stale template only when it can take that lock exclusively: nobody uses it any
-//! more. That includes another checkout's template, on purpose — it is cheap to rebuild.
+//! more. That includes another checkout's template, on purpose — it is cheap to rebuild. Only a
+//! template carrying [`MARKER`] is ever dropped: code from before #34 clones without taking the
+//! use lock, so an unmarked (older) template may be in use unseen; `make test-db-clean` removes
+//! those.
 
 use anyhow::{Context, Result};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
@@ -19,6 +22,8 @@ const TEMPLATE_LOCK_KEY: i64 = 0x0A2C_0DE0_7E57;
 /// second is [`template_key`].
 pub const TEMPLATE_USE_CLASS: i32 = 0x5357_0002;
 const PREFIX: &str = "switchyard_tpl_";
+/// The database comment of a template built by code that holds its use lock while cloning.
+pub const MARKER: &str = "switchyard-test-template:v2";
 
 static TEMPLATE: OnceCell<String> = OnceCell::const_new();
 
@@ -52,10 +57,6 @@ fn fingerprint() -> Result<String> {
     Ok(hex[..16].to_owned())
 }
 
-async fn exec(conn: &DatabaseConnection, sql: String) -> Result<()> {
-    scratch::exec(conn, &sql).await
-}
-
 /// The use-lock key of a template name — `None` unless it is exactly `switchyard_tpl_<16 hex>`.
 pub fn template_key(name: &str) -> Option<i32> {
     let fp = name.strip_prefix(PREFIX)?;
@@ -66,12 +67,38 @@ pub fn template_key(name: &str) -> Option<i32> {
     Some(u32::from_str_radix(&fp[..8], 16).ok()? as i32)
 }
 
-/// Drops every template but `current` that no process uses (its use lock can be taken
-/// exclusively) and returns their names. Runs under `TEMPLATE_LOCK_KEY`, so no template is being
-/// built meanwhile.
+/// Sets [`MARKER`] on `name`: its users take the use lock, so a sweep may judge it.
+pub async fn mark(admin: &DatabaseConnection, name: &str) -> Result<()> {
+    scratch::exec(
+        admin,
+        &format!(r#"COMMENT ON DATABASE "{name}" IS '{MARKER}'"#),
+    )
+    .await
+}
+
+/// The databases named like a template that carry [`MARKER`], sorted.
+async fn marked(admin: &DatabaseConnection) -> Result<Vec<String>> {
+    let rows = admin
+        .query_all(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT d.datname FROM pg_database d JOIN pg_shdescription s \
+             ON s.objoid = d.oid AND s.classoid = 'pg_database'::regclass \
+             WHERE d.datname LIKE $1 AND s.description = $2 ORDER BY d.datname",
+            [scratch::like_prefix(PREFIX).into(), MARKER.into()],
+        ))
+        .await
+        .context("listing marked templates")?;
+    rows.iter()
+        .map(|row| row.try_get::<String>("", "datname").map_err(Into::into))
+        .collect()
+}
+
+/// Drops every [`MARKER`]ed template but `current` that no process uses (its use lock can be
+/// taken exclusively) and returns their names. Runs under `TEMPLATE_LOCK_KEY`, so no template is
+/// being built meanwhile.
 pub async fn sweep_stale(admin: &DatabaseConnection, current: &str) -> Result<Vec<String>> {
     let mut dropped = Vec::new();
-    for name in scratch::databases_like(admin, &[scratch::like_prefix(PREFIX)]).await? {
+    for name in marked(admin).await? {
         let Some(key) = template_key(&name).filter(|_| name != current) else {
             continue;
         };
@@ -80,12 +107,12 @@ pub async fn sweep_stale(admin: &DatabaseConnection, current: &str) -> Result<Ve
         }
         // No `FORCE`: a template takes no connections, and a clone in flight blocks the drop.
         let result = async {
-            exec(
+            scratch::exec(
                 admin,
-                format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE false"#),
+                &format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE false"#),
             )
             .await?;
-            exec(admin, format!(r#"DROP DATABASE IF EXISTS "{name}""#)).await
+            scratch::exec(admin, &format!(r#"DROP DATABASE IF EXISTS "{name}""#)).await
         }
         .await;
         scratch::unlock(admin, TEMPLATE_USE_CLASS, key).await?;
@@ -126,9 +153,9 @@ async fn ensure(base_url: &str) -> Result<String> {
     let admin = db::connect_session(&admin_url)
         .await
         .context("connecting to the admin (postgres) database")?;
-    exec(
+    scratch::exec(
         &admin,
-        format!("SELECT pg_advisory_lock({TEMPLATE_LOCK_KEY})"),
+        &format!("SELECT pg_advisory_lock({TEMPLATE_LOCK_KEY})"),
     )
     .await?;
     match sweep_stale(&admin, &name).await {
@@ -139,9 +166,9 @@ async fn ensure(base_url: &str) -> Result<String> {
         Err(e) => eprintln!("warning: sweeping stale test templates failed: {e:#}"),
     }
     let built = build(&admin, base_url, &name).await;
-    let unlocked = exec(
+    let unlocked = scratch::exec(
         &admin,
-        format!("SELECT pg_advisory_unlock({TEMPLATE_LOCK_KEY})"),
+        &format!("SELECT pg_advisory_unlock({TEMPLATE_LOCK_KEY})"),
     )
     .await;
     admin.close().await.context("closing the admin session")?;
@@ -152,12 +179,16 @@ async fn ensure(base_url: &str) -> Result<String> {
 
 async fn build(admin: &DatabaseConnection, base_url: &str, name: &str) -> Result<()> {
     match state(admin, name).await? {
+        // One built by older code stays unmarked: a run of that code may still be cloning it
+        // without the use lock, so no later sweep may judge it (`make test-db-clean` does).
         Some(true) => return Ok(()),
         // A process died halfway through building it: start over.
-        Some(false) => exec(admin, format!(r#"DROP DATABASE "{name}" WITH (FORCE)"#)).await?,
+        Some(false) => {
+            scratch::exec(admin, &format!(r#"DROP DATABASE "{name}" WITH (FORCE)"#)).await?
+        }
         None => {}
     }
-    exec(admin, format!(r#"CREATE DATABASE "{name}""#)).await?;
+    scratch::exec(admin, &format!(r#"CREATE DATABASE "{name}""#)).await?;
     let session = db::connect_session(&super::with_db_name(base_url, name)?).await?;
     let migrated = db::run_migrations_locked(&session).await;
     session
@@ -165,9 +196,11 @@ async fn build(admin: &DatabaseConnection, base_url: &str, name: &str) -> Result
         .await
         .context("closing the template session")?;
     migrated.context("migrating the template")?;
-    exec(
+    // Before it is published (`IS_TEMPLATE`): every clone of a marked template holds its lock.
+    mark(admin, name).await?;
+    scratch::exec(
         admin,
-        format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false"#),
+        &format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false"#),
     )
     .await
 }
