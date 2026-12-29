@@ -8,6 +8,11 @@ export function accessTone(access: Access): Tone {
   return access === "write" ? "write" : "read";
 }
 
+/** A script's or command's declared access: the wire omits it unless it is `read` (#52). */
+export function declaredAccess(def: { access?: Access }): Access {
+  return def.access === "read" ? "read" : "write";
+}
+
 /** An upstream HTTP status: below 400 is fine, no response is neutral. */
 export function httpStatusTone(code: number | null): Tone {
   if (code === null) return "neutral";

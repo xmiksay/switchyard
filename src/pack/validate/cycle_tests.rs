@@ -21,6 +21,8 @@ fn endpoint(items: Vec<PackEndpointItem>) -> PackEndpoint {
 
 fn script(endpoints: &[&str]) -> PackScript {
     PackScript {
+        // Listed by read endpoints (issue #52).
+        access: "read".to_owned(),
         output_schema: serde_json::json!({}),
         kind: "rune".to_owned(),
         source: "()".to_owned(),

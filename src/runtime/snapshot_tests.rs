@@ -110,6 +110,7 @@ fn script_snapshot_includes_its_manifest_instances_and_their_methods() {
     };
     let script_slug: Slug = "script-a".parse().unwrap();
     let script = ScriptDef {
+        access: crate::model::Access::Write,
         output_schema: serde_json::json!({}),
         scope: crate::model::Scope::Space,
         slug: script_slug.clone(),

@@ -145,9 +145,18 @@ the process too. A long command belongs on an endpoint, not behind a script.
 
 ## Idempotence and retries
 
-**Every command is a write** (Rozhodnutí 4/O3): a command's run marks the first write of its
-whole run tree *before* the job goes to a runner, so a hook delivery whose run reached a command
-is **never retried** — not even when it only expired in the queue. Make the script idempotent
-(`state_cas`, an idempotency key in a parameter) if a human may re-run it. An endpoint with a
-`read` write ceiling never lists a command; a script under such an endpoint may still run one
-through its manifest (definer rights, like `api()`).
+A command's run marks the first write of its whole run tree *before* the job goes to a runner —
+whatever the command declares — so a hook delivery whose run reached a command is **never
+retried**, not even when it only expired in the queue. Make the script idempotent (`state_cas`,
+an idempotency key in a parameter) if a human may re-run it.
+
+## Declared access (issue #52)
+
+A command **declares** `access: read | write` (absent: `write`). `read` is the author's claim
+that it changes nothing anywhere (`uname`, `df`, `dig`, `ping`, a report) — the approver reads
+the shell and vouches for it; it is in the version hash, so changing it is a reviewed change.
+One ceiling rule: an endpoint with a `read` write ceiling lists only a `read` command (anything
+else is refused on save and approval, `above_ceiling`), and a script declared `read` runs only a
+`read` command — `command()` of a `write` one fails `not_declared`, like a method above the
+ceiling. A `write` script may run either, its manifest being definer rights. The tool's MCP
+`readOnlyHint` is the declaration.

@@ -133,6 +133,7 @@ async fn a_draft_calls_an_approved_endpoint_only_as_its_author_could() -> Result
             "params": [{"name": "tool", "location": "local", "type": "string",
                         "required": true, "position": 0}],
             "endpoints": ["b"],
+            "access": "read",
             "description": format!("draft by {perms:?}"),
         });
         let (status, body) = w
@@ -169,6 +170,7 @@ async fn a_draft_calls_an_approved_endpoint_only_as_its_author_could() -> Result
 /// script `via-bm-<max>` — `endpoint("bm", "three", ..)` under `max_calls = max`.
 async fn shared_budget_world(w: &World, maxes: &[u32]) -> Result<()> {
     let three = ScriptDef {
+        access: switchyard::model::Access::Read,
         output_schema: serde_json::json!({}),
         scope: Scope::Space,
         slug: slug("three"),

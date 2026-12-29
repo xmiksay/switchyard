@@ -237,3 +237,53 @@ fn a_draft_refuses_unapproved_and_out_of_reach_instances() {
     let (read, write) = with(DraftInstance::Unapproved);
     assert!(read.is_ok() && write.is_ok());
 }
+
+fn script(slug: &str, access: Access) -> crate::model::ScriptDef {
+    crate::model::ScriptDef {
+        scope: crate::model::Scope::Space,
+        slug: slug.parse().unwrap(),
+        source: "1".to_owned(),
+        params: vec![],
+        instances: BTreeSet::from(["crm".parse().unwrap()]),
+        endpoints: BTreeSet::new(),
+        commands: BTreeSet::new(),
+        agents: BTreeSet::new(),
+        budgets: Budgets::default(),
+        description: None,
+        output_schema: serde_json::json!({}),
+        access,
+    }
+}
+
+/// Issue #52, rule 3: a script declared `read` reaches only the read methods of its manifest
+/// instances, refused with the same `kind` as a method above the endpoint's ceiling.
+#[test]
+fn a_read_script_reaches_only_read_methods() {
+    let mut write_call = api_call("call-w");
+    write_call.access = Access::Write;
+    let instance = PlannedInstance::for_tests(
+        "crm",
+        vec![
+            planned(api_call("call-a"), service()),
+            planned(write_call, service()),
+        ],
+    );
+    let plan = EndpointPlan::for_tests(
+        "ep",
+        vec![instance],
+        vec![
+            script("reader", Access::Read),
+            script("writer", Access::Write),
+        ],
+    );
+    let (reader, writer): (Slug, Slug) = ("reader".parse().unwrap(), "writer".parse().unwrap());
+    assert!(resolve(&plan, Some(&reader), &method("crm", "call-a")).is_ok());
+    let err = resolve(&plan, Some(&reader), &method("crm", "call-w")).unwrap_err();
+    assert!(matches!(err, DispatchError::AboveDeclaredAccess { .. }));
+    assert_eq!(err.kind(), "not_declared");
+    assert_eq!(
+        crate::runtime::error_object::of_dispatch_error(&err)["kind"],
+        "not_declared"
+    );
+    assert!(resolve(&plan, Some(&writer), &method("crm", "call-w")).is_ok());
+}

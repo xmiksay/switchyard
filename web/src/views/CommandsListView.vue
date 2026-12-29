@@ -8,6 +8,8 @@ import ScopeBadge from "@/components/ScopeBadge.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
+import StatusPill from "@/components/StatusPill.vue";
+import { accessTone, declaredAccess } from "@/lib/tone";
 import type { Column } from "@/lib/table";
 import type { CommandView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
@@ -19,6 +21,7 @@ onMounted(() => store.fetchList());
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
+  { key: "access", label: "access" },
   { key: "program", label: "first line" },
   { key: "runner", label: "runner labels" },
   { key: "vars", label: "vars" },
@@ -52,6 +55,9 @@ function open(row: CommandView): void {
     </template>
     <template #cell-scope="{ row }">
       <ScopeBadge :item="row" />
+    </template>
+    <template #cell-access="{ row }">
+      <StatusPill :label="declaredAccess(row)" :tone="accessTone(declaredAccess(row))" />
     </template>
     <template #cell-program="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ row.script[0] }}</span>

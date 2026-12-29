@@ -1,5 +1,6 @@
 // Presentation helpers for the approval screen.
-import type { ChangeEntry } from "@/api";
+import type { Access, ChangeEntry } from "@/api";
+import { declaredAccess } from "@/lib/tone";
 
 /** The entries with a change of their own, and the ones only re-pinned by the cascade (T14). */
 export function splitEntries(entries: ChangeEntry[]): { changed: ChangeEntry[]; repinned: ChangeEntry[] } {
@@ -60,4 +61,24 @@ export function runnerLabel(e: Pick<ChangeEntry, "kind" | "pending">): string | 
   return labels.length
     ? `runs a process on a runner with labels ${labels.join(", ")}`
     : "runs a process on any space runner";
+}
+
+/**
+ * A script's or command's declared access as this version changes it (#52) — the approver vouches
+ * for a `read` claim by reading the code. The pack shape omits `access` unless it is `read`, so a
+ * flip shows in the raw diff only as one key appearing or vanishing. `from` is `null` for a new
+ * object, which is worth naming only when it claims `read`. `null`: nothing to say.
+ */
+export function accessChange(
+  e: Pick<ChangeEntry, "kind" | "approved" | "pending">,
+): { from: Access | null; to: Access } | null {
+  if ((e.kind !== "script" && e.kind !== "command") || !isObject(e.pending)) return null;
+  const to = declaredAccess(e.pending);
+  const from = isObject(e.approved) ? declaredAccess(e.approved) : null;
+  if (from === null) return to === "read" ? { from, to } : null;
+  return from === to ? null : { from, to };
+}
+
+function isObject(v: unknown): v is { access?: Access } {
+  return typeof v === "object" && v !== null;
 }

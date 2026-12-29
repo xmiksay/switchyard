@@ -13,7 +13,7 @@ fn every_dispatch_error_serializes_to_its_own_kind() {
     let samples = samples();
     assert_eq!(
         samples.len(),
-        13 + 9,
+        14 + 9,
         "every variant and every delegation kind"
     );
     for err in samples {

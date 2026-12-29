@@ -23,11 +23,14 @@ import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textar
 import { slugError } from "@/lib/slug";
 import {
   hasItem as itemListed,
+  itemsAboveCeiling,
   reachableEndpoints,
   toggleItem as toggleItemIn,
   type ItemKind,
 } from "@/lib/endpointItems";
 import ScopeSelect from "@/components/ScopeSelect.vue";
+import StatusPill from "@/components/StatusPill.vue";
+import { accessTone, declaredAccess } from "@/lib/tone";
 import type { ScopeKind } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
@@ -77,7 +80,7 @@ const scopedInstances = computed(() => instances.items.filter((i) => i.scope ===
 const scopedScripts = computed(() => scripts.items.filter((s) => s.scope === scope.value));
 // A personal endpoint may also nest a space one (its tools then exist only while you may call it).
 const nestable = computed(() => reachableEndpoints(store.items, scope.value, props.slug));
-// Commands are space objects, and every one is a write (a read endpoint never lists one).
+// Commands are space objects; a read endpoint lists only read ones (#52), like scripts.
 const listableCommands = computed(() => (scope.value === "space" ? commands.items : []));
 
 // The nested endpoints' tools, for aliases: read from their plans as they are added.
@@ -99,7 +102,9 @@ watch(
   { immediate: true },
 );
 
-const hasCommand = computed(() => form.value.items.some((it) => "command" in it));
+const aboveCeiling = computed(() =>
+  itemsAboveCeiling(form.value.items, form.value.write_ceiling, { scripts: scopedScripts.value, commands: listableCommands.value }),
+);
 
 function hasItem(kind: ItemKind, slug: string): boolean {
   return itemListed(form.value.items, kind, slug);
@@ -184,7 +189,12 @@ async function submit(apply = false): Promise<void> {
       <DetailSection title="items">
         <p class="mb-3 text-xs text-ink-dim">
           An instance exposes every method of its service (those above the write ceiling are filtered out); a script exposes
-          itself; a nested endpoint every tool it has, under its own ceiling and aliases.
+          itself; a nested endpoint every tool it has, under its own ceiling and aliases. A script or command declared
+          write is refused under a read ceiling.
+        </p>
+        <p v-if="aboveCeiling.length" class="mb-3 text-xs text-error">
+          declared write, above the read ceiling: {{ aboveCeiling.join(", ") }} — set the write ceiling to write or
+          remove them
         </p>
         <div class="grid grid-cols-4 gap-4">
           <div class="flex flex-col gap-1.5">
@@ -211,6 +221,7 @@ async function submit(apply = false): Promise<void> {
                 @change="toggleItem('script', sc.slug, ($event.target as HTMLInputElement).checked)"
               />
               <span class="font-mono">{{ sc.slug }}</span>
+              <StatusPill :label="declaredAccess(sc)" :tone="accessTone(declaredAccess(sc))" />
             </label>
             <p v-if="scopedScripts.length === 0" class="text-xs text-ink-faint italic">none in this scope</p>
           </div>
@@ -238,11 +249,9 @@ async function submit(apply = false): Promise<void> {
                 @change="toggleItem('command', c.slug, ($event.target as HTMLInputElement).checked)"
               />
               <span class="font-mono">{{ c.slug }}</span>
+              <StatusPill :label="declaredAccess(c)" :tone="accessTone(declaredAccess(c))" />
             </label>
             <p v-if="listableCommands.length === 0" class="text-xs text-ink-faint italic">space only</p>
-            <p v-if="hasCommand && form.write_ceiling === 'read'" class="text-xs text-error">
-              a command is a write: set the write ceiling to write
-            </p>
           </div>
         </div>
       </DetailSection>

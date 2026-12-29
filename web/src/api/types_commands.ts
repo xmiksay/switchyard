@@ -1,5 +1,5 @@
 // Commands (roadmap Fáze 4, Fáze 6) — mirrors `src/pack/command.rs` and `src/server/api/commands.rs`.
-import type { ParamType, ScopeFields } from "./types";
+import type { Access, ParamType, ScopeFields } from "./types";
 import type { RunOutcome, RunStatus } from "./types_runs";
 
 export interface PackCommandParam {
@@ -34,6 +34,8 @@ export interface PackCommand {
   output_schema: Record<string, unknown> | boolean;
   /** State keys read as `SY_STATE_*` variables and written through `$SY_STATE`. */
   state?: { read?: string[]; write?: string[] };
+  /** Declared access (#52): absent = `write` (the server sends it only when `read`). */
+  access?: Access;
 }
 
 /** A setup step (Fáze 7): a git checkout with an instance's credential, or shell lines. */

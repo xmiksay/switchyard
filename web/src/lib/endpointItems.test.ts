@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aliasKey, aliasTarget, hasItem, reachableEndpoints, toggleItem } from "./endpointItems";
+import { aliasKey, aliasTarget, hasItem, itemsAboveCeiling, reachableEndpoints, toggleItem } from "./endpointItems";
 
 describe("endpoint items", () => {
   it("toggles an instance and a script independently, keeping order", () => {
@@ -63,5 +63,22 @@ describe("command items and aliases", () => {
     expect(hasItem(items, "command", "dig")).toBe(true);
     expect(hasItem(items, "script", "dig")).toBe(false);
     expect(aliasTarget(aliasKey({ command: "dig" }))).toEqual({ command: "dig" });
+  });
+});
+
+describe("itemsAboveCeiling", () => {
+  const defs = {
+    scripts: [{ slug: "w" }, { slug: "r", access: "read" as const }],
+    commands: [{ slug: "dig", access: "read" as const }, { slug: "deploy", access: "write" as const }],
+  };
+  const items = [{ script: "w" }, { script: "r" }, { command: "dig" }, { command: "deploy" }, { instance: "crm" }];
+
+  it("names the listed write scripts and commands under a read ceiling", () => {
+    expect(itemsAboveCeiling(items, "read", defs)).toEqual(["script w", "command deploy"]);
+  });
+
+  it("names nothing under a write ceiling or when nothing write is listed", () => {
+    expect(itemsAboveCeiling(items, "write", defs)).toEqual([]);
+    expect(itemsAboveCeiling([{ script: "r" }, { command: "dig" }], "read", defs)).toEqual([]);
   });
 });

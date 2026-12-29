@@ -7,7 +7,8 @@
 //! - a script's `api(instance, method, ..)` ([`CallName::Method`], `caller_script = Some`): the
 //!   instance must be in the script's manifest (`plan.script_instances`) and the method one the
 //!   plan planned for that instance under this endpoint's write ceiling — I1's data structure;
-//!   a name outside it never reaches HTTP. A manifest instance whose service was deleted is
+//!   a name outside it never reaches HTTP. A script declared `read` reaches only `read` methods
+//!   (issue #52). A manifest instance whose service was deleted is
 //!   `service_deleted`, whatever the method.
 //! - a directly-invoked tool ([`CallName::Tool`], `caller_script = None`), resolved against the
 //!   plan's own tools (aliases applied). A script tool cannot be dispatched directly — running a
@@ -24,7 +25,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::http::{CallResponse, SendParams, SsrfPolicy, UpstreamPool};
-use crate::model::Slug;
+use crate::model::{Access, Slug};
 use crate::project::CompiledProjection;
 use crate::resolve::EndpointPlan;
 use crate::resolve::plan::{PlannedApiCall, PlannedInstance, ToolTarget};
@@ -175,7 +176,13 @@ fn resolve_name<'a>(
                     instance: instance.as_str().to_owned(),
                 });
             }
-            plan.method(&instance, &method).ok_or_else(not_declared)
+            let found = plan.method(&instance, &method).ok_or_else(not_declared)?;
+            if found.1.api_call.access == Access::Write && plan.script_reads_only(script) {
+                return Err(DispatchError::AboveDeclaredAccess {
+                    name: name.to_string(),
+                });
+            }
+            Ok(found)
         }
         (None, CallName::Tool(tool)) => {
             let tool = plan.tool(tool).ok_or_else(not_declared)?;

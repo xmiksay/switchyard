@@ -36,6 +36,7 @@ pub(crate) fn command_to_pack(c: &CommandDef) -> PackCommand {
         setup: c.setup.clone(),
         output_schema: c.output_schema.clone(),
         state: c.state.clone(),
+        access: super::access_to_str(c.access).to_owned(),
         env_from: None,
     }
 }
@@ -90,5 +91,6 @@ pub(crate) fn command_from_pack(
         setup: c.setup.clone(),
         output_schema: c.output_schema.clone(),
         state: c.state.clone(),
+        access: super::access_from_str(&c.access)?,
     })
 }

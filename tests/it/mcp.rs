@@ -76,6 +76,17 @@ async fn tools_list_returns_exactly_the_tag_selected_tools_with_fixed_params_abs
     );
     assert_eq!(get_item["inputSchema"]["required"], json!(["id"]));
 
+    // Issue #52: every tool's readOnlyHint is its declared access — the demo endpoint's
+    // api_calls and its script are all declared `read`, so `invoke` is read-only too.
+    for tool in tools {
+        assert_eq!(
+            tool["annotations"]["readOnlyHint"],
+            json!(true),
+            "{}",
+            tool["name"]
+        );
+    }
+
     h.db.teardown().await
 }
 

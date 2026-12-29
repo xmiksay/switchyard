@@ -142,7 +142,16 @@ until `exp − 60 s`, purged on logout/revoke/`invalid_grant`).
 
 **Endpoints are explicit item lists** (`endpoint_items`: whole instances, scripts and nested
 endpoints; tag expressions are gone, tags are labels). A method above the write ceiling is not a
-tool, and a script under that endpoint cannot call it either. Two items offering a tool of the
+tool, and a script under that endpoint cannot call it either. **Access is declared** (#52,
+[`approvals.md`](../docs/approvals.md#deklarovaný-přístup-52)): api_calls, scripts and commands
+carry `access: read|write` (scripts/commands m0018, default `write`; in a version's content and a
+pack only when `read`, so old hashes hold), an agent is always `write`. One ceiling rule: a script
+or command declared above the endpoint's ceiling is refused (`ResolveError::AboveCeiling`, pack
+validation on save/approval); a `read` script naming an agent is refused; a run of a `read`
+script dispatches no write (`api()`/`command()`/`endpoint()` of a write, any `agent()`/
+`agent_send()` → `not_declared`; `EndpointPlan::script_reads_only`, `target_access`), `state_*`
+is no write, and a trigger's package plan has no ceiling. `tools/list` carries
+`annotations.readOnlyHint` from `EndpointPlan::target_access`. Two items offering a tool of the
 same name collide unless one is aliased (`AliasTarget::Method{instance, method}`, `Script`,
 `EndpointTool{endpoint, tool}`). Deleting an instance or script an endpoint lists is refused
 (`RESTRICT`), naming the endpoint; deleting an endpoint still nested or called in the space too
@@ -200,7 +209,9 @@ A `command` is shell lines a **runner** runs as one `/bin/sh -e` script; params 
 as env variables** (never text), plus `env`, the scope variables it names in `vars` (Fáze 12), a
 mandatory `runner: {labels}` (in the hash) and limits. Space commands are versioned, personal
 ones run only on their owner's runners. **The server spawns no process** (`AppState::commands` =
-`exec::RunnerExecutor`; `LocalExecutor` + `__exec` live in the daemon). Every command is a write.
+`exec::RunnerExecutor`; `LocalExecutor` + `__exec` live in the daemon). A command declares
+`access` (#52, default `write`); its run marks the first write before the job leaves whatever it
+declares.
 `command::render` → `Rendered {argv, params_env}` (preview, test, run); runner and server both
 mask. Runs: `queued → dispatched → running`, `expired` (no runner within `queue_ttl`),
 `interrupted` (runner gone); live output in `run_events` / `RunEvent::Output`. Drafts: only an
@@ -231,7 +242,7 @@ target or secret; `plugin::uninstall` tombstones by provenance, an approval swee
 O2: `verify.challenge`; O3: a `token` in the path (`placement = path_prefix`, only the wire URL).
 
 **The forge agent (Fáze 10, [Rozhodnutí 10](../docs/roadmap_done.md#rozhodnutí-10)) replaces `agent`.**
-The `github`/`gitlab` plugins (1.1.0) bring only building blocks: comment/list api_calls,
+The `github`/`gitlab` plugins (1.2.0 since #52: normalizers declared `read`) bring only building blocks: comment/list api_calls,
 normalizers with an `output_schema` (`newly_assigned`, `newly_labeled`, comment/note text,
 branches; `plugin::manifest_check` refuses `commands`, `agents` and `skills` in a manifest) and GitHub's `github-git` instance for checkouts
 (GitLab's `gitlab` instance serves both). The agent, its skill and the hook handler are the
@@ -357,7 +368,7 @@ deployment manifests live here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from`, #52 `m0018_declared_access` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

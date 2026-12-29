@@ -41,7 +41,8 @@ fn next_dispatch(e: &DispatchError) -> Option<DispatchError> {
     use DispatchError::*;
     let (i, m) = (s("i"), s("m"));
     match e {
-        NotDeclared { .. } => Some(NotAnApiCall { name: s("a") }),
+        NotDeclared { .. } => Some(AboveDeclaredAccess { name: s("a") }),
+        AboveDeclaredAccess { .. } => Some(NotAnApiCall { name: s("a") }),
         NotAnApiCall { .. } => Some(ServiceDeleted { instance: i }),
         ServiceDeleted { .. } => Some(UnapprovedInstance {
             instance: i,

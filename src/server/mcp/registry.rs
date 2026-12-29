@@ -24,9 +24,21 @@ pub fn tool_list(plan: &EndpointPlan, who: &crate::authz::Principal) -> Value {
         .visible_tools(who)
         .map(|tool| tool_descriptor(plan, tool))
         .collect();
-    tools.push(invoke_descriptor());
+    // `invoke` reaches every tool above: read-only exactly when all of them are.
+    let all_read = plan
+        .visible_tools(who)
+        .all(|t| plan.target_access(&t.target) == Access::Read);
+    let mut invoke = invoke_descriptor();
+    invoke["annotations"] = read_only_hint(all_read);
+    tools.push(invoke);
     tools.push(list_tools_descriptor());
     json!({ "tools": tools })
+}
+
+/// MCP tool `annotations` from a declared access (issue #52): `readOnlyHint` only —
+/// `destructiveHint` is not declared anywhere, so it is left to the client's default.
+fn read_only_hint(read_only: bool) -> Value {
+    json!({ "readOnlyHint": read_only })
 }
 
 fn tool_descriptor(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
@@ -34,6 +46,7 @@ fn tool_descriptor(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
         "name": tool.name,
         "description": describe(plan, tool),
         "inputSchema": tool.input_schema,
+        "annotations": read_only_hint(plan.target_access(&tool.target) == Access::Read),
     });
     if let Some(schema) = output_schema(plan, &tool.target) {
         d["outputSchema"] = schema.clone();
@@ -143,7 +156,8 @@ fn list_tools_descriptor() -> Value {
         "description": "Lists every tool this endpoint exposes, with its description and input \
             schema — the same information tools/list returns, callable as an ordinary tool call \
             when a client doesn't re-run tools/list mid-session.",
-        "inputSchema": { "type": "object", "properties": {}, "required": [] }
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "annotations": read_only_hint(true),
     })
 }
 
@@ -280,10 +294,49 @@ mod tests {
             endpoints: Default::default(),
             commands: Default::default(),
             agents: Default::default(),
+            access: Access::Write,
         };
         plan.scripts.insert(script.slug.clone(), script);
         let tool = planned_tool("compose", ToolTarget::Script("compose".parse().unwrap()));
         assert_eq!(describe(&plan, &tool), "script: compose");
+    }
+
+    /// Issue #52: every tool carries `readOnlyHint` from its declared access; `invoke` is
+    /// read-only only while every tool it reaches is.
+    #[test]
+    fn tools_carry_read_only_hints_from_their_declared_access() {
+        let hint = |list: &Value, name: &str| {
+            list["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == name)
+                .map(|t| t["annotations"]["readOnlyHint"].clone())
+                .unwrap()
+        };
+        let who = crate::authz::Principal::cli();
+        let mut plan = empty_plan();
+        let list = tool_list(&plan, &who);
+        assert_eq!(hint(&list, "get-item"), json!(true));
+        assert_eq!(hint(&list, INVOKE_TOOL_NAME), json!(true));
+        assert_eq!(hint(&list, LIST_TOOLS_NAME), json!(true));
+
+        plan.instances
+            .get_mut(&"demo".parse().unwrap())
+            .unwrap()
+            .methods
+            .get_mut(&"get-item".parse().unwrap())
+            .unwrap()
+            .api_call
+            .access = Access::Write;
+        plan.tools.push(planned_tool(
+            "an-agent",
+            ToolTarget::Agent("a".parse().unwrap()),
+        ));
+        let list = tool_list(&plan, &who);
+        assert_eq!(hint(&list, "get-item"), json!(false));
+        assert_eq!(hint(&list, "an-agent"), json!(false));
+        assert_eq!(hint(&list, INVOKE_TOOL_NAME), json!(false));
     }
 
     #[test]

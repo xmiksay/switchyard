@@ -35,6 +35,7 @@ fn reports_every_failure_at_once() {
     pack.scripts.insert(
         "script-a".to_owned(),
         PackScript {
+            access: "write".to_owned(),
             output_schema: serde_json::json!({}),
             kind: "rune".to_owned(),
             source: "()".to_owned(),

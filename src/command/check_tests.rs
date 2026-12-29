@@ -25,6 +25,7 @@ pub(crate) fn param(name: &str, ty: ParamType, required: bool) -> CommandParam {
 
 pub(crate) fn def(script: &[&str], params: Vec<CommandParam>) -> CommandDef {
     CommandDef {
+        access: crate::model::Access::Write,
         scope: Scope::Space,
         slug: "dig".parse().unwrap(),
         description: None,

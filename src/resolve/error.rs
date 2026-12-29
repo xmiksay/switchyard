@@ -106,8 +106,17 @@ pub enum ResolveError {
     #[error("agent {agent:?}: {message}")]
     Agent { agent: String, message: String },
 
+    /// One ceiling rule (issue #52): an item declared above the endpoint's write ceiling.
     #[error(
-        "endpoint {endpoint:?} lists command {command:?}, which is a write; it needs write_ceiling write"
+        "endpoint {endpoint:?} lists {kind} {item:?}, which is declared write; it needs write_ceiling write"
     )]
-    CommandAboveCeiling { endpoint: String, command: String },
+    AboveCeiling {
+        endpoint: String,
+        kind: &'static str,
+        item: String,
+    },
+
+    /// An agent is always a write: a script declared `read` cannot start one (issue #52).
+    #[error("script {script:?} is declared read but names agents; an agent is always a write")]
+    ReadScriptNamesAgent { script: String },
 }

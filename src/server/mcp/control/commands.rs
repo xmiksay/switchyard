@@ -12,7 +12,7 @@ use crate::server::api::dto::CommandCreate;
 use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
-use super::schema::{slug_schema, with_slug};
+use super::schema::{access_schema, slug_schema, with_slug};
 use super::schema_exec::{
     command_params_schema, output_schema_schema, runner_schema, setup_schema, state_schema,
     vars_schema, wait_schema,
@@ -54,7 +54,8 @@ fn pack_command_schema() -> Value {
             "max_output_bytes": {"type": "integer", "default": 65536},
             "setup": setup_schema(),
             "output_schema": output_schema_schema("command"),
-            "state": state_schema()
+            "state": state_schema(),
+            "access": access_schema("command")
         },
         "required": ["script", "runner", "max_duration_ms", "queue_ttl_ms", "output_schema"]
     })
@@ -115,8 +116,9 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "command.create",
-            "description": "Define a command: shell lines a runner runs as one tool (every \
-                command is a write; an endpoint with a `read` ceiling never lists one). \
+            "description": "Define a command: shell lines a runner runs as one tool (declared \
+                `write` unless `access: read`; an endpoint with a `read` ceiling lists only a \
+                `read` one). \
                 Personal: saved at once, runs on your own runners. scope space: a draft an \
                 approver approves in the UI. List it in an endpoint's items ({\"command\": \
                 slug}) to expose it; check it with command.preview and command.test first.",

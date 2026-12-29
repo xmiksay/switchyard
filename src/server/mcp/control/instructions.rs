@@ -23,7 +23,7 @@ not create or change them.
 `agent()` of its `commands`/`agents` manifests.
 - **command** — shell lines a runner runs as one `/bin/sh -e` script (never on the server). \
 Params reach it only as environment variables, `runner` (labels) is mandatory, and its value is \
-strict JSON written to `$SY_RESULT`, checked against `output_schema`. Every command is a write.
+strict JSON written to `$SY_RESULT`, checked against `output_schema`.
 - **skill** — text (`SKILL.md` plus files) an agent gets in its workspace, or an MCP prompt of \
 an endpoint that lists it.
 - **agent** — Claude Code on a runner with the `endpoints` it reaches over MCP, its `skills` and \
@@ -32,8 +32,14 @@ an endpoint that lists it.
 - **endpoint** — an explicit list of `items` (`{\"instance\": ..}` exposes every method of \
 the instance as a tool; `{\"script\": ..}` and `{\"command\": ..}` one tool each; \
 `{\"skill\": ..}` an MCP prompt; `{\"endpoint\": ..}` nests another endpoint) at \
-`/mcp/{that endpoint's slug}`, plus a write ceiling (methods above it are not tools; a command \
-is never under a `read` ceiling) and a budget.
+`/mcp/{that endpoint's slug}`, plus a write ceiling (methods above it are not tools; a script or \
+command declared above it is refused) and a budget.
+
+A script or command **declares** its `access`: `write` (the default) or `read`, a claim the \
+approver checks against its code. An agent is always a write. A run of a `read` script dispatches \
+no write — no write method, write command or write endpoint tool, no `agent()` or \
+`agent_send()` (refused `not_declared`); `state_*` is not a write. Every tool's \
+`annotations.readOnlyHint` comes from its declared access.
 
 ## Narrowing what a caller sees
 

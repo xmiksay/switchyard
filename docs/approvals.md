@@ -251,7 +251,8 @@ Script-facing strana je v [`scripting_commands.md`](scripting_commands.md).
   by ho autor spustil v produkci (B1): `approver`/`admin`, nebo `call` na schválený endpoint,
   který command uvádí. Přímý test-run schváleného commandu (`/api/commands/{slug}/test`) smí
   `approver`/`admin`.
-- **O3 — každý command je zápis.** Endpoint se stropem `read` command neuvede (plán i pack
+- **O3 — každý command je zápis** (nahrazeno [deklarovaným přístupem](#deklarovaný-přístup-52):
+  command deklaruje `read`/`write`, výchozí `write`). Endpoint se stropem `read` command neuvede (plán i pack
   validace to odmítnou); skript pod takovým endpointem ho přes svůj manifest volat smí
   (definer rights, jako `api()`). Run commandu označí první zápis (`runs.first_write_at`, celý
   strom) **před spawnem**, fail-closed: neuložená značka = proces se nespustí. Doručení hooku se
@@ -383,3 +384,36 @@ a otázky jsou v [`roadmap_done.md`](roadmap_done.md#rozhodnutí-12). Pro schval
   plány ani import packu. `permission_mode: bypassPermissions` je povolený stejně jako v `/api`.
 - **Prompty a skills z MCP** se ukládají doslova; ochranou proti prompt injection je schválení
   (approver vidí celý prompt v diffu) a pevný dosah agenta (`endpoints`, runner), ne filtr obsahu.
+
+## Deklarovaný přístup (#52)
+
+Issue #52 (z produkčního testu: skript `cron-host-info` pod endpointem se stropem `read` spustil
+command). Strop platil pro `api()`, ne pro `command()`/`agent()` (definer rights), a skript ani
+command nemohl říct, že jen čte.
+
+- **Přístup je deklarace autora, ne odvození.** `access: read | write` mají api_call (jako
+  dosud), skript a command (nově, sloupec m0018, výchozí `write`, existující řádky `write`).
+  Agent je vždy `write`, deklarovat nejde. Ve space za deklaraci ručí approver, který čte Rune
+  nebo shell; `access` je v hashi verze, změna je tedy schvalovaná změna. Analýza AST skriptu
+  ani manifestů se nedělá (složitá nebo tak konzervativní, že by jen šuměla; shell analyzovat
+  nejde).
+- **Hash zůstává.** Obsah verze nese `access` jen když je `read` (chybí = `write`, jako
+  `runner.image`), takže žádná schválená verze nemění hash. Pack se chová stejně.
+- **Jedno pravidlo stropu.** Endpoint odmítne skript nebo command deklarovaný nad svým
+  `write_ceiling` (`above_ceiling`; plán, pack validace při uložení i schválení). Metoda nad
+  stropem dál jen není tool. Skript `read`, jehož manifest jmenuje agenta, se odmítne.
+- **Run toolu `read` nedispatchuje nic `write`:** `api()` na metodu `write`, `command()` commandu
+  `write`, `endpoint()` na tool `write` a jakékoli `agent()`/`agent_send()` skončí
+  `not_declared` — stejný druh jako metoda nad stropem. `agent_status()` a `state_*` nejsou zápis
+  (jako u pravidla opakování hooku). Deklarace se tak navzájem drží poctivé.
+- **Triggery beze změny:** hook a rozvrh plánují skript jako balíček bez stropu
+  (`PlanKind::Script`) a smí spustit skript `write`.
+- **Osobní definice** se neschvalují: deklarace je tvrzení vlastníka a váže jen jeho endpointy.
+- **MCP:** každý tool má `annotations.readOnlyHint` z deklarace (agent `false`; `invoke` `true`
+  jen když jsou `read` všechny tooly endpointu, `list_tools` `true`). `destructiveHint` ne.
+  OpenAPI operace nese `x-access`, náhled plánu (`/api/endpoints/{slug}/plan`) `access` u toolu.
+- **Konzervativně:** run commandu dál označí první zápis před předáním runneru i u commandu
+  `read` (doručení hooku se po commandu neopakuje). Vnořený endpoint dál přispívá svými tooly
+  pod vlastním stropem; run skriptu `read` je přes `endpoint()` volat smí jen `read`.
+- **Upgrade:** endpoint se stropem `read`, který uvádí skript, po migraci neprojde plánem, dokud
+  skript nedostane `access: read` (schválenou změnou) nebo endpoint strop `write`.

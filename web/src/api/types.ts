@@ -184,6 +184,9 @@ export interface PackScript {
   /** The JSON Schema the script's value must conform to (mandatory since Fáze 11; `{}` or `true`
    * = any, `false` = none). */
   output_schema: Record<string, unknown> | boolean;
+  /** Declared access (#52): absent = `write` (the server sends it only when `read`). A `read`
+   * script may dispatch nothing declared `write` and name no agent. */
+  access?: Access;
 }
 export interface ScriptView extends PackScript, ScopeFields {
   slug: string;
@@ -230,6 +233,8 @@ export interface ToolView {
   target_slug: string;
   /** For a method: the instance it goes through; for a nested tool: its name there. */
   instance?: string;
+  /** The declared access (always present; an agent is always `write`). */
+  access: Access;
   budgets: BudgetsView;
 }
 

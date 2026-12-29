@@ -16,6 +16,8 @@ import ErrorState from "@/components/ErrorState.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import CommandTestPanel from "@/components/CommandTestPanel.vue";
+import StatusPill from "@/components/StatusPill.vue";
+import { accessTone, declaredAccess } from "@/lib/tone";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 
 const props = defineProps<{ slug: string }>();
@@ -59,6 +61,7 @@ async function remove(apply = false): Promise<void> {
           <RouterLink :to="`/commands/${command.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
           <ConfirmButton label="delete" :pending="deleting" :alt="session.me?.can_apply && command?.scope === 'space' ? 'delete now' : undefined" @confirm="remove()" @confirm-alt="remove(true)" />
         </template>
+        <StatusPill :label="declaredAccess(command)" :tone="accessTone(declaredAccess(command))" />
         <ScopeBadge :item="command" />
       </template>
     </PageHeader>

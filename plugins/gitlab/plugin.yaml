@@ -1,7 +1,7 @@
 # GitLab (docs/plugins.md): the REST API v4 of gitlab.com or a self-hosted instance (base_url),
 # project webhooks with a secret token, and a normalizer for their deliveries.
 plugin: gitlab
-version: 1.1.0
+version: 1.2.0
 description: GitLab REST API v4 (issues, merge requests, notes), project webhooks and event normalization; gitlab.com or self-hosted.
 setup: |
   1. Self-hosted GitLab: set base_url to its origin (https://gitlab.example.com).
@@ -158,6 +158,7 @@ pack:
           - {name: body, path: "$[*].body", cardinality: many}
   scripts:
     gitlab-normalize:
+      access: read
       description: >-
         Turns a gitlab-events delivery (event() as JSON text) into a stable shape: the project,
         the issue or merge request, the note text, assignees and labels (with the ones this

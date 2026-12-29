@@ -52,6 +52,7 @@ pack:
     example: {service: example}
   scripts:
     example-normalize:
+      access: read
       source: |
         let e = json_parse(event)?;
         let b = e["body"];

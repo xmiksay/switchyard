@@ -275,6 +275,7 @@ fn to_active_model(script: &ScriptDef, id: Uuid, version_id: Option<Uuid>) -> sc
         max_pages: Set(b.max_pages.map(|v| v as i32)),
         max_concurrency: Set(b.max_concurrency.map(|v| v as i32)),
         output_schema: Set(script.output_schema.clone()),
+        access: Set(crate::store::access_to_str(script.access).to_owned()),
         ..Default::default()
     }
 }
@@ -301,6 +302,7 @@ fn to_model(
         },
         description: row.description,
         output_schema: row.output_schema,
+        access: crate::store::str_to_access(&row.access)?,
         endpoints: Default::default(),
         commands: Default::default(),
         agents: Default::default(),

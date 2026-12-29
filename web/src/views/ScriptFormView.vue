@@ -19,13 +19,16 @@ import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import StringListEditor from "@/components/form/StringListEditor.vue";
 import ParamEditor from "@/components/form/ParamEditor.vue";
+import AccessField from "@/components/form/AccessField.vue";
 import BudgetsEditor from "@/components/form/BudgetsEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import { accessTone, declaredAccess } from "@/lib/tone";
+import StatusPill from "@/components/StatusPill.vue";
 import { parseJsonField } from "@/lib/agents";
 import ScopeSelect from "@/components/ScopeSelect.vue";
-import type { ScopeKind } from "@/api";
+import type { Access, ScopeKind } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
@@ -41,7 +44,7 @@ function toggleCommand(slug: string, on: boolean): void {
 }
 
 function blank(): PackScript {
-  return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [], output_schema: {} };
+  return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [], output_schema: {}, access: "write" };
 }
 
 function toggleEndpoint(slug: string, on: boolean): void {
@@ -66,7 +69,8 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      form.value = { ...existing };
+      // Absent on the wire means write; keep it explicit so a read → write edit sends "write".
+      form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
       schemaText.value = JSON.stringify(existing.output_schema, null, 2);
     }
@@ -84,6 +88,11 @@ function applySchema(): string[] {
   form.value.output_schema = schema.value;
   return [];
 }
+
+const access = computed({
+  get: () => declaredAccess(form.value),
+  set: (v: Access) => (form.value.access = v),
+});
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 
@@ -144,6 +153,7 @@ async function submit(apply = false): Promise<void> {
           <FormField label="tags">
             <StringListEditor v-model="form.tags" placeholder="tag" />
           </FormField>
+          <AccessField v-model="access" kind="script" />
         </div>
       </DetailSection>
 
@@ -191,8 +201,8 @@ async function submit(apply = false): Promise<void> {
 
       <DetailSection v-if="scope === 'space'" title="commands">
         <p class="mb-3 text-xs text-ink-dim">
-          The commands `command("slug", #{..})` may run — each as a child run, a process on the server. Every command is a
-          write. Only a space script names commands.
+          The commands `command("slug", #{..})` may run — each as a child run, a process on a runner. A read script
+          may run only read commands. Only a space script names commands.
         </p>
         <div class="flex flex-col gap-1.5">
           <label v-for="c in commands.items" :key="c.slug" class="flex items-center gap-2 text-sm text-ink-dim">
@@ -203,6 +213,7 @@ async function submit(apply = false): Promise<void> {
               @change="toggleCommand(c.slug, ($event.target as HTMLInputElement).checked)"
             />
             <span class="font-mono">{{ c.slug }}</span>
+            <StatusPill :label="declaredAccess(c)" :tone="accessTone(declaredAccess(c))" />
             <span class="font-mono text-xs text-ink-faint">{{ c.script[0] }}</span>
           </label>
           <p v-if="commands.items.length === 0" class="text-xs text-ink-faint italic">no commands</p>

@@ -66,6 +66,7 @@ mod commands_hooks;
 mod commands_packs;
 mod commands_result;
 mod credential_path_prefix;
+mod declared_access;
 mod delegation;
 mod draft_runs;
 mod draft_runs_closure;

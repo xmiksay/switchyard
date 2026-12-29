@@ -55,6 +55,7 @@ pub fn param(name: &str, required: bool) -> CommandParam {
 
 pub fn command(name: &str, script: &[&str], params: Vec<CommandParam>) -> CommandDef {
     CommandDef {
+        access: switchyard::model::Access::Write,
         scope: Scope::Space,
         slug: slug(name),
         description: None,

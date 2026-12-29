@@ -1,5 +1,5 @@
 //! `command(slug, args)` from a script (roadmap Fáze 4, R4/T8): the manifest (I1 — only the commands
-//! in the script's `commands`), one call of the calling run's budget, then a child run of the
+//! in the script's `commands`), a script declared `read` runs only a `read` command (issue #52), one call of the calling run's budget, then a child run of the
 //! command's package plan (`channel = script`, `target_kind = command`) — the same tree, Stop,
 //! review lineage and event stream as `endpoint()`. A draft follows its command's draft rules
 //! (Rozhodnutí 4/O2) inside that child.
@@ -13,13 +13,14 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::model::Slug;
+use crate::model::{Access, Slug};
 use crate::resolve::EndpointPlan;
+use crate::resolve::plan::ToolTarget;
 use crate::store::{RunChannel, RunOutcome, RunState};
 
 use super::budget::BudgetMeter;
 use super::child::ChildCall;
-use super::error_object::refusal;
+use super::error_object::{read_only_refusal, refusal};
 use super::run::RunLink;
 
 pub(crate) async fn script_command(
@@ -51,6 +52,11 @@ pub(crate) async fn script_command(
         return Err(not_declared());
     }
     let package = plan.command_plans.get(&slug).ok_or_else(not_declared)?;
+    if plan.script_reads_only(script)
+        && package.target_access(&ToolTarget::Command(slug.clone())) == Access::Write
+    {
+        return Err(read_only_refusal(&format!("command {command:?}")));
+    }
     if meter.reserve_calls(1).is_err() {
         return Err(refusal(
             "budget_exceeded",

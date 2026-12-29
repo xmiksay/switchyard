@@ -153,7 +153,8 @@ pub(crate) fn draft_refusal(plan: &EndpointPlan, endpoint: &Slug) -> Option<Stri
 /// manifest (I1), the rights (R2d/O1: an approved space script's manifest is definer rights; a
 /// personal script reaching a space endpoint needs its owner's `call`; a draft follows §4/B1), the
 /// tool as the endpoint exposes it (its ceiling and aliases — an aliased tool is not reachable
-/// under its original name), then a child run. The budget is shared (roadmap "Rozhodnutí 2d"):
+/// under its original name; only a `read` one from a script declared `read`, issue #52), then a
+/// child run. The budget is shared (roadmap "Rozhodnutí 2d"):
 /// `endpoint()` itself takes one call of the calling run, the child runs within the tighter of
 /// what is left of it and the tool's own budgets, and its calls, bytes and pages are charged back
 /// when it ends — the whole tree stays inside the caller's limits. `Err` is the error object the
@@ -205,11 +206,18 @@ pub(crate) async fn script_endpoint(
             &format!("the script's owner may not call endpoint {endpoint:?}"),
         ));
     }
-    if nested.visible_tool(tool, &spec.who).is_none() {
+    let Some(target) = nested.visible_tool(tool, &spec.who) else {
         return Err(refusal(
             "unknown_tool",
             &format!("endpoint {endpoint:?} has no tool {tool:?}"),
         ));
+    };
+    if plan.script_reads_only(script)
+        && nested.target_access(&target.target) == crate::model::Access::Write
+    {
+        return Err(super::error_object::read_only_refusal(&format!(
+            "tool {tool:?} of endpoint {endpoint:?}"
+        )));
     }
     if meter.reserve_calls(1).is_err() {
         return Err(refusal(

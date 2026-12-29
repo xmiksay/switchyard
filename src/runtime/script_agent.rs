@@ -20,7 +20,7 @@ use crate::store::{RunChannel, RunTargetKind, RunVisibility};
 
 use super::body::WRITE_NOT_MARKED;
 use super::budget::BudgetMeter;
-use super::error_object::refusal;
+use super::error_object::{read_only_refusal, refusal};
 use super::run::{ParentRun, RunLink, RunSpec};
 use crate::script::bridge::AgentOp;
 
@@ -34,6 +34,21 @@ pub(crate) async fn serve(
     script: &Slug,
     op: AgentOp,
 ) -> Result<Value, Value> {
+    // An agent is always a write (issue #52): a script declared `read` neither starts one nor
+    // writes into a session (one it started while it was still declared `write`).
+    if plan.script_reads_only(script) {
+        match &op {
+            AgentOp::Start { agent, .. } => {
+                return Err(read_only_refusal(&format!("agent {agent:?}")));
+            }
+            AgentOp::Send { session_id, .. } => {
+                return Err(read_only_refusal(&format!(
+                    "agent_send() into session {session_id:?}"
+                )));
+            }
+            AgentOp::Status { .. } => {}
+        }
+    }
     match op {
         AgentOp::Start { agent, args } => start(link, plan, meter, script, &agent, args).await,
         AgentOp::Status { run_id } => status(link, plan, script, &run_id).await,

@@ -62,6 +62,12 @@ pub struct PackCommand {
     /// State keys read as variables and written through `$SY_STATE`.
     #[serde(default, skip_serializing_if = "crate::model::StateDecl::is_empty")]
     pub state: crate::model::StateDecl,
+    /// Its declared access, `"read"` or `"write"` (issue #52); absent is `write`.
+    #[serde(
+        default = "crate::pack::default_access",
+        skip_serializing_if = "crate::pack::is_write_access"
+    )]
+    pub access: String,
     /// Removed in Fáze 12 (Rozhodnutí 12/Q1). This struct cannot deny unknown fields, so the key
     /// is caught by name and refused ([`PackCommand::removed_key`]) rather than silently dropped
     /// — a command would otherwise run without the secret it expected.

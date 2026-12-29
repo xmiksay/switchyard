@@ -2,7 +2,8 @@
 // `{script}` / `{endpoint}`), the flat key an alias row selects its target by
 // (`method:<instance>:<method>` / `script:<slug>` / `endpoint_tool:<endpoint>:<tool>`), and which
 // endpoints an object may reach (2d: its own scope, and a personal one also the space).
-import type { PackAliasTarget, PackEndpointItem, ScopeKind } from "@/api";
+import type { Access, PackAliasTarget, PackEndpointItem, ScopeKind } from "@/api";
+import { declaredAccess } from "@/lib/tone";
 
 export type ItemKind = "instance" | "script" | "endpoint" | "command";
 
@@ -56,4 +57,20 @@ export function aliasTarget(key: string): PackAliasTarget | null {
   if (kind === "script" && a && b === undefined) return { script: a };
   if (kind === "command" && a && b === undefined) return { command: a };
   return null;
+}
+
+/**
+ * The listed scripts and commands declared above a `read` ceiling (#52), as the save would refuse
+ * them. An instance's write methods are filtered instead, and a nested endpoint keeps its own
+ * ceiling, so neither is named. A slug missing from `defs` is not judged here.
+ */
+export function itemsAboveCeiling(
+  items: PackEndpointItem[],
+  ceiling: Access,
+  defs: { scripts: { slug: string; access?: Access }[]; commands: { slug: string; access?: Access }[] },
+): string[] {
+  if (ceiling === "write") return [];
+  const above = (kind: "script" | "command", list: { slug: string; access?: Access }[]) =>
+    list.filter((d) => declaredAccess(d) === "write" && hasItem(items, kind, d.slug)).map((d) => `${kind} ${d.slug}`);
+  return [...above("script", defs.scripts), ...above("command", defs.commands)];
 }

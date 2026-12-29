@@ -168,9 +168,11 @@ pub fn calls() -> Vec<(ApiCall, BTreeSet<switchyard::model::Tag>)> {
     ]
 }
 
-/// A script calling `endpoint(target, tool, #{id})`.
+/// A script calling `endpoint(target, tool, #{id})`, declared `read` (issue #52: a read endpoint
+/// lists it; every target here offers read tools).
 pub fn endpoint_script(scope: Scope, name: &str, target: &str) -> ScriptDef {
     ScriptDef {
+        access: Access::Read,
         output_schema: serde_json::json!({}),
         scope,
         slug: slug(name),

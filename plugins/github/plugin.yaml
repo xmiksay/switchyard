@@ -1,7 +1,7 @@
 # GitHub (docs/plugins.md): the REST API over a fine-grained token, repository webhooks and a
 # normalizer that turns a delivery into a small, stable shape.
 plugin: github
-version: 1.1.0
+version: 1.2.0
 description: GitHub REST API (issues, pull requests, comments), repository webhooks, event normalization and a git instance for checkouts.
 setup: |
   1. Create a fine-grained personal access token for the repositories you want
@@ -163,6 +163,7 @@ pack:
           - {name: body, path: "$[*].body", cardinality: many}
   scripts:
     github-normalize:
+      access: read
       description: >-
         Turns a github-events delivery (event() as JSON text) into a stable shape: the
         repository, the issue or pull request, the comment or review text, assignees and labels

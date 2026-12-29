@@ -27,8 +27,8 @@ fn pack_endpoint_schema() -> Value {
                     "description": "{\"instance\": \"<slug>\"} (every method of the instance), \
                         {\"script\": \"<slug>\"}, {\"endpoint\": \"<slug>\"} (every tool of \
                         that endpoint, under its own ceiling and aliases), {\"command\": \
-                        \"<slug>\"} (a tool — a command is always a write, so never under a \
-                        `read` ceiling) or {\"skill\": \"<slug>\"} (an MCP prompt, not a tool)"
+                        \"<slug>\"} (a tool) or {\"skill\": \"<slug>\"} (an MCP prompt, not a \
+                        tool). A script or command declared above the write ceiling is refused"
                 },
                 "description": "What this endpoint exposes, in order. Instances, scripts, \
                     commands and skills must be in the endpoint's own scope; a nested endpoint may also be a space \
@@ -37,9 +37,9 @@ fn pack_endpoint_schema() -> Value {
             "write_ceiling": {
                 "enum": ["read", "write"],
                 "default": "read",
-                "description": "The highest access a method may declare: an instance's methods \
-                    above it are not tools here, and a script under this endpoint cannot call \
-                    them either."
+                "description": "The highest access a tool may declare: an instance's methods \
+                    above it are not tools here (and a script under this endpoint cannot call \
+                    them either); a script or command declared above it is refused."
             },
             "budgets": budgets_schema(),
             "instructions": {

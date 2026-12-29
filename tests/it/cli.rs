@@ -199,6 +199,7 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
     // (I1) before any HTTP happens, giving a deterministic runtime failure with a known line,
     // with no dependency on fixture behaviour. Listed on the "demo" endpoint below.
     let broken = ScriptDef {
+        access: switchyard::model::Access::Read,
         output_schema: serde_json::json!({}),
         scope: Scope::User(owner),
         slug: slug("broken-script"),

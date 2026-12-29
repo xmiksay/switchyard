@@ -273,6 +273,9 @@ pub struct PackScript {
     pub tags: BTreeSet<String>,
     /// The JSON Schema its value must conform to — mandatory (Fáze 11; `{}` accepts anything).
     pub output_schema: serde_json::Value,
+    /// Its declared access, `"read"` or `"write"` (issue #52) — see [`default_access`].
+    #[serde(default = "default_access", skip_serializing_if = "is_write_access")]
+    pub access: String,
 }
 
 /// One endpoint item: `{instance: x}`, `{script: y}` or `{endpoint: z}` (nested, roadmap 2d).
@@ -344,6 +347,16 @@ fn default_write_ceiling() -> String {
 
 /// The only package kind today.
 pub const SCRIPT_KIND_RUNE: &str = "rune";
+
+/// A script's or command's declared access when a pack names none: `write` (issue #52). `write`
+/// is never written back, so a definition from before the field keeps its version hash.
+pub(crate) fn default_access() -> String {
+    "write".to_owned()
+}
+
+pub(crate) fn is_write_access(access: &str) -> bool {
+    access == "write"
+}
 
 fn default_script_kind() -> String {
     SCRIPT_KIND_RUNE.to_owned()

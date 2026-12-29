@@ -30,6 +30,8 @@ pub struct Model {
     pub max_concurrency: Option<i32>,
     /// The JSON Schema the script's value must conform to (m0012, NOT NULL since m0013); `{}` accepts any value.
     pub output_schema: Json,
+    /// `read` | `write` (m0018): the definer's declaration, checked against endpoint ceilings.
+    pub access: String,
     /// The approved version this space row was materialized from; `NULL` for a personal row.
     pub version_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,

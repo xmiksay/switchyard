@@ -53,7 +53,7 @@ async fn deleting_a_space_service_leaves_a_members_instance_broken() -> Result<(
         ),
         (
             "/api/scripts",
-            json!({"slug": "gone-probe", "output_schema": {}, "source": source, "instances": ["gone-inst"]}),
+            json!({"slug": "gone-probe", "output_schema": {}, "source": source, "instances": ["gone-inst"], "access": "read"}),
         ),
         (
             "/api/endpoints",

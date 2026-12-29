@@ -6,7 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import { varsApi } from "@/api";
-import type { PackCommand, VarView } from "@/api";
+import type { Access, PackCommand, VarView } from "@/api";
 import { useCommandsStore } from "@/stores/commands";
 import { useSessionStore } from "@/stores/session";
 import type { ScopeKind } from "@/api";
@@ -24,6 +24,8 @@ import CommandParamEditor from "@/components/form/CommandParamEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
 import { fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import { declaredAccess } from "@/lib/tone";
+import AccessField from "@/components/form/AccessField.vue";
 import { parseJsonField } from "@/lib/agents";
 import type { SetupStep } from "@/api";
 
@@ -47,6 +49,7 @@ function blank(): PackCommand {
     setup: [],
     output_schema: {},
     state: { read: [], write: [] },
+    access: "write",
   };
 }
 
@@ -92,12 +95,18 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      form.value = { ...existing };
+      // Absent on the wire means write; keep it explicit so a read → write edit sends "write".
+      form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
       loadContract(existing);
     }
     loading.value = false;
   }
+});
+
+const access = computed({
+  get: () => declaredAccess(form.value),
+  set: (v: Access) => (form.value.access = v),
 });
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
@@ -184,6 +193,7 @@ async function submit(apply = false): Promise<void> {
           <FormField label="description">
             <textarea v-model="form.description" rows="2" :class="textareaClass" />
           </FormField>
+          <AccessField v-model="access" kind="command" />
         </div>
       </DetailSection>
 

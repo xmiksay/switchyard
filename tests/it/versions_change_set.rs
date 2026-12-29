@@ -57,6 +57,7 @@ fn call(service: &str, name: &str) -> ApiCall {
 
 fn script(name: &str, instance: &Slug) -> ScriptDef {
     ScriptDef {
+        access: switchyard::model::Access::Read,
         output_schema: serde_json::json!({}),
         scope: Scope::Space,
         slug: slug(name),

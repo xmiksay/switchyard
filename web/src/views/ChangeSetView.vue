@@ -12,6 +12,7 @@ import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
+import AccessChangeNote from "@/components/AccessChangeNote.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { lineDiff, prettyJson } from "@/lib/lineDiff";
 import { objectRoute, runnerLabel, splitEntries, toolsDelta } from "@/lib/changes";
@@ -130,6 +131,7 @@ async function decide(decision: Decision): Promise<void> {
       <p v-if="runnerLabel(e)" class="mb-2 text-xs font-medium text-write">
         {{ runnerLabel(e) }} — approving it lets this {{ e.kind }} run there with the runner's network and user
       </p>
+      <AccessChangeNote :entry="e" />
       <RouterLink v-if="e.change !== 'deleted'" :to="objectRoute(e.kind, e.slug)" class="text-xs text-read hover:underline">
         open {{ e.kind }}
       </RouterLink>

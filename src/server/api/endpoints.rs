@@ -270,6 +270,8 @@ pub(crate) struct ToolView {
     /// For a method: the instance it goes through.
     #[serde(skip_serializing_if = "Option::is_none")]
     instance: Option<String>,
+    /// `read` | `write`: the target's declared access (issue #52; an agent is always `write`).
+    access: &'static str,
     budgets: BudgetsView,
 }
 
@@ -320,6 +322,7 @@ pub(crate) async fn plan_visible(
                 target_kind,
                 target_slug,
                 instance,
+                access: access_to_str(plan.target_access(&t.target)),
                 budgets: budgets_view(&t.budgets),
             }
         })

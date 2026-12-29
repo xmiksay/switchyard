@@ -12,9 +12,11 @@ use super::param::Param;
 use super::projection::Projection;
 use super::slug::Slug;
 
-/// Read calls are always safe to retry-free-run; write calls need an endpoint's `write_ceiling`
-/// to explicitly permit them. Declared in variant order `Read < Write` so a ceiling comparison
-/// (`api_call.access <= endpoint.write_ceiling`) reads naturally.
+/// The declared access of a tool (issue #52): an api_call's, a script's or a command's — an
+/// agent is always `Write`. Read calls are always safe to retry-free-run; a write needs an
+/// endpoint's `write_ceiling` to explicitly permit it, and a run of a `Read` tool dispatches
+/// nothing above `Read`. Declared in variant order `Read < Write` so a ceiling comparison
+/// (`access <= endpoint.write_ceiling`) reads naturally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
     Read,

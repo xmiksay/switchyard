@@ -35,7 +35,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::model::{EndpointItem, ScriptDef, Slug};
+use crate::model::{Access, EndpointDef, EndpointItem, ScriptDef, Slug};
 use crate::store::{Conn, Stores};
 
 pub use error::ResolveError;
@@ -93,7 +93,7 @@ async fn plan_one<C: Conn>(
 async fn plan_def<C: Conn>(
     stores: &Stores<C>,
     scope: Scope,
-    endpoint: crate::model::EndpointDef,
+    endpoint: EndpointDef,
     kind: plan::PlanKind,
     visiting: &mut Vec<Slug>,
 ) -> Result<EndpointPlan, ResolveError> {
@@ -128,6 +128,7 @@ async fn plan_def<C: Conn>(
             }
             EndpointItem::Script(script) => {
                 let def = load_script(stores, endpoint.scope, script).await?;
+                check_ceiling(&endpoint, "script", script, def.access)?;
                 scripts.insert(script.clone(), def);
             }
             EndpointItem::Endpoint(child) => {
@@ -137,14 +138,8 @@ async fn plan_def<C: Conn>(
                 exposed_nested.insert(child.clone());
             }
             EndpointItem::Command(slug) => {
-                // Every command is a write (Rozhodnutí 4/O3).
-                if endpoint.write_ceiling != crate::model::Access::Write {
-                    return Err(ResolveError::CommandAboveCeiling {
-                        endpoint: endpoint.slug.as_str().to_owned(),
-                        command: slug.as_str().to_owned(),
-                    });
-                }
                 let planned = command::plan_command(stores, endpoint.scope, slug).await?;
+                check_ceiling(&endpoint, "command", slug, planned.def.access)?;
                 commands.insert(slug.clone(), planned);
             }
             EndpointItem::Skill(slug) => {
@@ -167,6 +162,11 @@ async fn plan_def<C: Conn>(
     let mut script_instances = BTreeMap::new();
     let mut script_endpoints = BTreeMap::new();
     for (slug, script) in &scripts {
+        if script.access == Access::Read && !script.agents.is_empty() {
+            return Err(ResolveError::ReadScriptNamesAgent {
+                script: slug.as_str().to_owned(),
+            });
+        }
         for instance in &script.instances {
             if !instances.contains_key(instance) && !broken_instances.contains(instance) {
                 let planned = instance_bind::plan_instance(
@@ -256,6 +256,25 @@ async fn plan_def<C: Conn>(
     Ok(plan)
 }
 
+/// One ceiling rule (issue #52): a script or command `endpoint` lists must be declared at or
+/// below its write ceiling — the item is refused, not silently dropped like a method above it,
+/// because the endpoint names it explicitly.
+fn check_ceiling(
+    endpoint: &EndpointDef,
+    kind: &'static str,
+    item: &Slug,
+    access: Access,
+) -> Result<(), ResolveError> {
+    if access > endpoint.write_ceiling {
+        return Err(ResolveError::AboveCeiling {
+            endpoint: endpoint.slug.as_str().to_owned(),
+            kind,
+            item: item.as_str().to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// The plan of endpoint `child`, referenced from `parent` (an object in `scope`): the scope rules
 /// once more (a space endpoint never reaches a personal one), then planned in full.
 async fn nested_plan<C: Conn>(
@@ -305,4 +324,53 @@ async fn load_script<C: Conn>(
         .ok_or_else(not_found)?
         .script;
     Ok(script)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn endpoint(ceiling: Access) -> EndpointDef {
+        EndpointDef {
+            scope: Scope::Space,
+            slug: "ep".parse().unwrap(),
+            items: vec![],
+            write_ceiling: ceiling,
+            budgets: Default::default(),
+            instructions: None,
+            enabled: true,
+            aliases: BTreeMap::new(),
+        }
+    }
+
+    /// Issue #52: one ceiling rule over every declarable kind — ceiling × access × kind.
+    #[test]
+    fn an_item_declared_above_the_ceiling_is_refused() {
+        let item: Slug = "x".parse().unwrap();
+        for kind in ["script", "command"] {
+            for (ceiling, access, allowed) in [
+                (Access::Read, Access::Read, true),
+                (Access::Read, Access::Write, false),
+                (Access::Write, Access::Read, true),
+                (Access::Write, Access::Write, true),
+            ] {
+                let result = check_ceiling(&endpoint(ceiling), kind, &item, access);
+                assert_eq!(
+                    result.is_ok(),
+                    allowed,
+                    "{kind} {access:?} under {ceiling:?}"
+                );
+                if let Err(e) = result {
+                    assert_eq!(
+                        e,
+                        ResolveError::AboveCeiling {
+                            endpoint: "ep".to_owned(),
+                            kind,
+                            item: "x".to_owned(),
+                        }
+                    );
+                }
+            }
+        }
+    }
 }

@@ -42,6 +42,15 @@ declares:
   exposes it — a method above that endpoint's write ceiling is not reachable either
   (`EndpointPlan::script_instances`, `PlannedInstance::methods`). Manifest instances need not be
   tools of the endpoint (definer rights), but they are in the script's own scope.
+- **`access`** — `read` or `write` (absent: `write`; issue #52): the author's declaration, which
+  the approver checks against the Rune and which is in the version hash. An endpoint with a
+  `read` write ceiling lists only a `read` script (refused on save and approval otherwise), a
+  `read` script may not name `agents` (an agent is always a write), and a **run of a `read`
+  script dispatches no write**: `api()` of a `write` method, `command()` of a `write` command,
+  `endpoint()` to a `write` tool, any `agent()` / `agent_send()` fail `not_declared` — the same
+  kind as a method above the endpoint's ceiling. `state_*` is not a write. A hook or schedule
+  runs its script as a package with no ceiling, so a trigger may run a `write` script. The MCP
+  tool's `annotations.readOnlyHint` is the declaration.
 - **`endpoints`** / **`commands`** — the second and third manifests (2d, Fáze 4): what
   `endpoint(name, tool, ...)` and `command(slug, args)` may name (`EndpointPlan::script_endpoints`,
   `script_commands`). A space script names space endpoints; a personal one also its owner's, or
@@ -162,7 +171,7 @@ Every element `api_many` returns, and everything `api_try` returns:
 
   | `kind` | Meaning |
   |---|---|
-  | `not_declared` | The instance is not in the manifest, or it has no such method under this endpoint's write ceiling — I1 refusing before HTTP. `Err` from all three functions. |
+  | `not_declared` | The instance is not in the manifest, or it has no such method under this endpoint's write ceiling, or the method is a `write` and the script is declared `read` — I1 refusing before HTTP. `Err` from all three functions. |
   | `not_an_api_call` | The name resolves to a script, not an api_call. |
   | `service_deleted` | The manifest instance is broken: an admin deleted the space service under this personal instance (roadmap 2b). Any method; no request is made. The owner repairs or deletes the instance. |
   | `no_user_assertion` | A delegated instance called without a user (a service token, the CLI) — never falls back to an app identity. |
@@ -185,7 +194,8 @@ Every element `api_many` returns, and everything `api_try` returns:
 ## Calling endpoints and commands
 
 `endpoint("crm", "fetch-item", #{ id: id }).await?` calls a tool of an endpoint in the script's
-`endpoints` manifest (under its ceiling, aliases and limits); `command("dig", #{ name: h })`
+`endpoints` manifest (under its ceiling, aliases and limits; from a `read` script only a `read`
+tool); `command("dig", #{ name: h })`
 runs a runner process of its `commands` manifest; `agent(name, args)` / `agent_status(id)` start
 and read a detached agent run, `agent_send(id, text)` writes into a session the script started ([`scripting_endpoint.md`](scripting_endpoint.md),
 [`scripting_commands.md`](scripting_commands.md), [`scripting_agents.md`](scripting_agents.md)).

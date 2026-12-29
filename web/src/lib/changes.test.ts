@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeEntry } from "@/api";
-import { objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
+import { accessChange, objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
 
 function entry(slug: string, change: ChangeEntry["change"]): ChangeEntry {
   return {
@@ -54,5 +54,30 @@ describe("commands on the approval screen", () => {
     expect(objectRoute("agent", "triage")).toBe("/agents/triage");
     expect(objectRoute("skill", "sql")).toBe("/skills/sql/edit");
     expect(objectRoute("command", "dig")).toBe("/commands/dig");
+  });
+});
+
+describe("accessChange", () => {
+  const script = (approved: unknown, pending: unknown) => ({ kind: "script" as const, approved, pending });
+
+  it("reads an absent access as write", () => {
+    expect(accessChange(script({ source: "" }, { source: "", access: "read" }))).toEqual({ from: "write", to: "read" });
+    expect(accessChange(script({ access: "read" }, { source: "" }))).toEqual({ from: "read", to: "write" });
+  });
+
+  it("is silent when the access did not change", () => {
+    expect(accessChange(script({ source: "a" }, { source: "b" }))).toBeNull();
+    expect(accessChange(script({ access: "read" }, { access: "read" }))).toBeNull();
+  });
+
+  it("names a new object only when it claims read", () => {
+    expect(accessChange({ kind: "command", approved: null, pending: { access: "read" } })).toEqual({ from: null, to: "read" });
+    expect(accessChange({ kind: "command", approved: null, pending: {} })).toBeNull();
+  });
+
+  it("ignores deletions and other kinds", () => {
+    expect(accessChange(script({ access: "read" }, null))).toBeNull();
+    expect(accessChange({ kind: "endpoint", approved: {}, pending: { access: "read" } })).toBeNull();
+    expect(accessChange({ kind: "agent", approved: {}, pending: { access: "read" } })).toBeNull();
   });
 });

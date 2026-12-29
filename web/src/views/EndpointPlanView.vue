@@ -84,6 +84,7 @@ onMounted(load);
         <div v-for="tool in plan.tools" :key="tool.name" class="border border-border p-3">
           <div class="mb-2 flex flex-wrap items-center gap-3">
             <span class="font-mono text-sm text-ink">{{ tool.name }}</span>
+            <StatusPill :label="tool.access" :tone="accessTone(tool.access)" />
             <StatusPill :label="tool.target_kind" tone="neutral" />
             <RouterLink
               :to="`${TARGET_PATHS[tool.target_kind]}/${tool.target_slug}`"

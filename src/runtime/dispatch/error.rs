@@ -47,6 +47,12 @@ pub struct DispatchAttempt {
 pub enum DispatchError {
     #[error("{name:?} is not declared for this caller")]
     NotDeclared { name: String },
+    /// A script declared `read` names a write method (issue #52, rule 3). The same `kind` as a
+    /// method above the endpoint's write ceiling, which is not planned at all: to the script, a
+    /// read run is a run under a read ceiling.
+    #[serde(rename = "not_declared")]
+    #[error("{name:?} is a write; a script declared read may not call it")]
+    AboveDeclaredAccess { name: String },
     #[error("{name:?} is a script, not an api_call — it cannot be dispatched directly")]
     NotAnApiCall { name: String },
     /// The instance's service was deleted (roadmap 2b): its owner has to repair or delete it.
@@ -118,7 +124,7 @@ impl DispatchError {
     pub fn kind(&self) -> &'static str {
         use DispatchError::*;
         match self {
-            NotDeclared { .. } => "not_declared",
+            NotDeclared { .. } | AboveDeclaredAccess { .. } => "not_declared",
             NotAnApiCall { .. } => "not_an_api_call",
             ServiceDeleted { .. } => "service_deleted",
             UnapprovedInstance { .. } => "unapproved_instance",

@@ -19,6 +19,8 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScriptTestPanel from "@/components/ScriptTestPanel.vue";
 import TagChips from "@/components/TagChips.vue";
+import StatusPill from "@/components/StatusPill.vue";
+import { accessTone, declaredAccess } from "@/lib/tone";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { errorMessages } from "@/api";
 
@@ -71,6 +73,7 @@ async function remove(apply = false): Promise<void> {
           <RouterLink :to="`/scripts/${script.slug}/edit`" :class="ghostButtonClass">edit</RouterLink>
           <ConfirmButton label="delete" :pending="deleting" :alt="session.me?.can_apply && script?.scope === 'space' ? 'delete now' : undefined" @confirm="remove()" @confirm-alt="remove(true)" />
         </template>
+        <StatusPill :label="declaredAccess(script)" :tone="accessTone(declaredAccess(script))" />
         <ScopeBadge :item="script" />
       </template>
     </PageHeader>

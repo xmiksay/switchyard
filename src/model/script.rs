@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::Scope;
+use super::api_call::Access;
 use super::budget::Budgets;
 use super::param::Param;
 use super::slug::Slug;
@@ -34,4 +35,7 @@ pub struct ScriptDef {
     /// The JSON Schema its value must conform to at the end of a run — mandatory since Fáze 11
     /// (`{}` accepts any value). Checked by `schema::output::check` on every write.
     pub output_schema: serde_json::Value,
+    /// Its declared access (issue #52), vouched for by the approver who reads the Rune: a `Read`
+    /// script dispatches nothing above `Read` and names no agent.
+    pub access: Access,
 }

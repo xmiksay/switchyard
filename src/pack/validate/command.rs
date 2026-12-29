@@ -126,7 +126,7 @@ scripts:
             "param \"PATH\" is a reserved",
             "LD_*",
             "max_duration",
-            "endpoints.ro: command \"bad\" is a write",
+            "endpoints.ro: command \"bad\" is declared \"write\", above",
             "scripts.s: commands names \"missing\"",
         ] {
             assert!(all.contains(needle), "{needle:?} not in:\n{all}");
@@ -178,5 +178,50 @@ commands:
     fn a_command_without_a_runner_is_refused() {
         let yaml = r#"{script: ["true"], max_duration_ms: 1000, queue_ttl_ms: 1000}"#;
         assert!(serde_norway::from_str::<crate::pack::PackCommand>(yaml).is_err());
+    }
+
+    /// Issue #52: a declared access is checked against every listing endpoint's ceiling, an agent
+    /// in a `read` script's manifest is refused, and only `read` is written back.
+    #[test]
+    fn declared_access_is_checked_against_ceilings_and_agents() {
+        let p = pack(
+            r#"
+commands:
+  uname: {access: read, script: ["uname"], runner: {labels: []}, max_duration_ms: 1000, queue_ttl_ms: 1000, output_schema: {}}
+  rm: {script: ["rm x"], runner: {labels: []}, max_duration_ms: 1000, queue_ttl_ms: 1000, output_schema: {}}
+scripts:
+  r: {access: read, source: "1", output_schema: {}}
+  w: {source: "1", output_schema: {}}
+  ra: {access: read, source: "1", agents: [bot], output_schema: {}}
+  odd: {access: sometimes, source: "1", output_schema: {}}
+endpoints:
+  ro: {items: [{command: uname}, {command: rm}, {script: r}, {script: w}]}
+  rw: {write_ceiling: write, items: [{command: uname}, {command: rm}, {script: r}, {script: w}]}
+"#,
+        );
+        let all = validate(&p)
+            .unwrap_err()
+            .iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for needle in [
+            "endpoints.ro: command \"rm\" is declared \"write\"",
+            "endpoints.ro: script \"w\" is declared \"write\"",
+            "scripts.ra: is declared \"read\" but names agents",
+            "scripts.odd: access \"sometimes\"",
+        ] {
+            assert!(all.contains(needle), "{needle:?} not in:\n{all}");
+        }
+        for absent in [
+            "\"uname\" is declared",
+            "script \"r\" is declared",
+            "endpoints.rw",
+        ] {
+            assert!(!all.contains(absent), "{absent:?} in:\n{all}");
+        }
+        let yaml = serde_norway::to_string(&p).expect("yaml");
+        assert_eq!(yaml.matches("access: read").count(), 3, "{yaml}");
+        assert!(!yaml.contains("access: write"), "{yaml}");
     }
 }

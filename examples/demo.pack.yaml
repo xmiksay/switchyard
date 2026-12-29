@@ -86,6 +86,8 @@ api_calls:
 
 scripts:
   item-summary:
+    # Only reads: a `read` endpoint may list it, and a run of it can call no write.
+    access: read
     description: >-
       Fetches a page of items, then the detail of the first one — a minimal example of a
       script composing two methods of one instance (I1: only through the instances it declares
@@ -113,6 +115,8 @@ scripts:
     tags:
       - demo
   item-title:
+    # Only reads: a `read` endpoint may list it, and a run of it can call no write.
+    access: read
     description: >-
       The title of one item, through the `demo` endpoint's own `get-item` tool — a script calling
       a whole endpoint (roadmap 2d): a child run under that endpoint's ceiling and aliases, and

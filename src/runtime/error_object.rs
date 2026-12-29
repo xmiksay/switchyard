@@ -65,6 +65,16 @@ pub fn refusal(kind: &str, message: &str) -> Value {
     json!({"kind": kind, "message": message, "status": null})
 }
 
+/// What a run of a script declared `read` gets for a write it names — a write command, a write
+/// tool of an endpoint, any agent (issue #52, rule 3): the same `kind` as a method above the
+/// endpoint's write ceiling ([`DispatchError::AboveDeclaredAccess`]).
+pub fn read_only_refusal(what: &str) -> Value {
+    refusal(
+        "not_declared",
+        &format!("{what} is a write; a script declared read may not call it"),
+    )
+}
+
 /// `attempted` is `true` for [`ItemOutcome::BudgetCut`] (the request went out before the
 /// post-hoc commit excluded it) and `false` for [`ItemOutcome::NotAttempted`] (refused before
 /// any request in the batch was made).

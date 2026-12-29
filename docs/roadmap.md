@@ -109,6 +109,11 @@ sloupce `runs`, fronta v paměti serveru, stav `dispatched`, živý výstup v `r
 Echo `$ <řádek>` před každým řádkem skriptu jde na **stdout** prokládaně s výstupem (jako log
 GitLabu), takže výsledek commandu je celý stdout včetně echa; zvláštní návrat hodnoty až ve F7.
 
+**Deklarovaný přístup (#52**, podrobně [`approvals.md`](approvals.md#deklarovaný-přístup-52)):
+skript a command deklarují `access: read | write` (výchozí `write`), agent je vždy `write`;
+endpoint odmítne položku deklarovanou nad svým stropem a run toolu `read` nedispatchuje nic
+`write` (`not_declared`). MCP tooly nesou `readOnlyHint`. Hotovo.
+
 ### Fáze 7 — Agent oneshot, skills, subagenti, setup
 Entity `agent` a `skill`, `AgentRuntime` + `claude_code`, workspace (`.claude/`, `.mcp.json`),
 `setup`, run token a MCP do agenta, `agent()` v Rune, HTTP API agentů (`/api/v1/agents/{agent}`),

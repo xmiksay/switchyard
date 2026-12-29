@@ -16,6 +16,12 @@ use crate::pack::{
     PackParamLocation, PackScript,
 };
 
+/// A declared access that is neither `read` nor `write`.
+pub(super) fn access_error(access: &str) -> Option<String> {
+    (access != "read" && access != "write")
+        .then(|| format!("access {access:?}: expected \"read\" or \"write\""))
+}
+
 pub(super) fn validate_api_call(
     errors: &mut Vec<ValidationError>,
     pack: &Pack,
@@ -44,11 +50,8 @@ pub(super) fn validate_api_call(
             format!("method {:?} is not a valid HTTP method", call.method),
         );
     }
-    if call.access != "read" && call.access != "write" {
-        push(
-            errors,
-            format!("access {:?}: expected \"read\" or \"write\"", call.access),
-        );
+    if let Some(message) = access_error(&call.access) {
+        push(errors, message);
     }
 
     match UrlTemplate::parse(&call.path_template) {
@@ -159,6 +162,19 @@ pub(super) fn validate_script(
             message,
         });
     }
+    if let Some(message) = access_error(&script.access) {
+        errors.push(ValidationError::Script {
+            slug: slug.to_owned(),
+            message,
+        });
+    }
+    // An agent is always a write (issue #52): a script declared `read` cannot start one.
+    if script.access == "read" && !script.agents.is_empty() {
+        errors.push(ValidationError::Script {
+            slug: slug.to_owned(),
+            message: "is declared \"read\" but names agents; an agent is always a write".to_owned(),
+        });
+    }
     if script.v1.callable.is_some() {
         errors.push(ValidationError::Script {
             slug: slug.to_owned(),
@@ -219,22 +235,30 @@ pub(super) fn validate_endpoint(
         }
     }
     for item in &endpoint.items {
+        // One ceiling rule (issue #52): an item declared above the ceiling is not allowed here.
+        let declared = match item {
+            PackEndpointItem::Script(s) => pack.scripts.get(s).map(|d| ("script", s, &d.access)),
+            PackEndpointItem::Command(c) => pack.commands.get(c).map(|d| ("command", c, &d.access)),
+            _ => None,
+        };
+        if let Some((kind, item, access)) = declared
+            && endpoint.write_ceiling == "read"
+            && access != "read"
+        {
+            errors.push(ValidationError::Endpoint {
+                slug: slug.to_owned(),
+                message: format!(
+                    "{kind} {item:?} is declared {access:?}, above this endpoint's write_ceiling \"read\""
+                ),
+            });
+        }
         let missing = match item {
             PackEndpointItem::Instance(s) => !pack.instances.contains_key(s),
             PackEndpointItem::Script(s) => !pack.scripts.contains_key(s),
             // A nested endpoint outside the pack is a space one a personal endpoint reaches; it
             // has to exist where the pack is imported, which the import checks.
             PackEndpointItem::Endpoint(s) => s == slug,
-            PackEndpointItem::Command(c) => {
-                // Every command is a write (Rozhodnutí 4/O3): a read endpoint never lists one.
-                if endpoint.write_ceiling == "read" {
-                    errors.push(ValidationError::Endpoint {
-                        slug: slug.to_owned(),
-                        message: format!("command {c:?} is a write; it needs write_ceiling: write"),
-                    });
-                }
-                !pack.commands.contains_key(c)
-            }
+            PackEndpointItem::Command(c) => !pack.commands.contains_key(c),
             PackEndpointItem::Skill(s) => !pack.skills.contains_key(s),
         };
         if missing {

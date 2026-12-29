@@ -24,7 +24,7 @@ async fn production_runs_the_approved_version_and_the_author_the_draft() -> Resu
     for (path, body) in [
         (
             "/api/scripts",
-            json!({"slug": "answer", "scope": "space", "output_schema": {}, "source": "1"}),
+            json!({"slug": "answer", "scope": "space", "output_schema": {}, "source": "1", "access": "read"}),
         ),
         (
             "/api/endpoints",
@@ -70,7 +70,7 @@ async fn production_runs_the_approved_version_and_the_author_the_draft() -> Resu
         &editor_cookie,
         Method::PUT,
         "/api/scripts/answer",
-        Some(json!({"output_schema": {}, "source": "2"})),
+        Some(json!({"output_schema": {}, "source": "2", "access": "read"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{resp:?}");

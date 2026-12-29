@@ -16,7 +16,8 @@ fn schema() -> Value {
 
 async fn script(h: &Harness, slug: &str, source: &str, output_schema: Value) {
     let body = json!({"slug": slug, "source": source, "params": [], "instances": [],
-                      "budgets": {}, "tags": [], "output_schema": output_schema});
+                      "budgets": {}, "tags": [], "output_schema": output_schema,
+                      "access": "read"});
     let (status, resp) = admin(h, Method::POST, "/api/scripts", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{resp:?}");
 }

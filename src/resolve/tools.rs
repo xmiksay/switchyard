@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::model::{AliasTarget, Budgets, EndpointDef, Scope, ScriptDef, Slug};
+use crate::model::{Access, AliasTarget, Budgets, EndpointDef, Scope, ScriptDef, Slug};
 use crate::schema::input_schema;
 
 use super::ResolveError;
@@ -116,6 +116,36 @@ pub(super) fn build_tools(
     Ok(tools)
 }
 
+impl EndpointPlan {
+    /// The declared access of `target` on this plan (issue #52): an api_call's, a script's or a
+    /// command's own, a nested tool's as its endpoint plans it, an agent's always `Write`. What
+    /// `tools/list` reports as `readOnlyHint` and what a `read` run may dispatch. A target this
+    /// plan does not hold is `Write` — the reading that refuses, never the one that allows.
+    pub fn target_access(&self, target: &ToolTarget) -> Access {
+        let declared = match target {
+            ToolTarget::Method { instance, method } => self
+                .method(instance, method)
+                .map(|(_, m)| m.api_call.access),
+            ToolTarget::Script(slug) => self.scripts.get(slug).map(|s| s.access),
+            ToolTarget::Command(slug) => self.commands.get(slug).map(|c| c.def.access),
+            ToolTarget::Nested { endpoint, tool } => self
+                .nested
+                .get(endpoint)
+                .and_then(|plan| plan.tool(tool).map(|t| plan.target_access(&t.target))),
+            ToolTarget::Agent(_) => None,
+        };
+        declared.unwrap_or(Access::Write)
+    }
+
+    /// Whether a run of script `script` on this plan may dispatch only reads (issue #52: its
+    /// declared access, rule 3). A script the plan does not hold is read-only — fail closed.
+    pub fn script_reads_only(&self, script: &Slug) -> bool {
+        self.scripts
+            .get(script)
+            .is_none_or(|s| s.access == Access::Read)
+    }
+}
+
 fn name_for(
     alias_by_target: &BTreeMap<ToolTarget, String>,
     target: &ToolTarget,
@@ -171,6 +201,69 @@ fn reverse_aliases(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn script(slug: &str, access: Access) -> ScriptDef {
+        ScriptDef {
+            scope: Scope::Space,
+            slug: slug.parse().unwrap(),
+            source: "1".to_owned(),
+            params: vec![],
+            instances: BTreeSet::new(),
+            endpoints: BTreeSet::new(),
+            commands: BTreeSet::new(),
+            agents: BTreeSet::new(),
+            budgets: Budgets::default(),
+            description: None,
+            output_schema: serde_json::json!({}),
+            access,
+        }
+    }
+
+    /// Issue #52: a target's access is its own declaration, through nesting; an agent and
+    /// anything the plan does not hold read as `Write`.
+    #[test]
+    fn target_access_follows_the_declaration() {
+        let s = |x: &str| -> Slug { x.parse().unwrap() };
+        let mut inner = EndpointPlan::for_tests("inner", vec![], vec![script("r", Access::Read)]);
+        let mut cmd = crate::command::check::tests::def(&["true"], vec![]);
+        cmd.access = Access::Read;
+        inner.commands.insert(
+            s("c"),
+            super::super::command::PlannedCommand {
+                def: cmd,
+                setup: BTreeMap::new(),
+            },
+        );
+        let mut outer = EndpointPlan::for_tests(
+            "outer",
+            vec![],
+            vec![script("r", Access::Read), script("w", Access::Write)],
+        );
+        outer.nested.insert(s("inner"), Arc::new(inner));
+        let nested = |tool: &str| ToolTarget::Nested {
+            endpoint: s("inner"),
+            tool: tool.to_owned(),
+        };
+        for (target, access) in [
+            (ToolTarget::Script(s("r")), Access::Read),
+            (ToolTarget::Script(s("w")), Access::Write),
+            (ToolTarget::Script(s("gone")), Access::Write),
+            (ToolTarget::Command(s("c")), Access::Write),
+            (nested("r"), Access::Read),
+            (nested("gone"), Access::Write),
+            (ToolTarget::Agent(s("a")), Access::Write),
+        ] {
+            assert_eq!(outer.target_access(&target), access, "{target:?}");
+        }
+        let inner = &outer.nested[&s("inner")];
+        assert_eq!(
+            inner.target_access(&ToolTarget::Command(s("c"))),
+            Access::Read
+        );
+        assert!(outer.script_reads_only(&s("r")));
+        assert!(!outer.script_reads_only(&s("w")));
+        assert!(outer.script_reads_only(&s("gone")));
+    }
 
     fn method(instance: &str, method: &str) -> AliasTarget {
         AliasTarget::Method {

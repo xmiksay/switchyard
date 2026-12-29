@@ -159,6 +159,20 @@ pub(super) fn budgets_schema() -> Value {
     })
 }
 
+/// A script's or command's declared `access` (issue #52).
+pub(super) fn access_schema(what: &str) -> Value {
+    json!({
+        "enum": ["read", "write"],
+        "default": "write",
+        "description": format!(
+            "What the {what} does, declared by you and checked by the approver: `read` only \
+             when it changes nothing anywhere. An endpoint with a `read` write ceiling lists only \
+             a `read` {what}; a run of a `read` script calls no write method, write command or \
+             write endpoint tool and starts no agent. The tool's MCP readOnlyHint."
+        )
+    })
+}
+
 pub(super) fn tags_schema() -> Value {
     json!({
         "type": "array",

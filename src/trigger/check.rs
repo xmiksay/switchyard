@@ -127,6 +127,7 @@ mod tests {
 
     fn script(name: &str, required: bool) -> ScriptDef {
         ScriptDef {
+            access: crate::model::Access::Write,
             output_schema: serde_json::json!({}),
             scope: Scope::Space,
             slug: slug(name),

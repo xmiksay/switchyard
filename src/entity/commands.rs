@@ -28,6 +28,8 @@ pub struct Model {
     pub setup: Json,
     pub output_schema: Json,
     pub state: Json,
+    /// `read` | `write` (m0018): the definer's declaration, checked against endpoint ceilings.
+    pub access: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

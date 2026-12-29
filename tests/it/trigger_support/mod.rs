@@ -47,6 +47,7 @@ pub fn script(
     endpoints: &[&str],
 ) -> ScriptDef {
     ScriptDef {
+        access: switchyard::model::Access::Write,
         output_schema: serde_json::json!({}),
         scope,
         slug: slug(name),
@@ -82,12 +83,15 @@ pub async fn world() -> Result<TWorld> {
         position: 0,
     }];
     let space = Scope::Space;
+    // Only reads: an endpoint with a `read` ceiling may list it (issue #52).
+    let mut echo = script(space, "echo", "event()", &[], &[]);
+    echo.access = Access::Read;
     versions::put(
         &w.stores,
         w.admin_id,
         vec![
             versions::endpoint(&wep),
-            versions::script(&script(space, "echo", "event()", &[], &[])),
+            versions::script(&echo),
             versions::script(&script(
                 space,
                 "read-fail",

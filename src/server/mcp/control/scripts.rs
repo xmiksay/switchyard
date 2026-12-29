@@ -12,7 +12,9 @@ use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::ToolOutcome;
-use super::schema::{budgets_schema, params_array_schema, slug_schema, tags_schema, with_slug};
+use super::schema::{
+    access_schema, budgets_schema, params_array_schema, slug_schema, tags_schema, with_slug,
+};
 use super::support::{SlugArgs, api_error_outcome, outcome_of, parse_args};
 
 fn pack_script_schema() -> Value {
@@ -63,6 +65,7 @@ fn pack_script_schema() -> Value {
                     (a detached run; agent_status(id) reads it, agent_send(id, text) talks to \
                     a session it started)."
             },
+            "access": access_schema("script"),
             "budgets": budgets_schema(),
             "description": {
                 "type": "string",

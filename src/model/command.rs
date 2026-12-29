@@ -7,14 +7,16 @@
 //! Fáze 7 added `setup` steps, a mandatory `output_schema` for the value written to
 //! `$SY_RESULT` (strict JSON), and declared `state` keys.
 //!
-//! **Every command is a write** (Rozhodnutí 4/O3): there is no `access` field. A run marks its
-//! first write before the job is handed to a runner, and an endpoint with a `read` write ceiling
-//! never exposes a command.
+//! A command **declares** its access (issue #52; before it, every command was a write): an
+//! endpoint with a `read` write ceiling lists only a `read` one, and a `read` script runs only a
+//! `read` one. A run still marks its first write before the job is handed to a runner, whatever
+//! the declaration — a delivery retry never repeats a shell job.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::Scope;
+use super::api_call::Access;
 use super::param::Param;
 use super::runner::RunnerSelector;
 use super::setup::{SetupStep, StateDecl};
@@ -59,6 +61,8 @@ pub struct CommandDef {
     pub output_schema: serde_json::Value,
     /// State keys the script reads (as variables) and writes (through `$SY_STATE`).
     pub state: StateDecl,
+    /// Its declared access (issue #52), vouched for by the approver who reads the shell.
+    pub access: Access,
 }
 
 impl CommandDef {

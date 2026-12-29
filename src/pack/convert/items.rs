@@ -86,6 +86,7 @@ pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript 
         tags: tags.iter().map(|t| t.0.as_str().to_owned()).collect(),
         v1: Default::default(),
         output_schema: s.output_schema.clone(),
+        access: access_to_str(s.access).to_owned(),
     }
 }
 
@@ -122,6 +123,7 @@ pub(crate) fn script_from_pack(
         budgets: budgets_from_pack(&s.budgets),
         description: s.description.clone(),
         output_schema: s.output_schema.clone(),
+        access: access_from_str(&s.access)?,
         endpoints,
         commands,
         agents: s
