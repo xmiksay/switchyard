@@ -151,6 +151,7 @@ mod runners_protocol;
 mod runtime_budgets;
 mod schedules;
 mod scope_authz;
+mod scratch_cleanup;
 mod script;
 mod script_agent;
 mod script_endpoint;

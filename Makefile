@@ -73,11 +73,14 @@ test-int: ## Rust integration tests (tests/); needs TEST_DATABASE_URL; TEST=<mod
 	$(NOUI) cargo test $(INT_ARGS)
 
 # Every scratch database is a copy of a migrated template named after the migrations' content
-# (tests/common/template.rs); a changed baseline leaves the old template behind.
+# (tests/it/common/template.rs); a test run drops an old one once no run uses it.
 TEST_ADMIN_URL = $(shell echo "$(TEST_DATABASE_URL)" | sed 's|/[^/]*$$|/postgres|')
-test-db-clean: ## Drop test templates and leftover scratch databases (TEST_DATABASE_URL)
+# Every test run already drops its databases and sweeps dead runs' leftovers at start; this drops
+# all of them, live ones too (FORCE), plus legacy names the sweep cannot prove dead. Run it only
+# when no test run is active.
+test-db-clean: ## Drop every test template and scratch database, legacy ones too (TEST_DATABASE_URL)
 	@test -n "$$TEST_DATABASE_URL" || { echo "TEST_DATABASE_URL is required"; exit 1; }
-	@psql "$(TEST_ADMIN_URL)" -tAc "SELECT datname FROM pg_database WHERE datname LIKE 'switchyard\_tpl\_%' OR datname LIKE 'switchyard\_test\_%' OR datname LIKE 'switchyard\_store\_test\_%'" \
+	@psql "$(TEST_ADMIN_URL)" -tAc "SELECT datname FROM pg_database WHERE datname LIKE 'switchyard\_tpl\_%' OR datname LIKE 'switchyard\_test\_%' OR datname LIKE 'switchyard\_store\_test\_%' OR datname LIKE 'api2mcp\_test\_%' OR datname LIKE 'api2mcp\_store\_test\_%'" \
 	  | while read -r db; do \
 	      psql "$(TEST_ADMIN_URL)" -q -c "ALTER DATABASE \"$$db\" WITH IS_TEMPLATE false" -c "DROP DATABASE IF EXISTS \"$$db\" WITH (FORCE)" && echo "dropped $$db"; \
 	    done

@@ -1,6 +1,8 @@
 //! The migrated template every scratch database is cloned from: migrating once per schema
 //! instead of once per test. Its name carries a fingerprint of `src/migration/*.rs`, so editing
-//! the baseline yields a fresh template; `make test-db-clean` drops old ones.
+//! the baseline yields a fresh template. A process holds a shared advisory lock on the template
+//! it clones from for its whole life (on the owner session, `scratch::on_owner_session`), and
+//! drops a stale template only when it can take that lock exclusively: nobody uses it any more.
 
 use anyhow::{Context, Result};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
@@ -8,8 +10,14 @@ use sha2::{Digest, Sha256};
 use switchyard::db;
 use tokio::sync::OnceCell;
 
+use super::scratch;
+
 /// Serializes template creation across test processes (one per test binary).
 const TEMPLATE_LOCK_KEY: i64 = 0x0A2C_0DE0_7E57;
+/// First key of the two-key advisory lock a process holds, shared, on the template it uses; the
+/// second is [`template_key`].
+pub const TEMPLATE_USE_CLASS: i32 = 0x5357_0002;
+const PREFIX: &str = "switchyard_tpl_";
 
 static TEMPLATE: OnceCell<String> = OnceCell::const_new();
 
@@ -44,13 +52,48 @@ fn fingerprint() -> Result<String> {
 }
 
 async fn exec(conn: &DatabaseConnection, sql: String) -> Result<()> {
-    conn.execute(Statement::from_string(
-        DatabaseBackend::Postgres,
-        sql.clone(),
-    ))
-    .await
-    .with_context(|| format!("running {sql:?}"))?;
-    Ok(())
+    scratch::exec(conn, &sql).await
+}
+
+/// The use-lock key of a template name — `None` unless it is exactly `switchyard_tpl_<16 hex>`.
+pub fn template_key(name: &str) -> Option<i32> {
+    let fp = name.strip_prefix(PREFIX)?;
+    if fp.len() != 16 || !fp.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    // Wrapping into i32 on purpose: any 32 bits of the fingerprint make a fine lock key.
+    Some(u32::from_str_radix(&fp[..8], 16).ok()? as i32)
+}
+
+/// Drops every template but `current` that no process uses (its use lock can be taken
+/// exclusively) and returns their names. Runs under `TEMPLATE_LOCK_KEY`, so no template is being
+/// built meanwhile.
+pub async fn sweep_stale(admin: &DatabaseConnection, current: &str) -> Result<Vec<String>> {
+    let mut dropped = Vec::new();
+    for name in scratch::databases_like(admin, &[scratch::like_prefix(PREFIX)]).await? {
+        let Some(key) = template_key(&name).filter(|_| name != current) else {
+            continue;
+        };
+        if !scratch::try_lock(admin, TEMPLATE_USE_CLASS, key).await? {
+            continue;
+        }
+        // No `FORCE`: a template takes no connections, and a clone in flight blocks the drop.
+        let result = async {
+            exec(
+                admin,
+                format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE false"#),
+            )
+            .await?;
+            exec(admin, format!(r#"DROP DATABASE IF EXISTS "{name}""#)).await
+        }
+        .await;
+        scratch::unlock(admin, TEMPLATE_USE_CLASS, key).await?;
+        match result {
+            Ok(()) => dropped.push(name),
+            Err(e) => eprintln!("warning: could not drop stale template {name}: {e:#}"),
+        }
+    }
+    Ok(dropped)
 }
 
 /// `Some(is_template)` when the database exists.
@@ -68,8 +111,16 @@ async fn state(admin: &DatabaseConnection, name: &str) -> Result<Option<bool>> {
 }
 
 async fn ensure(base_url: &str) -> Result<String> {
-    let name = format!("switchyard_tpl_{}", fingerprint()?);
+    let name = format!("{PREFIX}{}", fingerprint()?);
     let admin_url = super::with_db_name(base_url, "postgres")?;
+    let key = template_key(&name).context("the template name is malformed")?;
+    // Before the build lock: a sweeper holding the global lock never waits for this one.
+    scratch::on_owner_session(
+        &admin_url,
+        format!("SELECT pg_advisory_lock_shared({TEMPLATE_USE_CLASS}, {key})"),
+    )
+    .await
+    .context("holding the template's use lock")?;
     // One session: the lock and its unlock must reach the same backend.
     let admin = db::connect_session(&admin_url)
         .await
@@ -79,6 +130,13 @@ async fn ensure(base_url: &str) -> Result<String> {
         format!("SELECT pg_advisory_lock({TEMPLATE_LOCK_KEY})"),
     )
     .await?;
+    match sweep_stale(&admin, &name).await {
+        Ok(dropped) if !dropped.is_empty() => {
+            eprintln!("dropped {} stale test template(s)", dropped.len())
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("warning: sweeping stale test templates failed: {e:#}"),
+    }
     let built = build(&admin, base_url, &name).await;
     let unlocked = exec(
         &admin,
@@ -111,4 +169,24 @@ async fn build(admin: &DatabaseConnection, base_url: &str, name: &str) -> Result
         format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false"#),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::template_key;
+
+    #[test]
+    fn only_exact_template_names_have_a_key() {
+        assert_eq!(template_key("switchyard_tpl_0000002a00000000"), Some(42));
+        assert_eq!(template_key("switchyard_tpl_ffffffff00000000"), Some(-1));
+        for other in [
+            "switchyard_tpl_0000002a0000000",
+            "switchyard_tpl_0000002A00000000",
+            "switchyard_tpl_0000002a00000000x",
+            "switchyard_test_0000002a00000000",
+            "api2mcp_tpl_0000002a00000000",
+        ] {
+            assert_eq!(template_key(other), None, "{other}");
+        }
+    }
 }

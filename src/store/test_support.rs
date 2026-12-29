@@ -2,8 +2,10 @@
 //! needed because `store::instance`'s write methods are `pub(crate)` (I5): an
 //! integration test under `tests/` is a separate crate and can't see them at all, so the
 //! only place they can be exercised is a unit test here. Deliberately a smaller duplicate of
-//! `tests/common::ScratchDb` rather than a shared dependency between the two — `tests/` is a
-//! separate compilation unit from the library and can't be imported from it.
+//! `tests/it/common::ScratchDb` rather than a shared dependency between the two — `tests/` is a
+//! separate compilation unit from the library and can't be imported from it. The lifecycle both
+//! need (naming, the owner lock, the sweep, the drop) is one file, `scratch`, that `tests/it`
+//! includes by `#[path]`.
 
 use anyhow::{Context, Result};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
@@ -11,10 +13,15 @@ use uuid::Uuid;
 
 use crate::db;
 
+// Also compiled into `tests/it` (by `#[path]`), which uses parts this crate does not.
+#[allow(dead_code)]
+mod scratch;
+
 pub(crate) struct ScratchDb {
     pub(crate) db: DatabaseConnection,
     admin_url: String,
-    name: String,
+    /// `None` once dropped.
+    name: Option<String>,
 }
 
 impl ScratchDb {
@@ -29,7 +36,8 @@ impl ScratchDb {
         };
 
         let admin_url = with_db_name(&base_url, "postgres")?;
-        let name = format!("switchyard_store_test_{}", Uuid::new_v4().simple());
+        let owner = scratch::owner(&admin_url).await?;
+        let name = scratch::name(scratch::STORE_PREFIX, owner);
 
         let admin = db::connect(&admin_url)
             .await
@@ -61,7 +69,7 @@ impl ScratchDb {
         Ok(Some(Self {
             db: conn,
             admin_url,
-            name,
+            name: Some(name),
         }))
     }
 
@@ -90,39 +98,27 @@ impl ScratchDb {
         )
     }
 
-    /// Cleanup failure is a warning, not a test failure — same reasoning as the integration
-    /// harness in `tests/common`: `WITH (FORCE)` intermittently trips "permission denied to
-    /// terminate process" when a backend on the scratch db is not owned by our role (an
-    /// autovacuum worker, say), and the test's assertions have already passed by then.
-    pub(crate) async fn teardown(self) -> Result<()> {
-        self.db
+    /// Closes the scratch connection and drops the database — what `Drop` does too, without
+    /// blocking the test's runtime. A failure is a warning (`scratch::drop_scratch`).
+    pub(crate) async fn teardown(mut self) -> Result<()> {
+        std::mem::take(&mut self.db)
             .close()
             .await
             .context("closing the scratch connection")?;
-        let admin = db::connect(&self.admin_url)
-            .await
-            .context("reconnecting to the admin (postgres) database to drop the scratch db")?;
-        let stmt = format!(r#"DROP DATABASE IF EXISTS "{}" WITH (FORCE)"#, self.name);
-        let mut last_err = None;
-        for attempt in 0..3 {
-            match admin
-                .execute(Statement::from_string(admin.get_database_backend(), &stmt))
-                .await
-            {
-                Ok(_) => return Ok(()),
-                Err(e) => {
-                    last_err = Some(e);
-                    tokio::time::sleep(std::time::Duration::from_millis(50 * (attempt + 1))).await;
-                }
-            }
+        if let Some(name) = self.name.take() {
+            scratch::drop_scratch(&self.admin_url, &name).await;
         }
-        eprintln!(
-            "warning: could not drop scratch database {} ({}); it is disposable and safe to \
-             remove by hand",
-            self.name,
-            last_err.map(|e| e.to_string()).unwrap_or_default()
-        );
         Ok(())
+    }
+}
+
+/// A test that never reaches `teardown` (a failed assertion, a panic) still drops its database.
+impl Drop for ScratchDb {
+    fn drop(&mut self) {
+        if let Some(name) = self.name.take() {
+            drop(std::mem::take(&mut self.db));
+            scratch::drop_blocking(self.admin_url.clone(), name);
+        }
     }
 }
 
@@ -131,4 +127,35 @@ fn with_db_name(url: &str, database: &str) -> Result<String> {
         .with_context(|| format!("parsing {} as a URL", crate::config::redact_db_url(url)))?;
     parsed.set_path(&format!("/{database}"));
     Ok(parsed.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{ConnectionTrait, Statement};
+
+    use super::{ScratchDb, db, with_db_name};
+
+    #[tokio::test]
+    async fn dropping_the_guard_drops_its_database() {
+        let Some(scratch) = ScratchDb::create().await.expect("scratch db") else {
+            return;
+        };
+        let name = scratch.name.clone().expect("a live scratch db has a name");
+        let admin_url = with_db_name(
+            &std::env::var("TEST_DATABASE_URL").expect("set: create returned Some"),
+            "postgres",
+        )
+        .expect("admin url");
+        drop(scratch);
+        let admin = db::connect(&admin_url).await.expect("admin connection");
+        let row = admin
+            .query_one(Statement::from_sql_and_values(
+                admin.get_database_backend(),
+                "SELECT 1 AS one FROM pg_database WHERE datname = $1",
+                [name.as_str().into()],
+            ))
+            .await
+            .expect("pg_database");
+        assert!(row.is_none(), "{name} outlived its guard");
+    }
 }

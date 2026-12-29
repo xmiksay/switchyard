@@ -12,13 +12,14 @@ pub struct ScratchDb {
     /// The scratch database's own URL, for a test that needs a connection of its own.
     pub url: String,
     admin_url: String,
-    name: String,
+    /// `None` once dropped.
+    name: Option<String>,
 }
 
 impl ScratchDb {
-    /// Reads `TEST_DATABASE_URL`, creates `switchyard_test_<uuid>` on the same server as a copy
-    /// of the migrated template ([`template`]) and connects to it. Fails when the env var is
-    /// unset or blank.
+    /// Reads `TEST_DATABASE_URL`, creates `switchyard_test_<owner>_<uuid>` (`scratch`) on the
+    /// same server as a copy of the migrated template ([`template`]) and connects to it. Fails
+    /// when the env var is unset or blank. The process's first call sweeps dead runs' leftovers.
     pub async fn create() -> Result<Self> {
         let base_url = std::env::var("TEST_DATABASE_URL")
             .ok()
@@ -26,7 +27,8 @@ impl ScratchDb {
             .context("TEST_DATABASE_URL is required for the integration tests")?;
 
         let admin_url = with_db_name(&base_url, "postgres")?;
-        let name = format!("switchyard_test_{}", Uuid::new_v4().simple());
+        let owner = scratch::owner(&admin_url).await?;
+        let name = scratch::name(scratch::IT_PREFIX, owner);
         let template = template::name(&base_url).await?;
 
         let admin = db::connect(&admin_url)
@@ -53,8 +55,13 @@ impl ScratchDb {
             conn,
             url: scratch_url,
             admin_url,
-            name,
+            name: Some(name),
         })
+    }
+
+    /// The scratch database's name (empty once dropped).
+    pub fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or_default()
     }
 
     /// Runs every migration, exactly the path the server takes at startup — a no-op on a copy
@@ -123,52 +130,34 @@ impl ScratchDb {
         .expect("building the app state")
     }
 
-    /// Closes the scratch connection and drops the database. Must be called explicitly —
-    /// a `Drop` impl can't run the required `async` `DROP DATABASE`.
-    ///
-    /// Cleanup failure is a warning, not a test failure. By the time this runs the test's
-    /// assertions have already passed, so turning a green test red over a disposable,
-    /// uniquely-named database would be pure noise. `WITH (FORCE)` terminates every backend
-    /// still attached, which intermittently trips "permission denied to terminate process"
-    /// when one of them is not owned by our role (an autovacuum worker, say) — hence the
-    /// retries and the soft landing.
-    pub async fn teardown(self) -> Result<()> {
-        self.conn
+    /// Closes the scratch connection and drops the database — what `Drop` does too, without
+    /// blocking the test's runtime. A failure is a warning (`scratch::drop_scratch`).
+    pub async fn teardown(mut self) -> Result<()> {
+        std::mem::take(&mut self.conn)
             .close()
             .await
             .context("closing the scratch connection")?;
-
-        let admin = db::connect(&self.admin_url)
-            .await
-            .context("reconnecting to the admin (postgres) database to drop the scratch db")?;
-
-        let stmt = format!(r#"DROP DATABASE IF EXISTS "{}" WITH (FORCE)"#, self.name);
-        let mut last_err = None;
-        for attempt in 0..3 {
-            match admin
-                .execute(Statement::from_string(admin.get_database_backend(), &stmt))
-                .await
-            {
-                Ok(_) => return Ok(()),
-                Err(e) => {
-                    last_err = Some(e);
-                    tokio::time::sleep(std::time::Duration::from_millis(50 * (attempt + 1))).await;
-                }
-            }
+        if let Some(name) = self.name.take() {
+            scratch::drop_scratch(&self.admin_url, &name).await;
         }
-        eprintln!(
-            "warning: could not drop scratch database {} ({}); it is disposable and safe to \
-             remove by hand",
-            self.name,
-            last_err.map(|e| e.to_string()).unwrap_or_default()
-        );
         Ok(())
+    }
+}
+
+/// A test that never reaches `teardown` — a failed assertion, a panic, a forgotten call — still
+/// drops its database here.
+impl Drop for ScratchDb {
+    fn drop(&mut self) {
+        if let Some(name) = self.name.take() {
+            drop(std::mem::take(&mut self.conn));
+            scratch::drop_blocking(self.admin_url.clone(), name);
+        }
     }
 }
 
 /// Replace the trailing `/<database>` path of a Postgres URL, keeping the rest
 /// (credentials, host, port, query string) intact.
-fn with_db_name(url: &str, database: &str) -> Result<String> {
+pub fn with_db_name(url: &str, database: &str) -> Result<String> {
     let mut parsed = url::Url::parse(url).with_context(|| {
         format!(
             "parsing {} as a URL",
@@ -225,5 +214,8 @@ mod tests {
     }
 }
 
-mod template;
+// Shared with the crate's own unit tests (`store::test_support`).
+#[path = "../../../src/store/test_support/scratch.rs"]
+pub mod scratch;
+pub mod template;
 pub mod versions;

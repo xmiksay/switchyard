@@ -17,10 +17,21 @@ the SPA's; `make verify` runs all of them after the linters.
   helpers are `crate::common`, `crate::fixture`, `crate::*_support`), plus `tests/compile_fail.rs`
   (trybuild) and `tests/http_upstream.rs` (sets the process-global `HTTP_PROXY`). `make test-int
   TEST=<module>` runs one module. Each scratch database is a copy of a migrated template
-  `switchyard_tpl_<hash of src/migration>` (`tests/it/common/template.rs`); `make test-db-clean`
-  drops templates and leftover scratch databases. Not every test tears its database down (a
-  failed one never does), and a Postgres with thousands of databases slows every test: run
-  `make test-db-clean` now and then.
+  `switchyard_tpl_<hash of src/migration>` (`tests/it/common/template.rs`).
+- **Test databases clean up after themselves** (#34; `src/store/test_support/scratch.rs`, shared
+  by the crate's unit tests and `tests/it/common` through `#[path]`). A scratch database is named
+  `switchyard_test_<owner>_<uuid>` (`switchyard_store_test_…` for the unit tests), `<owner>` the
+  process's random key: before it creates anything, a test process takes the session advisory
+  lock `(owner class, owner)` on the `postgres` database and holds it on a connection of its own
+  until it exits. A `ScratchDb` drops its database in `teardown()` or, failing that, in `Drop`
+  (also while a panicking test unwinds: a thread with its own runtime). What a killed run left
+  behind is swept when the next process creates its first scratch database: a database is
+  dropped only when its owner lock can be taken — its process is gone — so a concurrent run
+  (`make test`'s lib tests and `it`, another checkout) is never touched. Likewise a process
+  holds its template's use lock shared, and a stale template (another fingerprint) is dropped
+  only when nobody holds it. Names without an owner (before #34, `api2mcp_*`) are left to `make
+  test-db-clean`, which drops every test database including a live run's — run it only when no
+  test run is active.
 - **Measured (Fáze H, warm build, same machine, `CARGO_BUILD_JOBS=4`):** `make test-int` took
   572 s on master before the merge into one binary (103 test binaries) and 155 s after it
   (`it` 433 tests + `http_upstream` + `compile_fail`).
