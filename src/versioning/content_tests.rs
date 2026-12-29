@@ -46,3 +46,29 @@ fn content_round_trips_through_its_canonical_json() {
     assert_eq!(c.to_value().unwrap(), v);
     assert!(c.refs().is_empty());
 }
+
+#[test]
+fn same_content_ignores_only_the_old_tags() {
+    let svc = json!({"base_url": "https://a.example", "api_calls": {"c": {"method": "GET"}}});
+    let mut aged = svc.clone();
+    aged["api_calls"]["c"]["tags"] = json!([]);
+    assert!(same_content(ObjectKind::Service, &aged, &svc));
+    aged["api_calls"]["c"]["tags"] = json!(["legacy"]);
+    assert!(same_content(ObjectKind::Service, &svc, &aged));
+    let mut moved = svc.clone();
+    moved["api_calls"]["c"]["method"] = json!("POST");
+    assert!(!same_content(ObjectKind::Service, &aged, &moved));
+
+    let script = json!({"source": "1"});
+    let aged = json!({"source": "1", "tags": ["legacy"]});
+    assert!(same_content(ObjectKind::Script, &aged, &script));
+    assert!(!same_content(
+        ObjectKind::Script,
+        &aged,
+        &json!({"source": "2"})
+    ));
+    // Only the kinds that ever carried `tags`.
+    let ep = json!({"items": []});
+    let tagged = json!({"items": [], "tags": []});
+    assert!(!same_content(ObjectKind::Endpoint, &ep, &tagged));
+}

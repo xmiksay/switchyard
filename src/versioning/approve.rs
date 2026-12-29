@@ -13,6 +13,7 @@ use crate::authz::Approver;
 use crate::model::{Decision, VersionRecord};
 use crate::store::{Audit, MetaStore, StoreError, Stores};
 
+use super::content::same_content;
 use super::hash::set_hash;
 use super::heads::Heads;
 
@@ -58,7 +59,7 @@ fn build(heads: &Heads, ids: &BTreeSet<Uuid>) -> ChangeSet {
         let change = match &approved {
             None => ChangeKind::Created,
             Some(_) if p.deleted => ChangeKind::Deleted,
-            Some(a) if a.content == p.content => ChangeKind::Repinned,
+            Some(a) if same_content(a.kind, &a.content, &p.content) => ChangeKind::Repinned,
             Some(_) => ChangeKind::Modified,
         };
         entries.push(ChangeEntry {
@@ -259,6 +260,10 @@ pub(super) async fn decide_in(
             },
         )
         .await?;
+    // A rejected or discarded draft-only object leaves no live row: its tags go too (#53).
+    if decision != Decision::Approved {
+        tx.tag().forget_unbacked().await?;
+    }
     if decision == Decision::Approved {
         MetaStore::bump_generation_in(txn).await?;
         // An uninstalled plugin's row goes with the last live row pointing at it (Fáze 5).

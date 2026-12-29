@@ -86,7 +86,13 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   "edit" that applies at once, no draft, even on a space object (runners and tokens, which have no
   form, are tagged only there). The control shows only where `lib/scope::canTag` allows — a space
   object: `editor`/`admin` (`admin` alone for external apps, authorizations, hooks, schedules,
-  space tokens and space runners); a personal one: its owner — and the server enforces it anyway.
+  space tokens, space runners, plugins and space variables); a personal one: its owner — and the
+  server enforces it anyway. **Plugins** are tagged by name (`kind` `plugin`), on the Plugins page
+  and the plugin's page, and only while installed (the editor shows only on an installed one; the
+  server answers `404` otherwise); their rows carry `tags` (`[]` when not installed).
+  **Variables** (`kind` `var`) are tagged by `lib/vars::varTagKey` — `space:NAME` or
+  `personal:NAME` (always the caller's own: a personal variable row has no owner, so `canTag`
+  allows it for anyone signed in) — on the Variables page; a value is never shown.
 - **Every list filters client-side, its state in the URL** (#53). `composables/useListFilter`
   (rows + `{text, facets, prefix?}`) and `components/filters/ListFilters` (search box, facets, a
   "N of M · clear" line; its default slot is the list, replaced by "nothing matches" when the
@@ -99,4 +105,21 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   search text; each facet's key repeats per selected value (`?tag=crm&tag=mail&scope=space`); a
   second filtered list on one page namespaces its keys (`prefix`, the space tokens' `space_q`,
   `space_tag`, …); keys it does not own are kept. A facet click or "clear" is a `router.push` (back
-  undoes it), typing is a `router.replace` (no history entry per key).
+  undoes it), typing is a `router.replace` (no history entry per key). Lists of kinds that are not
+  taggable filter the same way: **Delegation** (`views/McpClientsView`, MCP grants: `q` over the
+  client name and grant id, `client`, `refreshed` = refreshed/never) and **Changes**
+  (`views/ChangesView`, change sets: `q` over every entry's slug and kind; `kind` — the object
+  kinds changed, re-pinned dependents left out —, `change`, `author` — "you" or a short user id,
+  `none` —, `plugin` — the plugin a version came from, `none`; a set matches a value when any of
+  its entries carries it; `lib/changes::changeSetFacets`).
+- **The run log's filter is server-side, its state in the URL too** (`lib/runsQuery`):
+  `?endpoint=<slug>&status=<run status>&offset=<n>` (a key at its default is left out; an unknown
+  status or a malformed offset reads as the default; other keys are kept). `views/RunsView` reads
+  the query on load and on every query change of its own route — back/forward included — and
+  refetches (`stores/runs::applyFilter`); the endpoint and status selects and the prev/next buttons
+  only navigate, each a `router.push` (a filter change goes back to offset 0). It has no text
+  box, so nothing there is a `router.replace`.
+- **A write body is built field by field where the server refuses unknown fields**
+  (`deny_unknown_fields`: instances, authorizations, external apps, variables, plugin apply): a
+  form never spreads a fetched view (with its `slug`, `scope`, `tags`, `broken`, …) into the body —
+  `lib/instances::toInstanceBody` for instances.

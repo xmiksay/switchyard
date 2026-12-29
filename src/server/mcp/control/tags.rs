@@ -96,7 +96,9 @@ pub(super) fn descriptors() -> Vec<Value> {
                     "kind": {"enum": kinds},
                     "key": {
                         "type": "string",
-                        "description": "The object's slug; a runner's or a token's id."
+                        "description": "The object's slug; a runner's or a token's id; an \
+                            installed plugin's name; a scope variable as space:NAME or \
+                            personal:NAME (your own)."
                     },
                     "tags": {"type": "array", "items": {"type": "string"}}
                 },

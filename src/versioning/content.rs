@@ -263,6 +263,39 @@ pub fn refs_of(kind: ObjectKind, value: &Value) -> BTreeSet<ObjectKey> {
 }
 
 mod models;
+
+/// Whether two stored contents of a `kind` describe the same definition — the one "is it
+/// unchanged" check of every surface that may skip a write (a re-save, `make seed`,
+/// `import --space`, a plugin re-apply) and of the change kind a reviewer sees.
+///
+/// Before issue #53 an api_call's (inside its service's version) and a script's content held
+/// `tags`; the content types no longer have it, so an aged approved version would differ from
+/// every re-save by that field alone and churn a pending version per object. The comparison
+/// ignores it; the stored content and its hash stay as they are.
+pub fn same_content(kind: ObjectKind, a: &Value, b: &Value) -> bool {
+    a == b
+        || (matches!(kind, ObjectKind::Service | ObjectKind::Script)
+            && without_tags(kind, a) == without_tags(kind, b))
+}
+
+fn without_tags(kind: ObjectKind, v: &Value) -> Value {
+    let mut v = v.clone();
+    let strip = |o: &mut Value| {
+        if let Some(map) = o.as_object_mut() {
+            map.remove("tags");
+        }
+    };
+    match kind {
+        ObjectKind::Script => strip(&mut v),
+        ObjectKind::Service => {
+            if let Some(calls) = v.get_mut("api_calls").and_then(Value::as_object_mut) {
+                calls.values_mut().for_each(strip);
+            }
+        }
+        _ => {}
+    }
+    v
+}
 pub use models::{command_to_model, endpoint_to_model, script_to_model};
 
 #[cfg(test)]

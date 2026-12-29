@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use crate::model::{PluginRecord, Slug};
+use crate::model::{PluginRecord, Slug, TagKind};
 use crate::plugin::{self, ConfigItem, Manifest, PluginObject, catalog};
 use crate::server::state::AppState;
 
@@ -32,6 +32,8 @@ pub struct PluginSummary {
     pending_changes: usize,
     /// `token` configs without a value.
     missing_config: BTreeSet<String>,
+    /// Its tags (#53); only an installed plugin carries any.
+    tags: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,6 +120,11 @@ async fn summary(
         }),
         pending_changes,
         missing_config,
+        tags: stores
+            .tag()
+            .of_object(TagKind::Plugin, slug)
+            .await
+            .map_err(store)?,
     })
 }
 

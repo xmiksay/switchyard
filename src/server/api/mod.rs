@@ -47,6 +47,7 @@ mod hooks;
 pub(crate) mod instances;
 mod me;
 pub(crate) mod object_tags;
+mod object_tags_key;
 mod packs;
 mod plugins;
 mod plugins_views;

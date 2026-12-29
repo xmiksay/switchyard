@@ -3,7 +3,8 @@
 //! write-only: no response ever carries it, only the name and who set it when. Not versioned —
 //! a write counts at once (space: `admin`; personal: its owner). A command or agent names the
 //! variables its process receives in `vars`; the MCP control plane only lists names
-//! ([`list_visible`]).
+//! ([`list_visible`]). A row carries its `tags` (#53; set by `PUT /api/object_tags/var/
+//! {space|personal}:NAME`).
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -14,11 +15,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::authz;
-use crate::model::{Scope, ScopeKind, ScopeVar};
+use crate::model::{Scope, ScopeKind, ScopeVar, TagKind, var_key};
 use crate::secret::Secret;
 use crate::server::state::AppState;
 
 use super::access::ScopeQuery;
+use super::object_tags::{Tagged, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -48,12 +50,13 @@ fn view(v: ScopeVar) -> VarView {
 }
 
 /// The variables the caller may see: the space's names and their own personal ones (`filter`
-/// narrows to one), never a value. What the MCP control plane's `var.list` returns too.
+/// narrows to one), never a value, each with its tags (#53). What the MCP control plane's
+/// `var.list` returns too.
 pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
     filter: Option<ScopeKind>,
-) -> Result<Vec<VarView>, ApiError> {
+) -> Result<Vec<Tagged<VarView>>, ApiError> {
     let mut scopes = Vec::new();
     if filter != Some(ScopeKind::Personal) {
         scopes.push(Scope::Space);
@@ -74,16 +77,31 @@ pub(crate) async fn list_visible(
             .list(scope)
             .await
             .map_err(ApiError::from_store)?;
-        out.extend(vars.into_iter().map(view));
+        out.extend(
+            vars.into_iter()
+                .map(|v| (var_key(&v.scope, &v.name), view(v))),
+        );
     }
-    Ok(out)
+    let mut tags = state
+        .stores()
+        .tag()
+        .of_kind(TagKind::Var)
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(out
+        .into_iter()
+        .map(|(key, view)| Tagged {
+            view,
+            tags: tags.remove(&key).unwrap_or_default(),
+        })
+        .collect())
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<VarView>>, ApiError> {
+) -> Result<Json<Vec<Tagged<VarView>>>, ApiError> {
     Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
@@ -118,7 +136,7 @@ async fn set(
     Path(name): Path<String>,
     Query(q): Query<ScopeQuery>,
     Json(body): Json<VarSet>,
-) -> Result<Json<VarView>, ApiError> {
+) -> Result<Json<Tagged<VarView>>, ApiError> {
     let scope = writable(&caller, &q, &name)?;
     let errors: Vec<String> = [
         crate::model::var::check_name(&name),
@@ -137,7 +155,8 @@ async fn set(
         .set(scope, &name, &value, caller.principal.user_id())
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(view(var)))
+    let key = var_key(&var.scope, &var.name);
+    Ok(Json(tag_one(&state, TagKind::Var, view(var), &key).await?))
 }
 
 async fn remove(

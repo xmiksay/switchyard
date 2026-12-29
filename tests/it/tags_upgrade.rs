@@ -66,9 +66,9 @@ fn script(scope: Scope, name: &str) -> ScriptDef {
 async fn m0020_moves_old_tags_into_the_store() -> Result<()> {
     let db = ScratchDb::create().await?;
     // A scratch database is a copy of the migrated template: step back to before m0020.
-    Migrator::down(&db.conn, Some(1))
+    Migrator::down(&db.conn, Some(2))
         .await
-        .context("down to m0019")?;
+        .context("down to m0019 (before m0020 and m0021)")?;
     let stores = Stores::for_tests(db.conn.clone());
     let scope = Scope::User(db.create_user().await?);
     let svc = service(scope, "old-svc");
@@ -212,5 +212,48 @@ async fn an_approved_version_with_tags_in_its_content_keeps_its_hash() -> Result
     let now = approved_content(&h.db, ObjectKind::Script, "aged-script").await?;
     assert_eq!(now["source"], json!("2"));
     assert!(now.get("tags").is_none(), "{now}");
+    h.db.teardown().await
+}
+
+/// An aged version whose content holds `"tags": []` is the same definition as a fresh save of
+/// it: a no-op re-save and a re-import of the same pack propose nothing (no churn after the
+/// upgrade).
+#[tokio::test]
+async fn a_no_op_resave_or_reimport_of_an_aged_version_proposes_nothing() -> Result<()> {
+    let h = setup().await?;
+    let svc = service(Scope::Space, "churn-svc");
+    let calls = [call(Scope::Space, &svc, "churn-call")];
+    let scr = script(Scope::Space, "churn-script");
+    let changes = || vec![versions::service(&svc, &calls), versions::script(&scr)];
+    versions::put(&h.stores, h.admin_id, changes()).await?;
+    let fresh_svc = approved_content(&h.db, ObjectKind::Service, "churn-svc").await?;
+    let fresh_script = approved_content(&h.db, ObjectKind::Script, "churn-script").await?;
+    let mut svc_content = fresh_svc.clone();
+    svc_content["api_calls"]["churn-call"]["tags"] = json!([]);
+    let mut script_content = fresh_script.clone();
+    script_content["tags"] = json!([]);
+    age(&h.db, ObjectKind::Service, "churn-svc", &svc_content).await?;
+    age(&h.db, ObjectKind::Script, "churn-script", &script_content).await?;
+
+    // A re-save of the same definitions (what the API, `make seed` and the control plane do).
+    versions::propose(&h.stores, h.admin_id, changes()).await?;
+    assert!(versioning::change_sets(&h.stores).await?.is_empty());
+
+    // A re-import of the same pack into the space.
+    let mut svc_only = fresh_svc.clone();
+    let api_calls = svc_only
+        .as_object_mut()
+        .and_then(|o| o.remove("api_calls"))
+        .context("api_calls")?;
+    let pack: switchyard::pack::Pack = serde_json::from_value(json!({
+        "version": switchyard::pack::PACK_VERSION,
+        "services": {"churn-svc": svc_only},
+        "api_calls": api_calls,
+        "scripts": {"churn-script": fresh_script},
+    }))?;
+    let report =
+        switchyard::pack::import(&h.stores, &pack, false, Scope::Space, Some(h.admin_id)).await?;
+    assert!(report.is_idempotent_no_op(), "{report:?}");
+    assert!(versioning::change_sets(&h.stores).await?.is_empty());
     h.db.teardown().await
 }

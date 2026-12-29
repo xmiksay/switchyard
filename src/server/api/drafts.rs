@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::model::{ObjectKind, Slug, VersionRecord};
 use crate::server::state::AppState;
-use crate::versioning::content::{Content, ServiceContent};
+use crate::versioning::content::{Content, ServiceContent, same_content};
 use crate::versioning::{self, DraftChange, DraftError, ObjectVersions};
 
 use super::{ApiError, Caller};
@@ -34,7 +34,7 @@ pub(crate) fn draft_view(o: &ObjectVersions) -> Option<DraftView> {
     let state = match &o.approved {
         _ if p.deleted => "deleted",
         None => "new",
-        Some(a) if a.content == p.content => "repinned",
+        Some(a) if same_content(a.kind, &a.content, &p.content) => "repinned",
         Some(_) => "modified",
     };
     Some(DraftView {

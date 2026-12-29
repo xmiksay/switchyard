@@ -18,6 +18,25 @@ use super::conn::Conn;
 use super::spec_rows::stmt;
 use super::{StoreError, db_err, parse_slug};
 
+/// First key of [`TagStore::assign`]'s advisory lock; the second is `hashtext(kind:key)`.
+const ASSIGN_LOCK_CLASS: i32 = 0x5359_5447; // "SYTG"
+
+/// The taggable kinds that are versioned definitions (a space object may exist only as a
+/// draft), with their live table. Their versions' `kind` is the tag kind, except an api_call,
+/// which lives inside its service's version.
+const DEFINITION_TABLES: &[(TagKind, &str)] = &[
+    (TagKind::Service, "services"),
+    (TagKind::ApiCall, "api_calls"),
+    (TagKind::Instance, "instances"),
+    (TagKind::Authorization, "authorizations"),
+    (TagKind::ExternalApp, "external_apps"),
+    (TagKind::Script, "scripts"),
+    (TagKind::Command, "commands"),
+    (TagKind::Agent, "agents"),
+    (TagKind::Skill, "skills"),
+    (TagKind::Endpoint, "endpoints"),
+];
+
 #[derive(Clone)]
 pub struct TagStore<C = DatabaseConnection> {
     db: C,
@@ -127,8 +146,10 @@ impl<C: Conn> TagStore<C> {
 
     /// Replaces the tags `(kind, key)` carries with `wanted`, **silently dropping** every slug
     /// the store does not hold (issue #53: a loose binding, never an error). Returns what it
-    /// now carries. The kept tags are share-locked so a concurrent delete cannot slip between
-    /// the lookup and the insert.
+    /// now carries. Two saves of one object serialize on a transaction-level advisory lock on
+    /// `(kind, key)` (the later one wins whole), and the insert ignores a row already there, so a
+    /// concurrent assign never fails on the primary key. The kept tags are share-locked so a
+    /// concurrent delete cannot slip between the lookup and the insert.
     pub async fn assign(
         &self,
         kind: TagKind,
@@ -137,6 +158,12 @@ impl<C: Conn> TagStore<C> {
     ) -> Result<Vec<String>, StoreError> {
         let ctx = "tag::assign";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        txn.execute(stmt(
+            "SELECT pg_advisory_xact_lock($1, hashtext($2))",
+            vec![ASSIGN_LOCK_CLASS.into(), format!("{kind}:{key}").into()],
+        ))
+        .await
+        .map_err(db_err(ctx))?;
         object_tags::Entity::delete_many()
             .filter(object_tags::Column::Kind.eq(kind.as_str()))
             .filter(object_tags::Column::ObjectKey.eq(key))
@@ -153,19 +180,51 @@ impl<C: Conn> TagStore<C> {
                 .await
                 .map_err(db_err(ctx))?
         };
-        if !known.is_empty() {
-            object_tags::Entity::insert_many(known.iter().map(|t| object_tags::ActiveModel {
-                kind: Set(kind.as_str().to_owned()),
-                object_key: Set(key.to_owned()),
-                tag_id: Set(t.id),
-            }))
-            .exec(&txn)
+        for t in &known {
+            txn.execute(stmt(
+                "INSERT INTO object_tags (kind, object_key, tag_id) VALUES ($1, $2, $3) \
+                 ON CONFLICT DO NOTHING",
+                vec![kind.as_str().into(), key.into(), t.id.into()],
+            ))
             .await
             .map_err(db_err(ctx))?;
         }
         let now = of_object_on(&txn, kind, key).await?;
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(now)
+    }
+
+    /// Forgets the tags of every definition that is neither a live row nor a pending version
+    /// (issue #53): a draft-only space object — tagged right after its create — whose draft was
+    /// withdrawn, discarded or rejected, and an api_call no pending service holds any more.
+    /// Without this a later object of the same slug, even someone's personal one, would inherit
+    /// them. Run by every draft write and decision, after its versions are written; an approved
+    /// object (its live row) and a pending one keep theirs.
+    pub async fn forget_unbacked(&self) -> Result<u64, StoreError> {
+        let mut gone = 0;
+        for (kind, table) in DEFINITION_TABLES {
+            let pending = if *kind == TagKind::ApiCall {
+                "SELECT 1 FROM versions v WHERE v.status = 'pending' AND v.kind = 'service' \
+                 AND v.content -> 'api_calls' ? o.object_key"
+            } else {
+                "SELECT 1 FROM versions v WHERE v.status = 'pending' AND v.kind = o.kind \
+                 AND v.slug = o.object_key"
+            };
+            let res = self
+                .db
+                .execute(stmt(
+                    &format!(
+                        "DELETE FROM object_tags o WHERE o.kind = $1 \
+                         AND NOT EXISTS (SELECT 1 FROM {table} t WHERE t.slug = o.object_key) \
+                         AND NOT EXISTS ({pending})"
+                    ),
+                    vec![kind.as_str().into()],
+                ))
+                .await
+                .map_err(db_err("tag::forget_unbacked"))?;
+            gone += res.rows_affected();
+        }
+        Ok(gone)
     }
 
     async fn row(&self, slug: &Slug) -> Result<Option<tags::Model>, StoreError> {

@@ -18,7 +18,8 @@ pub enum TagRule {
     /// Space: `editor` or `admin`; personal: the owner ([`super::can_write`]).
     Definition,
     /// Space: `admin` only; personal: the owner ([`super::can_write_credentials`]) — external
-    /// apps, authorizations, hooks, schedules and tokens.
+    /// apps, authorizations, hooks, schedules, tokens, plugins (space-only) and scope variables
+    /// (the vars API's own write rule: space `admin`, personal its owner).
     AdminOnly,
     /// [`super::can_manage_runner`]: a personal runner only while personal runners are on.
     Runner { personal_on: bool },
@@ -39,7 +40,9 @@ impl TagRule {
             | TagKind::ExternalApp
             | TagKind::Hook
             | TagKind::Schedule
-            | TagKind::Token => TagRule::AdminOnly,
+            | TagKind::Token
+            | TagKind::Plugin
+            | TagKind::Var => TagRule::AdminOnly,
             TagKind::Runner => TagRule::Runner {
                 personal_on: personal_runners,
             },
@@ -138,11 +141,43 @@ mod tests {
         );
     }
 
+    /// A plugin (space-only) and a scope variable: the plugin and vars APIs' own write rules —
+    /// space `admin` (a member is refused, the lists are no secret), a personal variable its
+    /// owner's alone.
+    #[test]
+    fn plugins_and_vars_follow_their_apis() {
+        let (me, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let member = who(me, &["member"]);
+        let editor = who(me, &["member", "editor", "approver"]);
+        let admin = who(other, &["member", "admin"]);
+        for kind in [TagKind::Plugin, TagKind::Var] {
+            let rule = TagRule::of(kind, true);
+            assert_eq!(can_tag(&admin, rule, &Scope::Space), Ok(()), "{kind}");
+            for p in [&member, &editor] {
+                assert_eq!(
+                    can_tag(p, rule, &Scope::Space),
+                    Err(Denied::Forbidden),
+                    "{kind}"
+                );
+            }
+        }
+        let var = TagRule::of(TagKind::Var, true);
+        let mine = Scope::User(me);
+        assert_eq!(can_tag(&member, var, &mine), Ok(()));
+        assert_eq!(can_tag(&admin, var, &mine), Err(Denied::NotFound));
+        assert_eq!(
+            can_tag(&who(other, &["member"]), var, &mine),
+            Err(Denied::NotFound)
+        );
+    }
+
     #[test]
     fn every_kind_has_its_rule() {
         assert_eq!(TagRule::of(TagKind::ApiCall, true), TagRule::Definition);
         assert_eq!(TagRule::of(TagKind::Hook, true), TagRule::AdminOnly);
         assert_eq!(TagRule::of(TagKind::ExternalApp, true), TagRule::AdminOnly);
+        assert_eq!(TagRule::of(TagKind::Plugin, true), TagRule::AdminOnly);
+        assert_eq!(TagRule::of(TagKind::Var, true), TagRule::AdminOnly);
         assert_eq!(
             TagRule::of(TagKind::Runner, false),
             TagRule::Runner { personal_on: false }

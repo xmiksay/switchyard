@@ -283,3 +283,17 @@ krokem nebo checkoutem do `.` zůstane a CLI ho načte i s `hooks`/`env`/`apiKey
 s přihlášením provozovatele (pokračující session navíc čtou svůj starý `settings.json`).
 Server proto nasaď až ve chvíli, kdy všechny daemony běží v této verzi (k8s Joby berou runner
 z `SY_K8S_RUNNER_IMAGE`, výchozí verze serveru; je-li nastavený napevno, zvednout ho předem).
+
+## 12. Upgrade na sklad tagů (#53)
+
+**Migrace m0020 přesune každý existující název tagu do globálního skladu tagů** (`tags`), který
+čte každý `member` (`GET /api/tags`, MCP `tag.list`) — **i názvy tagů, které nesl jen něčí osobní
+api_call nebo skript**. Před #53 byl tag jen řetězec u objektu; po upgradu je jeho slug, jméno a
+popis viditelný všem. Pokud osobní tagy mohly nést něco citlivého (jméno zákazníka, interní
+kódové označení), projdi po upgradu sklad (Tags v UI) a takový tag přejmenuj nebo smaž (`admin`;
+smazání nic neblokuje, objekty ho prostě přestanou nést).
+
+Migrace m0021 jen rozšíří tagování o pluginy a proměnné scope (bez dat). Obsah dřívějších verzí
+api_callů a skriptů se nepřepisuje (`tags: []` v nich zůstane, hash sedí); porovnání „je obsah
+beze změny" pole ignoruje, takže opětovné uložení, `make seed`, `import --space` ani přeaplikování
+pluginu po upgradu nevytvoří novou čekající verzi ([Tagy (#53)](approvals.md#tagy-53)).

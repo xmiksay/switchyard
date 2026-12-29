@@ -32,6 +32,7 @@ mod m0017_vars_replace_env_from;
 mod m0018_declared_access;
 mod m0019_run_inputs;
 mod m0020_tag_store;
+mod m0021_tag_plugins_vars;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -61,6 +62,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0018_declared_access::Migration),
             Box::new(m0019_run_inputs::Migration),
             Box::new(m0020_tag_store::Migration),
+            Box::new(m0021_tag_plugins_vars::Migration),
         ]
     }
 }

@@ -305,13 +305,18 @@ by `pack::validate`.
 
 **Tags (#53)** are orientation only: a global store (`tags`: unique `slug`, `name`, `description`,
 `color`; `/api/tags`, MCP `tag.list|create|update|delete` — members read, `admin` writes, not
-versioned) and `object_tags (kind, object_key)` — slug, or a runner's/token's id — set only by
+versioned) and `object_tags (kind, object_key)` — slug, a runner's/token's canonical id, an
+installed plugin's name, a scope variable's `space:NAME` / `user:<owner>:NAME` (path key
+`space:NAME` / `personal:NAME`, `api::object_tags_key`) — set only by
 `PUT /api/object_tags/{kind}/{key}` / MCP `tag.assign` (`api::object_tags::assign_as`; unknown slugs
 dropped; at once, never a draft; `authz::can_tag` = the kind's own write rule, someone else's
 personal object `404`). Every list/get row of a taggable kind is `object_tags::Tagged` (`tags`
 beside the view). Outside definitions, version content, hashes and packs (an old pack's or old
 version's `tags` is read and ignored — old hashes hold, [`approvals.md`](../docs/approvals.md#tagy-53));
-a deleted object's rows go by a delete trigger (m0020), a deleted tag's by cascade.
+a deleted object's rows go by a delete trigger (m0020, m0021), a deleted tag's by cascade, a
+draft-only definition's when its draft is withdrawn, discarded or rejected
+(`TagStore::forget_unbacked`, every draft write and decision). The "unchanged content" checks
+go through `versioning::content::same_content`, which ignores a pre-#53 version's `tags`.
 
 **Sharing is via packs.** Export/import is a CLI pair (`switchyard export --endpoint <slug>`,
 `import --space|--user <email|id> <pack>`) and an HTTP pair (`GET /api/endpoints/{slug}/pack`,
@@ -390,7 +395,7 @@ deployment manifests live here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from`, #52 `m0018_declared_access`, #51 `m0019_run_inputs`, #53 `m0020_tag_store` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from`, #52 `m0018_declared_access`, #51 `m0019_run_inputs`, #53 `m0020_tag_store` + `m0021_tag_plugins_vars` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

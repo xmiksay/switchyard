@@ -30,7 +30,7 @@ impl MigrationName for Migration {
 }
 
 /// `(table, kind, key column)` of every taggable table.
-const TAGGABLE: &[(&str, &str, &str)] = &[
+pub(super) const TAGGABLE: &[(&str, &str, &str)] = &[
     ("services", "service", "slug"),
     ("api_calls", "api_call", "slug"),
     ("instances", "instance", "slug"),
@@ -141,14 +141,9 @@ impl MigrationTrait for Migration {
 mod tests {
     use super::*;
 
+    /// Every key column matches its kind's key (`m0021`'s test covers `TagKind::ALL`).
     #[test]
-    fn every_taggable_kind_has_a_forget_trigger() {
-        let kinds: Vec<&str> = TAGGABLE.iter().map(|(_, k, _)| *k).collect();
-        let all: Vec<&str> = crate::model::TagKind::ALL
-            .iter()
-            .map(|k| k.as_str())
-            .collect();
-        assert_eq!(kinds, all);
+    fn a_kind_keyed_by_id_forgets_by_id() {
         for (_, kind, key) in TAGGABLE {
             let by_id = crate::model::TagKind::ALL
                 .iter()

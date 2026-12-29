@@ -454,8 +454,8 @@ command nemohl říct, že jen čte.
   `color`) spravuje `admin` a není verzovaný; které tagy objekt nese, drží `object_tags (kind,
   object_key)` mimo verzi, obsah verze, hash, pin i pack. Přetagování platí hned, bez
   schvalování, i u space objektu — smí ho ten, kdo smí objekt měnit (`authz::can_tag`: space
-  `editor`/`admin`, u externích aplikací, autorizací, hooků, schedulů a tokenů jen `admin`, u
-  runnerů `can_manage_runner`; osobní objekt jen vlastník, cizímu se odpoví jako neexistujícímu).
+  `editor`/`admin`, u externích aplikací, autorizací, hooků, schedulů, tokenů, pluginů a space
+  proměnných jen `admin`, u runnerů `can_manage_runner`; osobní objekt jen vlastník, cizímu se odpoví jako neexistujícímu).
 - **Hash starých verzí zůstává.** Před #53 nesl obsah verze api_callu (uvnitř verze služby) a
   skriptu pole `tags` a hash ho pokrýval (`versioning::hash::version_hash` hashuje uložený
   `content` tak, jak je). m0020 obsah verzí **nepřepisuje**: `heads::recompute_one`
@@ -463,7 +463,25 @@ command nemohl říct, že jen čte.
   verze s `tags` dál sedí na svůj uložený hash a nevzniká jí falešná přepinovaná verze. Typy
   obsahu (`PackApiCall`, `PackScript`) pole nemají, serde ho při čtení ignoruje; nová verze se
   zapíše bez něj (test `tags_upgrade::an_approved_version_with_tags_in_its_content_keeps_its_hash`).
-  Jediný důsledek: první nové uložení takového objektu je změna obsahu (zmizí `tags`), tedy nová
-  čekající verze jako každá jiná úprava.
+  Kontroly „je obsah beze změny" (`versioning::content::same_content`: opětovné uložení,
+  `make seed`, `import --space`, přeaplikování pluginu a druh změny `repinned` ve schvalování)
+  pole `tags` u api_callu a skriptu **ignorují**, takže stará verze s `tags: []` nevytvoří při
+  no-op uložení novou čekající verzi; uložený obsah ani hash se nemění (test
+  `tags_upgrade::a_no_op_resave_or_reimport_of_an_aged_version_proposes_nothing`). Novou verzi
+  (už bez `tags`) dostane objekt až skutečnou úpravou.
 - **Pack tagy nenese.** Starý pack s `tags` (slovník nahoře i u api_callu a skriptu) se přijme
   a pole se zahodí; export ho nikdy nezapíše.
+- **Tagy draftu odchází s ním.** Space objekt, který existuje jen jako neschválený draft, jde
+  otagovat hned po vytvoření. Když jeho čekající verzi někdo zahodí, zamítne nebo stáhne (smazání
+  draftu), nemizí žádný živý řádek a trigger nic nesmaže — proto každý zápis draftu a každé
+  rozhodnutí volá `TagStore::forget_unbacked`: tagy definice, která není ani živý řádek, ani
+  čekající verze (api_call: žádná čekající verze služby ho nedrží), zmizí. Schválený objekt,
+  jehož čekající úprava se zahodí, tagy drží dál (jeho živý řádek existuje). Jinak by pozdější
+  objekt stejného slugu — i něčí osobní — tagy zdědil.
+- **Tagovat jde všechno, co má seznam**, i plugin a proměnnou scope (m0021). Plugin: klíč je jeho
+  jméno, jen nainstalovaný (bez řádku `plugins` → `404`), taguje `admin`, tagy čte každý, kdo
+  vidí seznam pluginů; odinstalace (smazání řádku) tagy zapomene. Proměnná: v cestě
+  `space:NAME` nebo `personal:NAME` (vždy volajícího, jako `/api/vars/{name}?scope=`), uloženo
+  `space:NAME` / `user:<uuid vlastníka>:NAME`; taguje ten, kdo proměnnou smí zapsat (space
+  `admin`, osobní jen vlastník — cizí nikdo neadresuje, ani `admin`); hodnota se nikdy neukáže.
+  Runner a token se ukládají pod kanonickým uuid, ať ho cesta píše jakkoli.

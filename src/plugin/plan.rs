@@ -9,7 +9,9 @@ use uuid::Uuid;
 use crate::model::{ObjectKind, Scope, Slug};
 use crate::pack::{Pack, convert};
 use crate::store::{Stores, TxConn};
-use crate::versioning::content::{AuthorizationContent, Content, InstanceContent, ServiceContent};
+use crate::versioning::content::{
+    AuthorizationContent, Content, InstanceContent, ServiceContent, same_content,
+};
 use crate::versioning::{DraftChange, ObjectVersions};
 
 use super::apply::{head, origin_of, slug, token_key_of};
@@ -57,7 +59,9 @@ impl Plan<'_> {
         let value = content.to_value()?;
         let change = match head(self.heads, kind, &slug).and_then(ObjectVersions::head) {
             None => Change::Created,
-            Some(h) if h.content == value && h.plugin == Some(self.id) => Change::Unchanged,
+            Some(h) if same_content(kind, &h.content, &value) && h.plugin == Some(self.id) => {
+                Change::Unchanged
+            }
             Some(_) => Change::Updated,
         };
         self.report.object(kind_name(kind), slug.as_str(), change);

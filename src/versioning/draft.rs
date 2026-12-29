@@ -14,7 +14,7 @@ use crate::model::{ObjectKey, ObjectKind, Slug, VersionRecord};
 use crate::secret::Secret;
 use crate::store::{Conn, StoreError, Stores};
 
-use super::content::{Content, ContentError, InstanceContent};
+use super::content::{Content, ContentError, InstanceContent, same_content};
 use super::draft_persist::{affected_versions, cycle_message, persist};
 use super::heads::{Head, Heads, Op, new_pending};
 
@@ -138,6 +138,8 @@ pub async fn propose_in(
         .recompute(author)
         .map_err(|cycle| DraftError::Invalid(vec![cycle_message(&cycle)]))?;
     persist(&tx, &heads).await?;
+    // A withdrawn draft (or an api_call gone from a pending service) takes its tags (#53).
+    tx.tag().forget_unbacked().await?;
     for (key, secret, expires_at) in sidecars {
         let Some(pending) = heads
             .0
@@ -196,7 +198,7 @@ async fn upsert<C: Conn>(
         // A version records only its last editor, and four-eyes bars exactly that author: an
         // unchanged re-save must not take authorship, or it would let the real author approve.
         let provenance = plugin.is_none_or(|id| p.plugin == Some(id));
-        if !p.deleted && p.content == value && provenance {
+        if !p.deleted && same_content(kind, &p.content, &value) && provenance {
             return Ok(());
         }
         p.content = value;
@@ -209,7 +211,7 @@ async fn upsert<C: Conn>(
         return Ok(());
     }
     if let Some(live) = head.live()
-        && live.content == value
+        && same_content(kind, &live.content, &value)
     {
         return Ok(()); // nothing to change
     }

@@ -11,17 +11,21 @@ use uuid::Uuid;
 
 use crate::model::{ObjectKind, Origin, Scope, Slug};
 use crate::store::Stores;
-use crate::versioning::content::{Content, InstanceContent, ServiceContent};
+use crate::versioning::content::{Content, InstanceContent, ServiceContent, same_content};
 use crate::versioning::{self, DraftChange, ObjectVersions};
 
 use super::convert;
 use super::import::{ImportChange, ImportError, ImportReport};
 use super::{Pack, PackService};
 
-fn classify(head: Option<&serde_json::Value>, new: &serde_json::Value) -> ImportChange {
+fn classify(
+    kind: ObjectKind,
+    head: Option<&serde_json::Value>,
+    new: &serde_json::Value,
+) -> ImportChange {
     match head {
         None => ImportChange::Created,
-        Some(h) if h == new => ImportChange::Unchanged,
+        Some(h) if same_content(kind, h, new) => ImportChange::Unchanged,
         Some(_) => ImportChange::Updated,
     }
 }
@@ -104,7 +108,7 @@ pub(super) async fn import_space(
         let new = Content::Service(content);
         let value = new.to_value().map_err(store)?;
         let head = heads_svc.get(&slug);
-        let change = classify(head_value(head), &value);
+        let change = classify(ObjectKind::Service, head_value(head), &value);
         if pack.services.contains_key(slug.as_str()) {
             ensure_origin_kept(stores, &heads_inst, &slug, head, &value).await?;
             report.services.push((slug.as_str().to_owned(), change));
@@ -234,7 +238,7 @@ fn push(
     head: Option<&ObjectVersions>,
 ) -> Result<(), ImportError> {
     let value = content.to_value().map_err(store)?;
-    let change = classify(head_value(head), &value);
+    let change = classify(content.kind(), head_value(head), &value);
     rows.push((slug.as_str().to_owned(), change));
     if change != ImportChange::Unchanged {
         changes.push(DraftChange::upsert(slug, content));

@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use super::Scope;
 use super::slug::Slug;
 
 /// One tag of the store. `color` is a background colour; `None` lets the UI pick its default
@@ -48,7 +49,8 @@ impl FromStr for TagColor {
 }
 
 /// What can carry tags: every kind the UI lists. The key is the object's slug (unique per kind
-/// across every scope) — a runner's and a token's, which have no slug, is its id.
+/// across every scope) — a runner's and a token's, which have no slug, is its id (canonical,
+/// lowercase hyphenated); a plugin's its name; a scope variable's [`var_key`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TagKind {
@@ -66,10 +68,12 @@ pub enum TagKind {
     Schedule,
     Runner,
     Token,
+    Plugin,
+    Var,
 }
 
 impl TagKind {
-    pub const ALL: [TagKind; 14] = [
+    pub const ALL: [TagKind; 16] = [
         TagKind::Service,
         TagKind::ApiCall,
         TagKind::Instance,
@@ -84,6 +88,8 @@ impl TagKind {
         TagKind::Schedule,
         TagKind::Runner,
         TagKind::Token,
+        TagKind::Plugin,
+        TagKind::Var,
     ];
 
     /// The wire and `object_tags.kind` value.
@@ -103,12 +109,23 @@ impl TagKind {
             TagKind::Schedule => "schedule",
             TagKind::Runner => "runner",
             TagKind::Token => "token",
+            TagKind::Plugin => "plugin",
+            TagKind::Var => "var",
         }
     }
 
     /// Whether the key is the object's id (a uuid) rather than its slug.
     pub fn keyed_by_id(self) -> bool {
         matches!(self, TagKind::Runner | TagKind::Token)
+    }
+}
+
+/// The stored `object_tags.object_key` of a scope variable: `space:NAME` for the space,
+/// `user:<owner uuid>:NAME` for a personal one — a name is unique only within its scope.
+pub fn var_key(scope: &Scope, name: &str) -> String {
+    match scope {
+        Scope::Space => format!("space:{name}"),
+        Scope::User(owner) => format!("user:{owner}:{name}"),
     }
 }
 
@@ -149,5 +166,16 @@ mod tests {
         }
         assert!("tag".parse::<TagKind>().is_err());
         assert!(TagKind::Runner.keyed_by_id() && !TagKind::Hook.keyed_by_id());
+        assert!(!TagKind::Var.keyed_by_id() && !TagKind::Plugin.keyed_by_id());
+    }
+
+    #[test]
+    fn a_var_key_names_its_scope() {
+        let owner = uuid::Uuid::nil();
+        assert_eq!(var_key(&Scope::Space, "API_KEY"), "space:API_KEY");
+        assert_eq!(
+            var_key(&Scope::User(owner), "API_KEY"),
+            "user:00000000-0000-0000-0000-000000000000:API_KEY"
+        );
     }
 }
