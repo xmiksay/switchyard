@@ -187,7 +187,7 @@ fn read_new_password() -> Result<Secret> {
     io::stdin()
         .read_line(&mut line)
         .context("reading password from stdin")?;
-    // Trimmed in place, so no plain copy of the password is left behind.
+    // Trimmed in place rather than copied (stdin's own buffers may still hold the bytes).
     line.truncate(line.trim_end_matches(['\r', '\n']).len());
     Ok(Secret::from_raw(line))
 }

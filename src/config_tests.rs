@@ -323,6 +323,28 @@ fn credentials_in_a_logged_url_are_refused() {
     for (key, value, extra) in [
         ("SY_BASE_URL", "https://u:hunter2@sy.example.com", &[][..]),
         (
+            "SY_BASE_URL",
+            "https://u:pa/hunter2@sy.example.com",
+            &[][..],
+        ),
+        (
+            "SY_BASE_URL",
+            "https://u:pa?hunter2@sy.example.com",
+            &[][..],
+        ),
+        (
+            "SY_BASE_URL",
+            "https://u:pa#hunter2@sy.example.com",
+            &[][..],
+        ),
+        ("SY_BASE_URL", "hunter2.example.com", &[][..]),
+        ("SY_OIDC_ISSUER", "http://hunter2.example.com", &oidc[..]),
+        (
+            "SY_OIDC_ISSUER",
+            "https://u:pa/hunter2@idp.example.com",
+            &oidc[..],
+        ),
+        (
             "SY_OIDC_ISSUER",
             "https://u:hunter2@idp.example.com",
             &oidc[..],

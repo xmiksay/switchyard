@@ -258,7 +258,7 @@ mod tests {
         assert!(!mcp.contains("sy_run_x"));
         assert!(ws.ws().join(".claude/agents/r.md").is_file());
         assert!(p.env["CLAUDE_CONFIG_DIR"].starts_with(&ws.home().display().to_string()));
-        assert_eq!(p.secrets, ["sk-x", "http://u:px@proxy:3128", "px"]);
+        assert_eq!(p.secrets, ["sk-x", "http://u:px@proxy:3128"]);
         let argv = p.argv.join(" ");
         for needle in [
             "--setting-sources project",

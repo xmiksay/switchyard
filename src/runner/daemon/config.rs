@@ -37,7 +37,11 @@ pub struct ServerUrls {
 
 /// A daemon's server (`key`, e.g. `SY_RUNNER_SERVER`): `https` → `wss`, `http` only on loopback.
 pub fn server_urls(key: &str, server: &str) -> Result<ServerUrls> {
-    let base = parse_server(key, server)?;
+    checked_urls(key, parse_server(key, server)?)
+}
+
+/// [`server_urls`] over an already parsed base.
+fn checked_urls(key: &str, base: url::Url) -> Result<ServerUrls> {
     let scheme = match base.scheme() {
         "https" => "wss",
         "http" if crate::config::is_tls_or_loopback(base.as_str()) => "ws",
@@ -63,22 +67,17 @@ pub fn job_server_urls(key: &str, server: &str) -> Result<ServerUrls> {
         && matches!(base.host(), Some(url::Host::Domain(d))
             if d.ends_with(".svc") || d.ends_with(".svc.cluster.local"));
     if !in_cluster {
-        return server_urls(key, server);
+        return checked_urls(key, base);
     }
     let connect = ws_url(&base, "ws")?;
     Ok(ServerUrls { base, connect })
 }
 
 /// The server's base URL, refused with credentials in it (it is logged and `Debug`-printed); an
-/// error names `key` and shows the value only redacted.
+/// error names `key`, never the value.
 fn parse_server(key: &str, server: &str) -> Result<url::Url> {
     crate::config::refuse_userinfo(key, server)?;
-    url::Url::parse(server.trim_end_matches('/')).with_context(|| {
-        format!(
-            "{key} {:?} is not a URL",
-            crate::config::redact_db_url(server)
-        )
-    })
+    url::Url::parse(server.trim_end_matches('/')).with_context(|| format!("{key} is not a URL"))
 }
 
 /// `base` with `scheme` and `{path}/runner/connect`, no query.
@@ -224,6 +223,12 @@ mod tests {
                 .unwrap_err();
         assert!(!format!("{e:#}").contains("hunter2"));
         assert!(job_server_urls("SY_X", "http://u:hunter2@sy.ns.svc").is_err());
+        for raw in ["https://u:pa/hunter2@sy", "http://u:pa?hunter2@sy.ns.svc"] {
+            let e = job_server_urls("SY_X", raw).unwrap_err();
+            assert!(!format!("{e:#}").contains("hunter2"), "{raw}: {e:#}");
+        }
+        let e = server_urls("SY_X", "https://sy:99999/x").unwrap_err();
+        assert!(!format!("{e:#}").contains("99999"), "{e:#}");
     }
 
     #[test]

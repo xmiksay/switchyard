@@ -169,10 +169,7 @@ impl Config {
     fn validate(&self) -> Result<()> {
         refuse_userinfo("SY_BASE_URL", &self.base_url)?;
         if !self.base_url.starts_with("http://") && !self.base_url.starts_with("https://") {
-            bail!(
-                "SY_BASE_URL must start with http:// or https://, got {:?}",
-                self.base_url
-            );
+            bail!("SY_BASE_URL must start with http:// or https://");
         }
         Ok(())
     }
@@ -268,7 +265,7 @@ fn build_oidc_config(
             if !is_tls_or_loopback(&issuer) {
                 bail!(
                     "SY_OIDC_ISSUER must be an https:// URL (plain http only for a loopback \
-                     host), got {issuer:?}"
+                     host)"
                 );
             }
             Ok(Some(OidcConfig {
