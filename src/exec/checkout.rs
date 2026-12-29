@@ -6,8 +6,13 @@
 //! `GIT_CONFIG_*` environment only — never `.git/config`, never a later step or the agent.
 
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
 
 use base64::Engine;
+
+use crate::runner::protocol::SetupReport;
 
 /// A ref the runner accepts: `^[A-Za-z0-9._/-]{1,255}$`, no leading `-`, no `..`.
 pub fn valid_ref(r: &str) -> bool {
@@ -37,12 +42,48 @@ pub fn check_url(url: &str) -> Result<(String, bool), String> {
     Ok((u.origin().ascii_serialization(), http))
 }
 
-/// The commit a finished checkout left in `dir`: `checkout --detach` writes its id into
-/// `.git/HEAD`, so reading the file needs no second `git` process. `None` for anything else.
-pub(super) fn head_commit(dir: &std::path::Path) -> Option<String> {
+/// The commit a finished checkout left in `dir`. With git's `files` ref backend `checkout
+/// --detach` writes its id into `.git/HEAD`, so reading the file needs no second `git` process;
+/// under `reftable` that file is only a placeholder (`ref: refs/heads/.invalid`), so `git
+/// rev-parse` answers instead. `None` for anything else.
+pub(super) async fn head_commit(git: &Path, dir: &Path) -> Option<String> {
     let head = std::fs::read_to_string(dir.join(".git/HEAD")).ok()?;
     let head = head.trim();
-    crate::runner::protocol::SetupReport::valid_commit(head).then(|| head.to_owned())
+    if SetupReport::valid_commit(head) {
+        return Some(head.to_owned());
+    }
+    rev_parse_head(git, dir).await
+}
+
+/// How long `git rev-parse HEAD` may take before the commit is left out.
+const REV_PARSE_LIMIT: Duration = Duration::from_secs(10);
+
+/// `git rev-parse HEAD` of `dir/.git` exactly — `GIT_DIR` set, so git never walks up into a
+/// repository around the workspace — with no system or global config and none of the daemon's
+/// environment but `PATH` (a relative `SY_RUNNER_GIT`).
+async fn rev_parse_head(git: &Path, dir: &Path) -> Option<String> {
+    let mut cmd = tokio::process::Command::new(git);
+    cmd.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    let run = cmd
+        .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .current_dir(dir)
+        .env("GIT_DIR", dir.join(".git"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(REV_PARSE_LIMIT, run)
+        .await
+        .ok()?
+        .ok()?;
+    let sha = String::from_utf8(out.stdout).ok()?;
+    let sha = sha.trim();
+    (out.status.success() && SetupReport::valid_commit(sha)).then(|| sha.to_owned())
 }
 
 pub(super) struct Prepared {
@@ -148,19 +189,59 @@ mod tests {
         assert!(check_url("file:///etc").is_err());
     }
 
-    #[test]
-    fn the_head_commit_is_read_only_when_detached() {
+    fn scratch(name: &str) -> std::path::PathBuf {
         // Under `target/`, never `/tmp` (RAM on the dev machines).
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target")
-            .join(format!("sy-head-{}", uuid::Uuid::new_v4()));
+            .join(format!("sy-{name}-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[tokio::test]
+    async fn the_head_commit_is_read_only_when_detached() {
+        let dir = scratch("head");
+        let git = Path::new("git");
         std::fs::create_dir_all(dir.join(".git")).unwrap();
-        assert_eq!(head_commit(&dir), None, "no HEAD");
+        assert_eq!(head_commit(git, &dir).await, None, "no HEAD");
         let sha = "0123456789abcdef0123456789abcdef01234567";
         std::fs::write(dir.join(".git/HEAD"), format!("{sha}\n")).unwrap();
-        assert_eq!(head_commit(&dir).as_deref(), Some(sha));
+        assert_eq!(head_commit(git, &dir).await.as_deref(), Some(sha));
+        // Not a repository: `git rev-parse` must not find the one around `target/`.
         std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-        assert_eq!(head_commit(&dir), None, "a symbolic HEAD");
+        assert_eq!(head_commit(git, &dir).await, None, "a symbolic HEAD");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// git's `reftable` backend leaves `.git/HEAD` a placeholder: `git rev-parse` reads the
+    /// commit (#59). Skipped where git predates `--ref-format` (2.45).
+    #[tokio::test]
+    async fn the_head_commit_is_found_under_reftable() {
+        let dir = scratch("reftable");
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap()
+        };
+        if !git(&["init", "-q", "--ref-format=reftable"])
+            .status
+            .success()
+        {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        let commit = [&id[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat();
+        assert!(git(&commit).status.success());
+        assert!(git(&["checkout", "-q", "--detach"]).status.success());
+        let sha = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout).unwrap();
+        let head = std::fs::read_to_string(dir.join(".git/HEAD")).unwrap();
+        assert!(!head.contains(sha.trim()), "a placeholder HEAD: {head}");
+        let found = head_commit(Path::new("git"), &dir).await;
+        assert_eq!(found.as_deref(), Some(sha.trim()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -257,3 +257,81 @@ async fn a_no_op_resave_or_reimport_of_an_aged_version_proposes_nothing() -> Res
     assert!(versioning::change_sets(&h.stores).await?.is_empty());
     h.db.teardown().await
 }
+
+/// Re-hashes every approved version from its stored content and its dependencies' hashes, as a
+/// space approved before issue #53 had them: aging one object's content changes the hash of
+/// everything pinned to it.
+async fn rehash_approved(db: &ScratchDb) -> Result<()> {
+    let rows = db
+        .conn
+        .query_all(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT kind, slug, content, hash FROM versions WHERE status = 'approved'",
+        ))
+        .await?;
+    let mut heads: BTreeMap<(String, String), (Value, String)> = BTreeMap::new();
+    for r in rows {
+        let key = (r.try_get("", "kind")?, r.try_get("", "slug")?);
+        heads.insert(key, (r.try_get("", "content")?, r.try_get("", "hash")?));
+    }
+    // Dependencies are shallow: a fixed point within as many rounds as there are versions.
+    for _ in 0..=heads.len() {
+        let mut changed = false;
+        for (kind, slug) in heads.keys().cloned().collect::<Vec<_>>() {
+            let k: ObjectKind = kind.parse().map_err(anyhow::Error::msg)?;
+            let content = heads[&(kind.clone(), slug.clone())].0.clone();
+            let deps: BTreeMap<String, String> = versioning::content::refs_of(k, &content)
+                .into_iter()
+                .filter_map(|(dk, ds)| {
+                    let h = heads.get(&(dk.as_str().to_owned(), ds.as_str().to_owned()))?;
+                    Some((format!("{dk}:{ds}"), h.1.clone()))
+                })
+                .collect();
+            let hash = version_hash(k, &slug, false, &content, &deps);
+            let entry = heads.get_mut(&(kind, slug)).context("head")?;
+            if entry.1 != hash {
+                entry.1 = hash;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for ((kind, slug), (_, hash)) in heads {
+        db.conn
+            .execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "UPDATE versions SET hash = $1 WHERE kind = $2 AND slug = $3 AND status = 'approved'",
+                [hash.into(), kind.into(), slug.into()],
+            ))
+            .await?;
+    }
+    Ok(())
+}
+
+/// A plugin re-applied over versions approved before issue #53 (their content still holding
+/// `tags`) finds every object unchanged and proposes nothing.
+#[tokio::test]
+async fn a_plugin_reapply_over_an_aged_version_proposes_nothing() -> Result<()> {
+    use crate::plugin_support::{TOKEN, V1, apply, pending};
+    use switchyard::plugin::Change;
+
+    let w = crate::nested_support::world(&[]).await?;
+    apply(&w, V1, Some(TOKEN), false).await?;
+    versions::approve_all(&w.stores, w.admin_id).await?;
+    let mut svc = approved_content(&w.db, ObjectKind::Service, "example").await?;
+    svc["api_calls"]["example-get-item"]["tags"] = json!(["legacy"]);
+    age(&w.db, ObjectKind::Service, "example", &svc).await?;
+    let mut script = approved_content(&w.db, ObjectKind::Script, "example-normalize").await?;
+    script["tags"] = json!(["legacy"]);
+    age(&w.db, ObjectKind::Script, "example-normalize", &script).await?;
+    rehash_approved(&w.db).await?;
+
+    let report = apply(&w, V1, None, false).await?;
+    for o in &report.objects {
+        assert_eq!(o.change, Change::Unchanged, "{} {}", o.kind, o.slug);
+    }
+    assert!(pending(&w).await?.is_empty(), "nothing is proposed");
+    w.db.teardown().await
+}

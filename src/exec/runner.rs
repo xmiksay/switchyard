@@ -8,7 +8,8 @@
 //!    sent — the only frame a credential travels in (I4).
 //! 4. `started` → `running` (the caller's `started`), `setup` → the step's end on the run's
 //!    inputs (`RunStore::record_setup_step`, issue #51), `event` → live output, `finish` → the
-//!    result, a lost lease → `Interrupted`; a session's messages go out as `input` frames to the
+//!    result, a lost lease → `Interrupted` (a setup step still running then is recorded
+//!    `interrupted`, as on a cancel: [`SetupWriter`]); a session's messages go out as `input` frames to the
 //!    lease's runner and its `turn` frames come back (Fáze 8).
 //! 5. Dropping the future (Stop, the watchdog, a parent) sends `cancel` and frees the slot
 //!    ([`LeaseGuard`]); a late frame for the lease is then `unknown_lease`.
@@ -240,6 +241,7 @@ impl JobExecutor for RunnerExecutor {
                 }
             };
             let Some(msg) = msg else {
+                setup.interrupted();
                 break ExecOutcome::Interrupted {
                     kind: "runner_lost",
                     runner: Some(runner),
@@ -247,6 +249,7 @@ impl JobExecutor for RunnerExecutor {
             };
             match msg {
                 LeaseMsg::Started => {
+                    setup.started();
                     if let Some(tx) = started.take() {
                         let _ = tx.send(());
                     }
@@ -268,6 +271,7 @@ impl JobExecutor for RunnerExecutor {
                 }
                 LeaseMsg::Lost(kind) => {
                     guard.done = true;
+                    setup.interrupted();
                     break ExecOutcome::Interrupted {
                         kind,
                         runner: Some(runner),

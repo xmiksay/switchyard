@@ -2,7 +2,8 @@
 //! the workspace before the main process and the first failing one ends the job; a `checkout`
 //! fetches over HTTP with the credential only in that process's environment (never in
 //! `.git/config`) and reports the commit it checked out (protocol v4); `$SY_RESULT` and
-//! `$SY_STATE` are read back after the process.
+//! `$SY_STATE` are read back after the process; a step's `cwd` never leads out of the workspace
+//! through a planted symlink (#60).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -49,6 +50,43 @@ async fn setup_runs_first_and_a_failing_step_stops_the_job() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// #60: a step's `cwd` through a symlink a step before planted is used while the link stays in
+/// the workspace, and fails the job — naming the link, nothing written — when it leads out.
+#[tokio::test]
+async fn a_setup_cwd_never_follows_a_symlink_out_of_the_workspace() {
+    let (exec, _) = executor(2);
+    let outside = crate::agent_support::outside::Outside::new().expect("outside");
+    let plant = format!(
+        "mkdir sub && ln -s sub in && ln -s '{}' out",
+        outside.0.display()
+    );
+    let in_dir = |dir: &str| {
+        let mut step = run_step("touch here");
+        if let SetupStep::Run { cwd, .. } = &mut step {
+            *cwd = dir.into();
+        }
+        step
+    };
+    let mut j = job("test -f sub/here && test -L in");
+    j.setup = vec![run_step(&plant), in_dir("in")];
+    let f = finished(&exec, j).await;
+    assert_eq!(f.exit_code, Some(0), "{}", text(&f.stderr));
+
+    let mut j = job("true");
+    j.setup = vec![run_step(&plant), in_dir("out")];
+    match run(&exec, j).await {
+        ExecOutcome::SetupFailed { step, message, .. } => {
+            assert_eq!(step, 1);
+            assert!(
+                message.contains("out is a symlink pointing outside the workspace"),
+                "{message}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    outside.untouched();
 }
 
 /// A step that never gets a process (here a path out of the workspace) is still reported, with

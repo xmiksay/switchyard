@@ -319,3 +319,35 @@ fn the_reach_leaves_out_tools_the_run_token_cannot_see() {
     let run_token = Principal::run_token(uuid::Uuid::nil(), BTreeSet::from([slug("cmds")]));
     assert_eq!(reach(&plan, &endpoints, &run_token)["cmds"], ["open"]);
 }
+
+/// #59: a personal agent's reach is its owner's view narrowed to the agent's endpoints — not its
+/// starter's (the CLI sees every gated tool) —, and none of the owner's gated tools when the
+/// account gate gave no owner; a space agent's is the run's own.
+#[test]
+fn the_reach_principal_is_the_run_tokens() {
+    let mut nested = EndpointPlan::for_tests("cmds", Vec::new(), Vec::new());
+    let mut gated = tool("gated");
+    gated.gate.insert(slug("space-ep"));
+    nested.tools = vec![tool("open"), gated];
+    let mut plan = EndpointPlan::for_tests("agent", Vec::new(), Vec::new());
+    plan.nested
+        .insert(slug("cmds"), std::sync::Arc::new(nested));
+    let endpoints = BTreeSet::from(["cmds".to_owned(), "not a slug".to_owned()]);
+    let owner_id = uuid::Uuid::new_v4();
+    let run = uuid::Uuid::new_v4();
+
+    let owner = user(&["member", "endpoint.space-ep.call"]);
+    let who = token_principal(Scope::User(owner_id), run, &endpoints, Some(owner));
+    assert_eq!(who.user_id(), Some(owner_id));
+    assert_eq!(
+        who.endpoint_grants,
+        crate::authz::EndpointGrants::Only(BTreeSet::from([slug("cmds")]))
+    );
+    assert_eq!(reach(&plan, &endpoints, &who)["cmds"], ["open", "gated"]);
+
+    let refused = token_principal(Scope::User(owner_id), run, &endpoints, None);
+    assert_eq!(reach(&plan, &endpoints, &refused)["cmds"], ["open"]);
+
+    let space = token_principal(Scope::Space, run, &endpoints, Some(user(&["admin"])));
+    assert_eq!(reach(&plan, &endpoints, &space)["cmds"], ["open"]);
+}

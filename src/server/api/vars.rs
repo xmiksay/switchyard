@@ -20,7 +20,7 @@ use crate::secret::Secret;
 use crate::server::state::AppState;
 
 use super::access::ScopeQuery;
-use super::object_tags::{Tagged, tag_one};
+use super::object_tags::{Tagged, tag_keyed, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -82,19 +82,7 @@ pub(crate) async fn list_visible(
                 .map(|v| (var_key(&v.scope, &v.name), view(v))),
         );
     }
-    let mut tags = state
-        .stores()
-        .tag()
-        .of_kind(TagKind::Var)
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok(out
-        .into_iter()
-        .map(|(key, view)| Tagged {
-            view,
-            tags: tags.remove(&key).unwrap_or_default(),
-        })
-        .collect())
+    tag_keyed(state, TagKind::Var, out).await
 }
 
 async fn list(

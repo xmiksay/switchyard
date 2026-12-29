@@ -12,30 +12,15 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::{object_tags, tags};
-use crate::model::{Slug, TagColor, TagDef, TagKind};
+use crate::model::{ObjectKey, ObjectKind, Slug, TagColor, TagDef, TagKind};
 
 use super::conn::Conn;
 use super::spec_rows::stmt;
+use super::tag_backing;
 use super::{StoreError, db_err, parse_slug};
 
 /// First key of [`TagStore::assign`]'s advisory lock; the second is `hashtext(kind:key)`.
 const ASSIGN_LOCK_CLASS: i32 = 0x5359_5447; // "SYTG"
-
-/// The taggable kinds that are versioned definitions (a space object may exist only as a
-/// draft), with their live table. Their versions' `kind` is the tag kind, except an api_call,
-/// which lives inside its service's version.
-const DEFINITION_TABLES: &[(TagKind, &str)] = &[
-    (TagKind::Service, "services"),
-    (TagKind::ApiCall, "api_calls"),
-    (TagKind::Instance, "instances"),
-    (TagKind::Authorization, "authorizations"),
-    (TagKind::ExternalApp, "external_apps"),
-    (TagKind::Script, "scripts"),
-    (TagKind::Command, "commands"),
-    (TagKind::Agent, "agents"),
-    (TagKind::Skill, "skills"),
-    (TagKind::Endpoint, "endpoints"),
-];
 
 #[derive(Clone)]
 pub struct TagStore<C = DatabaseConnection> {
@@ -113,27 +98,32 @@ impl<C: Conn> TagStore<C> {
         Ok(())
     }
 
-    /// The tag slugs of every object of `kind` that carries any: object key → slugs (sorted).
-    /// The caller shows only the rows it already lists, so nothing here leaks an object.
-    pub async fn of_kind(
+    /// The tag slugs of the objects `keys` of `kind` that carry any: object key → slugs
+    /// (sorted). The caller passes only the rows it already lists, so nothing here leaks an
+    /// object, and a list reads no other object's tags.
+    pub async fn of_keys(
         &self,
         kind: TagKind,
+        keys: Vec<String>,
     ) -> Result<BTreeMap<String, Vec<String>>, StoreError> {
+        let ctx = "tag::of_keys";
+        if keys.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         let rows = self
             .db
             .query_all(stmt(
                 "SELECT o.object_key, t.slug FROM object_tags o JOIN tags t ON t.id = o.tag_id \
-                 WHERE o.kind = $1 ORDER BY o.object_key, t.slug",
-                vec![kind.as_str().into()],
+                 WHERE o.kind = $1 AND o.object_key = ANY($2::text[]) \
+                 ORDER BY o.object_key, t.slug",
+                vec![kind.as_str().into(), keys.into()],
             ))
             .await
-            .map_err(db_err("tag::of_kind"))?;
+            .map_err(db_err(ctx))?;
         let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for r in rows {
-            let key: String = r
-                .try_get("", "object_key")
-                .map_err(db_err("tag::of_kind"))?;
-            let slug: String = r.try_get("", "slug").map_err(db_err("tag::of_kind"))?;
+            let key: String = r.try_get("", "object_key").map_err(db_err(ctx))?;
+            let slug: String = r.try_get("", "slug").map_err(db_err(ctx))?;
             out.entry(key).or_default().push(slug);
         }
         Ok(out)
@@ -148,8 +138,9 @@ impl<C: Conn> TagStore<C> {
     /// the store does not hold (issue #53: a loose binding, never an error). Returns what it
     /// now carries. Two saves of one object serialize on a transaction-level advisory lock on
     /// `(kind, key)` (the later one wins whole), and the insert ignores a row already there, so a
-    /// concurrent assign never fails on the primary key. The kept tags are share-locked so a
-    /// concurrent delete cannot slip between the lookup and the insert.
+    /// concurrent assign never fails on the primary key. The object and the kept tags are
+    /// share-locked so a concurrent delete of either cannot slip between the lookup and the
+    /// insert; an object gone by then is `NotFound` (no orphan tags).
     pub async fn assign(
         &self,
         kind: TagKind,
@@ -164,6 +155,7 @@ impl<C: Conn> TagStore<C> {
         ))
         .await
         .map_err(db_err(ctx))?;
+        tag_backing::lock_object(&txn, kind, key).await?;
         object_tags::Entity::delete_many()
             .filter(object_tags::Column::Kind.eq(kind.as_str()))
             .filter(object_tags::Column::ObjectKey.eq(key))
@@ -194,37 +186,34 @@ impl<C: Conn> TagStore<C> {
         Ok(now)
     }
 
-    /// Forgets the tags of every definition that is neither a live row nor a pending version
-    /// (issue #53): a draft-only space object — tagged right after its create — whose draft was
-    /// withdrawn, discarded or rejected, and an api_call no pending service holds any more.
-    /// Without this a later object of the same slug, even someone's personal one, would inherit
-    /// them. Run by every draft write and decision, after its versions are written; an approved
-    /// object (its live row) and a pending one keep theirs.
-    pub async fn forget_unbacked(&self) -> Result<u64, StoreError> {
-        let mut gone = 0;
-        for (kind, table) in DEFINITION_TABLES {
-            let pending = if *kind == TagKind::ApiCall {
-                "SELECT 1 FROM versions v WHERE v.status = 'pending' AND v.kind = 'service' \
-                 AND v.content -> 'api_calls' ? o.object_key"
-            } else {
-                "SELECT 1 FROM versions v WHERE v.status = 'pending' AND v.kind = o.kind \
-                 AND v.slug = o.object_key"
-            };
-            let res = self
-                .db
-                .execute(stmt(
-                    &format!(
-                        "DELETE FROM object_tags o WHERE o.kind = $1 \
-                         AND NOT EXISTS (SELECT 1 FROM {table} t WHERE t.slug = o.object_key) \
-                         AND NOT EXISTS ({pending})"
-                    ),
-                    vec![kind.as_str().into()],
-                ))
-                .await
-                .map_err(db_err("tag::forget_unbacked"))?;
-            gone += res.rows_affected();
+    /// Forgets the tags of the definitions in `touched` (the objects a draft write or decision
+    /// changed) that are neither a live row nor a pending version (issue #53): a draft-only space
+    /// object — tagged right after its create — whose draft was withdrawn, discarded or rejected.
+    /// A touched service also sweeps the api_calls no live service or pending service holds any
+    /// more. Without this a later object of the same slug, even someone's personal one, would
+    /// inherit them. One statement, run after the versions are written; an approved object (its
+    /// live row) and a pending one keep theirs.
+    pub async fn forget_unbacked<'a>(
+        &self,
+        touched: impl IntoIterator<Item = &'a ObjectKey>,
+    ) -> Result<u64, StoreError> {
+        let (kinds, slugs): (Vec<String>, Vec<String>) = touched
+            .into_iter()
+            .map(|(k, s)| (k.as_str().to_owned(), s.as_str().to_owned()))
+            .unzip();
+        if kinds.is_empty() {
+            return Ok(0);
         }
-        Ok(gone)
+        let api_calls = kinds.iter().any(|k| k == ObjectKind::Service.as_str());
+        let res = self
+            .db
+            .execute(stmt(
+                &tag_backing::forget_unbacked_sql(),
+                vec![kinds.into(), slugs.into(), api_calls.into()],
+            ))
+            .await
+            .map_err(db_err("tag::forget_unbacked"))?;
+        Ok(res.rows_affected())
     }
 
     async fn row(&self, slug: &Slug) -> Result<Option<tags::Model>, StoreError> {

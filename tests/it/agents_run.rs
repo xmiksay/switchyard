@@ -49,7 +49,7 @@ async fn the_scenarios_end_as_designed() -> Result<()> {
         ".claude/skills/review-pr/checklist.md",
         "/mcp/cmds",
         // The tool rules are flags only (#49), never a workspace settings.json.
-        "--allowedTools Read,mcp__sy-cmds__*",
+        "--allowedTools Read mcp__sy-cmds__* --disallowedTools",
         "--disallowedTools AskUserQuestion",
         "--permission-mode default",
         "${SY_RUN_TOKEN}",
@@ -152,37 +152,37 @@ async fn a_failing_setup_never_starts_the_agent() -> Result<()> {
     w.db.teardown().await
 }
 
-/// #60: a setup step (as a repo checked out at `.` could) plants `.claude/agents`, the agent's
-/// skill directory and `.mcp.json` as symlinks out of the workspace. The runner replaces each
-/// with a real directory or file, the run succeeds, and nothing outside is written.
-#[tokio::test]
-async fn planted_symlinks_never_take_job_files_outside() -> Result<()> {
-    let w = agent_support::world().await?;
-    let outside = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join(format!("sy-outside-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(outside.join("agents"))?;
-    std::fs::create_dir_all(outside.join("skill"))?;
-    std::fs::write(outside.join("target"), "operator's")?;
-    let out = outside.display().to_string();
+/// Puts `reviewer` with one setup step running `script`.
+async fn with_setup(w: &nested_support::World, script: Vec<String>) -> Result<()> {
     let mut spec = agent_support::reviewer();
-    spec.setup = serde_json::from_value(json!([{"run": {"script": [
-        "mkdir -p .claude/skills",
-        format!("ln -s '{out}/agents' .claude/agents"),
-        // A relative link climbing out of the run's directory.
-        format!("ln -s \"$(realpath -m --relative-to=.claude/skills '{out}/skill')\" .claude/skills/review-pr"),
-        format!("ln -s '{out}/target' .mcp.json"),
-    ], "max_duration_ms": 5000}}]))?;
+    spec.setup =
+        serde_json::from_value(json!([{"run": {"script": script, "max_duration_ms": 5000}}]))?;
     versions::put(
         &w.stores,
         w.admin_id,
         vec![versions::agent("reviewer", &spec)],
     )
     .await?;
+    Ok(())
+}
+
+/// #60: symlinks a setup step (as a repo checked out at `.` could) plants inside the workspace —
+/// `.claude -> config/claude`, its `skills -> ../../skills`, `.mcp.json -> real.json` — are used
+/// as they are: the job's files land in their targets and the run succeeds.
+#[tokio::test]
+async fn planted_symlinks_inside_the_workspace_are_used() -> Result<()> {
+    let w = agent_support::world().await?;
+    with_setup(
+        &w,
+        vec![
+            "mkdir -p config/claude skills".into(),
+            "ln -s config/claude .claude".into(),
+            "ln -s ../../skills config/claude/skills".into(),
+            "ln -s real.json .mcp.json".into(),
+        ],
+    )
+    .await?;
     let body = run(&w, "success").await;
-    let left: Vec<_> = walk(&outside);
-    let target = std::fs::read_to_string(outside.join("target"));
-    let _ = std::fs::remove_dir_all(&outside);
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
     let err = stderr(&body);
     for needle in [
@@ -192,26 +192,51 @@ async fn planted_symlinks_never_take_job_files_outside() -> Result<()> {
     ] {
         assert!(err.contains(needle), "{needle:?} not in {err}");
     }
-    assert_eq!(left, ["agents", "skill", "target"], "written outside");
-    assert_eq!(target?, "operator's");
     w.db.teardown().await
 }
 
-/// Every path under `dir`, relative, sorted.
-fn walk(dir: &std::path::Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut todo = vec![dir.to_path_buf()];
-    while let Some(d) = todo.pop() {
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                todo.push(p.clone());
-            }
-            if let Ok(rel) = p.strip_prefix(dir) {
-                out.push(rel.display().to_string());
-            }
-        }
+/// #60: a planted symlink out of the workspace on a path the runner writes — `.claude` itself,
+/// the agent's skill directory (a relative link climbing out of the run's directory), the
+/// `.mcp.json` — fails the run `setup_failed` naming the link, before the CLI starts and with
+/// nothing written outside.
+#[tokio::test]
+async fn planted_symlinks_out_of_the_workspace_fail_the_run() -> Result<()> {
+    let w = agent_support::world().await?;
+    let outside = agent_support::outside::Outside::new()?;
+    let out = outside.0.display().to_string();
+    // A runner's workspace is `{workdir}/{run}/ws` and its workdir sits directly in
+    // `CARGO_TARGET_TMPDIR` (`command_support::runner`), as does `outside`: five levels up
+    // from `ws/.claude/skills`.
+    let climb = format!("../../../../../{}/skill", outside.name());
+    let cases = [
+        (".claude", vec![format!("ln -s '{out}' .claude")]),
+        (
+            ".claude/skills/review-pr",
+            vec![
+                "mkdir -p .claude/skills".into(),
+                format!("ln -s '{climb}' .claude/skills/review-pr"),
+            ],
+        ),
+        (".mcp.json", vec![format!("ln -s '{out}/target' .mcp.json")]),
+    ];
+    for (link, script) in cases {
+        with_setup(&w, script).await?;
+        let body = run(&w, "success").await;
+        assert_eq!(body["status"], json!("failed"), "{link}: {body:?}");
+        assert_eq!(body["exec"]["error_kind"], json!("setup_failed"), "{link}");
+        // After the last setup step: preparing the workspace.
+        assert_eq!(body["exec"]["setup"]["step"], json!(1), "{link}");
+        let error = body["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains(&format!(
+                "{link} is a symlink pointing outside the workspace"
+            )),
+            "{link}: {error}"
+        );
+        let lines =
+            agent_support::agent_lines(&w, body["run_id"].as_str().unwrap_or_default()).await?;
+        assert!(lines.is_empty(), "{link}: the CLI ran: {lines:?}");
+        outside.untouched();
     }
-    out.sort();
-    out
+    w.db.teardown().await
 }

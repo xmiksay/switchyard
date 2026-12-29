@@ -61,7 +61,7 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 | R→S | `heartbeat` | `{leases}` každých `heartbeat_ms`. Server prodlouží jen leasy, které drží tento runner; na cizí nebo neznámé pošle `cancel`. |
 | S→R | `lease` | `{lease, run_id, name, setup: [checkout {path, url, git_ref, depth?, username?, token_var?, env} \| run {cwd, argv, env, max_duration_ms}], main: command {argv, env, state_file} \| agent {prompt, model, effort?, max_budget_usd, system_prompt?, output_schema, allowed_tools, disallowed_tools, permission_mode, files, mcp, env, session?}, mask, max_duration_ms, max_output_bytes}`; `session` (F8) = `{session_id, idle_timeout_ms, workspace_ttl_ms, resume?}`. Jediný rámec, ve kterém putuje credential (I4); `mask` jmenuje proměnné (napříč všemi `env`), jejichž hodnoty výstup nesmí ukázat. `max_duration_ms` kryje setup i hlavní proces. Žádný Claude účet (Q2). |
 | R→S | `started` | `{lease}`: proces startuje → run `running`. |
-| R→S | `setup` | `{lease, report: {step, exit_code, timed_out, duration_ms, commit?}}` (v4, issue #51): krok setupu `step` skončil, hned jak skončil (i neúspěšný). `commit` = obsah `.git/HEAD` po úspěšném `checkout` (40 nebo 64 hex znaků; nic jiného server neuloží). Server ho zapíše do `runs.inputs.setup[step].result`, takže i zrušený run ví, co checkoutoval. Nese jen čísla a id commitu, nic k maskování; nezahazuje se. |
+| R→S | `setup` | `{lease, report: {step, exit_code, timed_out, duration_ms, commit?}}` (v4, issue #51): krok setupu `step` skončil, hned jak skončil (i neúspěšný). `commit` = obsah `.git/HEAD` po úspěšném `checkout` (pod reftable backendem gitu, kde je `.git/HEAD` jen zástupný, `git rev-parse HEAD`; 40 nebo 64 hex znaků; nic jiného server neuloží). Server ho zapíše do `runs.inputs.setup[step].result`, takže i zrušený run ví, co checkoutoval. Nese jen čísla a id commitu, nic k maskování; nezahazuje se. |
 | R→S | `event` | `{lease, seq, stream: stdout \| stderr \| agent \| chat, line}`: jeden řádek, maskovaný runnerem, nejvýš 4 KiB (`agent` = stream-json řádek CLI, `chat` = jeden `ChatItem` společného modelu chatu, vždy celý JSON). Stream `input` zapisuje jen server: od runneru `error bad_frame`. |
 | S→R | `input` | `{lease, seq, text}` (F8): jedna zpráva pro stdin session; jde jen runneru, který lease drží. Nenese credential a neloguje se. |
 | R→S | `turn` | `{lease, report: {turn, subtype?, is_error, text?, cost_usd?, total_cost_usd?, session_id?, num_turns?}}` (F8): konec turnu session; `cost_usd` je přírůstek kumulativního `total_cost_usd` procesu. |
@@ -125,7 +125,9 @@ rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` ag
   `masked` | `state` | `secret` | `truncated`), takže hodnota, která značku jen připomíná
   (parametr `<state>`, prompt končící `… (truncated)`), se jako značka nečte; `***` maskované
   uvnitř textu se neoznačuje. Záznam z doby před `marks` ho nemá. Rámec `setup` doplní `result` kroku (s `commit`; krok, který se ani
-  nespustil — špatná cesta, ref, spawn —, má `exit_code: null`); server ho zapisuje mimo smyčku
+  nespustil — špatná cesta, ref, spawn —, má `exit_code: null`); krok, který ještě běžel, když lease
+  skončil předčasně (zrušení, watchdog, ztracený runner) po `started`, server označí
+  `{exit_code: null, interrupted: true}` (UI „interrupted“, ne „not run“; #59); server ho zapisuje mimo smyčku
   leasu, v pořadí, jen první hlášení kroku, který lease uvádí (jiné ignoruje), a výsledek runu
   na zápis čeká nejvýš 5 s. Čte se v `GET /api/runs/{id}` i v `run.get` control
   plane (`inputs`) se stejnými právy jako run.
@@ -162,7 +164,7 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   (`sy-<endpoint>` → `{SY_RUNNER_SERVER}/mcp/<endpoint>`, `Authorization: Bearer
   ${SY_RUN_TOKEN}` — token jen v env procesu) a spustí `claude -p … --output-format stream-json
   --setting-sources project --strict-mcp-config --permission-mode … [--allowedTools …]
-  [--disallowedTools …]`. Pravidla nástrojů jsou **jen flagy** (#49): workspace je pro CLI
+  [--disallowedTools …]` (každé pravidlo jako samostatný argument, #59). Pravidla nástrojů jsou **jen flagy** (#49): workspace je pro CLI
   nedůvěřovaný adresář a `permissions.allow` z `.claude/settings.json` by ignoroval, proto se
   žádný `settings.json` nepíše (pošle-li ho server starší verze, runner ho tiše přeskočí).
   Naopak `ws/.claude/settings.json`, který zasadil setup krok, repo nebo dřívější run session,
@@ -170,21 +172,30 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   `--setting-sources project` zůstává kvůli `.claude/agents`, `skills` a `CLAUDE.md`, ale
   `hooks`/`env`/`apiKeyHelper`/permissions toho souboru by platily v procesu s přihlášením
   provozovatele. `settings.local.json` patří ke zdroji `local`, který CLI nedostane; maže se
-  jako obrana do hloubky. Je-li `ws/.claude` symlink, runner odlinkuje samotný odkaz (cíl
-  nesleduje ani nemění), vytvoří skutečný adresář a zaloguje varování. Není to sandbox pro
+  jako obrana do hloubky. Není to sandbox pro
   obsah repa: checkout do `.` dál dodá CLI své `.claude/agents`, `skills` a `commands`
   (frontmatter může nést hooky) — repa patří do podadresáře ([`agents.md`](agents.md#setup)).
-  Maže se před zápisem `files` i po něm (cesta mimo filtr nic nenechá); settings „soubor“, který je adresář, se smaže i s obsahem,
-  symlink se odlinkuje. Maže se jednou za `prepare`: agent s nástrojem Write si soubor může
+  Maže se před zápisem `files` i po něm (cesta mimo filtr, třeba přes symlink uvnitř
+  workspace, nic nenechá); settings „soubor“, který je adresář, se smaže i s obsahem (přes
+  deskriptory, nic v něm se nesleduje), symlink se odlinkuje (cíl nikdy). Maže se jednou za
+  `prepare`: agent s nástrojem Write si soubor může
   vytvořit během živé session (načte ho až další run, jehož `prepare` ho zase smaže) — to je
   mimo rozsah, jde o obranu do hloubky (vypnout zdroj `project` nejde bez ztráty skills a
-  subagentů — [`agents.md`](agents.md#workspace)). **Soubory jobu nikdy mimo workspace** (#60):
-  `files` i `.mcp.json` jdou přes `Workspace::write_file` (`exec::ws_fs`): každý adresář cesty
-  se otevře `openat(O_DIRECTORY | O_NOFOLLOW)` od deskriptoru `ws/`, soubor vznikne
-  `O_CREAT | O_EXCL | O_NOFOLLOW`. Symlink na cestě (`.claude/agents`, `.claude/skills/<x>`,
-  `.mcp.json`) se odlinkuje a nahradí skutečným adresářem/souborem s varováním — cíl se nikdy
-  nesleduje, ani když ho někdo vymění mezi kontrolou a otevřením (pak otevření selže). Totéž
-  platí pro cílový adresář `checkout` kroku a i při `--resume` session. `.sy/result` a
+  subagentů — [`agents.md`](agents.md#workspace)). **Nic mimo workspace** (#60): `files`,
+  `.mcp.json`, odstranění settings, cílový adresář `checkout` kroku i `cwd` `run` kroku jdou
+  přes `exec::ws_fs` — cesta se rozloží komponentu po komponentě od deskriptoru `ws/`, každý
+  symlink se přečte (`readlinkat`) a jeho cíl projde stejně, adresáře se otevírají
+  `openat(O_DIRECTORY | O_NOFOLLOW)` a soubor jobu vzniká `O_CREAT | O_EXCL | O_NOFOLLOW`.
+  Symlink, jehož cíl zůstává ve `ws/` (`.claude -> config/claude`), se použije; symlink ven
+  (i samotné `.claude`, i přes řetěz odkazů) skončí `setup_failed` se jménem odkazu (`exec.setup.step`
+  = počet setup kroků: příprava workspace) a nic se nezapíše — také při `--resume` session,
+  kde odkaz mohl zasadit agent v dřívějším runu (session pak už nepokračuje). Runner žádný
+  symlink nenahrazuje ani nemaže (kromě settings souboru, který je sám odkazem) a kontroluje
+  jen tyto své cesty, ne zbytek checkoutu. Výměna odkazu mezi kontrolou a otevřením je vyloučená
+  **jen u souborů jobu a odstranění settings** (zapisuje runner sám přes deskriptory: otevření
+  pak selže). Git (`checkout`) a proces `run` kroku dostanou rozřešenou cestu jako obyčejný
+  řetězec; platí pro ni kontrola těsně před startem procesu, kdy ve `ws/` nic jiného neběží —
+  proces spuštěný dřívějším krokem na pozadí by ji vyměnit mohl. `.sy/result` a
   `.sy/state` (`$SY_RESULT`, `$SY_STATE`) leží mimo `ws/` v adresáři runu, který vytváří runner;
   zapisuje je sám command, runner je jen čte. **Upgrade: nejdřív runnery, pak server** — nový server
   se starým runnerem zasazený soubor nepřepíše ani nesmaže
@@ -193,7 +204,10 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   z posledního `system/init` a `result` sestaví hlášení. **Přihlášení CLI je věc provozovatele**
   (Rozhodnutí 7/Q2): buď `claude login` pro uživatele daemonu a `SY_RUNNER_CLAUDE_CONFIG_DIR`
   na jeho konfigurační adresář, nebo `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` v prostředí
-  daemonu (jen tyto a proxy proměnné projdou, maskované). Bez nich `CLAUDE_CONFIG_DIR` je
+  daemonu (jen tyto a proxy proměnné projdou, maskované; z proxy URL i samotné uživatelské
+  jméno a heslo tak, jak je přečte parser, jak jsou napsané a dekódované — heslo kratší než
+  4 znaky jen uvnitř celé hodnoty a jiný zápis escapů, který si program vytvoří sám, ne:
+  `agent::runtime::passthrough`). Bez nich `CLAUDE_CONFIG_DIR` je
   prázdný `home/.claude` a run skončí `runner_not_logged_in`.
 - **Konfigurace CLI (#49):** CLI čte globální konfiguraci z `$CLAUDE_CONFIG_DIR/.claude.json`
   (bez proměnné z `~/.claude.json`) a přihlášení z `$CLAUDE_CONFIG_DIR/.credentials.json`;
@@ -206,7 +220,8 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   `$CLAUDE_CONFIG_DIR/backups/.claude.json.backup.<ts>` na `$CLAUDE_CONFIG_DIR/.claude.json`
   (vlastník uživatel daemonu, `0600`), nebo se přihlásit znovu s proměnnou. Kontrola:
   `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=… claude doctor`. Daemon při startu
-  (`runner::daemon::claude_check`) varuje v logu: když `SY_RUNNER_CLAUDE` neexistuje, ale
+  (`runner::daemon::claude_check`) varuje v logu: když `SY_RUNNER_CLAUDE` neexistuje, je
+  adresář nebo není spustitelný, ale
   `SY_RUNNER_CLAUDE_CONFIG_DIR`, login proměnná nebo `$HOME/.claude.json` říkají, že runner
   má běžet agenty (bez nich mlčí úplně, i s nainstalovaným CLI — runner jen pro commandy); když
   adresář `SY_RUNNER_CLAUDE_CONFIG_DIR` chybí (rada podle druhu loginu; jsou-li v home
@@ -214,14 +229,22 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   a `cp` obou); když soubor nebo
   adresář nejde přečíst (`cannot be read: <druh chyby>`, např. `permission denied` — ne
   „chybí“); když `.claude.json` chybí a není login proměnnou, nebo existuje záloha
-  (jmenuje nejnovější; s loginem proměnnou ho CLI vytvoří samo) — a existuje-li
+  (jmenuje nejnovější podle časového razítka v názvu jako čísla, jinak podle mtime; s loginem
+  proměnnou ho CLI vytvoří samo) — a existuje-li
   `$HOME/.claude.json` daemonu, jmenuje `cp` do konfiguračního adresáře; a na Linuxu, když CLI
   nevypadá přihlášené (žádný `.credentials.json` ani
-  `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`/`CLAUDE_CODE_OAUTH_TOKEN`; na macOS je login
-  v Keychainu) — kontroluje jen existenci, obsah credentials nečte. Start nikdy neselže; k8s Job (`switchyard-runner job`)
+  `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`/`CLAUDE_CODE_OAUTH_TOKEN` ani Console API klíč
+  `primaryApiKey` v `.claude.json`; na macOS je login v Keychainu) — u credentials kontroluje
+  jen existenci, z `.claude.json` jen přítomnost klíče, nic z nich neloguje. Start nikdy neselže; k8s Job (`switchyard-runner job`)
   kontrolu nedělá (login je Secret `SY_K8S_CLAUDE_SECRET`).
 - Výstup posílá po řádcích (`event`), maskovaný proti hodnotám z `mask`; server maskuje znovu
-  (obrana do hloubky) a ukládá `run_events`. Řádek se nejdřív maskuje a teprve pak řeže na
+  (obrana do hloubky) a ukládá `run_events`. Stdout agenta (stream `agent`, z něj `chat`) je
+  přepis: krátké tajemství (pod 8 bajtů) se v něm jako ve vstupech runu nemaskuje uprostřed textu,
+  ale skryje celé volné pole, ve kterém je — `text` bloku, `input` volání nástroje, `content`
+  výsledku nástroje, `result` výsledku — jako `*** (contains a secret)`
+  (`agent::runtime::stream_chat::scrub_line`, #59); ve strukturních polích se dál maskuje na místě
+  a ne-JSON řádek s ním se skryje celý. Výskyt tajemství celý uvnitř té značky se nemaskuje (jinak
+  by ho `***` ve známém textu prozradilo). Řádek se nejdřív maskuje a teprve pak řeže na
   4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý
   výsledek `finish` se maskuje vcelku).
 - Reconnect s exponenciálním backoffem 1–60 s s jitterem; rámce vzniklé bez spojení (`finish`)

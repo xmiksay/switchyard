@@ -267,7 +267,7 @@ pub(crate) async fn get_visible(
     let visibility = super::access::run_visibility(caller);
     let runs = state.stores().run();
     let (detail, calls) = runs
-        .get(&visibility, id)
+        .get_with_inputs(&visibility, id)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("run {id} not found")))?;

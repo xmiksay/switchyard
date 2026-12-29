@@ -235,3 +235,55 @@ async fn a_continued_sessions_run_records_its_own_inputs() -> Result<()> {
     assert!(inputs["reach"]["cmds"].is_array(), "{inputs:?}");
     w.db.teardown().await
 }
+
+/// #59: the transcript treats a short secret as the inputs do. `ood` (in the scenario's answer
+/// "Looks good.") hides the assistant text whole in the chat — never `g***` amid known text —,
+/// and the raw `agent` stream's line carries the same hidden field.
+#[tokio::test]
+async fn a_short_secret_hides_its_transcript_field_whole() -> Result<()> {
+    let w = agent_support::world().await?;
+    w.stores
+        .var()
+        .set(
+            Scope::Space,
+            "SHORT",
+            &Secret::for_tests("ood"),
+            Some(w.admin_id),
+        )
+        .await?;
+    let mut reviewer = agent_support::reviewer();
+    reviewer.vars = ["SHORT".to_owned()].into();
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![versions::agent("reviewer", &reviewer)],
+    )
+    .await?;
+    let (status, body) = agent_support::test_run(
+        &w,
+        &w.admin_cookie,
+        "reviewer",
+        json!({"vars": {"scenario": "success", "extra": "x"}}),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {body:?}");
+    let id = run_id(&body)?;
+    let chat = agent_support::stream_lines(&w, &id, "chat").await?;
+    let texts: Vec<Value> = chat
+        .iter()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["kind"] == json!("text"))
+        .map(|v| v["text"].clone())
+        .collect();
+    assert_eq!(texts, [json!(CONTAINS_SECRET)], "{chat:?}");
+    let agent = agent_support::stream_lines(&w, &id, "agent").await?;
+    let answer = agent
+        .iter()
+        .find(|l| l.contains("\"assistant\"") && l.contains("\"text\""))
+        .context("the assistant's text line")?;
+    assert!(answer.contains(CONTAINS_SECRET), "{answer}");
+    for line in chat.iter().chain(&agent) {
+        assert!(!line.contains("g***") && !line.contains("ood"), "{line}");
+    }
+    w.db.teardown().await
+}

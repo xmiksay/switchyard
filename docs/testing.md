@@ -12,7 +12,9 @@ the SPA's; `make verify` runs all of them after the linters.
   (+ `idp_grants.rs`: RS256 access tokens, `/jwks`, `/authorize`, OBO / token exchange / client
   credentials); `tests/it/delegation_support` drives the OAuth dance and delegated test runs.
   `TEST_DATABASE_URL` (e.g. `postgres://switchyard:switchyard@localhost:5432/switchyard`) is
-  **required**: `make test-int` refuses to start without it and `ScratchDb::create` fails.
+  **required**: `make test-int` refuses to start without it and `ScratchDb::create` fails. The
+  harness needs **Postgres 14 or newer** (the owner session sets `idle_session_timeout`; CI runs
+  18).
   Integration tests are **one binary**, `tests/it` (`main.rs` declares every module; shared
   helpers are `crate::common`, `crate::fixture`, `crate::*_support`), plus `tests/compile_fail.rs`
   (trybuild) and `tests/http_upstream.rs` (sets the process-global `HTTP_PROXY`). `make test-int
@@ -21,16 +23,22 @@ the SPA's; `make verify` runs all of them after the linters.
 - **Test databases clean up after themselves** (#34; `src/store/test_support/scratch.rs` and
   `scratch_owner.rs`, shared by the crate's unit tests and `tests/it/common` through `#[path]`).
   A scratch database is named `switchyard_test_<owner>_<uuid>` (`switchyard_store_test_…` for
-  the unit tests), `<owner>` the process's random key: before it creates anything, a test
+  the unit tests), `<owner>` the process's random key (8 lowercase hex digits, the uuid 32, a
+  template's fingerprint 16 — a name of any other shape or case is never the harness's and no
+  sweep touches it; `scratch::is_lower_hex` is the one check): before it creates anything, a test
   process takes the session advisory lock `(owner class, owner)` on the `postgres` database and
   holds it until it exits, on one raw connection (never a pool, which would reconnect without
   the lock) with `statement_timeout`, `lock_timeout`, `idle_session_timeout` and
   `idle_in_transaction_session_timeout` off. A watchdog checks the lock every second and
-  **aborts the test process** if the session no longer holds it or the connection is gone (a
-  terminated backend, a network drop; any other failed check is logged and retried): another
+  **aborts the test process** if the session no longer holds it, the connection is gone (a
+  terminated backend, a reset socket) or a check hangs for 60 s (a half-open socket; generous so
+  a loaded machine's slow reply never aborts a healthy run); any other failed check is logged and
+  retried: another
   run's sweep could otherwise drop its live databases. A `scratch::Guard` owns each database from right after its `CREATE DATABASE`, so
   a failed connect or migration drops it too; `ScratchDb::teardown()` is the preferred end, and
-  `Drop` (also while a panicking test unwinds) drops it on a thread with its own runtime. What a
+  `Drop` (also while a panicking test unwinds) drops it on a thread with its own runtime — after
+  waiting up to 200 ms for the test's pool to close, which it usually cannot (its sockets belong
+  to the runtime blocked in `Drop`), so each test that skips `teardown()` costs about 200 ms. What a
   killed run left behind is swept, on a background thread, once the next process creates its
   first scratch database: a database is dropped only when its owner lock can be taken — its
   process is gone — **and** no client is connected to it (then without `FORCE`), so a concurrent
@@ -38,15 +46,23 @@ the SPA's; `make verify` runs all of them after the linters.
   live run whose owner session is lost: a sweep may then drop a database it is not connected to
   at that moment, and that run aborts within about a second. Likewise a process holds its
   template's use lock shared, and a stale template (another fingerprint) is dropped only when
-  nobody holds it — also another checkout's template, deliberately: it is cheap to rebuild, and
+  nobody holds it. The stale-template sweep runs inside the process's first `template::name()`
+  under the global template build lock, so another process building or finding its template
+  waits for it to finish — also another checkout's template, deliberately: it is cheap to rebuild, and
   that checkout's next run does so. Only templates carrying the comment
   `switchyard-test-template:v2` are ever swept: a template built before that marker may be cloned
   by older code that takes no use lock. Older code may clone a marked template of its own
   fingerprint as well, so **no stale template is swept while any legacy scratch database exists**
-  (`switchyard_test_<32 hex>` / `switchyard_store_test_<32 hex>`, no owner: what such a run
-  creates and leaves behind); the run logs a note instead. Run `make test-db-clean` once after
-  #34 lands, when no test run is active. What remains open is an older-code run between finding
-  its template and creating its first scratch database. Unmarked templates and names without an
+  (`switchyard_test_<32 hex>`, no owner: what such a run creates and leaves behind; the unit
+  tests' `switchyard_store_test_<32 hex>` does not count, as that code never cloned a template);
+  the run logs a note instead. Run `make test-db-clean` once after #34 lands, when no test run is
+  active. What remains open is an older-code run that has no scratch database at the moment of a
+  sweep — before its first clone, or between two clones once the previous one was dropped: its
+  template may be swept, and its next clone fails (that run errors; no data is lost). A drop that
+  fails after the template was unmarked (`IS_TEMPLATE false`; a clone in flight blocks it) marks
+  it a template again. The harness's notes and warnings go
+  straight to stderr (`scratch::note`), not through `eprintln!`, which test capture would hide.
+  Unmarked templates and names without an
   owner (before #34, `api2mcp_*`) are left to `make test-db-clean`,
   which drops every test database including a live run's — run it only when no test run is
   active. Advisory locks are per session, so `TEST_DATABASE_URL` must reach Postgres directly

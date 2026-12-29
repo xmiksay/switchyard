@@ -14,7 +14,7 @@
 //! `.mcp.json` goes — a continuation writes it again.
 
 use std::os::unix::fs::DirBuilderExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 pub struct Workspace {
     root: PathBuf,
@@ -135,34 +135,29 @@ impl Workspace {
         self.sy().join("state")
     }
 
-    /// `ws/<rel>`, for a path the server already checked (`setup::check`); refused again here if
-    /// it is absolute or climbs out.
-    pub fn in_ws(&self, rel: &str) -> Result<PathBuf, String> {
-        let p = Path::new(rel);
-        if rel.is_empty() || rel == "." {
-            return Ok(self.ws());
-        }
-        if p.components()
-            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-        {
-            return Err(format!(
-                "path {rel:?} must be relative and stay in the workspace"
-            ));
-        }
-        Ok(self.ws().join(p))
-    }
-
     /// Writes `ws/<rel>` as a new file (creating its directories), for an agent's rendered
-    /// files: never through a symlink planted in the workspace (`ws_fs`, #60).
+    /// files: a symlink on the way is used only while it stays in `ws/`, one out of it is an
+    /// error naming it (`ws_fs`, #60).
     pub fn write_file(&self, rel: &str, text: &str) -> Result<(), String> {
         super::ws_fs::write_file(&self.ws(), rel, text.as_bytes())
     }
 
-    /// `ws/<rel>` as a real directory (made, or a symlink on the way replaced: `ws_fs`, #60),
-    /// for a checkout's target.
+    /// `ws/<rel>` as a directory inside `ws/`, made where missing, for a checkout's target; its
+    /// path with every symlink resolved (`ws_fs`, #60). git gets that plain path: the check
+    /// holds because nothing else runs in `ws/` between it and the step's start.
     pub fn create_dir(&self, rel: &str) -> Result<PathBuf, String> {
-        super::ws_fs::create_dirs(&self.ws(), rel)?;
-        self.in_ws(rel)
+        super::ws_fs::create_dirs(&self.ws(), rel)
+    }
+
+    /// The existing directory `ws/<rel>` (a setup step's `cwd`), resolved as [`Self::create_dir`].
+    pub fn dir(&self, rel: &str) -> Result<PathBuf, String> {
+        super::ws_fs::existing_dir(&self.ws(), rel)
+    }
+
+    /// Removes each of `names` from `ws/<dir>` if there; a symlink among them is unlinked, its
+    /// target untouched (`ws_fs`, #60).
+    pub fn remove_files(&self, dir: &str, names: &[&str]) -> Result<(), String> {
+        super::ws_fs::remove_entries(&self.ws(), dir, names)
     }
 
     /// The first `keep` bytes of a file under `.sy/` (`None`: it does not exist).
@@ -231,9 +226,10 @@ mod tests {
             root = ws.root().to_owned();
             assert!(ws.ws().is_dir() && ws.home().is_dir());
             ws.write_file(".claude/agents/a.md", "x").unwrap();
-            assert!(ws.in_ws("../x").is_err());
-            assert!(ws.in_ws("/etc").is_err());
-            assert_eq!(ws.in_ws("app").unwrap(), ws.ws().join("app"));
+            assert!(ws.dir("../x").is_err());
+            assert!(ws.dir("/etc").is_err());
+            assert_eq!(ws.create_dir("app").unwrap(), ws.ws().join("app"));
+            assert_eq!(ws.dir("app").unwrap(), ws.ws().join("app"));
             std::fs::write(ws.result_file(), "12345").unwrap();
             let c = Workspace::read_capped(&ws.result_file(), 3).unwrap();
             assert_eq!((c.kept.as_slice(), c.total), (&b"123"[..], 5));

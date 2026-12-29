@@ -92,7 +92,9 @@ fn with_db_name(url: &str, database: &str) -> Result<String> {
 mod tests {
     use sea_orm::{ConnectionTrait, Statement};
 
-    use super::scratch::{IT_PREFIX, STORE_PREFIX, like_prefix, name, owner_of, random_key};
+    use super::scratch::{
+        IT_PREFIX, STORE_PREFIX, is_lower_hex, like_prefix, name, owner_of, random_key,
+    };
     use super::{ScratchDb, db, with_db_name};
 
     #[tokio::test]
@@ -173,6 +175,21 @@ mod tests {
         assert!(connection_lost(&Error::WorkerCrashed));
         assert!(!connection_lost(&Error::RowNotFound));
         assert!(!connection_lost(&Error::ColumnNotFound("got".into())));
+    }
+
+    #[test]
+    fn lower_hex_is_exact_in_length_and_case() {
+        assert!(is_lower_hex("0123456789abcdef", 16));
+        assert!(is_lower_hex("", 0));
+        for (s, len) in [
+            ("0123456789abcdef", 15),
+            ("0123456789abcdef", 17),
+            ("0123456789ABCDEF", 16),
+            ("0123456789abcdeg", 16),
+            ("0123456789abcde_", 16),
+        ] {
+            assert!(!is_lower_hex(s, len), "{s} ({len})");
+        }
     }
 
     #[test]

@@ -201,3 +201,104 @@ async fn an_agent_runs_inputs_show_its_rendered_prompt_and_reach() -> Result<()>
     );
     w.db.teardown().await
 }
+
+/// #59: a setup step still running when its run is cancelled reads `interrupted`, not "not run";
+/// the steps after it stay without a result. `RunStore::get` (the session poll, the API's other
+/// callers) leaves `inputs` out; only `get_with_inputs` (`GET /api/runs/{id}`) reads it.
+#[tokio::test]
+async fn a_setup_step_running_at_cancel_is_interrupted() -> Result<()> {
+    use std::time::Duration;
+    use switchyard::model::{Access, EndpointItem, RunStep};
+    use switchyard::store::RunVisibility;
+
+    let w = command_support::world().await?;
+    let step = |script: &str| {
+        SetupStep::Run(RunStep {
+            script: vec![script.to_owned()],
+            cwd: String::new(),
+            env: Default::default(),
+            vars: Default::default(),
+            max_duration_ms: 30_000,
+        })
+    };
+    let mut slow = command("slow-setup", &["true"], Vec::new());
+    slow.max_duration = Duration::from_secs(30);
+    slow.setup = vec![step("true"), step("sleep 30"), step("true")];
+    let mut ep = crate::nested_support::endpoint(
+        Scope::Space,
+        "slow",
+        vec![EndpointItem::Command(slug("slow-setup"))],
+    );
+    ep.write_ceiling = Access::Write;
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![versions::command(&slow), versions::endpoint(&ep)],
+    )
+    .await?;
+    let (_, token) = w.user_token(&["member", "endpoint.slow.call"]).await?;
+    let (status, body) = w
+        .json(
+            Method::POST,
+            "/api/v1/slow/slow-setup?wait=0",
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body:?}");
+    let run_id = body["run_id"].as_str().context("run_id")?.to_owned();
+    let id: uuid::Uuid = run_id.parse()?;
+    // Step 0 reported: step 1 (`sleep 30`) is the one running.
+    let reported = |inputs: &Value| inputs["setup"][0]["result"].is_object();
+    let mut inputs = Value::Null;
+    for _ in 0..100 {
+        inputs = w
+            .stores
+            .run()
+            .get_with_inputs(&RunVisibility::All, id)
+            .await?
+            .and_then(|(d, _)| d.inputs)
+            .unwrap_or_default();
+        if reported(&inputs) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(reported(&inputs), "{inputs}");
+    let (status, _) = w
+        .json(
+            Method::POST,
+            &format!("/api/v1/runs/{run_id}/cancel"),
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert!(status.is_success());
+    let done = command_support::wait_run(&w, &token, &run_id, Duration::from_secs(5)).await;
+    assert_eq!(done["status"], json!("cancelled"), "{done:?}");
+    // The mark is written off the lease's loop: give it a moment.
+    for _ in 0..100 {
+        let (_, run) = detail(&w, &w.admin_cookie, &run_id).await;
+        inputs = run["inputs"].clone();
+        if inputs["setup"][1]["result"].is_object() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let setup = &inputs["setup"];
+    assert_eq!(setup[0]["result"]["exit_code"], json!(0), "{setup}");
+    assert_eq!(setup[1]["result"]["interrupted"], json!(true), "{setup}");
+    assert_eq!(setup[1]["result"]["exit_code"], Value::Null, "{setup}");
+    assert!(setup[2].get("result").is_none(), "never ran: {setup}");
+
+    let (detail_only, _) = w
+        .stores
+        .run()
+        .get(&RunVisibility::All, id)
+        .await?
+        .context("the run")?;
+    assert_eq!(detail_only.inputs, None, "get leaves the inputs out");
+    w.db.teardown().await
+}

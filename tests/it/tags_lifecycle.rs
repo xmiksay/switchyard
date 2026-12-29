@@ -1,7 +1,9 @@
 //! Issue #53, where an object's tags go when its draft does: a draft-only space object (and an
 //! api_call of a pending service) forgets its tags when the draft is discarded, rejected or
 //! withdrawn, while an approved object whose pending edit is dropped keeps them; a runner's and a
-//! token's key is stored canonical; and concurrent saves of one object's tags both succeed.
+//! token's key is stored canonical; concurrent saves of one object's tags both succeed; an
+//! object gone by the time its tags are written gets none; and a space runner a member sees is
+//! refused (`403`), not hidden.
 
 use crate::api_support;
 
@@ -213,6 +215,8 @@ async fn concurrent_assigns_of_one_object_both_succeed() -> Result<()> {
     for t in ["a", "b", "c"] {
         new_tag(&h, t).await;
     }
+    let racy = json!({"slug": "racy", "output_schema": {}, "source": "1"});
+    create(&h, &h.admin_cookie.clone(), "/api/scripts", racy).await;
     let store = h.stores.tag();
     let one: BTreeSet<String> = ["a".to_owned(), "b".to_owned()].into();
     let two: BTreeSet<String> = ["b".to_owned(), "c".to_owned()].into();
@@ -230,5 +234,62 @@ async fn concurrent_assigns_of_one_object_both_succeed() -> Result<()> {
             .collect();
         assert!(now == one || now == two, "{now:?}");
     }
+    h.db.teardown().await
+}
+
+/// The tag write checks (and share-locks) the object in its own transaction: one deleted after
+/// the API's permission check — or never there — answers `NotFound` and keeps no orphan tag.
+#[tokio::test]
+async fn an_object_gone_before_the_write_gets_no_tags() -> Result<()> {
+    let h = setup().await?;
+    new_tag(&h, "t").await;
+    let wanted: BTreeSet<String> = ["t".to_owned()].into();
+    let store = h.stores.tag();
+    for (kind, key) in [
+        (TagKind::Script, "never-made"),
+        (TagKind::Runner, "00000000-0000-0000-0000-000000000000"),
+        (TagKind::Var, "space:NOPE"),
+    ] {
+        let err = store
+            .assign(kind, key, &wanted)
+            .await
+            .expect_err("no object");
+        assert!(
+            matches!(err, switchyard::store::StoreError::NotFound),
+            "{kind}: {err:?}"
+        );
+        assert!(tags_of(&h, kind, key).await?.is_empty(), "{kind}");
+    }
+    // A draft-only space object is backed by its pending version.
+    let (_, editor) = h.cookie_for(&["member", "editor"]).await?;
+    create(&h, &editor, "/api/scripts", space_script("only-draft", "1")).await;
+    assert_eq!(
+        store.assign(TagKind::Script, "only-draft", &wanted).await?,
+        ["t"]
+    );
+    h.db.teardown().await
+}
+
+/// A space runner every member sees: tagging it without `admin` is `403`, not `404`; `/api/me`
+/// says whether personal runners are on.
+#[tokio::test]
+async fn a_visible_space_runner_is_forbidden_not_missing() -> Result<()> {
+    let h = setup().await?;
+    new_tag(&h, "t").await;
+    let body = json!({"name": "shared", "scope": "space", "labels": ["x"]});
+    let (status, made) = admin(&h, Method::POST, "/api/runners", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made:?}");
+    let id = made["runner"]["id"]
+        .as_str()
+        .context("runner id")?
+        .to_owned();
+    let (_, member) = h.cookie_for(&["member", "editor"]).await?;
+    let (status, body) = tag(&h, &member, "runner", &id, &["t"]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
+    let (status, _) = tag(&h, &h.admin_cookie, "runner", &id, &["t"]).await;
+    assert_eq!(status, StatusCode::OK);
+    // The SPA's `canTag` needs to know whether personal runners are on (the harness: on).
+    let (_, me) = as_cookie(&h, &member, Method::GET, "/api/me", None).await;
+    assert_eq!(me["personal_runners"], json!(true), "{me:?}");
     h.db.teardown().await
 }

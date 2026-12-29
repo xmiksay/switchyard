@@ -36,7 +36,7 @@ pub struct Pool {
     pub id: Uuid,
     pub lease_ttl: Duration,
     /// Where a pod connects (`SY_K8S_SERVER_URL`, else `SY_BASE_URL`).
-    pub server_url: String,
+    pub server_url: crate::config::LoggedUrl,
 }
 
 /// Connects the pool to the hub and starts its loop; `None` when k8s is off, the pool's row is

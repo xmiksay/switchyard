@@ -86,7 +86,7 @@ async fn the_store_is_admins_and_every_member_reads_it() -> Result<()> {
         assert_eq!(gone.0, StatusCode::FORBIDDEN);
     }
 
-    // A PUT replaces name, description and colour; the slug stays.
+    // A PUT merges: an omitted field stays, `null` clears it; the slug stays.
     let (status, body) = admin(
         &h,
         Method::PUT,
@@ -97,8 +97,22 @@ async fn the_store_is_admins_and_every_member_reads_it() -> Result<()> {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
+        json!({"slug": "prod", "name": "Production", "description": "live", "color": "#ff0000"})
+    );
+    let (status, body) = admin(
+        &h,
+        Method::PUT,
+        "/api/tags/prod",
+        Some(json!({"description": null, "color": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
         json!({"slug": "prod", "name": "Production", "description": "", "color": null})
     );
+    let missing = admin(&h, Method::PUT, "/api/tags/ghost", Some(json!({}))).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
     let (status, one) = admin(&h, Method::GET, "/api/tags/prod", None).await;
     assert_eq!(
         (status, &one["name"]),

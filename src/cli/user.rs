@@ -193,7 +193,7 @@ fn read_new_password() -> Result<Secret> {
 }
 
 fn validate_password(password: &Secret) -> Result<()> {
-    if password.expose_for_hashing().len() < 8 {
+    if password.len() < 8 {
         bail!("password must be at least 8 characters");
     }
     Ok(())

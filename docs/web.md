@@ -7,17 +7,29 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   over MCP in another client while the tab stays open. Every cached Pinia value
   (`stores/cachedValue`: the lists of `stores/cachedList` — definitions, tags, tokens — and each
   endpoint plan) re-reads on each view's mount (the `RouterView` is keyed by path, so every
-  navigation), on every successful write, Changes decision and plugin apply
+  navigation), on every successful write, Changes decision, plugin apply and token mint/revoke
   (`lib/freshness::invalidateLists`), and when the tab comes back (`focus` / `visibilitychange`,
   coalesced; a value read less than `MIN_RETURN_AGE_MS` ago, a failed read too, is skipped — that
-  bounds the fan-out and a failing backend). A background refresh shows the cached value meanwhile,
-  never flips a shown error to a spinner, keeps the value on a transient failure, shares one request
-  in flight, re-reads after an invalidation that arrived during it and never applies a read that
-  predates a local write. A plan the server now refuses (`422`) drops its old tools and shows why; a
-  `404`, or its endpoint leaving the list, retires it. Views that read the API directly
-  (`composables/useLatestLoad`: the latest load wins, a quiet one never overtakes a load the user
-  started) re-read on mount and on return (`useRefreshOnReturn`). Return refreshes are background
-  reads (`api::inBackground`): a `401` there fails quietly instead of redirecting to `/login`.
+  bounds the fan-out and a failing backend). **Only a value a mounted view holds refreshes in the
+  background** (#59): a fetch from a component's setup or lifecycle hook (its effect scope) holds
+  the value until that component unmounts — `composables/useToolExposure` runs its plan reads, which
+  follow an `await`, in its view's scope. An invalidation of a value nobody holds only marks it
+  stale; the next mount's fetch (or `ensure`, the tag chips') reads it, so leaving a page that
+  loaded every endpoint plan does not make each later write re-read them all. A background refresh
+  shows the cached value meanwhile, never flips a shown error to a spinner, keeps the value on a
+  transient failure, shares one request in flight, re-reads after an invalidation that arrived during it and never applies a read that
+  predates a local write; a detail read (`patch`) that lands while a list read is in flight is
+  applied again over that read's answer, which may predate it. A space delete without
+  save-and-approve only proposes a tombstone: the store keeps the object (and an endpoint's plan),
+  and the refresh shows it pending `deleted`. A plan the server now refuses (`422`) drops its old
+  tools and shows why; a `404`, or its endpoint leaving the list, retires it. Views that read the
+  API directly (`composables/useLatestLoad`: the latest load wins, a quiet one never overtakes a
+  load the user started) re-read on mount and on return — `composables/useViewLoad` is that whole
+  block (`useRefreshOnReturn` underneath). **Background reads are marked per request**
+  (`api::ReadOpts { background }`, passed down from `cachedValue` and `useLatestLoad`'s quiet
+  load): every invalidation and return refresh is one, and a `401` there fails quietly instead of
+  redirecting to `/login`; a view's read that joined a quiet read ended by a `401` is asked again
+  as the view's own, which redirects.
 - **The SPA shows structured data as YAML and edits code in CodeMirror** (#50).
   `components/code/DataViewer` renders every JSON value (a run's args, value and snapshot, schemas,
   plans, test results, the change-set diff) as YAML by default — `lib/yaml`, an own emitter:
@@ -25,7 +37,17 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   YAML 1.1/1.2 reader could take for something else quoted — with a JSON toggle remembered per
   browser (`composables/useDataFormat`, `localStorage` guarded) and copy as JSON. A run's
   stdout/stderr and an agent's final text (parsed when it is JSON) show as text
-  (`components/code/ExecView`), a non-JSON upstream body as text (`BodyViewer`). Highlighting is
+  (`components/code/ExecView`), a non-JSON upstream body as text (`BodyViewer`). Read-only code
+  and text go through `components/code/CodeBlock` (highlighted, copyable, collapsible): a run's
+  streamed output (`RunOutputPanel`, the live output and an agent's raw `agent` + `stderr` streams)
+  as one block per run of a stream's lines, in order, labelled with the stream and shown as JSON
+  when every line is a JSON object or array (`lib/runOutput`); a chat tool's or subagent's output
+  (`ChatToolRow`, `ChatSubagentRow`) as formatted JSON when it parses to an object or array, else
+  as written (`lib/chat::toolOutputView`, a cut preview stays text). The change-set diff
+  (`lib/lineDiff`) takes a final newline as the last line's end — no empty row for a created or
+  deleted entry, only a final newline one side lacks shows — and splits on `\n` alone, so a CR
+  stays in its line and is drawn `␍` (like a tab `→` and a trailing space `·`): a CRLF ↔ LF change
+  shows as changed lines. Highlighting is
   highlight.js core with Rust (for Rune), bash, YAML, JSON and Markdown, loaded lazily
   (`lib/highlight`); purely presentational — masking stays the server's. Code and structured
   fields are `components/code/CodeEditor`: CodeMirror 6 in lazy chunks (`lib/editor/codemirror`,
@@ -33,14 +55,35 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   takes YAML or JSON (`lib/structured::parseStructured`, JSON first, then YAML 1.2 core) and the
   API always gets JSON; the `yaml` parser loads with the field (or the editor chunk), so a route
   that only shows data never carries it. A replayed delivery's headers keep each scalar's written
-  text (`lib/replayHeaders`), since the server takes strings.
+  text (`lib/replayHeaders`), since the server takes strings. A command's script editor
+  (`components/form/CommandScriptField`) takes one line per item; a line ending in `\` or holding
+  a heredoc (`<<EOF`, `<<-'EOF'`, not the here-string `<<<`) gets an inline warning
+  (`lib/commandScript::splitItemWarnings`) — the runner runs and echoes each item on its own, so
+  the next line never continues it. It is a warning, not a refusal (`cmd \` alone is valid shell);
+  a script that already holds a multi-line item is edited as a list instead. A script test's
+  failure with a position (`ScriptFailure.line`/`column`, a 1-based character column) offers
+  "show in editor" to the script's author: the edit form opens with the failure in
+  `history.state` (`lib/editor/marks`) and shows it as a CodeMirror diagnostic on that line
+  (`CodeEditor`'s `marks`, `EditorHandle::setMarks`), scrolled into view.
+- **The CSP allows no inline style but a per-response nonce** (#59). Every response carries
+  `default-src 'self'; base-uri 'self'; frame-ancestors 'none'` (`server::router::CSP`), so no
+  inline `<style>`/`<script>` runs. Only the SPA shell (`server::embed::serve_index`, `no-store`,
+  `/index.html` too) adds `style-src 'self' 'nonce-…'` with a fresh nonce per response and
+  injects it as `<meta name="csp-nonce">` after `<head>`. CodeMirror injects its styles as one
+  `<style>` element (style-mod); `lib/editor/codemirror` reads the meta and sets
+  `EditorView.cspNonce`, which covers every theme the view mounts (base, ours, lint, tooltips).
+  Without it the editor's layout CSS is blocked and the gutter renders above the text — vite dev
+  sends no CSP, so only the built server shows it. Nothing else may need an inline `<style>`;
+  Vue's `:style` bindings go through the CSSOM, which the CSP does not restrict, while a
+  `style="…"` attribute in markup stays blocked (`style-src` nonces do not cover attributes).
 - **A command's or agent's run shows what it was given** (#51): `components/runs/RunInputsPanel`
   renders the run's `inputs` (`GET /api/runs/{id}`; nothing when it is `null` — scripts, api_calls,
   endpoints and runs from before m0019) — an agent's rendered prompt, system prompt (collapsed),
   model, reach (endpoint → tools), tool rules and written files; a command's rendered script; for
   both the params (an agent's `input_redacted.vars`, a command's whole input), the environment
   (`NameValueTable`: values exactly as recorded, a masked one stays `***`) and the setup
-  (`RunSetupSteps`: each step's exit code, duration and a checkout's commit; "failed to start" for
+  (`RunSetupSteps`: each step's exit code, duration and a checkout's commit; "interrupted" for the
+  step the server marked running when the run was stopped; "failed to start" for
   `exit_code: null` without a timeout; without a result "pending" — the first one "running…" —
   while the run is live, "not run" once it ended). The server's markers show as muted badges
   (`InputMarker`), taken from the record's `marks` (RFC 6901 pointer → `masked` | `state` |
@@ -62,14 +105,20 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   holding the member's JSON, not its index, so a reordered `enum_values` keeps the value; boolean
   → select of not set / true / false, an unset optional one not sent; number → number input taking
   plain decimals only, an integer only within ±2^53; a list one item per line), prefilled with
-  defaults and checked client-side by `lib/paramForm`: a missing required value or a wrong type is
+  defaults and checked client-side by `lib/paramForm` — values go as typed (the server takes a
+  string verbatim): only an empty field is no value, a blank one is a value, and a list keeps each
+  non-empty line untrimmed; a number's surrounding blanks are ignored. A missing required value or a wrong type is
   an error that disables preview and run; a `pattern` mismatch (full match, every list item) is
   only a warning and the value is still sent, since JavaScript's `\d`/`\w`/`\b` are ASCII where
   Rust's `regex` is Unicode — the server decides. `lib/paramForm` also renders the prompt preview
-  like `agent::prompt::render`. The skill is a select of the agent's own skills plus "none". The UI calls these values **params** — the detail's "scope
+  like `agent::prompt::render`. The agent form's **runtime** is a select of `lib/agents::AGENT_RUNTIMES`
+  — today only Claude Code (`claude_code`, also what an absent `runtime` means; `agent::check`
+  refuses anything else) — and the detail shows it beside the mode. The skill is a select of the agent's own skills plus "none". The UI calls these values **params** — the detail's "scope
   variables" row is the definition's `vars` (secret names); only the API body keeps `vars`.
-- **A table row that leads somewhere is a link** (`DataTable`'s `rowTo`): `role="link"`, Enter or
-  Space opens it, Ctrl/⌘/Shift-click and a middle click open a new tab.
+- **A table row that leads somewhere opens like a link** (`DataTable`'s `rowTo`): the focused row
+  opens on Enter or Space, Ctrl/⌘/Shift-click and a middle click open a new tab. The row keeps its
+  own role and no `aria-label` (either would hide its cells from a screen reader); its first cell
+  holds a real, visually hidden link (`rowLabel`, out of the tab order) for assistive technology.
 - **Tags are labels from one admin-managed store** (#53). `stores/tags` caches `GET /api/tags`
   (`{slug, name, description, color}`) for the Tags page (`views/TagsView`, nav "tags": members
   read, `admin` creates, edits and deletes — at once, not versioned), the chips and the pickers.
@@ -82,12 +131,15 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   creates one. Tags are not part of a definition: every form (`components/tags/TagsField` +
   `composables/useFormTags`) saves them with `PUT /api/object_tags/{kind}/{key}` *after* the
   definition's own save and only when they changed (a failure says the definition itself was
-  saved). Every list row and every detail view also offers `TagEditor` — chips plus an inline
+  saved). When the tags fail right after a *create*, the form still moves to the new object's edit
+  route (`useFormTags::finish`) — a second create would answer `409` — and shows the error there
+  with the unsaved tags restored. Every list row and every detail view also offers `TagEditor` — chips plus an inline
   "edit" that applies at once, no draft, even on a space object (runners and tokens, which have no
   form, are tagged only there). The control shows only where `lib/scope::canTag` allows — a space
   object: `editor`/`admin` (`admin` alone for external apps, authorizations, hooks, schedules,
-  space tokens, space runners, plugins and space variables); a personal one: its owner — and the
-  server enforces it anyway. **Plugins** are tagged by name (`kind` `plugin`), on the Plugins page
+  space tokens, space runners, plugins and space variables); a personal one: its owner (a
+  personal runner only while `/api/me`'s `personal_runners` is on) — and the server enforces it
+  anyway. **Plugins** are tagged by name (`kind` `plugin`), on the Plugins page
   and the plugin's page, and only while installed (the editor shows only on an installed one; the
   server answers `404` otherwise); their rows carry `tags` (`[]` when not installed).
   **Variables** (`kind` `var`) are tagged by `lib/vars::varTagKey` — `space:NAME` or

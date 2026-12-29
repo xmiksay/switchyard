@@ -29,10 +29,20 @@ const MIN_PASSWORD_CHARS: usize = 4;
 
 /// What of a passthrough value the run's output is masked against: a login whole; any value
 /// carrying an `@` (a proxy, `ANTHROPIC_BASE_URL`, `u:pw@proxy:3128` without a scheme) whole and
-/// its username and password alone (as written and, when that differs, decoded), since the CLI
-/// may print either. The parts come from the URL parse when it finds userinfo; otherwise (a
-/// password with an unencoded `/`, `?` or `#` hides it from the parser) the userinfo is read
-/// textually up to the last `@` — over-masking is the safe side.
+/// its username and password alone, since the CLI may print either: as the URL parser
+/// normalises them (when it finds userinfo), as written (the text up to the last `@` — a
+/// password with an unencoded `/`, `?` or `#` hides it from the parser), and each of those
+/// percent-decoded. Over-masking is the safe side.
+///
+/// Trade-offs, on purpose (#35, #59):
+/// - a password shorter than [`MIN_PASSWORD_CHARS`] (1–3 characters) is masked only inside the
+///   whole value: masking `px` alone would turn every `px` of the output into `***`, and hiding
+///   each field that holds it (as run inputs and the transcript do for a short scope variable)
+///   would hide most of the transcript. A proxy password that short is not a secret worth the
+///   name; use a real one;
+/// - only these three spellings are masked. A program that re-encodes the userinfo its own way
+///   (`%41` for an `A` the value wrote raw, lowercase `%2f` for `%2F`, `+` for a space) prints
+///   a spelling that is not masked; there are too many to enumerate.
 pub(super) fn masked_values(key: &str, value: &str) -> Vec<String> {
     if value.is_empty() {
         return Vec::new();
@@ -47,12 +57,11 @@ pub(super) fn masked_values(key: &str, value: &str) -> Vec<String> {
     let parsed = url::Url::parse(value)
         .ok()
         .filter(|u| !u.username().is_empty() || u.password().is_some());
-    if let Some(u) = parsed {
+    if let Some(u) = &parsed {
         push_part(&mut out, u.username(), MIN_USER_CHARS);
         if let Some(password) = u.password() {
             push_part(&mut out, password, MIN_PASSWORD_CHARS);
         }
-        return out;
     }
     let userinfo = userinfo
         .split_once("://")
@@ -69,14 +78,14 @@ pub(super) fn masked_values(key: &str, value: &str) -> Vec<String> {
 }
 
 /// Pushes `part` as written and, when valid UTF-8 and different, percent-decoded — each only when
-/// at least `min` characters long.
+/// at least `min` characters long and not pushed yet.
 fn push_part(out: &mut Vec<String>, part: &str, min: usize) {
     let decoded = percent_encoding::percent_decode_str(part)
         .decode_utf8()
         .ok()
         .filter(|d| d != part);
     for p in std::iter::once(part).chain(decoded.as_deref()) {
-        if p.chars().count() >= min {
+        if p.chars().count() >= min && !out.iter().any(|o| o == p) {
             out.push(p.to_owned());
         }
     }
@@ -151,6 +160,21 @@ mod tests {
         );
         // Strictly safer than before: an `@` anywhere masks the value whole.
         assert_eq!(masked_values("NO_PROXY", "a@b"), ["a@b"]);
+    }
+
+    /// #59: a password the parser re-encodes is masked as written too, not only as the parser
+    /// and the decoder spell it.
+    #[test]
+    fn a_mixed_escape_password_is_masked_as_written_too() {
+        assert_eq!(
+            masked_values("HTTPS_PROXY", "http://u:p%41ss word@proxy"),
+            [
+                "http://u:p%41ss word@proxy",
+                "p%41ss%20word",
+                "pAss word",
+                "p%41ss word"
+            ]
+        );
     }
 
     #[test]

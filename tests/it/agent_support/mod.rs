@@ -4,6 +4,7 @@
 //! output `{verdict}`, the prompt template choosing the fake CLI's scenario from `vars.scenario`)
 //! and the space session agent `chatty` (Fáze 8: idle timeout 2 s; [`session`]).
 
+pub mod outside;
 pub mod session;
 
 use anyhow::Result;

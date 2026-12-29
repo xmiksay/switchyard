@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 
 use chrono::Utc;
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DerivePartialModel, EntityTrait,
-    FromQueryResult, QueryFilter, QuerySelect, Set,
+    FromQueryResult, Iterable, QueryFilter, QuerySelect, Select, Set,
 };
 use uuid::Uuid;
 
@@ -42,13 +43,40 @@ impl RunStore {
             .all(&self.db)
             .await
             .map_err(db_err("run::states"))?;
-        rows.into_iter()
-            .map(|(id, status, outcome)| {
-                let outcome = outcome.as_deref().map(str_to_outcome).transpose()?;
-                Ok((id, (str_to_state(&status)?, outcome)))
-            })
-            .collect()
+        Ok(parse_states(rows))
     }
+}
+
+/// One run whose status or outcome does not parse is left out (and logged) rather than failing
+/// the whole page of firings or deliveries that shows it.
+fn parse_states(
+    rows: Vec<(Uuid, String, Option<String>)>,
+) -> BTreeMap<Uuid, (RunState, Option<RunOutcome>)> {
+    rows.into_iter()
+        .filter_map(|(id, status, outcome)| {
+            let parsed = str_to_state(&status).and_then(|state| {
+                let outcome = outcome.as_deref().map(str_to_outcome).transpose()?;
+                Ok((state, outcome))
+            });
+            match parsed {
+                Ok(v) => Some((id, v)),
+                Err(e) => {
+                    tracing::warn!(run_id = %id, error = %e, "run state unreadable, left out");
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// `query` reading every column of a run but `inputs` (issue #51), which comes back `NULL`:
+/// the detail's callers but `GET /api/runs/{id}` — a session's 50 ms poll among them — never
+/// show it.
+pub(super) fn without_inputs(query: Select<runs::Entity>) -> Select<runs::Entity> {
+    query
+        .select_only()
+        .columns(runs::Column::iter().filter(|c| !matches!(c, runs::Column::Inputs)))
+        .column_as(Expr::cust("NULL::jsonb"), "inputs")
 }
 
 /// The columns of a run a list shows: `.into_partial_model::<SummaryRow>()` reads only these,
@@ -232,6 +260,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unparsable_run_state_is_left_out_not_fatal() {
+        let (good, bad_status, bad_outcome) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let states = parse_states(vec![
+            (good, "succeeded".into(), Some("ok".into())),
+            (bad_status, "exploded".into(), None),
+            (bad_outcome, "failed".into(), Some("weird".into())),
+        ]);
+        assert_eq!(states.keys().copied().collect::<Vec<_>>(), vec![good]);
+    }
+
+    #[test]
     fn a_list_reads_no_large_column() {
         let sql = runs::Entity::find()
             .into_partial_model::<SummaryRow>()
@@ -247,5 +286,16 @@ mod tests {
             assert!(!sql.contains(&format!("\"{col}\"")), "{col} in {sql}");
         }
         assert!(sql.contains("\"created_at\""), "{sql}");
+    }
+
+    #[test]
+    fn a_detail_without_inputs_reads_null_in_their_place() {
+        use sea_orm::QueryTrait;
+        let sql = without_inputs(runs::Entity::find())
+            .build(DatabaseBackend::Postgres)
+            .to_string();
+        assert!(!sql.contains("\"runs\".\"inputs\""), "{sql}");
+        assert!(sql.contains("NULL::jsonb AS \"inputs\""), "{sql}");
+        assert!(sql.contains("\"runs\".\"definition_snapshot\""), "{sql}");
     }
 }

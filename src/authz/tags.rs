@@ -67,7 +67,12 @@ pub fn can_tag(caller: &Principal, rule: TagRule, scope: &Scope) -> Result<(), D
     match rule {
         TagRule::Definition => super::can_write(caller, scope),
         TagRule::AdminOnly => super::can_write_credentials(caller, scope),
-        TagRule::Runner { personal_on } => super::can_manage_runner(caller, scope, personal_on),
+        // A space runner every member sees: refused as such, not hidden (`403`).
+        TagRule::Runner { personal_on } => super::can_manage_runner(caller, scope, personal_on)
+            .map_err(|denied| match scope {
+                Scope::Space if super::can_read_runner(caller, scope).is_ok() => Denied::Forbidden,
+                _ => denied,
+            }),
     }
 }
 
@@ -112,9 +117,10 @@ mod tests {
         // An editor tags a space definition at once (no approval), not an admin-only object.
         assert_eq!(can_tag(&editor, def, &space), Ok(()));
         assert_eq!(can_tag(&editor, adm, &space), Err(Denied::Forbidden));
-        assert_eq!(can_tag(&editor, runner, &space), Err(Denied::NotFound));
+        assert_eq!(can_tag(&editor, runner, &space), Err(Denied::Forbidden));
         // A member reads the space but tags nothing of it.
         assert_eq!(can_tag(&member, def, &space), Err(Denied::Forbidden));
+        assert_eq!(can_tag(&member, runner, &space), Err(Denied::Forbidden));
         assert_eq!(can_tag(&member, adm, &space), Err(Denied::Forbidden));
         // Admin tags every space object.
         for rule in [def, adm, runner] {

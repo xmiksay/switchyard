@@ -58,6 +58,19 @@ async fn the_control_plane_manages_and_assigns_tags_with_api_rights() -> Result<
     .await;
     assert!(!err, "{upd}");
     assert_eq!(upd["name"], json!("Operations"));
+    assert_eq!(upd["color"], json!("#00aa00"), "an omitted field stays");
+    let (err, upd) = call(
+        &w,
+        &admin,
+        "tag.update",
+        json!({"slug": "ops", "color": null}),
+    )
+    .await;
+    assert!(!err, "{upd}");
+    assert_eq!(
+        (&upd["name"], &upd["color"]),
+        (&json!("Operations"), &json!(null))
+    );
     let (err, _) = call(&w, &admin, "tag.delete", json!({"slug": "ops"})).await;
     assert!(!err);
     let (_, got) = call(&w, &member, "script.get", json!({"slug": "m-script"})).await;

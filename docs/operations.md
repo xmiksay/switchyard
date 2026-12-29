@@ -268,8 +268,8 @@ project` by jeho `hooks`/`env`/`apiKeyHelper`/permissions načetl do procesu s p
 provozovatele; `settings.local.json` (zdroj `local`, který CLI nedostane) maže jako obranu do
 hloubky. Platí to i pro pokračování session (`--resume`): starý workspace
 `{workdir}/sessions/{id}/ws` ze starší verze ještě `settings.json` od serveru má a nová verze
-runneru ho při pokračování smaže. Je-li `ws/.claude` symlink, runner ho odlinkuje (cíl
-nesleduje) a vytvoří skutečný adresář. Není to sandbox pro repo checkoutnuté do kořene
+runneru ho při pokračování smaže. Je-li `ws/.claude` symlink, runner ho nemění: odkaz uvnitř
+workspace použije, odkaz ven run ukončí `setup_failed` (#60, [`agents.md`](agents.md#workspace)). Není to sandbox pro repo checkoutnuté do kořene
 workspace (jeho `.claude/agents`, `skills`, `commands` CLI načte dál) — checkoutovat do
 podadresáře ([`agents.md`](agents.md#setup)).
 

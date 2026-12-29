@@ -7,8 +7,8 @@
 //! source the CLI is not given, as defense in depth should the sources ever change — on every
 //! run, a continuation too. Removed, not replaced by `{}`, so the CLI does not warn about an
 //! untrusted workspace's settings. `ClaudeCode::prepare` removes them before and again after
-//! writing the job's files, so a path its filter does not recognise cannot leave one behind (a
-//! symlinked `.claude/agents` no longer can: `Workspace::write_file` replaces it, #60).
+//! writing the job's files, so a path its filter does not recognise (a job file reaching
+//! `.claude/settings.json` through a symlink inside the workspace) cannot leave one behind.
 //!
 //! The removal runs once per `prepare`, before the CLI starts: an agent allowed to write files
 //! could still create `.claude/settings.json` during a live session, for the next run's CLI —
@@ -19,7 +19,6 @@
 //! root: `--setting-sources project` still loads a checked-out `.claude/agents`, `skills` and
 //! `commands` (whose frontmatter may carry hooks). Check repos out into a subdirectory.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Component, Path};
 
 use crate::exec::Workspace;
@@ -28,7 +27,7 @@ use crate::exec::Workspace;
 const SETTINGS_FILES: &[&str] = &["settings.json", "settings.local.json"];
 
 /// Whether a job file path (relative to `ws/`) names one of [`SETTINGS_FILES`], `.` components
-/// ignored (`Workspace::in_ws` accepts them).
+/// ignored (`Workspace::write_file` accepts them).
 pub(super) fn is_settings_file(rel: &str) -> bool {
     let parts: Vec<Option<&str>> = Path::new(rel)
         .components()
@@ -38,46 +37,12 @@ pub(super) fn is_settings_file(rel: &str) -> bool {
     matches!(parts.as_slice(), [Some(".claude"), Some(f)] if SETTINGS_FILES.contains(f))
 }
 
-/// Removes `ws/.claude/settings{,.local}.json`. A `.claude` symlink is unlinked itself and
-/// replaced by a real directory, and a settings entry that is a symlink is unlinked: neither is
-/// followed. (Other paths under `.claude/` are written by `Workspace::write_file`, which follows
-/// no symlink either: `exec::ws_fs`, #60.) A settings entry that is a directory is
-/// removed with its contents — it sits in the real `.claude`, and `remove_dir_all` does not
-/// follow symlinks inside it.
+/// Removes `ws/.claude/settings{,.local}.json` through `Workspace::remove_files` (`exec::ws_fs`,
+/// #60): a `.claude` symlink inside the workspace is followed, one out of it is an error (the run
+/// fails `setup_failed`); a settings entry that is a symlink is unlinked, its target untouched; a
+/// directory is removed with its contents, nothing in it followed.
 pub(super) fn drop_settings(ws: &Workspace) -> Result<(), String> {
-    let dir = ws.ws().join(".claude");
-    match std::fs::symlink_metadata(&dir) {
-        Ok(m) if m.is_dir() => {}
-        Ok(m) if m.file_type().is_symlink() => {
-            tracing::warn!(
-                path = %dir.display(),
-                "runner: the agent workspace's .claude is a symlink, replaced by a directory"
-            );
-            std::fs::remove_file(&dir)
-                .map_err(|e| format!("removing the workspace's .claude symlink: {e}"))?;
-            return std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&dir)
-                .map_err(|e| format!("creating the workspace's .claude: {e}"));
-        }
-        Ok(_) => return Err("the workspace's .claude is not a directory".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("reading the workspace's .claude: {e}")),
-    }
-    for name in SETTINGS_FILES {
-        let path = dir.join(name);
-        let removed = match std::fs::symlink_metadata(&path) {
-            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&path),
-            Ok(_) => std::fs::remove_file(&path),
-            Err(e) => Err(e),
-        };
-        match removed {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("removing .claude/{name} from the workspace: {e}")),
-        }
-    }
-    Ok(())
+    ws.remove_files(".claude", SETTINGS_FILES)
 }
 
 #[cfg(test)]
@@ -107,7 +72,7 @@ mod tests {
     }
 
     #[test]
-    fn planted_settings_are_removed_and_a_symlink_is_replaced_not_followed() {
+    fn planted_settings_are_removed_and_a_symlink_out_is_refused() {
         let dir = TestDir::new("sy-cw");
         let base = &dir.0;
         let ws = Workspace::create(base, uuid::Uuid::new_v4()).unwrap();
@@ -127,42 +92,20 @@ mod tests {
             }
             assert!(ws.ws().join(".claude/agents/r.md").is_file());
         }
-        // A `.claude` symlink out of the workspace: unlinked, its target untouched.
+        // A `.claude` symlink out of the workspace: refused, the link and its target kept.
         let outside = base.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("settings.json"), "{}").unwrap();
         std::fs::remove_dir_all(ws.ws().join(".claude")).unwrap();
         std::os::unix::fs::symlink(&outside, ws.ws().join(".claude")).unwrap();
-        drop_settings(&ws).unwrap();
+        let e = drop_settings(&ws).unwrap_err();
+        assert!(e.contains(".claude is a symlink pointing outside"), "{e}");
         let m = std::fs::symlink_metadata(ws.ws().join(".claude")).unwrap();
-        assert!(m.is_dir() && !m.file_type().is_symlink());
+        assert!(m.file_type().is_symlink());
         assert!(outside.join("settings.json").is_file());
         // A regular file named `.claude` is refused.
-        std::fs::remove_dir(ws.ws().join(".claude")).unwrap();
+        std::fs::remove_file(ws.ws().join(".claude")).unwrap();
         std::fs::write(ws.ws().join(".claude"), "").unwrap();
         assert!(drop_settings(&ws).is_err());
-    }
-
-    #[test]
-    fn settings_directories_and_symlinks_are_removed_not_followed() {
-        let dir = TestDir::new("sy-cw");
-        let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
-        let claude = ws.ws().join(".claude");
-        let outside = dir.0.join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("keep"), "x").unwrap();
-        // `settings.json` a directory holding a link out; `settings.local.json` a link out.
-        std::fs::create_dir_all(claude.join("settings.json/sub")).unwrap();
-        std::os::unix::fs::symlink(&outside, claude.join("settings.json/sub/out")).unwrap();
-        std::os::unix::fs::symlink(outside.join("keep"), claude.join("settings.local.json"))
-            .unwrap();
-        drop_settings(&ws).unwrap();
-        for name in SETTINGS_FILES {
-            assert!(
-                std::fs::symlink_metadata(claude.join(name)).is_err(),
-                "{name}"
-            );
-        }
-        assert!(outside.join("keep").is_file());
     }
 }

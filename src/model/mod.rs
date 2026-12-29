@@ -22,6 +22,7 @@ mod service;
 pub mod setup;
 mod slug;
 mod state;
+pub mod string_map;
 mod tag;
 pub mod trigger;
 pub mod var;

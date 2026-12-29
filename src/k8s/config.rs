@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 
+use crate::config::LoggedUrl;
+
 /// In-cluster defaults of the API's address and the server's ServiceAccount credentials.
 pub const IN_CLUSTER_API: &str = "https://kubernetes.default.svc";
 const SA_DIR: &str = "/var/run/secrets/kubernetes.io/serviceaccount";
@@ -20,7 +22,7 @@ pub struct K8sConfig {
     pub runner_image: String,
     /// `SY_K8S_SERVER_URL` (default `SY_BASE_URL`): where a pod connects (WebSocket and the
     /// agent's MCP); `http://<svc>.svc[.cluster.local]` is the in-cluster opt-in.
-    pub server_url: Option<String>,
+    pub server_url: Option<LoggedUrl>,
     /// `SY_K8S_JOB_SERVICE_ACCOUNT` (default `switchyard-job`): the pods' ServiceAccount.
     pub job_service_account: String,
     /// `SY_K8S_CLAUDE_SECRET`: a Secret the operator made with `ANTHROPIC_API_KEY` /
@@ -40,7 +42,7 @@ pub struct K8sConfig {
     pub memory: String,
     pub ephemeral_storage: String,
     /// `SY_K8S_API_URL` / `SY_K8S_TOKEN_FILE` / `SY_K8S_CA_FILE` (defaults in-cluster).
-    pub api_url: String,
+    pub api_url: LoggedUrl,
     pub token_file: PathBuf,
     pub ca_file: PathBuf,
 }
@@ -118,12 +120,14 @@ impl K8sConfig {
         if let Err(e) = crate::model::runner::check_image(&runner_image) {
             bail!("SY_K8S_RUNNER_IMAGE: {e}");
         }
-        let server_url = get("SY_K8S_SERVER_URL").map(|v| v.trim().to_owned());
-        if let Some(url) = &server_url {
-            crate::runner::daemon::config::job_server_urls("SY_K8S_SERVER_URL", url)?;
-        }
-        let api_url = text("SY_K8S_API_URL", IN_CLUSTER_API);
-        crate::config::refuse_userinfo("SY_K8S_API_URL", &api_url)?;
+        let server_url = match get("SY_K8S_SERVER_URL").map(|v| v.trim().to_owned()) {
+            Some(url) => {
+                crate::runner::daemon::config::job_server_urls("SY_K8S_SERVER_URL", &url)?;
+                Some(LoggedUrl::new("SY_K8S_SERVER_URL", url)?)
+            }
+            None => None,
+        };
+        let api_url = LoggedUrl::new("SY_K8S_API_URL", text("SY_K8S_API_URL", IN_CLUSTER_API))?;
         Ok(Some(Self {
             namespace,
             runner_image,
@@ -249,7 +253,7 @@ mod tests {
             .unwrap();
         assert_eq!(cfg.capacity, 4);
         assert_eq!(cfg.start_timeout, Duration::from_secs(300));
-        assert_eq!(cfg.api_url, IN_CLUSTER_API);
+        assert_eq!(cfg.api_url.as_str(), IN_CLUSTER_API);
         assert!(
             cfg.runner_image
                 .starts_with("ghcr.io/xmiksay/switchyard-runner:")

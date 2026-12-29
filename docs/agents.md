@@ -45,17 +45,22 @@ agent s nástrojem Write vytvoří během živé session, smaže až příprava 
 mimo rozsah, jde o obranu do hloubky. Preview i vstupy runu je ukazují jako pole, ne jako
 soubor.
 
-**Soubory jobu nikdy mimo workspace** (#60): `.claude/**` i `.mcp.json` runner zapisuje přes
-`openat` s `O_NOFOLLOW` od deskriptoru `ws/` (`exec::ws_fs`), takže žádný symlink, který tam
-zasadil setup krok, repo v `.` nebo dřívější run session (`.claude/agents -> /abs/…`,
-`.claude/skills/<skill> -> ../../…`, `.mcp.json -> /abs/soubor`), zápis nepřesměruje — třeba do
-`CLAUDE_CONFIG_DIR` provozovatele. Symlink na cestě runner **nahradí** stejně jako `.claude` u
-#49: odlinkuje samotný odkaz (cíl nesleduje ani nemění), vytvoří skutečný adresář (`0700`) či
-soubor a zaloguje varování; run pokračuje. Nahradit, ne odmítnout: repo může mít
-`.claude/skills/<x>` legitimně jako symlink na sdílený adresář a soubory schválené definice mají
-před obsahem repa přednost. Regulérní soubor tam, kde má být adresář (nebo adresář místo
-souboru jobu), je chyba přípravy. Stejně vzniká cílový adresář `checkout` kroku, aby ho
-symlink z dřívějšího checkoutu neposlal ven.
+**Soubory jobu nikdy mimo workspace** (#60): `.claude/**`, `.mcp.json`, cílový adresář
+`checkout` kroku i `cwd` setup `run` kroku runner rozkládá komponentu po komponentě od
+deskriptoru `ws/` (`exec::ws_fs`): každý symlink přečte (`readlinkat`), jeho cíl projde stejně a
+adresáře otevírá `openat` s `O_NOFOLLOW` — jádru žádný odkaz sledovat nedá. Symlink, jehož cíl
+zůstává **uvnitř** workspace (`.claude -> config/claude`, `.claude/skills -> ../skills`, absolutní
+cesta pod `ws/`), se použije normálně: soubory jobu skončí v jeho cíli. Symlink, který vede
+**ven** (`..` nad `ws/`, absolutní cesta jinam, i přes řetěz odkazů), run ukončí jako
+`setup_failed` se jménem odkazu (`workspace path .claude is a symlink pointing outside the
+workspace`) a nic se nezapíše — ani do `CLAUDE_CONFIG_DIR` provozovatele. Týká se to i samotného
+`.claude` a pokračování session (`--resume`): odkaz, který agent zasadil v jednom runu, zastaví
+další run té session (a ta už nepokračuje). Runner **žádný symlink nemění** — nenahradí ho
+adresářem ani nesmaže; jedinou výjimkou je settings soubor, který je sám symlinkem: odlinkuje se
+samotný odkaz, cíl nikdy. Kontrolují se jen tyto runnerovy cesty, zbytek checkoutu runner
+neprochází. Regulérní soubor tam, kde má být adresář (nebo adresář místo souboru jobu), je chyba
+přípravy; regulérní soubor jobu se před zápisem odlinkuje a vytvoří znovu (`O_EXCL`), takže ani
+hardlink nic nepřepíše mimo workspace.
 
 **Zbytkové riziko — `settings.json` během živé session:** agent s nástrojem Write si může
 `.claude/settings.json` vytvořit sám; zda ho běžící CLI znovu načte, ověřené není. Zdroj
@@ -92,10 +97,11 @@ setup:
 - **Checkout do podadresáře** (`path: repo`, ne `.`): `--setting-sources project` načítá
   `.claude/` z kořene workspace, tedy u repa checkoutnutého do `.` i jeho `.claude/agents`,
   `skills` a `commands` (frontmatter může nést hooky). Runner smaže jen settings soubory, není
-  to sandbox pro obsah repa. U repa v `.` navíc smazaný trackovaný `.claude/settings.json`
-  ukáže `git status` jako smazaný a `.claude` jako symlink runner nahradí (odlinkuje, cíl
-  nesleduje) skutečným adresářem, stejně jako symlinkované `.claude/agents`,
-  `.claude/skills/<skill>` a `.mcp.json` (#60) — nic z toho se v podadresáři nestane.
+  to sandbox pro obsah repa. U repa v `.` navíc runner před každým runem **smaže z worktree
+  trackovaný `.claude/settings.json`** (i `settings.local.json`) — `git status` ho ukáže jako
+  smazaný, a kdo z toho checkoutu commituje, smazání commitne. Symlinky repa v `.claude` platí
+  pravidla výše: odkaz uvnitř workspace se použije, odkaz ven run zastaví (#60). Nic z toho se
+  v podadresáři nestane.
 - **Šablona URL (Fáze 10):** `{param}` smí být **jen v cestě** (text před prvním `{` obsahuje
   celý origin a `/`), takže origin je statický a I5 platí už při uložení. Každý placeholder je
   deklarovaný parametr s `pattern` a jeho hodnota musí projít i pravidly refu

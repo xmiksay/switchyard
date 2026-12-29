@@ -47,7 +47,12 @@ pub trait AgentRuntime: Send + Sync {
         base: BTreeMap<String, String>,
     ) -> Result<Prepared, String>;
 
-    /// One (masked) line of stdout: the turn it ended, if any, and its chat items. Tolerant: an
+    /// One raw line of stdout without the run's secrets, before it is observed or handed on: a
+    /// long secret masked in place, a short one hiding the free-text field it is in (the
+    /// transcript, as the run's inputs).
+    fn scrub(&self, line: &str, scrub: &crate::command::output::Scrub) -> String;
+
+    /// One (scrubbed) line of stdout: the turn it ended, if any, and its chat items. Tolerant: an
     /// unknown or broken line shows nothing.
     fn observe(&self, state: &mut Observed, line: &str) -> Seen;
 

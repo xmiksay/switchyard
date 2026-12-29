@@ -20,7 +20,11 @@ pub struct SkillSpec {
     pub description: String,
     pub body: String,
     /// Relative path → text, beside `SKILL.md`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "crate::model::string_map::files"
+    )]
     pub files: BTreeMap<String, String>,
 }
 

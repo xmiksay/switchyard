@@ -42,8 +42,8 @@ impl LocalExecutor {
                 token_var,
                 env,
             } => {
-                // Real directories all the way: an earlier checkout's planted symlink must not
-                // send this one outside the workspace (#60).
+                // An earlier checkout's planted symlink must not send this one outside the
+                // workspace: one that stays in it is used, one out of it fails the step (#60).
                 let dir = ws.create_dir(path)?;
                 let token = token_var.as_ref().and_then(|v| env.get(v));
                 let p = checkout::prepare(
@@ -65,7 +65,8 @@ impl LocalExecutor {
                 env,
                 max_duration_ms,
             } => {
-                let dir = ws.in_ws(cwd)?;
+                // As a checkout's target: never through a symlink out of the workspace (#60).
+                let dir = ws.dir(cwd)?;
                 let mut e = base;
                 e.extend(env.clone());
                 Ok((
@@ -81,19 +82,30 @@ impl LocalExecutor {
 }
 
 /// Tells whoever listens how step `i` ended (a successful checkout with the commit it left in
-/// `cwd`), as soon as it did (protocol v4 `setup`, issue #51).
-pub(super) fn report_step(job: &Job, i: usize, cwd: &Path, ran: &Ran, took: Duration) {
+/// `cwd`, `git` reading it under the reftable backend), as soon as it did (protocol v4 `setup`,
+/// issue #51).
+pub(super) async fn report_step(
+    job: &Job,
+    i: usize,
+    git: &Path,
+    cwd: &Path,
+    ran: &Ran,
+    took: Duration,
+) {
     let Some(tx) = &job.setup_reports else { return };
     let ok = !ran.timed_out && ran.exit_code == Some(0);
     let checkout = matches!(job.setup.get(i), Some(SetupStep::Checkout { .. }));
+    let commit = if ok && checkout {
+        checkout::head_commit(git, cwd).await
+    } else {
+        None
+    };
     let _ = tx.send(SetupReport {
         step: i as u32,
         exit_code: ran.exit_code,
         timed_out: ran.timed_out,
         duration_ms: took.as_millis() as u64,
-        commit: (ok && checkout)
-            .then(|| checkout::head_commit(cwd))
-            .flatten(),
+        commit,
     });
 }
 

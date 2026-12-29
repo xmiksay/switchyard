@@ -22,7 +22,7 @@ use crate::secret::{Keyring, Secret};
 pub struct OidcConfig {
     /// Issuer URL, no trailing slash. `{issuer}/.well-known/openid-configuration` is where
     /// `server::oidc::discover` finds the authorization/token/userinfo endpoints.
-    pub issuer: String,
+    pub issuer: LoggedUrl,
     pub client_id: String,
     pub client_secret: Secret,
     /// `{base_url}/login/oidc/callback` — computed once here so every caller uses the same
@@ -53,7 +53,7 @@ pub struct Config {
     /// Public origin this server is reached at. It is the OAuth issuer and the base for the
     /// `.well-known` metadata documents, so a wrong value breaks discovery rather than
     /// degrading it gracefully.
-    pub base_url: String,
+    pub base_url: LoggedUrl,
     /// `SY_RETENTION_DAYS` (default 30, `0` keeps forever): runs, finished hook deliveries and
     /// schedule firings older than this are deleted (`server::retention`).
     pub retention_days: u32,
@@ -114,9 +114,12 @@ impl Config {
         }
         let host = get("SY_HOST").unwrap_or_else(|| "127.0.0.1".into());
         let port = parse_or(get("SY_PORT"), 8080, "SY_PORT")?;
-        let base_url = get("SY_BASE_URL")
-            .map(|v| v.trim_end_matches('/').to_string())
-            .unwrap_or_else(|| format!("http://{host}:{port}"));
+        let base_url = LoggedUrl::new(
+            "SY_BASE_URL",
+            get("SY_BASE_URL")
+                .map(|v| v.trim_end_matches('/').to_string())
+                .unwrap_or_else(|| format!("http://{host}:{port}")),
+        )?;
         let oidc = build_oidc_config(&get, &base_url)?;
         let cfg = Self {
             database_url: get("DATABASE_URL")
@@ -167,7 +170,6 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
-        refuse_userinfo("SY_BASE_URL", &self.base_url)?;
         if !self.base_url.starts_with("http://") && !self.base_url.starts_with("https://") {
             bail!("SY_BASE_URL must start with http:// or https://");
         }
@@ -185,7 +187,8 @@ impl Config {
             database_url: Secret::for_tests("postgres://unused/unused"),
             host: "127.0.0.1".into(),
             port: 8080,
-            base_url: "http://127.0.0.1:8080".into(),
+            base_url: LoggedUrl::new("SY_BASE_URL", "http://127.0.0.1:8080")
+                .expect("a URL without `@`"),
             retention_days: 30,
             run_max_duration: Duration::from_secs(300),
             api_max_wait: Duration::from_secs(120),
@@ -259,7 +262,7 @@ fn build_oidc_config(
     match (issuer, client_id, client_secret) {
         (None, None, None) => Ok(None),
         (Some(issuer), Some(client_id), Some(client_secret)) => {
-            refuse_userinfo("SY_OIDC_ISSUER", &issuer)?;
+            let issuer = LoggedUrl::new("SY_OIDC_ISSUER", issuer.trim_end_matches('/'))?;
             // The ID token is trusted without a signature check (OIDC Core §3.1.3.7), which
             // is only sound over TLS: its claims are the user's permissions.
             if !is_tls_or_loopback(&issuer) {
@@ -269,7 +272,7 @@ fn build_oidc_config(
                 );
             }
             Ok(Some(OidcConfig {
-                issuer: issuer.trim_end_matches('/').to_string(),
+                issuer,
                 client_secret: Secret::from_raw(client_secret),
                 redirect_uri: format!("{base_url}/login/oidc/callback"),
                 perms_claim: get("SY_OIDC_PERMS_CLAIM").unwrap_or_else(|| "perms".into()),
@@ -355,8 +358,7 @@ fn parse_bool(v: Option<String>) -> Result<bool> {
 
 #[path = "config_urls.rs"]
 mod urls;
-pub(crate) use urls::refuse_userinfo;
-pub use urls::{is_tls_or_loopback, redact_db_url};
+pub use urls::{LoggedUrl, is_tls_or_loopback, redact_db_url};
 
 #[cfg(test)]
 #[path = "config_tests.rs"]

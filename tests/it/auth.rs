@@ -9,14 +9,14 @@ use chrono::{Duration as ChronoDuration, Utc};
 use common::ScratchDb;
 use sea_orm::EntityTrait;
 
-use switchyard::config::Config;
+use switchyard::config::{Config, LoggedUrl};
 use switchyard::entity::{service_tokens, users};
 use switchyard::server::{AppState, auth, login};
 use switchyard::store::Stores;
 
 fn state(db: &ScratchDb) -> AppState {
     db.app_state(Config {
-        base_url: "http://test.local:8080".into(),
+        base_url: LoggedUrl::new("SY_BASE_URL", "http://test.local:8080").unwrap(),
         ..Config::for_tests()
     })
 }

@@ -1,13 +1,15 @@
 //! A run's inputs (issue #51, m0019): raw SQL over `runs.inputs`. Written once when the job goes
 //! to a runner, then each setup step's end lands in `inputs.setup[step].result` as the runner
-//! reports it (protocol v4). What is written is already masked (`runtime::run_inputs`); this
-//! layer only stores it (`RunStore::get` reads it with the run's detail).
+//! reports it (protocol v4) — or, for the step still running when the lease ended early (a
+//! cancel, the watchdog, a lost runner), the server marks it `interrupted`. What is written is
+//! already masked (`runtime::run_inputs`); this layer only stores it, and only
+//! [`RunStore::get_with_inputs`] reads it back (`GET /api/runs/{id}`, `run.get`).
 
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::run::RunStore;
+use super::run::{RunCall, RunDetail, RunStore, RunVisibility};
 use super::state_sql::stmt;
 use super::{StoreError, db_err};
 use crate::runner::protocol::SetupReport;
@@ -26,6 +28,15 @@ fn result_of(r: &SetupReport) -> Value {
 }
 
 impl RunStore {
+    /// [`RunStore::get`] with the run's `inputs` — `GET /api/runs/{id}` and `run.get` only.
+    pub async fn get_with_inputs(
+        &self,
+        visibility: &RunVisibility,
+        id: Uuid,
+    ) -> Result<Option<(RunDetail, Vec<RunCall>)>, StoreError> {
+        self.detail(visibility, id, true).await
+    }
+
     pub async fn set_inputs(&self, id: Uuid, inputs: Value) -> Result<(), StoreError> {
         self.db
             .execute(stmt(
@@ -38,9 +49,36 @@ impl RunStore {
     }
 
     /// Records how setup step `report.step` ended; a step the inputs do not list is ignored.
+    pub async fn record_setup_step(&self, id: Uuid, report: SetupReport) -> Result<(), StoreError> {
+        self.record_setup_result(id, report.step, result_of(&report))
+            .await
+    }
+
+    /// Records that setup step `step` was still running when its run's lease ended early: no
+    /// exit code of its own, `interrupted`.
+    pub async fn record_setup_interrupted(
+        &self,
+        id: Uuid,
+        step: u32,
+        duration_ms: u64,
+    ) -> Result<(), StoreError> {
+        let result = json!({
+            "exit_code": null,
+            "timed_out": false,
+            "interrupted": true,
+            "duration_ms": duration_ms,
+        });
+        self.record_setup_result(id, step, result).await
+    }
+
     /// The `CASE` guards `jsonb_array_length` (an error on a non-array): Postgres does not
     /// promise to evaluate `AND` left to right.
-    pub async fn record_setup_step(&self, id: Uuid, report: SetupReport) -> Result<(), StoreError> {
+    async fn record_setup_result(
+        &self,
+        id: Uuid,
+        step: u32,
+        result: Value,
+    ) -> Result<(), StoreError> {
         self.db
             .execute(stmt(
                 "UPDATE runs SET inputs = jsonb_set(inputs, \
@@ -49,9 +87,9 @@ impl RunStore {
                    THEN jsonb_array_length(inputs->'setup') ELSE 0 END > $4",
                 vec![
                     id.into(),
-                    report.step.to_string().into(),
-                    result_of(&report).into(),
-                    i64::from(report.step).into(),
+                    step.to_string().into(),
+                    result.into(),
+                    i64::from(step).into(),
                 ],
             ))
             .await

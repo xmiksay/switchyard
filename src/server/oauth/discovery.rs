@@ -19,7 +19,7 @@ pub async fn protected_resource_metadata(State(state): State<AppState>) -> Json<
         && let Some(oidc) = &state.cfg.oidc
         && let Some(servers) = doc["authorization_servers"].as_array_mut()
     {
-        servers.push(Value::String(oidc.issuer.clone()));
+        servers.push(Value::String(oidc.issuer.to_string()));
     }
     Json(doc)
 }

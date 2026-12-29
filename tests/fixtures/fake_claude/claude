@@ -15,6 +15,8 @@
 # `linger:<path>` in a message keeps the process alive after EOF: it creates `<path>.eof`, then
 # waits (at most 60 s) for `<path>` before it exits — a test sends a message into that window,
 # where the runner's idle timeout has closed stdin but the run has not ended yet.
+# `plantclaude:<path>` in a message replaces the workspace's `.claude` by a symlink to `<path>`,
+# as an agent's own tools could (#60: the continuation's runner must refuse to write through it).
 # `--resume <id>` needs the marker the first run left in the workspace, else it fails like the
 # real CLI, and reports `resumed:<id>` on stderr.
 dir=$(dirname "$0")
@@ -32,7 +34,7 @@ done
 echo "argv: $*" >&2
 echo "HOME=$HOME" >&2
 echo "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR" >&2
-echo "files: $(find .claude -type f 2>/dev/null | sort | tr '\n' ' ')" >&2
+echo "files: $(find -L .claude -type f 2>/dev/null | sort | tr '\n' ' ')" >&2
 echo "mcp.json: $(cat .mcp.json 2>/dev/null)" >&2
 real=$(printf '%s' "$prompt" | sed -n 's/.*real_home:\([^ ]*\).*/\1/p')
 # Exact matches, not a prefix: the run's own home may legitimately sit below the host's home
@@ -89,6 +91,8 @@ if [ "$input_format" = "stream-json" ]; then
         > mcp-reply.json 2>&1
       echo "mcp-reply: $(cat mcp-reply.json)" >&2
     fi
+    plant=$(printf '%s' "$line" | sed -n 's/.*plantclaude:\([^ "]*\).*/\1/p')
+    if [ -n "$plant" ]; then rm -rf .claude; ln -s "$plant" .claude; fi
     pidfile=$(printf '%s' "$line" | sed -n 's/.*pidfile:\([^ "]*\).*/\1/p')
     [ -z "$pidfile" ] || echo "$$" > "$pidfile"
     l=$(printf '%s' "$line" | sed -n 's/.*linger:\([^ "]*\).*/\1/p')

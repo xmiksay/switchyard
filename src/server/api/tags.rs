@@ -35,15 +35,23 @@ pub struct TagView {
     pub color: Option<String>,
 }
 
-/// A tag's editable fields; `name` defaults to the slug.
+/// A tag's editable fields, as a merge: an omitted field keeps its value (a create: the
+/// default), an explicit `null` clears it — `name` back to the slug, `description` empty,
+/// `color` the UI's default.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TagBody {
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub color: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub description: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub color: Option<Option<String>>,
+}
+
+/// A field that is there, `null` included: `Some(None)` for `null`, `None` (the serde default)
+/// only when absent.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -62,13 +70,18 @@ fn view(t: TagDef) -> TagView {
     }
 }
 
-fn to_def(slug: Slug, body: TagBody) -> Result<TagDef, ApiError> {
+/// `body` over `base` (the tag as stored; `None` for a create).
+fn to_def(slug: Slug, body: TagBody, base: Option<&TagDef>) -> Result<TagDef, ApiError> {
     let name = body
         .name
+        .unwrap_or_else(|| base.map(|b| b.name.clone()))
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| slug.as_str().to_owned());
-    let description = body.description.unwrap_or_default();
+    let description = body
+        .description
+        .unwrap_or_else(|| base.map(|b| b.description.clone()))
+        .unwrap_or_default();
     if name.chars().count() > MAX_NAME {
         return Err(ApiError::BadRequest(format!(
             "name is longer than {MAX_NAME} characters"
@@ -79,12 +92,14 @@ fn to_def(slug: Slug, body: TagBody) -> Result<TagDef, ApiError> {
             "description is longer than {MAX_DESCRIPTION} characters"
         )));
     }
-    let color = body
-        .color
-        .filter(|c| !c.is_empty())
-        .map(|c| c.parse::<TagColor>())
-        .transpose()
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let color = match body.color {
+        None => base.and_then(|b| b.color.clone()),
+        Some(c) => c
+            .filter(|c| !c.is_empty())
+            .map(|c| c.parse::<TagColor>())
+            .transpose()
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?,
+    };
     Ok(TagDef {
         slug,
         name,
@@ -131,7 +146,7 @@ pub(crate) async fn create_as(
 ) -> Result<TagView, ApiError> {
     manage(caller)?;
     let slug = parse_slug(&req.slug).map_err(ApiError::BadRequest)?;
-    let def = to_def(slug, req.body)?;
+    let def = to_def(slug, req.body, None)?;
     state
         .stores()
         .tag()
@@ -149,13 +164,14 @@ pub(crate) async fn update_as(
 ) -> Result<TagView, ApiError> {
     manage(caller)?;
     let parsed = parse_slug(slug).map_err(|_| not_found(slug))?;
-    let def = to_def(parsed, body)?;
-    state
-        .stores()
-        .tag()
-        .update(&def)
+    let tags = state.stores().tag();
+    let base = tags
+        .get(&parsed)
         .await
-        .map_err(store_err(slug))?;
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| not_found(slug))?;
+    let def = to_def(parsed, body, Some(&base))?;
+    tags.update(&def).await.map_err(store_err(slug))?;
     Ok(view(def))
 }
 
@@ -239,10 +255,11 @@ mod tests {
         let def = to_def(
             slug("prod"),
             TagBody {
-                name: Some("  ".into()),
+                name: Some(Some("  ".into())),
                 description: None,
-                color: Some("#FFAA00".into()),
+                color: Some(Some("#FFAA00".into())),
             },
+            None,
         )
         .unwrap();
         assert_eq!(def.name, "prod");
@@ -253,20 +270,43 @@ mod tests {
     #[test]
     fn a_bad_color_or_an_overlong_name_is_refused() {
         let bad_color = TagBody {
-            color: Some("red".into()),
+            color: Some(Some("red".into())),
             ..Default::default()
         };
         assert!(matches!(
-            to_def(slug("x"), bad_color),
+            to_def(slug("x"), bad_color, None),
             Err(ApiError::BadRequest(_))
         ));
         let long = TagBody {
-            name: Some("n".repeat(MAX_NAME + 1)),
+            name: Some(Some("n".repeat(MAX_NAME + 1))),
             ..Default::default()
         };
         assert!(matches!(
-            to_def(slug("x"), long),
+            to_def(slug("x"), long, None),
             Err(ApiError::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn an_update_merges_omitted_fields_and_null_clears() {
+        let base = TagDef {
+            slug: slug("prod"),
+            name: "Production".into(),
+            description: "live".into(),
+            color: Some("#112233".parse().unwrap()),
+        };
+        let body: TagBody = serde_json::from_str(r#"{"description":"changed"}"#).unwrap();
+        let def = to_def(slug("prod"), body, Some(&base)).unwrap();
+        assert_eq!(
+            (def.name.as_str(), def.description.as_str()),
+            ("Production", "changed")
+        );
+        assert_eq!(def.color.unwrap().as_str(), "#112233");
+
+        let body: TagBody =
+            serde_json::from_str(r#"{"name":null,"description":null,"color":null}"#).unwrap();
+        let def = to_def(slug("prod"), body, Some(&base)).unwrap();
+        assert_eq!((def.name.as_str(), def.description.as_str()), ("prod", ""));
+        assert!(def.color.is_none());
     }
 }

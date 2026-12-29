@@ -84,7 +84,7 @@ impl AppState {
                 &cfg.runners,
             ));
         let login = cfg.oidc.as_ref().map(|o| LoginApp {
-            issuer: o.issuer.clone(),
+            issuer: o.issuer.to_string(),
             client_id: o.client_id.clone(),
             client_secret: o.client_secret.clone(),
         });
@@ -114,7 +114,7 @@ impl AppState {
                 Arc::new(JwksValidator::new(
                     http.clone(),
                     AccessTokenPolicy {
-                        issuer: o.issuer.clone(),
+                        issuer: o.issuer.to_string(),
                         audiences: o.audiences.iter().cloned().collect(),
                         allowed_clients: o.allowed_clients.iter().cloned().collect(),
                         tenant: o.tenant_id.clone(),

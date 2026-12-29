@@ -320,6 +320,40 @@ async fn a_stale_marked_template_is_dropped_only_once_nobody_uses_it() -> Result
 }
 
 #[tokio::test]
+async fn a_template_whose_drop_fails_stays_a_template() -> Result<()> {
+    let admin_url = admin_url()?;
+    let admin = db::connect_session(&admin_url).await?;
+    // Unmarked, so no concurrent test's sweep judges it; connections stay allowed, so a client
+    // can block the drop the way a clone in flight does.
+    let name = format!(
+        "switchyard_tpl_{}",
+        &Uuid::new_v4().simple().to_string()[..16]
+    );
+    create(&admin, &name).await?;
+    let guard = scratch::Guard::new(admin_url.clone(), name.clone());
+    let is_template = format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE true"#);
+    scratch::exec(&admin, &is_template).await?;
+    let client = db::connect_session(&with_db_name(&base_url()?, &name)?).await?;
+
+    assert!(
+        template::drop_template(&admin, &name).await.is_err(),
+        "{name} was dropped with a client connected"
+    );
+    assert_eq!(
+        template::state(&admin, &name).await?,
+        Some(true),
+        "{name} is no longer a template after its drop failed"
+    );
+
+    close_and_reap(&admin, client).await?;
+    template::drop_template(&admin, &name).await?;
+    assert!(!exists(&admin, &name).await?, "{name} survived its drop");
+    guard.release().await?;
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_panicking_tests_database_is_dropped() -> Result<()> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let test = tokio::spawn(async move {

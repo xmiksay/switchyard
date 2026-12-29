@@ -1,7 +1,9 @@
 //! The daemon's startup check of the agent CLI's login (#49): warnings only, never a refusal —
 //! a runner that serves only commands needs no CLI, and a missing login ends an agent run
 //! `runner_not_logged_in` anyway. Only the metadata of files (and an error's kind) and the
-//! presence of variables are looked at; no credential is ever read or logged.
+//! presence of variables are looked at — and whether `.claude.json` holds a `primaryApiKey` (a
+//! Console API-key login keeps its key there, not in `.credentials.json`); no credential is ever
+//! logged.
 //!
 //! The CLI keeps its global config at `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is
 //! set (else `$HOME/.claude.json`) and its login at `$CLAUDE_CONFIG_DIR/.credentials.json`
@@ -9,6 +11,7 @@
 //! login` run without that variable writes `$HOME/.claude.json` instead, and the CLI then warns
 //! on every run that the config is missing (offering a backup from `backups/`).
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::agent::runtime::{ClaudeConfig, claude_code_login_vars};
@@ -50,16 +53,11 @@ pub fn warnings(cfg: &ClaudeConfig, home: Option<&Path>) -> Vec<String> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    match entry(&cfg.program) {
-        Entry::File => {}
-        Entry::Unreadable(k) => out.push(format!(
-            "SY_RUNNER_CLAUDE {} cannot be read: {k} — agent runs will fail",
+    if let Some(problem) = program_problem(&cfg.program) {
+        out.push(format!(
+            "SY_RUNNER_CLAUDE {} {problem} — agent runs will fail",
             cfg.program.display()
-        )),
-        _ => out.push(format!(
-            "SY_RUNNER_CLAUDE {} not found — agent runs will fail",
-            cfg.program.display()
-        )),
+        ));
     }
     let Some(dir) = &cfg.config_dir else {
         if !env_login {
@@ -168,7 +166,7 @@ pub fn warnings(cfg: &ClaudeConfig, home: Option<&Path>) -> Vec<String> {
         }
     }
     // On macOS the OAuth login lives in the Keychain, not in a file.
-    if cfg!(target_os = "linux") && !env_login {
+    if cfg!(target_os = "linux") && !env_login && !api_key_login(&config) {
         match entry(&credentials) {
             Entry::File => {}
             Entry::Unreadable(k) => out.push(format!(
@@ -196,19 +194,46 @@ pub fn warnings(cfg: &ClaudeConfig, home: Option<&Path>) -> Vec<String> {
     out
 }
 
-/// The newest `backups/.claude.json.backup.<timestamp>` (the CLI's millisecond timestamps sort
-/// as text).
+/// What is wrong with `SY_RUNNER_CLAUDE`, if anything: it must be an executable file.
+fn program_problem(program: &Path) -> Option<String> {
+    match entry(program) {
+        Entry::File => {
+            let executable =
+                std::fs::metadata(program).is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
+            (!executable).then(|| "is not executable".to_owned())
+        }
+        Entry::Dir => Some("is a directory, not the CLI".to_owned()),
+        Entry::Unreadable(k) => Some(format!("cannot be read: {k}")),
+        Entry::Missing | Entry::Other => Some("not found".to_owned()),
+    }
+}
+
+/// Whether the CLI config `config` holds a Console API-key login (`primaryApiKey`): then there
+/// is no `.credentials.json` to look for. Only the key's presence is read, never shown.
+fn api_key_login(config: &Path) -> bool {
+    std::fs::read(config)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("primaryApiKey")?.as_str().map(|k| !k.is_empty()))
+        .unwrap_or(false)
+}
+
+/// The newest `backups/.claude.json.backup.<timestamp>`: by the CLI's millisecond timestamp as a
+/// number (not as text: `999` is older than `1000`), and by modification time where the suffix
+/// is none.
 fn latest_backup(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir.join("backups"))
         .ok()?
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(".claude.json.backup")
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ts = name.strip_prefix(".claude.json.backup")?;
+            let ts = ts.trim_start_matches('.').parse::<u128>().ok();
+            let modified = e.metadata().and_then(|m| m.modified()).ok();
+            Some(((ts, modified), e.path()))
         })
-        .map(|e| e.path())
-        .max()
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, path)| path)
 }
 
 #[cfg(test)]

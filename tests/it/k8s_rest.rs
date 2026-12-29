@@ -11,6 +11,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
+use switchyard::config::LoggedUrl;
 use switchyard::k8s::K8sConfig;
 use switchyard::k8s::api::{JobInfo, K8sApi, K8sError};
 use switchyard::k8s::rest::RestK8s;
@@ -117,7 +118,7 @@ async fn rest_k8s_calls_the_api_and_maps_its_errors() -> Result<()> {
     let token = dir.join("token");
     std::fs::write(&token, "first\n")?;
     let mut cfg = K8sConfig::for_tests(1);
-    cfg.api_url = format!("http://{addr}/");
+    cfg.api_url = LoggedUrl::new("SY_K8S_API_URL", format!("http://{addr}/"))?;
     cfg.token_file = token.clone();
     cfg.ca_file = dir.join("no-ca.crt");
     let api = RestK8s::new(&cfg)?;

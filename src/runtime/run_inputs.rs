@@ -15,7 +15,7 @@
 //!   `path`, `cwd`, `git_ref`, `username`, tool and file names, the reach) are never touched, so
 //!   a short secret cannot mangle the shape — and they may carry a param's value (a ref, a path),
 //!   which is known anyway;
-//! - a secret of at least [`SHORT_SECRET_BYTES`] is masked where it occurs (`***`). A shorter
+//! - a secret of at least [`output::SHORT_SECRET_BYTES`] is masked where it occurs (`***`). A shorter
 //!   one is not masked as a substring — `***` in the middle of known text would spell it out —
 //!   instead a free-text field that contains it is replaced whole by [`CONTAINS_SECRET`]; that
 //!   tells only that the field holds some short secret, never where or which. **Residual case:**
@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value, json};
 
 use crate::authz::Principal;
-use crate::command::output;
+use crate::command::output::{self, Scrub};
 use crate::exec::Job;
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
@@ -44,10 +44,8 @@ use crate::runner::protocol::{JobMain, SetupStep};
 /// Endpoint slug → the names of the tools the agent reaches there.
 pub(crate) type Reach = BTreeMap<String, Vec<String>>;
 
-/// A secret shorter than this is never masked as a substring (see the module doc).
-pub(crate) const SHORT_SECRET_BYTES: usize = 8;
 /// A free-text field holding a short secret, in place of its text.
-pub(crate) const CONTAINS_SECRET: &str = "*** (contains a secret)";
+pub(crate) use output::CONTAINS_SECRET;
 /// A command's script-state variable (`SY_STATE_<NS>_<KEY>`), in place of its value.
 pub(crate) const STATE: &str = "<state>";
 /// The most bytes of one free-text field kept, its [`TRUNCATED`] included.
@@ -102,7 +100,44 @@ pub(crate) fn reach<'a>(
         .collect()
 }
 
+/// The principal an agent's run token resolves to (`server::run_token`), whose view of the plan
+/// is the reach: a space agent's is the run's own, its endpoints only (definer rights); a
+/// personal agent's is its owner — `owner`, as the account gate loads them, else no rights at all
+/// (the token would not authenticate) — narrowed to those endpoints. Never whoever started the
+/// run: the CLI or another principal would see other tools than the token does.
+pub(crate) fn token_principal(
+    scope: crate::model::Scope,
+    run_id: uuid::Uuid,
+    endpoints: &BTreeSet<String>,
+    owner: Option<Principal>,
+) -> Principal {
+    let endpoints: BTreeSet<Slug> = endpoints.iter().filter_map(|e| e.parse().ok()).collect();
+    match scope {
+        crate::model::Scope::Space => Principal::run_token(run_id, endpoints),
+        crate::model::Scope::User(owner_id) => Principal::user(
+            owner_id,
+            owner.map(|p| p.perms).unwrap_or_default(),
+            crate::authz::EndpointGrants::Only(endpoints),
+        ),
+    }
+}
+
 impl super::Executor {
+    /// A personal agent's owner through the account gate, for [`token_principal`]; `None`
+    /// without a gate, for a space agent or when the gate refuses.
+    pub(super) async fn agent_owner(&self, scope: crate::model::Scope) -> Option<Principal> {
+        let (crate::model::Scope::User(owner), Some(gate)) = (scope, &self.account_gate) else {
+            return None;
+        };
+        match gate(owner).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!(error = %e, "loading an agent's owner for its reach failed");
+                None
+            }
+        }
+    }
+
     /// Records `job`'s inputs on its run before it goes to a runner. A failure is logged, not a
     /// refusal: the run's audit record (snapshot, input, output, events) stands without them.
     pub(super) async fn record_inputs(&self, job: &Job, secrets: &[Vec<u8>], vars: &EnvVars<'_>) {
@@ -125,31 +160,10 @@ pub(crate) struct EnvVars<'a> {
 }
 
 /// How free text is shown: long secrets masked in place, a short one hiding the whole field.
-struct Scrub {
-    long: Vec<Vec<u8>>,
-    short: Vec<Vec<u8>>,
-}
-
-impl Scrub {
-    fn new(secrets: Vec<Vec<u8>>) -> Self {
-        let (long, short) = secrets
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .partition(|s| s.len() >= SHORT_SECRET_BYTES);
-        Self { long, short }
-    }
-
-    fn text(&self, text: &str) -> (String, Option<Mark>) {
-        let masked = output::mask_text(text, &self.long);
-        let bytes = masked.as_bytes();
-        if self
-            .short
-            .iter()
-            .any(|s| bytes.windows(s.len()).any(|w| w == s.as_slice()))
-        {
-            return (CONTAINS_SECRET.to_owned(), Some(Mark::Secret));
-        }
-        cap(&masked)
+fn scrub_text(scrub: &Scrub, text: &str) -> (String, Option<Mark>) {
+    match scrub.field(text) {
+        Some(masked) => cap(&masked),
+        None => (CONTAINS_SECRET.to_owned(), Some(Mark::Secret)),
     }
 }
 
@@ -180,7 +194,7 @@ impl Builder<'_> {
     }
 
     fn text(&mut self, path: String, s: &str) -> Value {
-        let (text, mark) = self.scrub.text(s);
+        let (text, mark) = scrub_text(&self.scrub, s);
         self.mark(path, mark);
         json!(text)
     }

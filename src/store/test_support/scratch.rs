@@ -13,6 +13,7 @@
 //! own lock, so its databases are not touched — unless its owner session is lost, and then that
 //! run aborts itself within a ping (`scratch_owner`).
 
+use std::io::Write as _;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -34,13 +35,28 @@ const PREFIXES: [&str; 2] = [IT_PREFIX, STORE_PREFIX];
 /// owner key. Advisory locks are per database: every one of these is taken on `postgres`.
 pub(crate) const OWNER_LOCK_CLASS: i32 = 0x5357_0001;
 
-/// How long a dropping guard waits for its connection pool to close before it drops anyway.
+/// How long a dropping guard waits for its connection pool to close before it drops anyway. A
+/// guard dropped without `release` (a test that skipped `ScratchDb::teardown()`, or panicked)
+/// usually waits all of it: the pool's sockets belong to the test's runtime, blocked in `Drop`.
 const CLOSE_WAIT: Duration = Duration::from_millis(200);
 
 /// A random 31-bit owner key (non-negative, so its `{:08x}` is the name's owner part).
 pub(crate) fn random_key() -> i32 {
     // Masked to 31 bits: the cast is lossless.
     (Uuid::new_v4().as_u128() & 0x7fff_ffff) as i32
+}
+
+/// Whether `s` is exactly `len` lowercase hex digits: the shape of every generated part of a test
+/// database name (an owner key, a uuid, a template's fingerprint). Uppercase never matches — the
+/// harness only ever writes lowercase, so anything else is not its name.
+pub(crate) fn is_lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A harness note or warning, straight to stderr: `eprintln!` lands in the output capture of the
+/// test that runs it (or spawned its thread), which a passing test throws away.
+pub(crate) fn note(msg: impl std::fmt::Display) {
+    let _ = writeln!(std::io::stderr(), "{msg}");
 }
 
 /// A fresh scratch name owned by `owner` (at most 63 bytes, Postgres's identifier limit).
@@ -53,10 +69,7 @@ pub(crate) fn name(prefix: &str, owner: i32) -> String {
 pub(super) fn owner_of(name: &str) -> Option<i32> {
     let rest = PREFIXES.iter().find_map(|p| name.strip_prefix(p))?;
     let (owner, id) = rest.split_once('_')?;
-    let hex = |s: &str, len: usize| {
-        s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    };
-    if !hex(owner, 8) || !hex(id, 32) {
+    if !is_lower_hex(owner, 8) || !is_lower_hex(id, 32) {
         return None;
     }
     i32::try_from(u32::from_str_radix(owner, 16).ok()?).ok()
@@ -133,7 +146,7 @@ async fn sweep_on(admin: &DatabaseConnection) -> Result<Vec<String>> {
             Ok(true) => {}
             Ok(false) => continue,
             Err(e) => {
-                eprintln!("warning: could not judge leftover {name}: {e:#}");
+                note(format!("warning: could not judge leftover {name}: {e:#}"));
                 continue;
             }
         }
@@ -146,12 +159,16 @@ async fn sweep_on(admin: &DatabaseConnection) -> Result<Vec<String>> {
             Err(e) => Err(e),
         };
         if let Err(e) = unlock(admin, OWNER_LOCK_CLASS, owner).await {
-            eprintln!("warning: could not release the owner lock of {name}: {e:#}");
+            note(format!(
+                "warning: could not release the owner lock of {name}: {e:#}"
+            ));
         }
         match result {
             Ok(true) => dropped.push(name),
-            Ok(false) => eprintln!("note: kept leftover {name}: a client is still connected"),
-            Err(e) => eprintln!("warning: could not drop leftover {name}: {e:#}"),
+            Ok(false) => note(format!(
+                "note: kept leftover {name}: a client is still connected"
+            )),
+            Err(e) => note(format!("warning: could not drop leftover {name}: {e:#}")),
         }
     }
     Ok(dropped)
@@ -275,9 +292,9 @@ async fn drop_scratch(admin_url: &str, name: &str) {
     }
     .await;
     if let Err(e) = dropped {
-        eprintln!(
+        note(format!(
             "warning: could not drop scratch database {name} ({e:#}); the next run sweeps it"
-        );
+        ));
     }
 }
 
@@ -307,7 +324,7 @@ impl Guard {
         self.conn = Some(conn.clone());
     }
 
-    /// The database's name (empty once released).
+    /// The database's name. `release` and `Drop` consume the guard, so a caller always sees it.
     pub(crate) fn name(&self) -> &str {
         self.name.as_deref().unwrap_or_default()
     }
@@ -355,11 +372,13 @@ fn drop_blocking(admin_url: String, name: String, conn: Option<DatabaseConnectio
                     }
                     drop_scratch(&admin_url, &name).await;
                 }),
-                Err(e) => eprintln!("warning: no runtime to drop scratch database {name}: {e}"),
+                Err(e) => note(format!(
+                    "warning: no runtime to drop scratch database {name}: {e}"
+                )),
             }
         })
         .map(std::thread::JoinHandle::join);
     if !matches!(joined, Ok(Ok(()))) {
-        eprintln!("warning: the scratch database drop thread failed; the next run sweeps it");
+        note("warning: the scratch database drop thread failed; the next run sweeps it");
     }
 }

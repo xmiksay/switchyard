@@ -39,7 +39,9 @@ use super::mcp;
 use super::oauth;
 use super::state::AppState;
 
-const CSP: &str = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'";
+/// Every response's CSP unless the handler set one: only the SPA shell does, adding a per-response
+/// `style-src` nonce for CodeMirror's `<style>` (`embed::serve_index`, #59).
+pub(super) const CSP: &str = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'";
 
 /// Builds the whole app. `pub` so integration tests can `oneshot` it directly.
 pub fn build_router(state: AppState) -> Router {
@@ -64,7 +66,7 @@ pub fn build_router(state: AppState) -> Router {
         .fallback(embed::spa_handler)
         .with_state(state)
         .layer(axum::middleware::from_fn(observe::log_slow_request))
-        .layer(SetResponseHeaderLayer::overriding(
+        .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(CSP),
         ))

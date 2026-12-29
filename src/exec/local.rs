@@ -164,7 +164,7 @@ impl LocalExecutor {
             };
             append(&mut out, &ran.stdout, keep);
             append(&mut err, &ran.stderr, keep);
-            report_step(&job, i, &cwd, &ran, step_start.elapsed());
+            report_step(&job, i, &self.cfg.git, &cwd, &ran, step_start.elapsed()).await;
             if ran.timed_out || ran.exit_code != Some(0) {
                 let message = if ran.timed_out {
                     format!("setup step {i} passed its time limit and was killed")
@@ -226,14 +226,19 @@ impl LocalExecutor {
                         secrets.extend(p.secrets);
                         (p.argv, self.cfg.agent_memory_bytes, Some(rt))
                     }
-                    Err(e) => return ExecOutcome::SpawnFailed(e),
+                    // The workspace could not be prepared (a job file through a symlink out
+                    // of it, #60): a setup failure after the last step — a continuation's too.
+                    Err(e) => {
+                        let step = job.setup.len();
+                        return setup_failed(step, e, None, (out, err, &secrets), start, queued);
+                    }
                 }
             }
         };
         let max = deadline.saturating_duration_since(Instant::now());
         let keep = keep_for(job.max_output_bytes, &secrets);
         let line_keep = keep_for(MAX_LINE_BYTES, &secrets);
-        // An agent's stdout is stream-json: every line is observed (masked first), whole up to
+        // An agent's stdout is stream-json: every line is observed (scrubbed first), whole up to
         // `max_output_bytes`, and only then handed on live — none may be dropped.
         let (obs_tx, mut obs_rx) = mpsc::channel::<OutputLine>(256);
         let stdout_tap = match &agent {
@@ -243,7 +248,7 @@ impl LocalExecutor {
                 budget: usize::MAX,
                 keep,
                 lossless: true,
-                mask: Vec::new(), // the observer masks each line with every secret
+                mask: Vec::new(), // the observer scrubs each line of every secret
             }),
             None => {
                 drop(obs_tx);
@@ -274,11 +279,13 @@ impl LocalExecutor {
             let turn_tx = turn_tx;
             let mut budget = job.max_output_bytes;
             let mut chat_budget = job.max_output_bytes;
+            let scrub = output::Scrub::new(&secrets);
             while let Some(line) = obs_rx.recv().await {
-                let masked = output::mask_text(&line.line, &secrets);
-                let seen = match (&agent, observed.lock()) {
-                    (Some(rt), Ok(mut st)) => rt.observe(&mut st, &masked),
-                    _ => Default::default(),
+                let Some(rt) = &agent else { continue };
+                let masked = rt.scrub(&line.line, &scrub);
+                let seen = match observed.lock() {
+                    Ok(mut st) => rt.observe(&mut st, &masked),
+                    Err(_) => Default::default(),
                 };
                 if let (Some(turn), Some(tx)) = (seen.turn, &turn_tx) {
                     let _ = tx.send(turn).await;

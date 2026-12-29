@@ -31,6 +31,8 @@ pub struct MeView {
     pub can_apply: bool,
     /// The k8s pool is configured (Fáze 9): a definition's `runner.image` can run.
     pub k8s: bool,
+    /// Personal runners are on (`SY_PERSONAL_RUNNERS`): an owner manages — and tags — their own.
+    pub personal_runners: bool,
 }
 
 fn kind_str(kind: CallerKind) -> &'static str {
@@ -71,5 +73,6 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
         },
         can_apply: crate::authz::can_apply(&caller.principal, state.cfg.approval_four_eyes).is_ok(),
         k8s: state.cfg.runners.k8s.is_some(),
+        personal_runners: state.cfg.runners.personal,
     }))
 }

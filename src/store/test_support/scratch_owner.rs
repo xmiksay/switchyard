@@ -11,7 +11,6 @@
 //! holds the lock — if it does not, or the connection is gone, the process aborts rather than let
 //! a sweep take its live databases.
 
-use std::io::Write as _;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -23,8 +22,11 @@ use super::scratch::{self, OWNER_LOCK_CLASS};
 
 /// How often the owner thread checks that its session still holds the owner lock.
 const PING_EVERY: Duration = Duration::from_secs(1);
-/// How long one lock check (or its ping) may take before the session counts as lost.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one lock check (or its ping) may take before the session counts as lost. A dead
+/// backend or a reset socket fails the check at once; this only catches a check that hangs (a
+/// half-open socket, which no error reports while a reply is awaited). Generous on purpose: a
+/// slow reply from a loaded machine must not abort a healthy run.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 /// Fresh keys tried before giving up, should a random key already be someone's.
 const KEY_ATTEMPTS: usize = 16;
 
@@ -80,16 +82,20 @@ fn sweep_detached(admin_url: String) {
                 .map_err(anyhow::Error::from)
                 .and_then(|rt| rt.block_on(scratch::sweep(&admin_url)));
             match swept {
-                Ok(dropped) if !dropped.is_empty() => eprintln!(
+                Ok(dropped) if !dropped.is_empty() => scratch::note(format!(
                     "dropped {} scratch database(s) left behind by dead test runs",
                     dropped.len()
-                ),
+                )),
                 Ok(_) => {}
-                Err(e) => eprintln!("warning: sweeping leftover scratch databases failed: {e:#}"),
+                Err(e) => scratch::note(format!(
+                    "warning: sweeping leftover scratch databases failed: {e:#}"
+                )),
             }
         });
     if let Err(e) = spawned {
-        eprintln!("warning: no thread to sweep leftover scratch databases: {e}");
+        scratch::note(format!(
+            "warning: no thread to sweep leftover scratch databases: {e}"
+        ));
     }
 }
 
@@ -229,12 +235,9 @@ async fn serve(mut conn: PgConnection, key: i32, mut commands: mpsc::UnboundedRe
                 // Some other failure of this one query: the lock is still held as long as the
                 // session is; the next tick checks again.
                 Ok(Err(e)) => match timeout(CHECK_TIMEOUT, conn.ping()).await {
-                    Ok(Ok(())) => {
-                        let _ = writeln!(
-                            std::io::stderr(),
-                            "warning: checking the scratch owner lock failed ({e}); retrying"
-                        );
-                    }
+                    Ok(Ok(())) => scratch::note(format!(
+                        "warning: checking the scratch owner lock failed ({e}); retrying"
+                    )),
                     Ok(Err(ping)) => lost(&format!("{e}; ping: {ping}")),
                     Err(_) => lost(&format!("{e}; ping timed out")),
                 },
@@ -247,12 +250,10 @@ async fn serve(mut conn: PgConnection, key: i32, mut commands: mpsc::UnboundedRe
 /// run's sweep would now drop them under the running tests. Re-locking could not undo a sweep
 /// that already ran, so the run stops here, loudly.
 fn lost(why: &str) -> ! {
-    // Straight to stderr: `eprintln!` from a thread a test spawned lands in that test's captured
-    // output, which the abort throws away.
-    let _ = writeln!(
-        std::io::stderr(),
+    // `note`, not `eprintln!`: captured output is thrown away by the abort.
+    scratch::note(format!(
         "FATAL: the scratch-database owner session lost its lock ({why}); aborting, or another \
          test run's sweep could drop this run's live databases"
-    );
+    ));
     std::process::abort()
 }

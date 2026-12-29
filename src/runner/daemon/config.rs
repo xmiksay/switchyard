@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 
 use crate::agent::runtime::{ClaudeConfig, claude_code_passthrough};
+use crate::config::LoggedUrl;
 use crate::exec::CommandConfig;
 use crate::secret::Secret;
 
@@ -46,9 +47,9 @@ fn checked_urls(key: &str, base: url::Url) -> Result<ServerUrls> {
         "https" => "wss",
         "http" if crate::config::is_tls_or_loopback(base.as_str()) => "ws",
         "http" => bail!("{key} must be https:// (http:// only for a loopback server)"),
-        other => bail!("{key}: unsupported scheme {other:?}"),
+        _ => bail!("{key} must be an https:// URL (http:// only for a loopback server)"),
     };
-    let connect = ws_url(&base, scheme)?;
+    let connect = ws_url(key, &base, scheme)?;
     Ok(ServerUrls { base, connect })
 }
 
@@ -69,22 +70,22 @@ pub fn job_server_urls(key: &str, server: &str) -> Result<ServerUrls> {
     if !in_cluster {
         return checked_urls(key, base);
     }
-    let connect = ws_url(&base, "ws")?;
+    let connect = ws_url(key, &base, "ws")?;
     Ok(ServerUrls { base, connect })
 }
 
-/// The server's base URL, refused with credentials in it (it is logged and `Debug`-printed); an
-/// error names `key`, never the value.
+/// The server's base URL, refused with credentials in it (it is logged and `Debug`-printed:
+/// [`LoggedUrl`]); an error names `key`, never the value or a part of it.
 fn parse_server(key: &str, server: &str) -> Result<url::Url> {
-    crate::config::refuse_userinfo(key, server)?;
-    url::Url::parse(server.trim_end_matches('/')).with_context(|| format!("{key} is not a URL"))
+    let server = LoggedUrl::new(key, server.trim_end_matches('/'))?;
+    url::Url::parse(&server).with_context(|| format!("{key} is not a URL"))
 }
 
 /// `base` with `scheme` and `{path}/runner/connect`, no query.
-fn ws_url(base: &url::Url, scheme: &str) -> Result<url::Url> {
+fn ws_url(key: &str, base: &url::Url, scheme: &str) -> Result<url::Url> {
     let mut url = base.clone();
     url.set_scheme(scheme)
-        .map_err(|()| anyhow::anyhow!("cannot switch {base} to {scheme}"))?;
+        .map_err(|()| anyhow::anyhow!("{key}: cannot derive the {scheme}:// connect URL"))?;
     url.set_path(&format!(
         "{}/runner/connect",
         base.path().trim_end_matches('/')
@@ -229,6 +230,10 @@ mod tests {
         }
         let e = server_urls("SY_X", "https://sy:99999/x").unwrap_err();
         assert!(!format!("{e:#}").contains("99999"), "{e:#}");
+        // #59: an unsupported scheme is not echoed either.
+        let e = server_urls("SY_X", "hunter2://sy.example.com").unwrap_err();
+        assert!(!format!("{e:#}").contains("hunter2"), "{e:#}");
+        assert!(format!("{e:#}").contains("SY_X"), "{e:#}");
     }
 
     #[test]

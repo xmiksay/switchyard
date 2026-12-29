@@ -35,11 +35,14 @@ struct AssignArgs {
 
 fn fields() -> Value {
     json!({
-        "name": {"type": "string", "description": "Display name (default: the slug)."},
-        "description": {"type": "string"},
+        "name": {
+            "type": ["string", "null"],
+            "description": "Display name (default, and after null: the slug)."
+        },
+        "description": {"type": ["string", "null"]},
         "color": {
-            "type": "string",
-            "description": "Background colour #rrggbb; omitted or empty: the default colour."
+            "type": ["string", "null"],
+            "description": "Background colour #rrggbb; null or empty: the default colour."
         }
     })
 }
@@ -71,8 +74,8 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "tag.update",
-            "description": "Replace a tag's name, description and colour (admin only; its \
-                slug stays).",
+            "description": "Change a tag's name, description or colour (admin only; its \
+                slug stays). An omitted field keeps its value; null clears it.",
             "inputSchema": with(&[("slug", slug_schema("Tag"))], &["slug"])
         }),
         json!({

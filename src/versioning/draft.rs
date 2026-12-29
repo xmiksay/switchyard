@@ -139,7 +139,7 @@ pub async fn propose_in(
         .map_err(|cycle| DraftError::Invalid(vec![cycle_message(&cycle)]))?;
     persist(&tx, &heads).await?;
     // A withdrawn draft (or an api_call gone from a pending service) takes its tags (#53).
-    tx.tag().forget_unbacked().await?;
+    tx.tag().forget_unbacked(&touched).await?;
     for (key, secret, expires_at) in sidecars {
         let Some(pending) = heads
             .0

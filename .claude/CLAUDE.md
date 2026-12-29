@@ -188,7 +188,12 @@ an agent's reach as its run token sees it; values the reader knows — `SY_RUN_I
 a secret under 8 bytes hides its whole field as `*** (contains a secret)` instead of being masked
 in place; each text field cut at 64 KiB; `marks` names every replaced value by JSON pointer), each setup
 step's end added from the runner's `setup` frame (`RunStore::record_setup_step`, a checkout's
-`commit`); `GET /api/runs/{id}` returns it as `inputs` (same rights as the run).
+`commit` — `git rev-parse HEAD` under git's reftable backend), the step still running when the
+lease ended early (cancel, watchdog, lost runner) marked `interrupted` by the server
+(`exec::setup_writer`); `GET /api/runs/{id}` returns it as `inputs` (same rights as the run;
+`RunStore::get_with_inputs` — plain `RunStore::get` leaves the column out). The agent's
+transcript treats a short secret the same way (`agent::runtime::stream_chat::scrub_line`:
+a text, tool input, tool result or `result` answer holding one is hidden whole).
 
 **Triggers (Fáze 3, [`approvals.md`](../docs/approvals.md#rozhodnutí-3)).** `hooks` and
 `schedules` are **not versioned** and **space-only** (`admin`'s, changed at once; Fáze H dropped
@@ -305,17 +310,19 @@ by `pack::validate`.
 
 **Tags (#53)** are orientation only: a global store (`tags`: unique `slug`, `name`, `description`,
 `color`; `/api/tags`, MCP `tag.list|create|update|delete` — members read, `admin` writes, not
-versioned) and `object_tags (kind, object_key)` — slug, a runner's/token's canonical id, an
+versioned; an update merges: an omitted field stays, `null` clears it) and `object_tags (kind, object_key)` — slug, a runner's/token's canonical id, an
 installed plugin's name, a scope variable's `space:NAME` / `user:<owner>:NAME` (path key
 `space:NAME` / `personal:NAME`, `api::object_tags_key`) — set only by
 `PUT /api/object_tags/{kind}/{key}` / MCP `tag.assign` (`api::object_tags::assign_as`; unknown slugs
 dropped; at once, never a draft; `authz::can_tag` = the kind's own write rule, someone else's
-personal object `404`). Every list/get row of a taggable kind is `object_tags::Tagged` (`tags`
+personal object `404`, a space runner a member sees `403`; the write share-locks the object in
+its transaction — one deleted meanwhile is `404`, never orphan tags). Every list/get row of a taggable kind is `object_tags::Tagged` (`tags`
 beside the view). Outside definitions, version content, hashes and packs (an old pack's or old
 version's `tags` is read and ignored — old hashes hold, [`approvals.md`](../docs/approvals.md#tagy-53));
 a deleted object's rows go by a delete trigger (m0020, m0021), a deleted tag's by cascade, a
 draft-only definition's when its draft is withdrawn, discarded or rejected
-(`TagStore::forget_unbacked`, every draft write and decision). The "unchanged content" checks
+(`TagStore::forget_unbacked` over the objects the draft write or decision touched, one
+statement; `store::tag_backing`). A list reads only its rows' tags (`TagStore::of_keys`). The "unchanged content" checks
 go through `versioning::content::same_content`, which ignores a pre-#53 version's `tags`.
 
 **Sharing is via packs.** Export/import is a CLI pair (`switchyard export --endpoint <slug>`,

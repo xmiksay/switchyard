@@ -262,7 +262,8 @@ pub(super) async fn decide_in(
         .await?;
     // A rejected or discarded draft-only object leaves no live row: its tags go too (#53).
     if decision != Decision::Approved {
-        tx.tag().forget_unbacked().await?;
+        let keys: Vec<_> = set.entries.iter().map(|e| e.pending.key()).collect();
+        tx.tag().forget_unbacked(&keys).await?;
     }
     if decision == Decision::Approved {
         MetaStore::bump_generation_in(txn).await?;

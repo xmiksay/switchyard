@@ -29,13 +29,16 @@ async fn discovery_documents_agree_with_what_a_401_advertises() -> Result<()> {
     assert_eq!(status, StatusCode::OK);
     let doc: Value = serde_json::from_slice(&body)?;
     assert_eq!(doc["resource"], json!(format!("{}/mcp", h.cfg.base_url)));
-    assert_eq!(doc["authorization_servers"], json!([h.cfg.base_url]));
+    assert_eq!(
+        doc["authorization_servers"],
+        json!([h.cfg.base_url.as_str()])
+    );
 
     let (status, _headers, body) =
         get(&h.router, "/.well-known/oauth-authorization-server", None).await;
     assert_eq!(status, StatusCode::OK);
     let doc: Value = serde_json::from_slice(&body)?;
-    assert_eq!(doc["issuer"], json!(h.cfg.base_url));
+    assert_eq!(doc["issuer"], json!(h.cfg.base_url.as_str()));
     assert_eq!(
         doc["authorization_endpoint"],
         json!(format!("{}/oauth/authorize", h.cfg.base_url))

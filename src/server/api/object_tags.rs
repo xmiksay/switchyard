@@ -44,17 +44,28 @@ pub(crate) async fn tag_all<V>(
     views: Vec<V>,
     key: impl Fn(&V) -> String,
 ) -> Result<Vec<Tagged<V>>, ApiError> {
+    let keyed = views.into_iter().map(|v| (key(&v), v)).collect();
+    tag_keyed(state, kind, keyed).await
+}
+
+/// [`tag_all`] for views that do not carry their own key (a variable's names its owner).
+pub(crate) async fn tag_keyed<V>(
+    state: &AppState,
+    kind: TagKind,
+    keyed: Vec<(String, V)>,
+) -> Result<Vec<Tagged<V>>, ApiError> {
+    let keys = keyed.iter().map(|(k, _)| k.clone()).collect();
     let mut by_key = state
         .stores()
         .tag()
-        .of_kind(kind)
+        .of_keys(kind, keys)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(views
+    Ok(keyed
         .into_iter()
-        .map(|view| {
-            let tags = by_key.remove(&key(&view)).unwrap_or_default();
-            Tagged { view, tags }
+        .map(|(key, view)| Tagged {
+            view,
+            tags: by_key.remove(&key).unwrap_or_default(),
         })
         .collect())
 }
@@ -107,7 +118,11 @@ pub(crate) async fn assign_as(
         .tag()
         .assign(kind, &stored, wanted)
         .await
-        .map_err(ApiError::from_store)?;
+        .map_err(|e| match e {
+            // Deleted since `resolve` saw it: nothing was written.
+            crate::store::StoreError::NotFound => super::object_tags_key::not_found(kind, key),
+            other => ApiError::from_store(other),
+        })?;
     Ok(Assigned { tags })
 }
 

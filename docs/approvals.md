@@ -474,7 +474,8 @@ command nemohl říct, že jen čte.
 - **Tagy draftu odchází s ním.** Space objekt, který existuje jen jako neschválený draft, jde
   otagovat hned po vytvoření. Když jeho čekající verzi někdo zahodí, zamítne nebo stáhne (smazání
   draftu), nemizí žádný živý řádek a trigger nic nesmaže — proto každý zápis draftu a každé
-  rozhodnutí volá `TagStore::forget_unbacked`: tagy definice, která není ani živý řádek, ani
+  rozhodnutí volá `TagStore::forget_unbacked` nad objekty, kterých se týkal (jeden příkaz;
+  dotčená služba zametá i api_cally): tagy definice, která není ani živý řádek, ani
   čekající verze (api_call: žádná čekající verze služby ho nedrží), zmizí. Schválený objekt,
   jehož čekající úprava se zahodí, tagy drží dál (jeho živý řádek existuje). Jinak by pozdější
   objekt stejného slugu — i něčí osobní — tagy zdědil.
@@ -485,3 +486,12 @@ command nemohl říct, že jen čte.
   `space:NAME` / `user:<uuid vlastníka>:NAME`; taguje ten, kdo proměnnou smí zapsat (space
   `admin`, osobní jen vlastník — cizí nikdo neadresuje, ani `admin`); hodnota se nikdy neukáže.
   Runner a token se ukládají pod kanonickým uuid, ať ho cesta píše jakkoli.
+- **Zápis tagů zamyká objekt.** `TagStore::assign` ve své transakci zamkne (`FOR SHARE`) živý
+  řádek objektu, případně jeho čekající verzi (`store::tag_backing`); objekt smazaný mezi
+  kontrolou práv a zápisem odpoví `404` a nezůstanou po něm osiřelé tagy. Space runner, kterého
+  člen vidí, ale nesmí měnit, dostane `403` (ne `404`); cizí osobní objekt dál `404`.
+- **Úprava tagu je merge.** `PUT /api/tags/{slug}` i MCP `tag.update`: vynechané pole zůstává,
+  explicitní `null` ho vynuluje (`name` zpět na slug, `description` prázdný, `color` výchozí).
+- **Přeaplikování pluginu nad starou verzí nic nenavrhne** (test
+  `tags_upgrade::a_plugin_reapply_over_an_aged_version_proposes_nothing`): `plugin::plan`
+  porovnává přes `same_content`, takže schválená verze s `tags` v obsahu je „beze změny".

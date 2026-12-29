@@ -7,6 +7,13 @@
 //! `build.rs` guarantees `web/dist` exists (a placeholder `index.html` on a clean clone with no
 //! Node) — see the crate's `build.rs` doc — so this `#[folder = "web/dist"]` never fails to
 //! compile.
+//!
+//! `index.html` carries its own CSP: the router's `default-src 'self'` plus `style-src 'self'
+//! 'nonce-…'` with a fresh nonce per response, injected into the page as
+//! `<meta name="csp-nonce">`. CodeMirror (`web/src/lib/editor/codemirror.ts`) injects its styles
+//! as a `<style>` element (style-mod), which the bare CSP blocks — the editor's gutter then
+//! renders above the text (#59). The editor reads the meta and sets `EditorView.cspNonce`, so its
+//! `<style>` carries the nonce; nothing else gains an inline style.
 
 use axum::extract::Request;
 use axum::http::{StatusCode, header};
@@ -59,6 +66,11 @@ pub async fn spa_handler(req: Request) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
 
+    // `/index.html` is the shell too: it must get its nonce and `no-store`, never the cached branch.
+    if path == "index.html" {
+        return serve_index();
+    }
+
     if let Some(content) = SpaAssets::get(path) {
         let mime = mime_guess::from_path(path).first_or_octet_stream();
         // Vite hashes filenames under assets/, so those are safe to cache forever; index.html
@@ -82,20 +94,38 @@ pub async fn spa_handler(req: Request) -> Response {
 }
 
 fn serve_index() -> Response {
-    match SpaAssets::get("index.html") {
-        Some(content) => (
-            [
-                (header::CONTENT_TYPE, "text/html".to_string()),
-                (
-                    header::CACHE_CONTROL,
-                    "no-store, must-revalidate".to_string(),
-                ),
-            ],
-            content.data.to_vec(),
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+    let Some(content) = SpaAssets::get("index.html") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let nonce = super::auth::new_token();
+    (
+        [
+            (header::CONTENT_TYPE, "text/html".to_string()),
+            (
+                header::CACHE_CONTROL,
+                "no-store, must-revalidate".to_string(),
+            ),
+            (header::CONTENT_SECURITY_POLICY, spa_csp(&nonce)),
+        ],
+        with_nonce_meta(&String::from_utf8_lossy(&content.data), &nonce),
+    )
+        .into_response()
+}
+
+/// The shell's CSP: the router's, plus `<style>` elements carrying `nonce` (never
+/// `'unsafe-inline'`). The nonce is base64url, which CSP's nonce grammar accepts.
+fn spa_csp(nonce: &str) -> String {
+    format!("{}; style-src 'self' 'nonce-{nonce}'", super::router::CSP)
+}
+
+/// `html` with `<meta name="csp-nonce">` right after `<head>`; unchanged without one (build.rs's
+/// placeholder page, which mounts no editor).
+fn with_nonce_meta(html: &str, nonce: &str) -> String {
+    html.replacen(
+        "<head>",
+        &format!("<head>\n    <meta name=\"csp-nonce\" content=\"{nonce}\" />"),
+        1,
+    )
 }
 
 #[cfg(test)]
@@ -114,6 +144,24 @@ mod tests {
 
     fn get(path: &str) -> Request {
         Request::builder().uri(path).body(Body::empty()).unwrap()
+    }
+
+    #[test]
+    fn the_nonce_meta_goes_into_the_head_once() {
+        let html = with_nonce_meta("<html><head><title>t</title></head><head></html>", "n0nce");
+        assert_eq!(
+            html,
+            "<html><head>\n    <meta name=\"csp-nonce\" content=\"n0nce\" /><title>t</title></head><head></html>"
+        );
+        assert_eq!(with_nonce_meta("<p>no head</p>", "n0nce"), "<p>no head</p>");
+    }
+
+    #[test]
+    fn the_shell_csp_allows_only_nonced_inline_styles() {
+        let csp = spa_csp("n0nce");
+        assert!(csp.starts_with(crate::server::router::CSP), "{csp}");
+        assert!(csp.ends_with("; style-src 'self' 'nonce-n0nce'"), "{csp}");
+        assert!(!csp.contains("unsafe"), "{csp}");
     }
 
     #[tokio::test]

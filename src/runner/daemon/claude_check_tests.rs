@@ -14,7 +14,12 @@ fn scratch() -> Dir {
         .join(format!("sy-claude-check-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     std::fs::write(dir.join("bin/claude"), "").unwrap();
+    set_mode(&dir.join("bin/claude"), 0o755);
     Dir(dir)
+}
+
+fn set_mode(p: &Path, mode: u32) {
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 fn cfg(root: &Path, config_dir: Option<PathBuf>, login: Option<&str>) -> ClaudeConfig {
@@ -183,7 +188,6 @@ fn without_an_env_login_a_missing_credentials_file_is_reported() {
 
 #[test]
 fn an_unreadable_config_dir_is_not_called_missing() {
-    use std::os::unix::fs::PermissionsExt;
     let d = scratch();
     let locked = d.0.join("locked");
     let conf = locked.join("conf");
@@ -200,4 +204,53 @@ fn an_unreadable_config_dir_is_not_called_missing() {
             "{w:?}"
         );
     }
+}
+
+/// #59: a directory or a non-executable file as `SY_RUNNER_CLAUDE` is named for what it is.
+#[test]
+fn the_cli_path_is_named_a_directory_or_not_executable() {
+    let d = scratch();
+    let mut c = cfg(&d.0, None, Some("ANTHROPIC_API_KEY"));
+    c.program = d.0.join("bin");
+    let w = warnings(&c, None);
+    assert!(w[0].contains("bin is a directory, not the CLI"), "{w:?}");
+    set_mode(&d.0.join("bin/claude"), 0o644);
+    let w = warnings(&cfg(&d.0, None, Some("ANTHROPIC_API_KEY")), None);
+    assert!(w[0].contains("claude is not executable"), "{w:?}");
+}
+
+/// #59: a Console API-key login (`primaryApiKey` in `.claude.json`) has no `.credentials.json`
+/// and is not reported as logged out — and its key never reaches a warning.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_api_key_login_in_the_config_is_not_a_missing_login() {
+    let d = scratch();
+    let conf = d.0.join("conf");
+    std::fs::create_dir_all(&conf).unwrap();
+    std::fs::write(
+        conf.join(".claude.json"),
+        r#"{"primaryApiKey": "sk-ant-key"}"#,
+    )
+    .unwrap();
+    assert!(warnings(&cfg(&d.0, Some(conf.clone()), None), None).is_empty());
+    std::fs::write(conf.join(".claude.json"), r#"{"primaryApiKey": ""}"#).unwrap();
+    let w = warnings(&cfg(&d.0, Some(conf), None), None);
+    assert!(
+        w[0].contains(".credentials.json") && !w[0].contains("sk-ant"),
+        "{w:?}"
+    );
+}
+
+/// #59: the newest backup by its timestamp as a number, not as text.
+#[test]
+fn the_latest_backup_is_the_newest_timestamp() {
+    let d = scratch();
+    let conf = d.0.join("conf");
+    std::fs::create_dir_all(conf.join("backups")).unwrap();
+    for ts in ["999", "1000", "200"] {
+        std::fs::write(conf.join(format!("backups/.claude.json.backup.{ts}")), "{}").unwrap();
+    }
+    std::fs::write(conf.join("backups/unrelated"), "{}").unwrap();
+    let latest = latest_backup(&conf).unwrap();
+    assert!(latest.ends_with(".claude.json.backup.1000"), "{latest:?}");
 }

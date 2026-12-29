@@ -16,7 +16,7 @@
 //! (a command's or agent's environment and the output mask), [`Secret::expose_for_connection`]
 //! (`DATABASE_URL` to the driver), [`Secret::expose_for_hashing`] (a local password into its KDF)
 //! and [`Secret::expose_for_signature`] (an HMAC key or the token a presented one is compared against);
-//! [`Secret::is_empty`] reveals only emptiness. Persistence has no exit at all:
+//! [`Secret::is_empty`] and [`Secret::len`] reveal only the value's shape. Persistence has no exit at all:
 //! [`SecretBackend::seal`] encrypts inside this module, so a stored secret never becomes a `String`.
 //!
 //! `tests/ui/` holds the `trybuild` compile-fail cases that pin this down:
@@ -125,8 +125,7 @@ impl Secret {
         self.0.as_str()
     }
 
-    /// A local password going into its KDF (`store::user`), or measured for its minimum length
-    /// (`cli::user`) — only the hash is kept.
+    /// A local password going into its KDF (`store::user`) — only the hash is kept.
     pub(crate) fn expose_for_hashing(&self) -> &[u8] {
         self.0.as_bytes()
     }
@@ -134,6 +133,12 @@ impl Secret {
     /// Whether the value is empty — a fact about its shape, not the value.
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The value's length in bytes — a fact about its shape, not the value (a local password's
+    /// minimum length, `cli::user`).
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 
     /// A shared secret as the HMAC key or the token to compare against — a hook's (Fáze 3,
@@ -214,6 +219,12 @@ mod tests {
         let rendered = format!("{secret:?}");
         assert_eq!(rendered, "Secret(<redacted>)");
         assert!(!rendered.contains("should-never-appear"));
+    }
+
+    #[test]
+    fn its_shape_is_its_byte_length_and_emptiness() {
+        assert_eq!(Secret::for_tests("pässword").len(), 9);
+        assert!(Secret::for_tests("").is_empty());
     }
 
     #[test]

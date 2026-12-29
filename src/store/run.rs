@@ -17,7 +17,9 @@ use crate::entity::{run_calls, runs};
 use super::run_codec::{
     caller_kind_to_str, channel_to_str, outcome_to_str, state_to_str, target_kind_to_str,
 };
-use super::run_rows::{call_to_model, detail_to_model, insert_call, summary_to_model};
+use super::run_rows::{
+    call_to_model, detail_to_model, insert_call, summary_to_model, without_inputs,
+};
 use super::{StoreError, db_err, in_scope};
 
 pub use super::run_types::{
@@ -168,20 +170,31 @@ impl RunStore {
         Ok(id)
     }
 
-    /// `server::api`'s `GET /api/runs/{id}` — the one route allowed to carry `definition_snapshot`
-    /// and every other column [`RunSummary`] leaves off (see [`RunDetail`]'s own doc). A run
-    /// `visibility` does not cover comes back `None`, indistinguishable from a nonexistent id.
+    /// A run's detail — `definition_snapshot` and every other column [`RunSummary`] leaves off
+    /// (see [`RunDetail`]'s own doc) but `inputs`, which only `GET /api/runs/{id}` shows
+    /// ([`Self::get_with_inputs`]). A run `visibility` does not cover comes back `None`,
+    /// indistinguishable from a nonexistent id.
     pub async fn get(
         &self,
         visibility: &RunVisibility,
         id: Uuid,
     ) -> Result<Option<(RunDetail, Vec<RunCall>)>, StoreError> {
-        let Some(row) = runs::Entity::find_by_id(id)
-            .filter(visibility_cond(visibility))
-            .one(&self.db)
-            .await
-            .map_err(db_err("run::get"))?
-        else {
+        self.detail(visibility, id, false).await
+    }
+
+    pub(super) async fn detail(
+        &self,
+        visibility: &RunVisibility,
+        id: Uuid,
+        with_inputs: bool,
+    ) -> Result<Option<(RunDetail, Vec<RunCall>)>, StoreError> {
+        let query = runs::Entity::find_by_id(id).filter(visibility_cond(visibility));
+        let query = if with_inputs {
+            query
+        } else {
+            without_inputs(query)
+        };
+        let Some(row) = query.one(&self.db).await.map_err(db_err("run::get"))? else {
             return Ok(None);
         };
         let call_rows = run_calls::Entity::find()

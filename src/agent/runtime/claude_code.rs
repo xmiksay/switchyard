@@ -11,8 +11,8 @@
 //!   `home/.claude` — so the host's `~/.claude` is never read — and an allowlist of the
 //!   daemon's own variables (its operator's login: Rozhodnutí 7/Q2, switchyard holds no Claude
 //!   credential), masked in every output.
-//! - **workspace:** the server-rendered `.claude/**` files and a `.mcp.json` (both written through
-//!   no symlink a checkout planted: `exec::ws_fs`, #60) naming each endpoint
+//! - **workspace:** the server-rendered `.claude/**` files and a `.mcp.json` (never written
+//!   through a symlink out of the workspace — that fails the run: `exec::ws_fs`, #60) naming each endpoint
 //!   as `sy-<slug>` at `<server>/mcp/<slug>` with `Authorization: Bearer ${SY_RUN_TOKEN}` — the
 //!   token stays in the process environment, never on disk. No settings file: a planted one is
 //!   removed before and after the job's files are written, and a server-sent one skipped
@@ -99,11 +99,16 @@ impl ClaudeCode {
             "--permission-mode".into(),
             job.permission_mode.clone(),
         ]);
-        if !job.allowed_tools.is_empty() {
-            a.extend(["--allowedTools".into(), job.allowed_tools.join(",")]);
-        }
-        if !job.disallowed_tools.is_empty() {
-            a.extend(["--disallowedTools".into(), job.disallowed_tools.join(",")]);
+        // One argv element per rule (the flags are variadic): a rule's own `,` or space is
+        // never read as a separator. `--` or the next flag ends the list.
+        for (flag, rules) in [
+            ("--allowedTools", &job.allowed_tools),
+            ("--disallowedTools", &job.disallowed_tools),
+        ] {
+            if !rules.is_empty() {
+                a.push(flag.into());
+                a.extend(rules.iter().cloned());
+            }
         }
         // Oneshot: the prompt, stdin `/dev/null`. After `--`, so a rendered prompt starting
         // with `-` (a caller's `{{param}}`) can never be read as an option.
@@ -182,6 +187,10 @@ impl AgentRuntime for ClaudeCode {
             env,
             secrets,
         })
+    }
+
+    fn scrub(&self, line: &str, scrub: &crate::command::output::Scrub) -> String {
+        super::stream_chat::scrub_line(line, scrub)
     }
 
     fn observe(&self, state: &mut Observed, line: &str) -> Seen {
@@ -265,7 +274,7 @@ mod tests {
             "--setting-sources project",
             "--strict-mcp-config",
             "--effort high",
-            "--allowedTools Read,mcp__sy-e__*",
+            "--allowedTools Read mcp__sy-e__* --disallowedTools",
             "--disallowedTools AskUserQuestion",
             "--permission-mode default",
             "--max-budget-usd 2.5",
@@ -339,15 +348,51 @@ mod tests {
             assert!(!ws.ws().join(".claude").join(name).exists(), "{name}");
         }
         assert!(ws.ws().join(".claude/agents/r.md").is_file());
-        // A planted `.claude/agents -> .` turns an agent file into `.claude/settings.json`
-        // behind the filter's back: the removal after writing catches it.
-        std::fs::remove_dir_all(ws.ws().join(".claude/agents")).unwrap();
-        std::os::unix::fs::symlink(".", ws.ws().join(".claude/agents")).unwrap();
+        let agents = ws.ws().join(".claude/agents");
+        let meta = |p: &std::path::Path| std::fs::symlink_metadata(p).unwrap();
+        assert!(meta(&agents).is_dir(), "a real directory");
+        // A planted `.claude/agents -> .` (inside the workspace, so it is used) turns an agent
+        // file into `.claude/settings.json` behind the filter's back: the removal after writing
+        // catches it, and the link stays.
+        std::fs::remove_dir_all(&agents).unwrap();
+        std::os::unix::fs::symlink(".", &agents).unwrap();
         let mut aliased = job();
         aliased
             .files
             .insert(".claude/agents/settings.json".into(), "{}".into());
         rt.prepare(&aliased, &ws, BTreeMap::new()).unwrap();
+        assert!(meta(&agents).file_type().is_symlink());
         assert!(!ws.ws().join(".claude/settings.json").exists());
+    }
+
+    #[test]
+    fn a_symlink_out_of_the_workspace_fails_and_nothing_is_written() {
+        let dir = TestDir::new("sy-cc");
+        let outside = dir.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let rt = ClaudeCode::new(ClaudeConfig {
+            program: "/usr/local/bin/claude".into(),
+            server: "http://127.0.0.1:8080/".parse().unwrap(),
+            config_dir: None,
+            passthrough: BTreeMap::new(),
+        });
+        for link in [".claude", ".claude/agents", ".mcp.json"] {
+            let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
+            let at = ws.ws().join(link);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&outside, &at).unwrap();
+            let e = rt.prepare(&job(), &ws, BTreeMap::new()).err().unwrap();
+            assert!(
+                e.contains(&format!("{link} is a symlink pointing outside")),
+                "{e}"
+            );
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{link}");
+            assert!(
+                std::fs::symlink_metadata(&at)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
     }
 }

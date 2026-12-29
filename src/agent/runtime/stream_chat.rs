@@ -3,10 +3,101 @@
 //! a `user` message's `tool_result` blocks, `result` → `turn`. A subagent's events carry the
 //! `parent_tool_use_id` of the tool call that started it, so the UI folds them under it.
 //! Anything else (`stream_event`, a new event type, thinking blocks) maps to nothing.
+//!
+//! Every line is scrubbed of the run's secrets first ([`scrub_line`]), before it is observed or
+//! handed on: the transcript hides a field holding a short secret whole, as the run's inputs do.
 
 use serde_json::Value;
 
 use crate::agent::chat::{self, ChatItem};
+use crate::command::output::{CONTAINS_SECRET, MASK, Scrub};
+
+/// One stream-json line without the run's secrets, before it is observed, stored or shown: every
+/// long secret masked where it occurs; a short one (`command::output::SHORT_SECRET_BYTES`) hides
+/// whole the free-text field it is in — an assistant `text` block's `text`, a `tool_use` block's
+/// `input`, a `tool_result` block's `content`, a `result` event's `result` —, never `***` inside
+/// text whose rest the reader may know. Anywhere else (a structural value, `structured_output`)
+/// a short secret is masked in place, as before, so the line keeps its shape; a line that is no
+/// JSON is hidden whole.
+pub fn scrub_line(line: &str, scrub: &Scrub) -> String {
+    let masked = scrub.mask_long(line);
+    if !scrub.has_short(&masked) {
+        return masked;
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(&masked) else {
+        return CONTAINS_SECRET.to_owned();
+    };
+    let hidden: Vec<String> = free_text(&v)
+        .into_iter()
+        .filter(|p| v.pointer(p).is_some_and(|f| holds_short(f, scrub)))
+        .collect();
+    // The rest in place first, so the marker itself is never masked.
+    mask_short(&mut v, scrub);
+    for p in hidden {
+        if let Some(f) = v.pointer_mut(&p) {
+            *f = Value::String(CONTAINS_SECRET.to_owned());
+        }
+    }
+    v.to_string()
+}
+
+/// The JSON pointers of a line's free-text fields: each content block's text, tool input or
+/// tool result, and a `result` event's answer.
+fn free_text(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if v.get("type").and_then(Value::as_str) == Some("result") {
+        out.push("/result".to_owned());
+    }
+    for (i, b) in content_blocks(v).into_iter().flatten().enumerate() {
+        let field = match b.get("type").and_then(Value::as_str) {
+            Some("text") => "text",
+            Some("tool_use") => "input",
+            Some("tool_result") => "content",
+            _ => continue,
+        };
+        out.push(format!("/message/content/{i}/{field}"));
+    }
+    out
+}
+
+fn content_blocks(v: &Value) -> Option<&Vec<Value>> {
+    v.get("message")?.get("content")?.as_array()
+}
+
+/// Whether any string, key, number or boolean in `v` holds a short secret.
+fn holds_short(v: &Value, scrub: &Scrub) -> bool {
+    match v {
+        Value::String(s) => scrub.has_short(s),
+        Value::Array(items) => items.iter().any(|i| holds_short(i, scrub)),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| scrub.has_short(k) || holds_short(v, scrub)),
+        Value::Null => false,
+        other => scrub.has_short(&other.to_string()),
+    }
+}
+
+/// Every short secret in `v` masked in place: in strings and keys `***`, a number or boolean
+/// holding one becomes the string `***`.
+fn mask_short(v: &mut Value, scrub: &Scrub) {
+    match v {
+        Value::String(s) => *s = scrub.mask_short(s),
+        Value::Array(items) => items.iter_mut().for_each(|i| mask_short(i, scrub)),
+        Value::Object(map) => {
+            let taken = std::mem::take(map);
+            for (k, mut item) in taken {
+                mask_short(&mut item, scrub);
+                map.insert(scrub.mask_short(&k), item);
+            }
+        }
+        Value::Null => {}
+        other => {
+            if scrub.has_short(&other.to_string()) {
+                *other = Value::String(MASK.to_owned());
+            }
+        }
+    }
+}
 
 /// What the mapping keeps between lines.
 #[derive(Debug, Default, Clone)]
@@ -119,5 +210,82 @@ pub fn items(
             }]
         }
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn assistant(blocks: Value) -> String {
+        json!({"type": "assistant", "message": {"id": "m1", "content": blocks}}).to_string()
+    }
+
+    #[test]
+    fn a_short_secret_hides_its_field_whole_and_a_long_one_is_masked() {
+        let scrub = Scrub::new(["pw42", "LONG-SECRET-1"]);
+        let line = assistant(json!([
+            {"type": "text", "text": "the password is pw42, ok"},
+            {"type": "text", "text": "token LONG-SECRET-1 here"},
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "echo pw42"}},
+        ]));
+        let v: Value = serde_json::from_str(&scrub_line(&line, &scrub)).unwrap();
+        let blocks = &v["message"]["content"];
+        assert_eq!(blocks[0]["text"], json!(CONTAINS_SECRET));
+        assert_eq!(blocks[1]["text"], json!("token *** here"));
+        assert_eq!(blocks[2]["input"], json!(CONTAINS_SECRET));
+        assert_eq!(blocks[2]["name"], json!("Bash"), "structure kept");
+        // The chat items read the hidden text, never `***` inside it.
+        let items = items(&mut ChatState::default(), &v, None, &[]);
+        assert!(matches!(&items[0], ChatItem::Text { text, .. } if text == CONTAINS_SECRET));
+    }
+
+    #[test]
+    fn a_tool_result_and_the_rest_of_the_line() {
+        let scrub = Scrub::new(["ab1"]);
+        let line = json!({"type": "user", "session_id": "xab1y", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "ab1"}]},
+            {"type": "tool_result", "tool_use_id": "t2", "content": "clean"},
+        ]}})
+        .to_string();
+        let v: Value = serde_json::from_str(&scrub_line(&line, &scrub)).unwrap();
+        assert_eq!(
+            v["message"]["content"][0]["content"],
+            json!(CONTAINS_SECRET)
+        );
+        assert_eq!(v["message"]["content"][1]["content"], json!("clean"));
+        assert_eq!(
+            v["session_id"],
+            json!("x***y"),
+            "a structural value in place"
+        );
+        // A marker never gets masked, even when the short secret is in its text.
+        let marker = Scrub::new(["ret"]);
+        let line = assistant(json!([{"type": "text", "text": "ret"}]));
+        assert!(scrub_line(&line, &marker).contains(CONTAINS_SECRET));
+        let answer = json!({"type": "result", "result": "the ab1", "subtype": "success"});
+        let v: Value = serde_json::from_str(&scrub_line(&answer.to_string(), &scrub)).unwrap();
+        assert_eq!(v["result"], json!(CONTAINS_SECRET));
+        let cost = Scrub::new(["0.25"]);
+        let line = json!({"type": "result", "total_cost_usd": 0.25}).to_string();
+        assert_eq!(
+            scrub_line(&line, &cost),
+            r#"{"total_cost_usd":"***","type":"result"}"#
+        );
+    }
+
+    #[test]
+    fn a_line_without_a_short_secret_is_only_long_masked_and_no_json_is_hidden() {
+        let scrub = Scrub::new(["pw42", "LONG-SECRET-1"]);
+        assert_eq!(scrub_line("x LONG-SECRET-1 y", &scrub), "x *** y");
+        assert_eq!(scrub_line("not json pw42", &scrub), CONTAINS_SECRET);
+        let clean = assistant(json!([{"type": "text", "text": "hi"}]));
+        assert_eq!(
+            scrub_line(&clean, &scrub),
+            clean,
+            "untouched, key order too"
+        );
     }
 }

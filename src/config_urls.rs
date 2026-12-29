@@ -1,5 +1,6 @@
 //! URL checks shared by the configuration readers: TLS-or-loopback, no credentials in a URL that
-//! is logged or `Debug`-printed, and redacting a database URL for a log line or error context.
+//! is logged or `Debug`-printed ([`LoggedUrl`]), and redacting a database URL for a log line or
+//! error context.
 
 use anyhow::{Result, bail};
 
@@ -21,19 +22,68 @@ pub fn is_tls_or_loopback(raw: &str) -> bool {
     }
 }
 
-/// Refuses a URL carrying `user:password@`: the settings this guards are plain `String`/`Url`
-/// fields, logged and `Debug`-printed, so a credential in one would be printed with it. The error
-/// names only the variable, never the value. Any `@` anywhere is refused, whatever the parse says:
-/// a password with an unencoded `/`, `?` or `#` hides its userinfo from the parser
-/// (`https://u:12/pw@h` parses as host `u`, port 12, path `/pw@h`), and an `@` has no legitimate
-/// use in a base, issuer, server or API URL. The parsed username/password check catches the rest.
-pub(crate) fn refuse_userinfo(key: &str, raw: &str) -> Result<()> {
-    let parsed_userinfo =
-        url::Url::parse(raw).is_ok_and(|u| !u.username().is_empty() || u.password().is_some());
-    if raw.contains('@') || parsed_userinfo {
-        bail!("{key} must not contain an `@` or carry credentials (user:password@)");
+/// A URL setting that is logged and `Debug`-printed as it is — `SY_BASE_URL`, `SY_OIDC_ISSUER`,
+/// a runner's `SY_RUNNER_SERVER` / `SY_K8S_SERVER_URL`, `SY_K8S_API_URL`. Only [`LoggedUrl::new`]
+/// makes one, and it refuses `user:password@`, so holding one means there is no credential to
+/// print. The error names only the variable, never the value. Any `@` anywhere is refused: a
+/// password with an unencoded `/`, `?` or `#` hides its userinfo from a parser
+/// (`https://u:12/pw@h` parses as host `u`, port 12, path `/pw@h`), every userinfo a parser does
+/// find needs an `@` too, and an `@` has no legitimate use in a base, issuer, server or API URL.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LoggedUrl(String);
+
+impl LoggedUrl {
+    pub fn new(key: &str, raw: impl Into<String>) -> Result<Self> {
+        let raw = raw.into();
+        if raw.contains('@') {
+            bail!("{key} must not contain an `@` or carry credentials (user:password@)");
+        }
+        Ok(Self(raw))
     }
-    Ok(())
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for LoggedUrl {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for LoggedUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::fmt::Debug for LoggedUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl PartialEq<&str> for LoggedUrl {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+/// A literal in a unit test; still refuses an `@`.
+#[cfg(test)]
+impl From<&str> for LoggedUrl {
+    fn from(raw: &str) -> Self {
+        Self::new("a test URL", raw).expect("a test URL without `@`")
+    }
+}
+
+impl From<LoggedUrl> for String {
+    fn from(u: LoggedUrl) -> String {
+        u.0
+    }
 }
 
 /// What [`redact_db_url`] prints for a value it cannot prove safe to show.
@@ -163,17 +213,25 @@ mod tests {
 
     #[test]
     fn userinfo_is_refused_without_echoing_it() {
-        let err = refuse_userinfo("SY_X", "https://u:hunter2@h/p").unwrap_err();
+        let err = LoggedUrl::new("SY_X", "https://u:hunter2@h/p").unwrap_err();
         assert!(!err.to_string().contains("hunter2"));
-        assert!(refuse_userinfo("SY_X", "https://u@h").is_err());
-        assert!(refuse_userinfo("SY_X", "https://h:8443/").is_ok());
+        assert!(LoggedUrl::new("SY_X", "https://u@h").is_err());
+        let ok = LoggedUrl::new("SY_X", "https://h:8443/").unwrap();
+        assert_eq!(
+            (ok.as_str(), format!("{ok}"), format!("{ok:?}")),
+            (
+                "https://h:8443/",
+                "https://h:8443/".to_owned(),
+                "\"https://h:8443/\"".to_owned()
+            )
+        );
         // WHATWG parsing (what `url::Url` and so the connection uses) reads these as userinfo too.
         for raw in [
             "https:u:hunter2@h",
             "https:/u:hunter2@h",
             "https:\\\\u:hunter2@h",
         ] {
-            let err = refuse_userinfo("SY_X", raw).expect_err(raw);
+            let err = LoggedUrl::new("SY_X", raw).expect_err(raw);
             assert!(!format!("{err:#}").contains("hunter2"));
         }
     }
@@ -192,10 +250,10 @@ mod tests {
             "https://u:12#hunter2@h",
             "https://h/p?q=a@b",
         ] {
-            let err = refuse_userinfo("SY_X", raw).expect_err(raw);
+            let err = LoggedUrl::new("SY_X", raw).expect_err(raw);
             assert!(!format!("{err:#}").contains("hunter2"), "{raw}");
         }
-        assert!(refuse_userinfo("SY_X", "tools.example.com").is_ok());
-        assert!(refuse_userinfo("SY_X", "https://h:99999/").is_ok());
+        assert!(LoggedUrl::new("SY_X", "tools.example.com").is_ok());
+        assert!(LoggedUrl::new("SY_X", "https://h:99999/").is_ok());
     }
 }

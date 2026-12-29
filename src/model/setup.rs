@@ -55,7 +55,11 @@ pub struct RunStep {
     /// Relative to the workspace (default: the workspace).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cwd: String,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "super::string_map::env"
+    )]
     pub env: BTreeMap<String, String>,
     /// Scope variables (Fáze 12) the step receives, by name — of the package's own scope.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]

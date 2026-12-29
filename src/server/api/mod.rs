@@ -51,6 +51,7 @@ mod object_tags_key;
 mod packs;
 mod plugins;
 mod plugins_views;
+mod rejection;
 mod replay;
 pub(crate) mod runs;
 mod schedules;
@@ -101,5 +102,7 @@ pub fn router() -> Router<AppState> {
         .merge(hooks::router())
         .merge(schedules::router())
         .merge(plugins::router())
+        // The SPA's routes only: `/api/v1` keeps its own refusal shape.
+        .layer(axum::middleware::map_response(rejection::json_rejections))
         .merge(v1::router())
 }

@@ -42,15 +42,28 @@ pub struct Output {
 }
 
 /// Masks every occurrence of every (non-empty) secret in `captured` and cuts it to `max` bytes.
+/// An occurrence lying wholly inside a [`CONTAINS_SECRET`] marker is left alone: the marker is
+/// constant text, and a short secret masked inside it (`*** (contains a sec***)`) would spell
+/// that secret out — the oracle the marker exists to avoid (the server masks a runner's lines
+/// again).
 pub fn finish(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> Output {
     let data = &captured.kept;
+    let marker = CONTAINS_SECRET.as_bytes();
+    let markers: Vec<usize> = (0..=data.len().saturating_sub(marker.len()))
+        .filter(|&i| data[i..].starts_with(marker))
+        .collect();
+    let in_marker = |start: usize, len: usize| {
+        markers
+            .iter()
+            .any(|&m| m <= start && start + len <= m + marker.len())
+    };
     let mut covered = vec![false; data.len()];
     for secret in secrets.iter().map(AsRef::as_ref).filter(|s| !s.is_empty()) {
         if secret.len() > data.len() {
             continue;
         }
         for start in 0..=data.len() - secret.len() {
-            if &data[start..start + secret.len()] == secret {
+            if &data[start..start + secret.len()] == secret && !in_marker(start, secret.len()) {
                 covered[start..start + secret.len()].fill(true);
             }
         }
@@ -117,6 +130,59 @@ pub fn mask_json(value: serde_json::Value, secrets: &[impl AsRef<[u8]>]) -> serd
                 .collect(),
         ),
         other => other,
+    }
+}
+
+/// A secret shorter than this is never masked as a substring: `***` in the middle of text whose
+/// rest the reader knows (a template, a param they chose, a file the agent read back) would spell
+/// it out. A free-text field holding one is replaced whole by [`CONTAINS_SECRET`] instead —
+/// the run's inputs (`runtime::run_inputs`) and the agent's transcript
+/// (`agent::runtime::stream_chat::scrub_line`).
+pub const SHORT_SECRET_BYTES: usize = 8;
+/// A free-text field holding a short secret, in place of its text.
+pub const CONTAINS_SECRET: &str = "*** (contains a secret)";
+
+/// A run's secrets split at [`SHORT_SECRET_BYTES`]: long ones masked where they occur, short
+/// ones hiding the field they are in.
+pub struct Scrub {
+    long: Vec<Vec<u8>>,
+    short: Vec<Vec<u8>>,
+}
+
+impl Scrub {
+    pub fn new<S: AsRef<[u8]>>(secrets: impl IntoIterator<Item = S>) -> Self {
+        let (long, short) = secrets
+            .into_iter()
+            .map(|s| s.as_ref().to_vec())
+            .filter(|s| !s.is_empty())
+            .partition(|s| s.len() >= SHORT_SECRET_BYTES);
+        Self { long, short }
+    }
+
+    /// `text` with every long secret masked in place.
+    pub fn mask_long(&self, text: &str) -> String {
+        mask_text(text, &self.long)
+    }
+
+    /// `text` with every short secret masked in place — only for what is no free-text field
+    /// (a structural value of a line, where hiding a field would break its shape).
+    pub fn mask_short(&self, text: &str) -> String {
+        mask_text(text, &self.short)
+    }
+
+    /// Whether `text` holds a short secret.
+    pub fn has_short(&self, text: &str) -> bool {
+        let bytes = text.as_bytes();
+        self.short
+            .iter()
+            .any(|s| bytes.windows(s.len()).any(|w| w == s.as_slice()))
+    }
+
+    /// One free-text field: long secrets masked, `None` when a short one is in it (show
+    /// [`CONTAINS_SECRET`] in its place).
+    pub fn field(&self, text: &str) -> Option<String> {
+        let masked = self.mask_long(text);
+        (!self.has_short(&masked)).then_some(masked)
     }
 }
 
@@ -196,6 +262,27 @@ mod tests {
         let wide = format!("{}é", "x".repeat(MAX - 1));
         let cut = mask_line(&wide, MAX, &[] as &[&str]);
         assert_eq!(cut, format!("{}…", "x".repeat(MAX - 1)));
+    }
+
+    #[test]
+    fn a_scrub_masks_long_secrets_and_hides_a_field_with_a_short_one() {
+        let s = Scrub::new(["LONGSECRET", "px", ""]);
+        assert_eq!(s.field("a LONGSECRET b").as_deref(), Some("a *** b"));
+        assert_eq!(s.field("a px b"), None);
+        assert!(s.has_short("apxb") && !s.has_short("p x"));
+        assert_eq!(s.mask_short("a px b"), "a *** b");
+        assert_eq!(s.mask_long("px LONGSECRET"), "px ***");
+    }
+
+    #[test]
+    fn a_marker_is_never_masked_but_a_secret_across_its_edge_is() {
+        let line = format!("[{CONTAINS_SECRET}] ret");
+        assert_eq!(
+            mask_text(&line, &["ret"]),
+            format!("[{CONTAINS_SECRET}] ***")
+        );
+        let edge = format!("{CONTAINS_SECRET}XY");
+        assert_eq!(mask_text(&edge, &["ret)XY"]), "*** (contains a sec***");
     }
 
     #[test]

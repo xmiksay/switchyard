@@ -66,6 +66,7 @@ mod state_batch;
 mod state_sql;
 mod stores;
 mod tag;
+mod tag_backing;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod trigger_save;

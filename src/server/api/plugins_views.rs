@@ -88,11 +88,13 @@ fn manifest_of(slug: &str, row: Option<&PluginRecord>) -> Option<(Manifest, Stri
         .map(|m| (m, row.manifest.clone()))
 }
 
+/// `tags`: the plugin's, read by the caller — one query for a whole list.
 async fn summary(
     state: &AppState,
     slug: &str,
     row: Option<&PluginRecord>,
     manifest: Option<&Manifest>,
+    tags: Vec<String>,
 ) -> Result<PluginSummary, ApiError> {
     let stores = state.stores();
     let (pending_changes, missing_config) = match (row, manifest) {
@@ -120,11 +122,7 @@ async fn summary(
         }),
         pending_changes,
         missing_config,
-        tags: stores
-            .tag()
-            .of_object(TagKind::Plugin, slug)
-            .await
-            .map_err(store)?,
+        tags,
     })
 }
 
@@ -144,11 +142,18 @@ pub async fn summaries(state: &AppState) -> Result<Vec<PluginSummary>, ApiError>
         .cloned()
         .chain(rows.keys().cloned())
         .collect();
+    let mut tags = state
+        .stores()
+        .tag()
+        .of_keys(TagKind::Plugin, names.iter().cloned().collect())
+        .await
+        .map_err(store)?;
     let mut out = Vec::new();
     for name in names {
         let row = rows.get(&name);
         let manifest = manifest_of(&name, row).map(|(m, _)| m);
-        out.push(summary(state, &name, row, manifest.as_ref()).await?);
+        let tags = tags.remove(&name).unwrap_or_default();
+        out.push(summary(state, &name, row, manifest.as_ref(), tags).await?);
     }
     Ok(out)
 }
@@ -159,7 +164,12 @@ pub async fn detail(state: &AppState, slug: &Slug) -> Result<Option<PluginDetail
     let Some((manifest, yaml)) = manifest_of(slug.as_str(), row.as_ref()) else {
         return Ok(None);
     };
-    let summary = summary(state, slug.as_str(), row.as_ref(), Some(&manifest)).await?;
+    let tags = stores
+        .tag()
+        .of_object(TagKind::Plugin, slug.as_str())
+        .await
+        .map_err(store)?;
+    let summary = summary(state, slug.as_str(), row.as_ref(), Some(&manifest), tags).await?;
     let mut config = Vec::new();
     for (key, item) in &manifest.config {
         config.push(match item {

@@ -302,15 +302,10 @@ impl Executor {
             session: None,
             setup_reports: None,
         };
-        // What the run token will see: a space agent's token is the run's own (definer rights),
-        // a personal agent's its owner — whoever started the run (`server::run_token`).
-        let who = match agent.def.scope {
-            crate::model::Scope::Space => crate::authz::Principal::run_token(
-                link.run_id,
-                a.endpoints.iter().filter_map(|e| e.parse().ok()).collect(),
-            ),
-            crate::model::Scope::User(_) => spec.who.clone(),
-        };
+        // What the run token will see (`server::run_token`), not what its starter sees.
+        let owner = self.agent_owner(agent.def.scope).await;
+        let who =
+            super::run_inputs::token_principal(agent.def.scope, link.run_id, &a.endpoints, owner);
         let reach = super::run_inputs::reach(plan, &a.endpoints, &who);
         let vars = super::run_inputs::EnvVars {
             reach: Some(&reach),

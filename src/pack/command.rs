@@ -38,7 +38,11 @@ pub struct PackCommand {
     #[serde(default)]
     pub params: Vec<PackCommandParam>,
     /// Static environment — not a secret, it travels in the pack and every diff.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "crate::model::string_map::env"
+    )]
     pub env: BTreeMap<String, String>,
     /// Scope variables (secrets of the command's own scope) the process receives, by name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
