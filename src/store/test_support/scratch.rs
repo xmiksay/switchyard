@@ -16,7 +16,9 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement, Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, QueryResult, Statement, Value,
+};
 use uuid::Uuid;
 
 use super::{db, scratch_owner, with_db_name};
@@ -127,8 +129,13 @@ async fn sweep_on(admin: &DatabaseConnection) -> Result<Vec<String>> {
         let Some(owner) = owner_of(&name) else {
             continue;
         };
-        if !try_lock(admin, OWNER_LOCK_CLASS, owner).await? {
-            continue;
+        match try_lock(admin, OWNER_LOCK_CLASS, owner).await {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                eprintln!("warning: could not judge leftover {name}: {e:#}");
+                continue;
+            }
         }
         // A free lock is the first proof; no client connected is the second — a run whose owner
         // session was lost somehow while its tests go on still has connections. No `FORCE`: a
@@ -138,7 +145,9 @@ async fn sweep_on(admin: &DatabaseConnection) -> Result<Vec<String>> {
             Ok(_) => Ok(false),
             Err(e) => Err(e),
         };
-        unlock(admin, OWNER_LOCK_CLASS, owner).await?;
+        if let Err(e) = unlock(admin, OWNER_LOCK_CLASS, owner).await {
+            eprintln!("warning: could not release the owner lock of {name}: {e:#}");
+        }
         match result {
             Ok(true) => dropped.push(name),
             Ok(false) => eprintln!("note: kept leftover {name}: a client is still connected"),
@@ -170,13 +179,21 @@ pub(crate) async fn databases_like(
         ))
         .await
         .context("listing databases")?;
+    datnames(&rows)
+}
+
+/// The `datname` column of `rows`.
+pub(crate) fn datnames(rows: &[QueryResult]) -> Result<Vec<String>> {
     rows.iter()
         .map(|row| row.try_get::<String>("", "datname").map_err(Into::into))
         .collect()
 }
 
 /// Sessions connected to `name` other than autovacuum workers (a plain `DROP DATABASE` ends
-/// those itself). Fail-safe: a row of any other or unknown (`NULL`) type counts as a client.
+/// those itself). Fail-safe: a row of any other or unknown (`NULL`) type counts as a client —
+/// and a role with only `CREATEDB` (no `pg_read_all_stats`) sees `NULL` as the `backend_type` of
+/// every session not its own, autovacuum workers included, so for it an autovacuum worker keeps
+/// the database too, until the next sweep.
 async fn client_backends(admin: &DatabaseConnection, name: &str) -> Result<i64> {
     let row = admin
         .query_one(Statement::from_sql_and_values(
@@ -220,16 +237,23 @@ pub(crate) async fn exec(conn: &DatabaseConnection, sql: &str) -> Result<()> {
 /// `DROP DATABASE`, retried. `force` only for a database of our own: `FORCE` intermittently
 /// trips "permission denied to terminate process" on a backend not owned by our role (an
 /// autovacuum worker, say), and without it a lingering connection fails the attempt.
-async fn drop_database(admin: &DatabaseConnection, name: &str, force: bool) -> Result<()> {
+pub(crate) async fn drop_database(
+    admin: &DatabaseConnection,
+    name: &str,
+    force: bool,
+) -> Result<()> {
+    const ATTEMPTS: u64 = 3;
     let with = if force { " WITH (FORCE)" } else { "" };
     let stmt = format!(r#"DROP DATABASE IF EXISTS "{name}"{with}"#);
     let mut last = None;
-    for attempt in 0..3 {
+    for attempt in 1..=ATTEMPTS {
         match exec(admin, &stmt).await {
             Ok(()) => return Ok(()),
             Err(e) => last = Some(e),
         }
-        tokio::time::sleep(Duration::from_millis(50 * (attempt + 1))).await;
+        if attempt < ATTEMPTS {
+            tokio::time::sleep(Duration::from_millis(50 * attempt)).await;
+        }
     }
     Err(last.unwrap_or_else(|| anyhow!("dropping {name}")))
 }

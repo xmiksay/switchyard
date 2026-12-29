@@ -6,7 +6,8 @@
 //! more. That includes another checkout's template, on purpose — it is cheap to rebuild. Only a
 //! template carrying [`MARKER`] is ever dropped: code from before #34 clones without taking the
 //! use lock, so an unmarked (older) template may be in use unseen; `make test-db-clean` removes
-//! those.
+//! those. A marked one may be cloned by older code too (same fingerprint), so no template is
+//! swept while a legacy scratch database ([`is_legacy`]) shows that such code runs or ran.
 
 use anyhow::{Context, Result};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
@@ -88,22 +89,52 @@ async fn marked(admin: &DatabaseConnection) -> Result<Vec<String>> {
         ))
         .await
         .context("listing marked templates")?;
-    rows.iter()
-        .map(|row| row.try_get::<String>("", "datname").map_err(Into::into))
-        .collect()
+    scratch::datnames(&rows)
+}
+
+/// A scratch name of code from before #34 — `<prefix><32 hex>`, no owner: that code clones its
+/// template without the use lock, so while one exists no template may be judged unused.
+pub fn is_legacy(name: &str) -> bool {
+    [scratch::IT_PREFIX, scratch::STORE_PREFIX]
+        .iter()
+        .filter_map(|p| name.strip_prefix(p))
+        .any(|id| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// The legacy scratch databases ([`is_legacy`]) on the server, sorted.
+pub async fn legacy_databases(admin: &DatabaseConnection) -> Result<Vec<String>> {
+    let patterns = [scratch::IT_PREFIX, scratch::STORE_PREFIX].map(scratch::like_prefix);
+    let mut names = scratch::databases_like(admin, &patterns).await?;
+    names.retain(|n| is_legacy(n));
+    Ok(names)
 }
 
 /// Drops every [`MARKER`]ed template but `current` that no process uses (its use lock can be
-/// taken exclusively) and returns their names. Runs under `TEMPLATE_LOCK_KEY`, so no template is
-/// being built meanwhile.
+/// taken exclusively) and returns their names — none while a legacy scratch database exists, as
+/// older code (which takes no use lock) may then be cloning a marked template of its own
+/// fingerprint. Runs under `TEMPLATE_LOCK_KEY`, so no template is being built meanwhile.
 pub async fn sweep_stale(admin: &DatabaseConnection, current: &str) -> Result<Vec<String>> {
+    let legacy = legacy_databases(admin).await?;
+    if let Some(first) = legacy.first() {
+        eprintln!(
+            "note: not sweeping stale test templates while {} legacy scratch database(s) exist \
+             (e.g. {first}); `make test-db-clean` removes them",
+            legacy.len()
+        );
+        return Ok(Vec::new());
+    }
     let mut dropped = Vec::new();
     for name in marked(admin).await? {
         let Some(key) = template_key(&name).filter(|_| name != current) else {
             continue;
         };
-        if !scratch::try_lock(admin, TEMPLATE_USE_CLASS, key).await? {
-            continue;
+        match scratch::try_lock(admin, TEMPLATE_USE_CLASS, key).await {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                eprintln!("warning: could not judge stale template {name}: {e:#}");
+                continue;
+            }
         }
         // No `FORCE`: a template takes no connections, and a clone in flight blocks the drop.
         let result = async {
@@ -112,10 +143,12 @@ pub async fn sweep_stale(admin: &DatabaseConnection, current: &str) -> Result<Ve
                 &format!(r#"ALTER DATABASE "{name}" WITH IS_TEMPLATE false"#),
             )
             .await?;
-            scratch::exec(admin, &format!(r#"DROP DATABASE IF EXISTS "{name}""#)).await
+            scratch::drop_database(admin, &name, false).await
         }
         .await;
-        scratch::unlock(admin, TEMPLATE_USE_CLASS, key).await?;
+        if let Err(e) = scratch::unlock(admin, TEMPLATE_USE_CLASS, key).await {
+            eprintln!("warning: could not release the use lock of {name}: {e:#}");
+        }
         match result {
             Ok(()) => dropped.push(name),
             Err(e) => eprintln!("warning: could not drop stale template {name}: {e:#}"),
@@ -125,7 +158,7 @@ pub async fn sweep_stale(admin: &DatabaseConnection, current: &str) -> Result<Ve
 }
 
 /// `Some(is_template)` when the database exists.
-async fn state(admin: &DatabaseConnection, name: &str) -> Result<Option<bool>> {
+pub async fn state(admin: &DatabaseConnection, name: &str) -> Result<Option<bool>> {
     let row = admin
         .query_one(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -207,7 +240,25 @@ async fn build(admin: &DatabaseConnection, base_url: &str, name: &str) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::template_key;
+    use super::{is_legacy, template_key};
+
+    #[test]
+    fn only_owner_less_scratch_names_are_legacy() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert!(is_legacy(&format!("switchyard_test_{id}")));
+        assert!(is_legacy(&format!("switchyard_store_test_{id}")));
+        for other in [
+            format!("switchyard_test_0000002a_{id}"),
+            format!("switchyard_store_test_0000002a_{id}"),
+            format!("switchyard_test_{}", &id[1..]),
+            format!("switchyard_test_{id}0"),
+            format!("switchyard_test_{}", id.to_uppercase()),
+            format!("switchyard_tpl_{id}"),
+            format!("api2mcp_test_{id}"),
+        ] {
+            assert!(!is_legacy(&other), "{other}");
+        }
+    }
 
     #[test]
     fn only_exact_template_names_have_a_key() {

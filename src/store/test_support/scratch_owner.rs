@@ -17,11 +17,14 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use sea_orm::sqlx::{self, Connection as _, PgConnection, postgres::PgConnectOptions};
 use tokio::sync::{OnceCell, mpsc, oneshot};
+use tokio::time::timeout;
 
 use super::scratch::{self, OWNER_LOCK_CLASS};
 
 /// How often the owner thread checks that its session still holds the owner lock.
 const PING_EVERY: Duration = Duration::from_secs(1);
+/// How long one lock check (or its ping) may take before the session counts as lost.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Fresh keys tried before giving up, should a random key already be someone's.
 const KEY_ATTEMPTS: usize = 16;
 
@@ -216,20 +219,24 @@ async fn serve(mut conn: PgConnection, key: i32, mut commands: mpsc::UnboundedRe
                     .with_context(|| format!("running {sql:?} on the scratch owner session"));
                 let _ = reply.send(ran);
             }
-            _ = ping.tick() => match holds_owner_lock(&mut conn, key).await {
-                Ok(true) => {}
-                Ok(false) => lost("the session no longer holds the lock"),
-                Err(e) if connection_lost(&e) => lost(&e.to_string()),
+            // A check that hangs (a half-open socket) is as lost as one that fails: no sweep
+            // may meanwhile judge this run's databases by a lock it cannot prove held.
+            _ = ping.tick() => match timeout(CHECK_TIMEOUT, holds_owner_lock(&mut conn, key)).await {
+                Err(_) => lost("checking the lock timed out"),
+                Ok(Ok(true)) => {}
+                Ok(Ok(false)) => lost("the session no longer holds the lock"),
+                Ok(Err(e)) if connection_lost(&e) => lost(&e.to_string()),
                 // Some other failure of this one query: the lock is still held as long as the
                 // session is; the next tick checks again.
-                Err(e) => match conn.ping().await {
-                    Ok(()) => {
+                Ok(Err(e)) => match timeout(CHECK_TIMEOUT, conn.ping()).await {
+                    Ok(Ok(())) => {
                         let _ = writeln!(
                             std::io::stderr(),
                             "warning: checking the scratch owner lock failed ({e}); retrying"
                         );
                     }
-                    Err(ping) => lost(&format!("{e}; ping: {ping}")),
+                    Ok(Err(ping)) => lost(&format!("{e}; ping: {ping}")),
+                    Err(_) => lost(&format!("{e}; ping timed out")),
                 },
             },
         }

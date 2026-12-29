@@ -41,8 +41,13 @@ the SPA's; `make verify` runs all of them after the linters.
   nobody holds it — also another checkout's template, deliberately: it is cheap to rebuild, and
   that checkout's next run does so. Only templates carrying the comment
   `switchyard-test-template:v2` are ever swept: a template built before that marker may be cloned
-  by older code that takes no use lock. Unmarked templates and names without an owner (before
-  #34, `api2mcp_*`) are left to `make test-db-clean`,
+  by older code that takes no use lock. Older code may clone a marked template of its own
+  fingerprint as well, so **no stale template is swept while any legacy scratch database exists**
+  (`switchyard_test_<32 hex>` / `switchyard_store_test_<32 hex>`, no owner: what such a run
+  creates and leaves behind); the run logs a note instead. Run `make test-db-clean` once after
+  #34 lands, when no test run is active. What remains open is an older-code run between finding
+  its template and creating its first scratch database. Unmarked templates and names without an
+  owner (before #34, `api2mcp_*`) are left to `make test-db-clean`,
   which drops every test database including a live run's — run it only when no test run is
   active. Advisory locks are per session, so `TEST_DATABASE_URL` must reach Postgres directly
   (or through a session-mode pooler), never a transaction-mode pooler.
