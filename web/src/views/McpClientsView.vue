@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Delegation: the MCP clients you consented to (an MCP grant, 2b). Revoking one ends it at once.
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { errorMessage, grantsApi } from "@/api";
 import type { GrantView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
@@ -14,12 +14,10 @@ import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter } from "@/composables/useListFilter";
 import { fieldFacet } from "@/lib/facets";
 import { dangerButtonClass } from "@/lib/formStyle";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const grants = ref<GrantView[]>([]);
-const { loading, error, load } = useLatestLoad(() => grantsApi.listMcp(), (v) => (grants.value = v), { loading: true });
-useRefreshOnReturn(() => load(true));
+const { loading, error, load } = useViewLoad((o) => grantsApi.listMcp(o), (v) => (grants.value = v), { loading: true });
 
 async function revoke(id: string): Promise<void> {
   try {
@@ -30,7 +28,6 @@ async function revoke(id: string): Promise<void> {
   }
 }
 
-onMounted(() => load());
 
 const clientName = (g: GrantView) => g.client_name ?? "unknown client";
 const { filter, rows } = useListFilter(computed(() => grants.value), {

@@ -1,3 +1,4 @@
+import { held } from "@/test/held";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, endpointsApi, type EndpointView, type PlanView } from "@/api";
@@ -30,13 +31,13 @@ describe("endpoint plans (#47)", () => {
   it("a forced read joining a quiet one in flight still shows its failure", async () => {
     const g = gatedPlan();
     const store = useEndpointPlanStore();
-    const first = store.fetchPlan("a");
+    const first = held(() => store.fetchPlan("a"));
     g.pending[0]!.resolve(plan("a"));
     await first;
 
     later();
     refreshOnReturn(); // quiet read in flight
-    const forced = store.fetchPlan("a", true);
+    const forced = held(() => store.fetchPlan("a", true));
     expect(g.read).toHaveBeenCalledTimes(2);
     g.pending[1]!.reject(new Error("offline"));
     await forced;
@@ -46,7 +47,7 @@ describe("endpoint plans (#47)", () => {
   it("a quiet refresh keeps the plan on a transient failure", async () => {
     const g = gatedPlan();
     const store = useEndpointPlanStore();
-    const first = store.fetchPlan("a");
+    const first = held(() => store.fetchPlan("a"));
     g.pending[0]!.resolve(plan("a", 2));
     await first;
     invalidateLists();
@@ -59,7 +60,7 @@ describe("endpoint plans (#47)", () => {
   it("a quiet refresh the server refuses drops the old tools and shows why", async () => {
     const g = gatedPlan();
     const store = useEndpointPlanStore();
-    const first = store.fetchPlan("a");
+    const first = held(() => store.fetchPlan("a"));
     g.pending[0]!.resolve(plan("a", 2));
     await first;
     invalidateLists(); // e.g. an approval broke the endpoint
@@ -72,7 +73,7 @@ describe("endpoint plans (#47)", () => {
   it("an invalidation during a read reads the plan once more", async () => {
     const g = gatedPlan();
     const store = useEndpointPlanStore();
-    const first = store.fetchPlan("a");
+    const first = held(() => store.fetchPlan("a"));
     invalidateLists();
     g.pending[0]!.resolve(plan("a"));
     await settle();
@@ -85,7 +86,7 @@ describe("endpoint plans (#47)", () => {
   it("a 404 drops the plan and later refreshes leave it alone", async () => {
     const g = gatedPlan();
     const store = useEndpointPlanStore();
-    const first = store.fetchPlan("a");
+    const first = held(() => store.fetchPlan("a"));
     g.pending[0]!.resolve(plan("a"));
     await first;
     invalidateLists();
@@ -105,8 +106,8 @@ describe("endpoint plans (#47)", () => {
     const read = vi.spyOn(endpointsApi, "plan").mockResolvedValue(plan("a"));
     const endpoints = useEndpointsStore();
     const plans = useEndpointPlanStore();
-    await endpoints.fetchList();
-    await plans.fetchPlan("a");
+    await held(() => endpoints.fetchList());
+    await held(() => plans.fetchPlan("a"));
 
     await endpoints.remove("a");
     await settle();

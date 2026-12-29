@@ -2,7 +2,7 @@
 // Plugins (roadmap Fáze 5): the built-in catalog joined with what is installed. Every member
 // reads; installing, updating and uninstalling are an admin's (on the plugin's page), and so is
 // tagging an installed plugin (#53; `TagEditor` only offers the edit to an admin).
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { pluginsApi, type PluginSummary } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
@@ -14,13 +14,10 @@ import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import { pluginBadges } from "@/lib/plugins";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const plugins = ref<PluginSummary[]>([]);
-const { loading, error, load } = useLatestLoad(() => pluginsApi.list(), (v) => (plugins.value = v), { loading: true });
-useRefreshOnReturn(() => load(true));
-onMounted(() => load());
+const { loading, error, load } = useViewLoad((o) => pluginsApi.list(o), (v) => (plugins.value = v), { loading: true });
 
 const { filter, rows } = useListFilter(computed(() => plugins.value), {
   text: (p: PluginSummary) => [p.slug, p.description],

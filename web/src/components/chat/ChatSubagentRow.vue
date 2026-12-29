@@ -1,10 +1,14 @@
 <script setup lang="ts">
 // A subagent of the chat (Fáze 8): folded into one line — its name, how many tools it called,
 // whether it succeeded — expandable one level to its tool calls and text.
+import { computed } from "vue";
+import { toolOutputView } from "@/lib/chat";
 import type { ChatRow } from "@/lib/chat";
+import CodeBlock from "@/components/code/CodeBlock.vue";
 import ChatToolRow from "./ChatToolRow.vue";
 
-defineProps<{ row: Extract<ChatRow, { kind: "subagent" }> }>();
+const props = defineProps<{ row: Extract<ChatRow, { kind: "subagent" }> }>();
+const output = computed(() => (props.row.output ? toolOutputView(props.row.output) : null));
 </script>
 
 <template>
@@ -20,7 +24,7 @@ defineProps<{ row: Extract<ChatRow, { kind: "subagent" }> }>();
         <ChatToolRow v-if="r.kind === 'tool'" :row="r" />
         <p v-else class="whitespace-pre-wrap text-ink-dim">{{ r.text }}</p>
       </template>
-      <pre v-if="row.output" class="overflow-auto bg-surface-raised p-2 whitespace-pre-wrap">{{ row.output }}</pre>
+      <CodeBlock v-if="output" :code="output.code" :lang="output.lang" :label="`output · ${output.lang}`" />
     </div>
   </details>
 </template>

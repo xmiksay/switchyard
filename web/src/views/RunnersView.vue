@@ -3,7 +3,7 @@
 // own personal ones. Registering shows the token exactly once, with the command that starts the
 // daemon; revoking or deleting a runner ends its connection and interrupts what it runs. The k8s
 // pool (Fáze 9) is listed too: the environment configures it; revoking it stops it until deleted.
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { errorMessages, runnersApi } from "@/api";
 import type { RunnerRegistered, RunnerView, ScopeKind } from "@/api";
 import { useSessionStore } from "@/stores/session";
@@ -20,8 +20,7 @@ import FormField from "@/components/form/FormField.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
@@ -34,12 +33,10 @@ const labels = ref("");
 const registered = ref<RunnerRegistered | null>(null);
 const busy = ref<string | null>(null);
 
-const { loading, load } = useLatestLoad(() => runnersApi.list(), (v) => (runners.value = v), {
+const { loading, load } = useViewLoad((o) => runnersApi.list(o), (v) => (runners.value = v), {
   loading: true,
   onError: (e) => (errors.value = errorMessages(e)),
 });
-onMounted(() => load());
-useRefreshOnReturn(() => load(true));
 
 function runnerState(r: RunnerView): string {
   return r.revoked ? "revoked" : r.online ? "online" : "offline";

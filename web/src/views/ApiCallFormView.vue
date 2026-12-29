@@ -6,7 +6,6 @@ import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
-import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import type { PackApiCall, PackProjectionField } from "@/api";
 import { useApiCallsStore } from "@/stores/apiCalls";
@@ -31,8 +30,7 @@ import type { ScopeKind } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
-const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("api_call");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("api_call");
 const store = useApiCallsStore();
 const services = useServicesStore();
 
@@ -69,7 +67,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       form.value = { ...existing };
       scope.value = existing.scope;
       if (existing.body_template !== undefined) {
@@ -142,12 +140,18 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
-      await saveTags(slugInput.value);
-      router.push(`/api-calls/${slugInput.value}`);
+      await finishTags(slugInput.value, {
+        created: true,
+        done: `/api-calls/${slugInput.value}`,
+        edit: `/api-calls/${slugInput.value}/edit`,
+      });
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
-      await saveTags(props.slug);
-      router.push(`/api-calls/${props.slug}`);
+      await finishTags(props.slug, {
+        created: false,
+        done: `/api-calls/${props.slug}`,
+        edit: `/api-calls/${props.slug}/edit`,
+      });
     }
   } catch (e) {
     errors.value = errorMessages(e);

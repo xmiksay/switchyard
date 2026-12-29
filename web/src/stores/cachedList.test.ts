@@ -1,3 +1,4 @@
+import { held } from "@/test/held";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endpointsApi, servicesApi, type EndpointView, type ServiceView } from "@/api";
@@ -32,18 +33,18 @@ describe("cached lists (#47)", () => {
   it("a list loaded once shows a new server item after the next mount's fetchList", async () => {
     const list = vi.spyOn(endpointsApi, "list").mockResolvedValueOnce([ep("a")]);
     const store = useEndpointsStore();
-    await store.fetchList();
+    await held(() => store.fetchList());
     expect(store.items.map((e) => e.slug)).toEqual(["a"]);
 
     list.mockResolvedValueOnce([ep("a"), ep("b")]);
-    await store.fetchList();
+    await held(() => store.fetchList());
     expect(store.items.map((e) => e.slug)).toEqual(["a", "b"]);
   });
 
   it("a list loaded once shows a new server item after the tab comes back", async () => {
     const list = vi.spyOn(endpointsApi, "list").mockResolvedValueOnce([ep("a")]);
     const store = useEndpointsStore();
-    await store.fetchList();
+    await held(() => store.fetchList());
 
     list.mockResolvedValueOnce([ep("a"), ep("b")]);
     later();
@@ -55,7 +56,7 @@ describe("cached lists (#47)", () => {
   it("the tab coming back skips a list read moments ago, a write never does", async () => {
     const list = vi.spyOn(endpointsApi, "list").mockResolvedValue([ep("a")]);
     const store = useEndpointsStore();
-    await store.fetchList();
+    await held(() => store.fetchList());
     refreshOnReturn();
     await settle();
     expect(list).toHaveBeenCalledTimes(1);
@@ -68,12 +69,12 @@ describe("cached lists (#47)", () => {
     const g = gatedList<EndpointView>();
     vi.spyOn(endpointsApi, "list").mockImplementation(g.list);
     const store = useEndpointsStore();
-    const first = store.fetchList();
+    const first = held(() => store.fetchList());
     expect(store.loading).toBe(true);
     g.pending[0]!.resolve([ep("a")]);
     await first;
 
-    const again = store.fetchList();
+    const again = held(() => store.fetchList());
     expect(store.loading).toBe(false);
     expect(store.items.map((e) => e.slug)).toEqual(["a"]);
     g.pending[1]!.resolve([ep("a"), ep("b")]);
@@ -84,9 +85,9 @@ describe("cached lists (#47)", () => {
   it("a failed refresh keeps the good list and shows no error", async () => {
     const list = vi.spyOn(endpointsApi, "list").mockResolvedValueOnce([ep("a")]);
     const store = useEndpointsStore();
-    await store.fetchList();
+    await held(() => store.fetchList());
     list.mockRejectedValueOnce(new Error("offline"));
-    await store.fetchList();
+    await held(() => store.fetchList());
     expect(store.items.map((e) => e.slug)).toEqual(["a"]);
     expect(store.error).toBeNull();
   });
@@ -94,7 +95,7 @@ describe("cached lists (#47)", () => {
   it("a first load that fails shows its error", async () => {
     vi.spyOn(endpointsApi, "list").mockRejectedValueOnce(new Error("offline"));
     const store = useEndpointsStore();
-    await store.fetchList();
+    await held(() => store.fetchList());
     expect(store.error).not.toBeNull();
     expect(store.loaded).toBe(false);
   });
@@ -103,8 +104,8 @@ describe("cached lists (#47)", () => {
     const g = gatedList<EndpointView>();
     vi.spyOn(endpointsApi, "list").mockImplementation(g.list);
     const store = useEndpointsStore();
-    const a = store.fetchList();
-    const b = store.fetchList();
+    const a = held(() => store.fetchList());
+    const b = held(() => store.fetchList());
     g.pending[0]!.resolve([ep("a")]);
     await Promise.all([a, b]);
     expect(g.list).toHaveBeenCalledTimes(1);
@@ -116,7 +117,7 @@ describe("cached lists (#47)", () => {
     installRefreshOnReturn(win, doc);
     const list = vi.spyOn(endpointsApi, "list").mockResolvedValue([ep("a")]);
     const store = useEndpointsStore();
-    await store.fetchList();
+    await held(() => store.fetchList());
     later();
 
     doc.dispatchEvent(new Event("visibilitychange")); // hidden: the tab left
@@ -134,7 +135,7 @@ describe("cached lists (#47)", () => {
     const g = gatedList<EndpointView>();
     vi.spyOn(endpointsApi, "list").mockImplementation(g.list);
     const store = useEndpointsStore();
-    const first = store.fetchList();
+    const first = held(() => store.fetchList());
     g.pending[0]!.reject(new Error("offline"));
     await first;
     expect(store.error).not.toBeNull();
@@ -160,7 +161,7 @@ describe("cached lists (#47)", () => {
     vi.spyOn(endpointsApi, "list").mockImplementation(g.list);
     vi.spyOn(endpointsApi, "get").mockResolvedValue(ep("b"));
     const store = useEndpointsStore();
-    const listing = store.fetchList();
+    const listing = held(() => store.fetchList());
     await store.fetchOne("b");
     g.pending[0]!.resolve([ep("a"), ep("b")]);
     await listing;
@@ -172,7 +173,7 @@ describe("cached lists (#47)", () => {
     const endpoints = vi.spyOn(endpointsApi, "list").mockResolvedValueOnce([ep("a")]);
     const services = vi.spyOn(servicesApi, "list").mockResolvedValueOnce([svc("s")]);
     const epStore = useEndpointsStore();
-    await epStore.fetchList();
+    await held(() => epStore.fetchList());
     useServicesStore(); // created, never loaded
 
     endpoints.mockResolvedValueOnce([ep("a"), ep("b")]);
@@ -186,7 +187,7 @@ describe("cached lists (#47)", () => {
     const g = gatedList<EndpointView>();
     vi.spyOn(endpointsApi, "list").mockImplementation(g.list);
     const store = useEndpointsStore();
-    const first = store.fetchList();
+    const first = held(() => store.fetchList());
     invalidateLists(); // e.g. approved while the read was in flight
     g.pending[0]!.resolve([ep("a")]);
     await settle();
@@ -201,11 +202,11 @@ describe("cached lists (#47)", () => {
     vi.spyOn(endpointsApi, "list").mockImplementation(g.list);
     vi.spyOn(endpointsApi, "create").mockResolvedValue(ep("new"));
     const store = useEndpointsStore();
-    const first = store.fetchList();
+    const first = held(() => store.fetchList());
     g.pending[0]!.resolve([]);
     await first;
 
-    const stale = store.fetchList();
+    const stale = held(() => store.fetchList());
     await store.create("new", {} as never);
     expect(store.items.map((e) => e.slug)).toEqual(["new"]);
     g.pending[1]!.resolve([]); // read before the create

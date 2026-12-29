@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import { canWrite } from "@/lib/scope";
 import { formatCost } from "@/lib/format";
+import { runtimeLabel } from "@/lib/agents";
 import { useSessionStore } from "@/stores/session";
 import { useAgentsStore } from "@/stores/agents";
 import PageHeader from "@/components/PageHeader.vue";
@@ -62,7 +63,7 @@ async function remove(apply = false): Promise<void> {
         <FieldRow label="tags"><TagEditor kind="agent" :object-key="agent.slug" :tags="agent.tags" :item="agent" @saved="() => store.fetchOne(props.slug)" /></FieldRow>
         <FieldRow v-if="agent.description" label="description">{{ agent.description }}</FieldRow>
         <FieldRow label="runs">
-          <span class="text-xs">Claude Code on a runner with labels
+          <span class="text-xs">{{ runtimeLabel(agent.runtime) }} on a runner with labels
             <span class="font-mono">{{ agent.runner.labels.join(", ") || "any" }}</span><template v-if="agent.runner.image">, image
               <span class="font-mono">{{ agent.runner.image }}</span></template>; endpoints
             <span class="font-mono">{{ (agent.endpoints ?? []).join(", ") || "none" }}</span></span>
@@ -72,6 +73,7 @@ async function remove(apply = false): Promise<void> {
         </FieldRow>
         <FieldRow label="skills"><span class="font-mono text-xs">{{ (agent.skills ?? []).join(", ") || "—" }}</span></FieldRow>
         <FieldRow label="scope variables"><span class="font-mono text-xs">{{ (agent.vars ?? []).join(", ") || "—" }}</span></FieldRow>
+        <FieldRow label="runtime"><span class="text-xs">{{ runtimeLabel(agent.runtime) }}</span></FieldRow>
         <FieldRow label="mode">
           <span class="text-xs">{{ agent.mode ?? "oneshot" }}<template v-if="agent.mode === 'session'"> — idle {{ (agent.idle_timeout_ms ?? 0) / 1000 }} s, workspace kept {{ ((agent.workspace_ttl_ms ?? 86400000) / 3600000).toFixed(1) }} h</template></span>
         </FieldRow>

@@ -2,8 +2,8 @@
 // stays open, and a write or a Changes decision here moves other lists too (a space write re-pins
 // dependents, an approval materializes a whole set). Stores register how to revalidate themselves
 // by id (a new Pinia instance replaces the entry); a mounted view may register its own loader.
-// Nothing here knows a store, so the stores and the views can both reach it.
-import { inBackground } from "@/api/client";
+// Nothing here knows a store, so the stores and the views can both reach it. A store refreshes
+// only while a mounted view holds it (`stores/cachedValue`); the others are marked stale.
 
 /** Why a refresh was asked: a write or Changes decision here (`write`, always re-read — the
  * server moved for sure), or the tab came back (`return`, re-read unless read just now). */
@@ -25,12 +25,13 @@ export function registerList(id: string, refresh: Refresh): void {
 }
 
 /** After any create, update, delete, save-and-apply or Changes decision: every cached list may
- * have moved, so each one that was loaded refreshes in the background. */
+ * have moved, so each one a mounted view holds refreshes in the background, the rest go stale. */
 export function invalidateLists(reason: RefreshReason = "write"): void {
   for (const refresh of lists.values()) refresh(reason);
 }
 
-/** Registers a mounted view's own loader for focus refreshes; returns its removal. */
+/** Registers a mounted view's own loader for focus refreshes; returns its removal. The loader
+ * reads in the background (`ReadOpts.background`): a 401 there fails quietly. */
 export function addViewRefresh(refresh: () => unknown): () => void {
   views.add(refresh);
   return () => views.delete(refresh);
@@ -40,15 +41,13 @@ export function addViewRefresh(refresh: () => unknown): () => void {
 const COALESCE_MS = 1000;
 let lastRefresh = -Infinity;
 
-/** The tab came back: revalidate every loaded list and every mounted view's loader, once. These
+/** The tab came back: revalidate every held list and every mounted view's loader, once. These
  * are background reads — a 401 among them fails quietly instead of leaving the page. */
 export function refreshOnReturn(now = Date.now()): void {
   if (now - lastRefresh < COALESCE_MS) return;
   lastRefresh = now;
-  inBackground(() => {
-    invalidateLists("return");
-    for (const refresh of views) refresh();
-  });
+  invalidateLists("return");
+  for (const refresh of views) refresh();
 }
 
 const installed: Array<() => void> = [];

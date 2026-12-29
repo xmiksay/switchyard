@@ -3,7 +3,7 @@
 // its process receives in `vars`. The value is write-only: once saved it is never shown again —
 // replace or delete it. The space's are admin's; your personal ones are yours. Not versioned.
 // Tags (#53) go by `varTagKey` (`space:NAME` / `personal:NAME`), with the same rights.
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { errorMessages, varsApi } from "@/api";
 import type { ScopeKind, VarView } from "@/api";
 import { useSessionStore } from "@/stores/session";
@@ -20,8 +20,7 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
 import { mayWriteVar, updatedByLabel, varTagKey } from "@/lib/vars";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
@@ -33,12 +32,10 @@ const value = ref("");
 const scope = ref<ScopeKind>("personal");
 const busy = ref<string | null>(null);
 
-const { loading, load } = useLatestLoad(() => varsApi.list(), (v) => (vars.value = v), {
+const { loading, load } = useViewLoad((o) => varsApi.list(o), (v) => (vars.value = v), {
   loading: true,
   onError: (e) => (errors.value = errorMessages(e)),
 });
-onMounted(() => load());
-useRefreshOnReturn(() => load(true));
 
 const { filter, rows } = useListFilter(computed(() => vars.value), {
   text: (v: VarView) => [v.name],

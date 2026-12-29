@@ -47,6 +47,26 @@ export function scriptTextProblems(text: string): string[] {
   return problems;
 }
 
+// `<<EOF`, `<<-EOF`, `<< 'EOF'`, `<<"EOF"` — not the here-string `<<<`.
+const HEREDOC = /(^|[^<])<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\2/;
+
+/** The editor lines that read as continuing onto the next one — a trailing `\` or a heredoc —
+ * which the text editor's one-line-one-item rule splits apart: the runner runs (and echoes) each
+ * item on its own, so the next line is never part of it. Numbered by editor line. */
+export function splitItemWarnings(text: string): string[] {
+  const warnings: string[] = [];
+  text.split("\n").forEach((line, i) => {
+    const n = i + 1;
+    if (/\\\s*$/.test(line)) {
+      warnings.push(`line ${n} ends with \\, but each line runs as a separate item: the next line does not continue it`);
+    }
+    if (HEREDOC.test(line)) {
+      warnings.push(`line ${n} starts a heredoc, but each line runs as a separate item: the lines after it are not its body`);
+    }
+  });
+  return warnings;
+}
+
 /** A script with an item spanning lines (a heredoc, a multi-line `if … fi`): one line per item in
  * a text editor would split it, so it is edited as a list. */
 export function hasMultiLineItem(script: string[]): boolean {

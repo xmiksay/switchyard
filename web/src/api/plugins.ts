@@ -1,6 +1,7 @@
 // `/api/plugins*` — mirrors `src/server/api/plugins{,_views}.rs` (roadmap Fáze 5). A token config
 // is write-only: its value goes out in an apply body and only `has_value` ever comes back.
 import { api } from "./client";
+import type { ReadOpts } from "./client";
 import type { ObjectKind } from "./changes";
 import type { Verify } from "./triggers";
 
@@ -92,7 +93,7 @@ export interface PluginPreset {
 const enc = encodeURIComponent;
 
 export const pluginsApi = {
-  list: (): Promise<PluginSummary[]> => api.get("/api/plugins"),
+  list: (opts?: ReadOpts): Promise<PluginSummary[]> => api.get("/api/plugins", opts),
   get: (slug: string): Promise<PluginDetail> => api.get(`/api/plugins/${enc(slug)}`),
   presets: (): Promise<PluginPreset[]> => api.get("/api/plugins/presets"),
   apply: (slug: string, body: PluginApplyBody, dryRun: boolean): Promise<PluginApplyReport> =>

@@ -6,12 +6,11 @@
 import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import type { AgentSpec, ScopeKind, SetupStep, SubagentSpec } from "@/api";
 import { useAgentsStore } from "@/stores/agents";
 import { useSessionStore } from "@/stores/session";
-import { blankAgent, unknownPlaceholders } from "@/lib/agents";
+import { AGENT_RUNTIMES, DEFAULT_RUNTIME, blankAgent, unknownPlaceholders } from "@/lib/agents";
 import { imageProblems, runnerOf } from "@/lib/runnerImage";
 import { slugError } from "@/lib/slug";
 import PageHeader from "@/components/PageHeader.vue";
@@ -27,8 +26,7 @@ import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
-const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("agent");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("agent");
 const store = useAgentsStore();
 const session = useSessionStore();
 const roles = session.me?.roles ?? [];
@@ -54,7 +52,7 @@ const placeholderProblems = computed(() =>
 );
 
 function load(a: AgentSpec): void {
-  form.value = { ...a, mode: a.mode ?? "oneshot" };
+  form.value = { ...a, mode: a.mode ?? "oneshot", runtime: a.runtime ?? DEFAULT_RUNTIME };
   json.value = {
     schema: formatStructured(a.output_schema ?? {}),
     setup: formatStructured(a.setup ?? []),
@@ -75,7 +73,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       load(existing);
       scope.value = existing.scope;
     }
@@ -124,8 +122,11 @@ async function submit(apply = false): Promise<void> {
     const slug = props.mode === "create" ? slugInput.value : props.slug!;
     if (props.mode === "create") await store.create(slug, { ...form.value, scope: scope.value }, { apply });
     else await store.update(slug, form.value, { apply });
-    await saveTags(slug);
-    router.push(`/agents/${slug}`);
+    await finishTags(slug, {
+      created: props.mode === "create",
+      done: `/agents/${slug}`,
+      edit: `/agents/${slug}/edit`,
+    });
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {
@@ -159,6 +160,11 @@ async function submit(apply = false): Promise<void> {
             <select v-model="scope" :class="fieldClass">
               <option value="space">space (approved, space runners)</option>
               <option value="personal">personal (your runners)</option>
+            </select>
+          </FormField>
+          <FormField label="runtime">
+            <select v-model="form.runtime" :class="fieldClass">
+              <option v-for="r in AGENT_RUNTIMES" :key="r.value" :value="r.value">{{ r.label }}</option>
             </select>
           </FormField>
           <FormField label="model" required><input v-model="form.model" class="font-mono" :class="fieldClass" /></FormField>

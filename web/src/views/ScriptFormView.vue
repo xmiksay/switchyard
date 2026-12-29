@@ -5,7 +5,6 @@ import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
-import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import type { PackScript } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
@@ -29,13 +28,14 @@ import { accessTone, declaredAccess } from "@/lib/tone";
 import StatusPill from "@/components/StatusPill.vue";
 import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
+import { markFromState } from "@/lib/editor/marks";
+import type { EditorMark } from "@/lib/editor/marks";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { Access, ScopeKind } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
-const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("script");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("script");
 const store = useScriptsStore();
 const instances = useInstancesStore();
 const endpoints = useEndpointsStore();
@@ -66,17 +66,21 @@ const form = ref<PackScript>(blank());
 const submitting = ref(false);
 const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
+// A failed test's position, handed over by the test panel's "show in editor" (#59).
+const marks = ref<EditorMark[]>([]);
 
 onMounted(async () => {
   await Promise.all([instances.fetchList(), endpoints.fetchList(), commands.fetchList()]);
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       // Absent on the wire means write; keep it explicit so a read → write edit sends "write".
       form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
       schemaText.value = formatStructured(existing.output_schema);
+      const mark = markFromState(window.history.state);
+      marks.value = mark ? [mark] : [];
     }
     loading.value = false;
   } else {
@@ -113,12 +117,18 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
-      await saveTags(slugInput.value);
-      router.push(`/scripts/${slugInput.value}`);
+      await finishTags(slugInput.value, {
+        created: true,
+        done: `/scripts/${slugInput.value}`,
+        edit: `/scripts/${slugInput.value}/edit`,
+      });
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
-      await saveTags(props.slug);
-      router.push(`/scripts/${props.slug}`);
+      await finishTags(props.slug, {
+        created: false,
+        done: `/scripts/${props.slug}`,
+        edit: `/scripts/${props.slug}/edit`,
+      });
     }
   } catch (e) {
     errors.value = errorMessages(e);
@@ -227,9 +237,14 @@ async function submit(apply = false): Promise<void> {
       </DetailSection>
 
       <DetailSection title="source">
+        <p v-if="marks[0]" class="mb-2 text-xs text-error" role="note">
+          the last test failed at line {{ marks[0].line }}<template v-if="marks[0].column">, column {{ marks[0].column }}</template>:
+          {{ marks[0].message }}
+        </p>
         <CodeEditor
           v-model="form.source"
           lang="rune"
+          :marks="marks"
           :rows="16"
           label="source"
           :placeholder="SOURCE_PLACEHOLDER"

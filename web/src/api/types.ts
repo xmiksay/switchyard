@@ -327,6 +327,8 @@ export interface MeView {
   can_apply: boolean;
   /** The k8s pool is configured (Fáze 9): a definition's `runner.image` can run. */
   k8s: boolean;
+  /** Personal runners are on (`SY_PERSONAL_RUNNERS`): an owner manages — and tags — their own. */
+  personal_runners: boolean;
 }
 
 // --- GET /api/grants?kind=mcp ------------------------------------------------------------------

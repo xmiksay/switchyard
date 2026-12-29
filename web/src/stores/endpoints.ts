@@ -28,14 +28,15 @@ export const useEndpointPlanStore = defineStore("endpointPlan", () => {
   function entry(slug: string): PlanEntry {
     let e = entries.get(slug);
     if (!e) {
-      e = cachedValue<PlanView | null>(() => endpointsApi.plan(slug), null, planFailure);
+      e = cachedValue<PlanView | null>((o) => endpointsApi.plan(slug, o), null, planFailure);
       entries.set(slug, e);
     }
     return e;
   }
 
-  /** Always re-reads, one request per slug at a time. `force`: a screen that shows this plan's
-   * error — a transient failure shows too, even over a plan already held. */
+  /** Always re-reads, one request per slug at a time; from a component, it keeps the plan fresh
+   * while that component is mounted. `force`: a screen that shows this plan's error — a
+   * transient failure shows too, even over a plan already held. */
   function fetchPlan(slug: string, force = false): Promise<void> {
     return entry(slug).fetch(force ? "force" : "mount");
   }

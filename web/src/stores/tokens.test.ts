@@ -1,3 +1,4 @@
+import { held } from "@/test/held";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endpointsApi, tokensApi, type EndpointView, type TokenCreateResponse } from "@/api";
@@ -19,9 +20,9 @@ describe("tokens store", () => {
     const tokens = vi.spyOn(tokensApi, "list").mockResolvedValue([]);
     vi.spyOn(tokensApi, "create").mockResolvedValue({ id: "t1" } as TokenCreateResponse);
     vi.spyOn(tokensApi, "revoke").mockResolvedValue(undefined);
-    await useEndpointsStore().fetchList();
+    await held(() => useEndpointsStore().fetchList());
     const store = useTokensStore();
-    await store.fetchList();
+    await held(() => store.fetchList());
 
     await store.create({ label: "x", endpoints: [], control_plane: false, expires_in_days: null });
     await settle();

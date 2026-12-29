@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { hasMultiLineItem, isReserved, scriptItemProblems, scriptLines, scriptTextProblems, variableProblems } from "./commandScript";
+import {
+  hasMultiLineItem,
+  isReserved,
+  scriptItemProblems,
+  scriptLines,
+  scriptTextProblems,
+  splitItemWarnings,
+  variableProblems,
+} from "./commandScript";
 
 describe("script problems", () => {
   it("accepts a plain command", () => {
@@ -17,6 +25,21 @@ describe("script problems", () => {
     for (const p of [scriptTextProblems(""), scriptTextProblems(" \n\t\n"), scriptItemProblems([])]) {
       expect(p).toEqual(["the script needs at least one line"]);
     }
+  });
+
+  it("warns about a line that reads as continuing onto the next one", () => {
+    const w = splitItemWarnings('apt-get install \\\n  curl\ncat <<EOF\nhello\nEOF\ncat <<- \'END\'\nx <<"B"');
+    expect(w).toEqual([
+      "line 1 ends with \\, but each line runs as a separate item: the next line does not continue it",
+      "line 3 starts a heredoc, but each line runs as a separate item: the lines after it are not its body",
+      "line 6 starts a heredoc, but each line runs as a separate item: the lines after it are not its body",
+      "line 7 starts a heredoc, but each line runs as a separate item: the lines after it are not its body",
+    ]);
+    expect(splitItemWarnings("echo a \\  ")).toHaveLength(1);
+  });
+
+  it("does not warn about a here-string, a shift or an escaped character mid-line", () => {
+    expect(splitItemWarnings('cat <<< "$x"\necho $((1<<2))\necho a\\ b\necho "<<"')).toEqual([]);
   });
 
   it("knows a script with an item spanning lines", () => {

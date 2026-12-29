@@ -2,6 +2,7 @@
 // `src/server/api/vars.rs`. A scope's secret variables: the value is write-only (no response
 // ever carries it), a write counts at once (space: admin; personal: its owner).
 import { api } from "./client";
+import type { ReadOpts } from "./client";
 import type { ScopeKind } from "./types";
 
 export interface VarView {
@@ -20,7 +21,7 @@ export function varPath(name: string, scope: ScopeKind): string {
 }
 
 export const varsApi = {
-  list: (): Promise<VarView[]> => api.get("/api/vars"),
+  list: (opts?: ReadOpts): Promise<VarView[]> => api.get("/api/vars", opts),
   set: (name: string, scope: ScopeKind, value: string): Promise<VarView> => api.put(varPath(name, scope), { value }),
   remove: (name: string, scope: ScopeKind): Promise<void> => api.delete(varPath(name, scope)),
 };

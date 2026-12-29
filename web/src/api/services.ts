@@ -1,10 +1,10 @@
 // `GET/POST/PUT/DELETE /api/services[/{slug}]` — mirrors `src/server/api/services.rs`.
 import { api, writePath } from "./client";
-import type { WriteOpts } from "./client";
+import type { ReadOpts, WriteOpts } from "./client";
 import type { Creatable, PackService, ServiceView } from "./types";
 
 export const servicesApi = {
-  list: (): Promise<ServiceView[]> => api.get("/api/services"),
+  list: (opts?: ReadOpts): Promise<ServiceView[]> => api.get("/api/services", opts),
   get: (slug: string): Promise<ServiceView> => api.get(`/api/services/${encodeURIComponent(slug)}`),
   // Seam for the next agent: wire these into a "New service" / "Edit" form.
   create: (slug: string, def: Creatable<PackService>, opts?: WriteOpts): Promise<ServiceView> =>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The setup a command or agent run was given (#51), step by step, with how each ended on the
 // runner: a checkout's commit, exit code and duration. A step without a result is still to come
-// while the run is live, and "not run" once it ended (an earlier step failed, the run ended first).
+// while the run is live, and "not run" once it ended (an earlier step failed, the run ended first);
+// the one running when the run was stopped reads "interrupted" (the server's mark).
 import { computed } from "vue";
 import type { RunSetupInput, RunStatus } from "@/api";
 import { formatMillis } from "@/lib/format";

@@ -7,12 +7,12 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { errorMessage } from "@/api";
-import type { Creatable, WriteOpts } from "@/api";
+import type { Creatable, ReadOpts, ScopeKind, WriteOpts } from "@/api";
 import { invalidateLists } from "@/lib/freshness";
 import { cachedList } from "./cachedList";
 
 export interface SlugResourceApi<T> {
-  list(): Promise<T[]>;
+  list(opts?: ReadOpts): Promise<T[]>;
   get(slug: string): Promise<T>;
 }
 
@@ -39,12 +39,12 @@ function upsert<T extends { slug: string }>(list: T[], item: T): T[] {
  * which a store-level string would collapse. The caller (the form) owns its own submit/error UI
  * state; this store only owns the resulting cache mutation once a write actually succeeds.
  */
-export function createResourceStore<T extends { slug: string }, D>(
+export function createResourceStore<T extends { slug: string; scope?: ScopeKind }, D>(
   id: string,
   resource: WritableResourceApi<T, D>,
 ) {
   return defineStore(id, () => {
-    const { items, loaded, loading, error, fetchList, mutate, patch } = cachedList<T>(id, () => resource.list());
+    const { items, loaded, loading, error, fetchList, mutate, patch } = cachedList<T>(id, (o) => resource.list(o));
 
     const detailLoading = ref(false);
     const detailError = ref<string | null>(null);
@@ -85,9 +85,12 @@ export function createResourceStore<T extends { slug: string }, D>(
       return item;
     }
 
+    /** A space delete without `apply` only proposes a tombstone: the live object (an endpoint's
+     * plan too) stays until approval, and the refresh shows it pending `deleted`. */
     async function remove(slug: string, opts?: WriteOpts): Promise<void> {
+      const proposal = !opts?.apply && items.value.find((i) => i.slug === slug)?.scope === "space";
       await resource.remove(slug, opts);
-      mutate((list) => list.filter((i) => i.slug !== slug));
+      if (!proposal) mutate((list) => list.filter((i) => i.slug !== slug));
       invalidateLists();
     }
 

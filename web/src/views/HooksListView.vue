@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Hooks (roadmap Fáze 3): inbound webhooks starting an approved script. Space hooks are the
 // admin's; everyone reads them.
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { hooksApi } from "@/api";
 import type { HookView } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
@@ -17,13 +17,10 @@ import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import { writeButtonClass } from "@/lib/formStyle";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const hooks = ref<HookView[]>([]);
-const { loading, error, load } = useLatestLoad(() => hooksApi.list(), (v) => (hooks.value = v), { loading: true });
-useRefreshOnReturn(() => load(true));
-onMounted(() => load());
+const { loading, error, load } = useViewLoad((o) => hooksApi.list(o), (v) => (hooks.value = v), { loading: true });
 
 const { filter, rows } = useListFilter(computed(() => hooks.value), {
   text: (r: HookView) => [r.slug, r.script ?? "", r.description ?? ""],

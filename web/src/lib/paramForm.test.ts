@@ -25,8 +25,22 @@ describe("paramForm", () => {
 
   it("converts typed text and refuses what is not a number", () => {
     const params = [p("n", { type: "integer" }), p("x", { type: "number" }), p("tags", { type: "string_array" })];
-    expect(paramValues(params, { n: "7", x: "1.25", tags: " a \n\n b " }).values).toEqual({ n: 7, x: 1.25, tags: ["a", "b"] });
+    expect(paramValues(params, { n: "7", x: "1.25", tags: "a\n\nb" }).values).toEqual({ n: 7, x: 1.25, tags: ["a", "b"] });
     expect(paramValues(params, { n: "1.5", x: "abc", tags: "" }).errors).toEqual({ n: "not a whole number", x: "not a number" });
+  });
+
+  it("sends values as typed: blanks are a value, only an empty field or line is none", () => {
+    const params = [p("s", { required: true }), p("tags", { type: "string_array" }), p("n", { type: "integer" })];
+    expect(paramValues(params, { s: "  ", tags: " a \n\n  \nb ", n: "" })).toEqual({
+      values: { s: "  ", tags: [" a ", "  ", "b "] },
+      errors: {},
+      warnings: {},
+    });
+    expect(paramValues(params, { s: " x ", tags: "\n", n: " " })).toEqual({
+      values: { s: " x " },
+      errors: { n: "not a whole number" },
+      warnings: {},
+    });
   });
 
   it("omits an empty optional param and refuses an empty required one", () => {

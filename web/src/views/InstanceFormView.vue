@@ -26,7 +26,7 @@ import { toInstanceBody } from "@/lib/instances";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("instance");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("instance");
 const store = useInstancesStore();
 const services = useServicesStore();
 const authorizations = useAuthorizationsStore();
@@ -45,7 +45,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       form.value = toInstanceBody(existing);
       broken.value = existing.broken;
       scope.value = existing.scope;
@@ -83,8 +83,11 @@ async function submit(apply = false): Promise<void> {
     } else if (props.slug) {
       await store.update(props.slug, payload, { apply });
     }
-    await saveTags(props.slug ?? slugInput.value);
-    router.push("/instances");
+    await finishTags(props.slug ?? slugInput.value, {
+      created: props.mode === "create",
+      done: "/instances",
+      edit: `/instances/${props.slug ?? slugInput.value}/edit`,
+    });
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {

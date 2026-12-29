@@ -40,12 +40,15 @@ const ADMIN_TAGGED: ReadonlySet<TagKind> = new Set([
  * May `me` retag this object (#53)? The kind's own write rule: a space object takes `editor` or
  * `admin` (`admin` alone for the admin-managed kinds); a personal one only its owner. An object
  * without a scope (hooks, schedules, plugins) is a space one. A personal variable carries no
- * owner: the list holds only the caller's own, so its owner is always `me`.
+ * owner: the list holds only the caller's own, so its owner is always `me`. A personal runner
+ * needs `SY_PERSONAL_RUNNERS` too (`me.personal_runners`).
  */
 export function canTag(me: MeView | null, kind: TagKind, item: { scope?: ScopeKind; owner_id?: string | null }): boolean {
   if (!me) return false;
   if ((item.scope ?? "space") === "space") return hasAny(me, ADMIN_TAGGED.has(kind) ? ["admin"] : ["editor", "admin"]);
   if (kind === "var") return true;
+  // A personal runner is managed — and tagged — only while personal runners are on.
+  if (kind === "runner" && !me.personal_runners) return false;
   return item.owner_id === me.id;
 }
 

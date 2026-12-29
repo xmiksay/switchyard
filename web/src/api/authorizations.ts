@@ -1,13 +1,13 @@
 // `GET/POST/PUT/DELETE /api/authorizations[/{slug}]`, `POST …/{slug}/revoke` — mirrors
 // `src/server/api/authorizations.rs`. `credential` is write-only.
 import { api, writePath } from "./client";
-import type { WriteOpts } from "./client";
+import type { ReadOpts, WriteOpts } from "./client";
 import type { AuthorizationView, AuthorizationWrite, Creatable } from "./types";
 
 const path = (slug: string): string => `/api/authorizations/${encodeURIComponent(slug)}`;
 
 export const authorizationsApi = {
-  list: (): Promise<AuthorizationView[]> => api.get("/api/authorizations"),
+  list: (opts?: ReadOpts): Promise<AuthorizationView[]> => api.get("/api/authorizations", opts),
   get: (slug: string): Promise<AuthorizationView> => api.get(path(slug)),
   create: (slug: string, def: Creatable<AuthorizationWrite>, opts?: WriteOpts): Promise<AuthorizationView> =>
     api.post(writePath("/api/authorizations", opts), { slug, ...def }),

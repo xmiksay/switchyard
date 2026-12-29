@@ -35,7 +35,7 @@ async function submit(): Promise<void> {
   if (slugProblem.value) return;
   busy.value = true;
   errors.value = [];
-  const body = { name: name.value.trim() || undefined, description: description.value, color: useColor.value ? color.value : null };
+  const body = { name: name.value.trim() || null, description: description.value, color: useColor.value ? color.value : null };
   try {
     if (props.tag) await store.update(props.tag.slug, body);
     else await store.create(slug.value, body);

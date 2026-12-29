@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+// The views that write outside a definition store invalidate the cached lists themselves (#47):
+// a Changes decision, a plugin's uninstall, an authorization's revoke, a space token's mint.
+import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia, type Pinia } from "pinia";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Component } from "vue";
+import { authorizationsApi, changesApi, endpointsApi, externalAppsApi, pluginsApi, tagsApi, tokensApi } from "@/api";
+import type { AuthorizationView, ChangeSetDetail, MeView, PluginDetail, TokenCreateResponse } from "@/api";
+import { registerList, resetFreshness } from "@/lib/freshness";
+import { useSessionStore } from "@/stores/session";
+import AuthorizationFormView from "./AuthorizationFormView.vue";
+import ChangeSetView from "./ChangeSetView.vue";
+import PluginDetailView from "./PluginDetailView.vue";
+import SpaceTokensPanel from "@/components/tokens/SpaceTokensPanel.vue";
+
+const me = { id: "u1", roles: ["admin", "approver"], can_apply: false } as unknown as MeView;
+const stubs = { CodeBlock: true, PluginApplyPanel: true, PluginHooks: true, TagEditor: true, TagChips: true };
+
+let pinia: Pinia;
+let probe: ReturnType<typeof vi.fn>;
+
+async function mountAt(component: Component, path: string, props: Record<string, unknown> = {}) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/:any(.*)", component: { template: "<div />" } }],
+  });
+  await router.push(path);
+  vi.spyOn(router, "push").mockResolvedValue(undefined);
+  useSessionStore().me = me;
+  const w = mount(component, { props, global: { plugins: [router, pinia], stubs } });
+  await flushPromises();
+  return w;
+}
+
+async function click(w: Awaited<ReturnType<typeof mountAt>>, text: string): Promise<void> {
+  const button = w.findAll("button").find((b) => b.text() === text);
+  if (!button) throw new Error(`no button "${text}"`);
+  await button.trigger("click");
+  await flushPromises();
+}
+
+describe("writes outside a store invalidate the cached lists", () => {
+  beforeEach(() => {
+    resetFreshness();
+    pinia = createPinia();
+    setActivePinia(pinia);
+    probe = vi.fn();
+    registerList("probe", probe);
+    vi.spyOn(endpointsApi, "list").mockResolvedValue([]);
+    vi.spyOn(tagsApi, "list").mockResolvedValue([]);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a Changes decision", async () => {
+    const detail = { set_hash: "h1", entries: [], tools: [], error: null, four_eyes: false } as unknown as ChangeSetDetail;
+    vi.spyOn(changesApi, "get").mockResolvedValue(detail);
+    const decide = vi.spyOn(changesApi, "decide").mockResolvedValue(null);
+    const w = await mountAt(ChangeSetView, "/changes/v1", { versionId: "v1" });
+    expect(probe).not.toHaveBeenCalled();
+    await click(w, "approve");
+    expect(decide).toHaveBeenCalledWith("v1", "approve", "h1");
+    expect(probe).toHaveBeenCalledWith("write");
+  });
+
+  it("a plugin's uninstall", async () => {
+    const plugin = {
+      slug: "github",
+      description: "",
+      available_version: "1.0.0",
+      installed: { version: "1.0.0", status: "installed", updated_at: "" },
+      pending_changes: 0,
+      missing_config: [],
+      tags: [],
+      setup: "",
+      manifest: "",
+      config: [],
+      objects: [],
+      hooks: [],
+    } as unknown as PluginDetail;
+    vi.spyOn(pluginsApi, "get").mockResolvedValue(plugin);
+    const uninstall = vi
+      .spyOn(pluginsApi, "uninstall")
+      .mockResolvedValue({ plugin: "github", objects: [], hooks: [], removed: true });
+    const w = await mountAt(PluginDetailView, "/plugins/github", { slug: "github" });
+    await click(w, "uninstall");
+    await click(w, "click again to confirm");
+    expect(uninstall).toHaveBeenCalledWith("github");
+    expect(probe).toHaveBeenCalledWith("write");
+  });
+
+  it("an authorization's revoke", async () => {
+    vi.spyOn(externalAppsApi, "list").mockResolvedValue([]);
+    const existing = {
+      slug: "crm-token",
+      scope: "space",
+      kind: "token",
+      flow: null,
+      app: null,
+      header_name: "Authorization",
+      value_template: "Bearer {token}",
+      placement: "header",
+      expires_at: null,
+      has_credential: true,
+      status: "active",
+      tags: [],
+    } as unknown as AuthorizationView;
+    vi.spyOn(authorizationsApi, "get").mockResolvedValue(existing);
+    const revoke = vi.spyOn(authorizationsApi, "revoke").mockResolvedValue(existing);
+    const w = await mountAt(AuthorizationFormView, "/authorizations/crm-token/edit", { mode: "edit", slug: "crm-token" });
+    await click(w, "revoke");
+    expect(revoke).toHaveBeenCalledWith("crm-token");
+    expect(probe).toHaveBeenCalledWith("write");
+  });
+
+  it("a space token's mint and revoke", async () => {
+    const list = vi.spyOn(tokensApi, "list").mockResolvedValue([
+      { id: "t1", scope: "space", token_prefix: "sy_", label: "ci", endpoints: [], tags: [], revoked_at: null } as never,
+    ]);
+    const create = vi.spyOn(tokensApi, "create").mockResolvedValue({ id: "t2", token: "sy_x" } as TokenCreateResponse);
+    vi.spyOn(tokensApi, "revoke").mockResolvedValue(undefined);
+    const w = await mountAt(SpaceTokensPanel, "/tokens");
+    expect(list).toHaveBeenCalledWith("space", { background: false });
+
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(create).toHaveBeenCalled();
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    await click(w, "revoke");
+    await click(w, "click again to confirm");
+    expect(tokensApi.revoke).toHaveBeenCalledWith("t1");
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+});

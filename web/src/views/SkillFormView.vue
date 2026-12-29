@@ -4,7 +4,6 @@
 import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import type { ScopeKind, SkillSpec } from "@/api";
 import { useSkillsStore } from "@/stores/agents";
@@ -21,8 +20,7 @@ import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
-const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("skill");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("skill");
 const store = useSkillsStore();
 const session = useSessionStore();
 const roles = session.me?.roles ?? [];
@@ -39,7 +37,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       form.value = { description: existing.description, body: existing.body, files: existing.files ?? {} };
       filesText.value = formatStructured(existing.files ?? {});
       scope.value = existing.scope;
@@ -64,8 +62,11 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
     else if (props.slug) await store.update(props.slug, form.value, { apply });
-    await saveTags(props.slug ?? slugInput.value);
-    router.push("/skills");
+    await finishTags(props.slug ?? slugInput.value, {
+      created: props.mode === "create",
+      done: "/skills",
+      edit: `/skills/${props.slug ?? slugInput.value}/edit`,
+    });
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {

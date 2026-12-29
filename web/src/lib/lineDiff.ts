@@ -10,9 +10,20 @@ export interface DiffLine {
   text: string;
 }
 
+/** `text`'s lines. A final `\n` ends the last line instead of starting an empty one — unless
+ * `keepEnd` (the other side differs in it), so a missing final newline still shows as a change. */
+function lines(text: string, keepEnd: boolean): string[] {
+  if (text === "") return [];
+  const all = text.split("\n");
+  return !keepEnd && all[all.length - 1] === "" ? all.slice(0, -1) : all;
+}
+
+/** Split on `\n` only: a CR stays in its line's text (drawn by `visibleWhitespace`), so a CRLF ↔ LF
+ * change is a changed line, never silently equal. */
 export function lineDiff(before: string, after: string): DiffLine[] {
-  const a = before === "" ? [] : before.split("\n");
-  const b = after === "" ? [] : after.split("\n");
+  const keepEnd = before !== "" && after !== "" && before.endsWith("\n") !== after.endsWith("\n");
+  const a = lines(before, keepEnd);
+  const b = lines(after, keepEnd);
   const n = a.length;
   const m = b.length;
   // lcs[i][j]: the LCS length of a[i..] and b[j..].
@@ -45,21 +56,28 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 
 export interface DiffPiece {
   text: string;
-  /** A tab or trailing space, drawn visibly: a whitespace-only change must not look unchanged. */
+  /** A tab, CR or trailing space, drawn visibly: a whitespace-only change must not look unchanged. */
   ws: boolean;
 }
 
-/** A diff line's text in pieces, with each tab shown as `→` and each trailing space as `·`. */
+/** A diff line's text in pieces, with each tab shown as `→`, each CR as `␍` and each trailing
+ * space as `·`. */
 export function visibleWhitespace(text: string): DiffPiece[] {
-  const body = text.replace(/ +$/, "");
+  // Spaces before the line's end — or before its CRLF's CR — are trailing.
+  const trailing = / +(?=\r*$)/.exec(text)?.index ?? text.length;
   const pieces: DiffPiece[] = [];
   const push = (t: string, ws: boolean) => {
     const last = pieces[pieces.length - 1];
     if (last && last.ws === ws) last.text += t;
-    else if (t) pieces.push({ text: t, ws });
+    else pieces.push({ text: t, ws });
   };
-  for (const part of body.split(/(\t+)/)) push(part.startsWith("\t") ? "→".repeat(part.length) : part, part.startsWith("\t"));
-  push("·".repeat(text.length - body.length), true);
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "\t") push("→", true);
+    else if (c === "\r") push("␍", true);
+    else if (c === " " && i >= trailing) push("·", true);
+    else push(c, false);
+  }
   return pieces;
 }
 

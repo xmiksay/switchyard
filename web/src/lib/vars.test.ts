@@ -4,7 +4,7 @@ import { varPath } from "@/api/vars";
 import { mayWriteVar, updatedByLabel, varTagKey } from "./vars";
 
 function me(roles: MeView["roles"], id = "11111111-2222-3333-4444-555555555555"): MeView {
-  return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false, k8s: false };
+  return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false, k8s: false, personal_runners: true };
 }
 
 describe("varPath", () => {

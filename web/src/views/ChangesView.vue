@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Open change sets (roadmap 2c): every pending version, grouped into the sets an approver decides
 // as a whole. Every member sees the drafts.
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { changesApi, type ChangeSetView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -15,14 +15,11 @@ import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter } from "@/composables/useListFilter";
 import { pluginLabel } from "@/lib/plugins";
 import { formatDateTime } from "@/lib/format";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const sets = ref<ChangeSetView[]>([]);
 // `load(true)`: a refresh when the tab comes back — keeps the sets shown, a failure included.
-const { loading, error, load } = useLatestLoad(() => changesApi.list(), (v) => (sets.value = v), { loading: true });
-onMounted(() => load());
-useRefreshOnReturn(() => load(true));
+const { loading, error, load } = useViewLoad((o) => changesApi.list(o), (v) => (sets.value = v), { loading: true });
 
 const session = useSessionStore();
 const { filter, rows } = useListFilter(computed(() => sets.value), {

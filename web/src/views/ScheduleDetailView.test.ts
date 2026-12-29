@@ -66,8 +66,11 @@ describe("ScheduleDetailView firings", () => {
     expect(rows[0]!.text()).toContain("ok");
     expect(rows[1]!.text()).toContain("running");
     expect(rows[2]!.text()).toContain("—");
-    // No separate "run" link any more: the row is the link.
-    expect(w.findAll("tbody a")).toHaveLength(0);
+    // No visible "run" link: the row opens the run; its one link is for assistive technology.
+    expect(w.findAll("tbody a").map((a) => [a.text(), a.classes("sr-only")])).toEqual([
+      ["open run r1", true],
+      ["open run r2", true],
+    ]);
   });
 
   it("opens the run from the whole row, by click, Enter or Space; a row without a run does nothing", async () => {
@@ -81,8 +84,9 @@ describe("ScheduleDetailView firings", () => {
     await rows[1]!.trigger("keydown", { key: " " });
     expect(push).toHaveBeenLastCalledWith("/runs/r2");
     expect(rows[0]!.attributes("tabindex")).toBe("0");
-    expect(rows[0]!.attributes("role")).toBe("link");
-    expect(rows[0]!.attributes("aria-label")).toBe("open run r1");
+    // The row keeps its cells readable: no role or name over them.
+    expect(rows[0]!.attributes("role")).toBeUndefined();
+    expect(rows[0]!.attributes("aria-label")).toBeUndefined();
     push.mockClear();
     for (const row of [rows[2]!, rows[3]!]) {
       await row.trigger("click");

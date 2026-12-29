@@ -5,7 +5,6 @@
 import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
 import { errorMessages, hooksApi } from "@/api";
 import type { HookLimits, Verify } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
@@ -21,8 +20,7 @@ import { slugError } from "@/lib/slug";
 import { defaultVerify, verifyProblems } from "@/lib/triggers";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
-const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("hook");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("hook");
 const scripts = useScriptsStore();
 
 const slugInput = ref(props.slug ?? "");
@@ -42,14 +40,14 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     try {
       const h = await hooksApi.get(props.slug);
-      loadTags(h);
+      errors.value = loadTags(h);
       description.value = h.description ?? "";
       script.value = h.script ?? "";
       verify.value = h.verify;
       limits.value = h.limits;
       enabled.value = h.enabled;
       hasSecret.value = h.has_secret;
-      errors.value = h.problems;
+      errors.value = [...errors.value, ...h.problems];
     } catch (e) {
       errors.value = errorMessages(e);
     }
@@ -77,8 +75,11 @@ async function submit(): Promise<void> {
   try {
     if (props.mode === "create") await hooksApi.create({ ...body, slug: slugInput.value });
     else if (props.slug) await hooksApi.update(props.slug, body);
-    await saveTags(props.slug ?? slugInput.value);
-    router.push(`/hooks/${props.slug ?? slugInput.value}`);
+    await finishTags(props.slug ?? slugInput.value, {
+      created: props.mode === "create",
+      done: `/hooks/${props.slug ?? slugInput.value}`,
+      edit: `/hooks/${props.slug ?? slugInput.value}/edit`,
+    });
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {

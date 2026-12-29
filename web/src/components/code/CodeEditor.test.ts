@@ -26,12 +26,25 @@ describe("CodeEditor", () => {
     await vi.waitFor(() => expect(mounted.resolve).not.toBeNull());
     expect(mounted.opts?.doc).toBe("first");
     await w.setProps({ modelValue: "loaded later" });
-    const handle = { setValue: vi.fn(), destroy: vi.fn() };
+    const handle = { setValue: vi.fn(), setMarks: vi.fn(), destroy: vi.fn() };
     mounted.resolve!(handle);
     await flushPromises();
     expect(handle.setValue).toHaveBeenLastCalledWith("loaded later");
     await w.setProps({ modelValue: "typed" });
     expect(handle.setValue).toHaveBeenLastCalledWith("typed");
+  });
+
+  it("puts marks from outside on the editor once it is ready, and later ones too", async () => {
+    vi.stubEnv("MODE", "production");
+    const mark = { line: 2, column: 3, message: "runtime error: boom" };
+    const w = mount(CodeEditor, { props: { modelValue: "a\nbcd", lang: "rune", marks: [mark] } });
+    await vi.waitFor(() => expect(mounted.resolve).not.toBeNull());
+    const handle = { setValue: vi.fn(), setMarks: vi.fn(), destroy: vi.fn() };
+    mounted.resolve!(handle);
+    await flushPromises();
+    expect(handle.setMarks).toHaveBeenCalledWith([mark]);
+    await w.setProps({ marks: [] });
+    expect(handle.setMarks).toHaveBeenLastCalledWith([]);
   });
 
   it("edits the value in the textarea fallback", async () => {

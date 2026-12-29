@@ -65,24 +65,15 @@ function messagesFrom(body: unknown, fallback: string): string[] {
   return [fallback];
 }
 
-// How many `inBackground` calls are on the stack. `request` reads it synchronously, before its first
-// `await`, which is still inside the call that started the read.
-let backgroundDepth = 0;
-
-/** Runs `start` with every request it starts synchronously marked as a background read (a
- * refresh when the tab comes back): a 401 there rejects instead of redirecting to /login, so a
- * focus never navigates away from a half-filled form — the next request the user makes still does. */
-export function inBackground<T>(start: () => T): T {
-  backgroundDepth += 1;
-  try {
-    return start();
-  } finally {
-    backgroundDepth -= 1;
-  }
+/** Options of a read. `background`: nobody waits on it — a refresh after a write or when the tab
+ * comes back. A 401 there rejects instead of redirecting to /login, so a focus never navigates
+ * away from a half-filled form; the next request the user makes still does. Decided per request,
+ * so a read the user waits on and a quiet one never share the flag. */
+export interface ReadOpts {
+  background?: boolean;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const background = backgroundDepth > 0;
+async function request<T>(method: string, path: string, body?: unknown, opts: ReadOpts = {}): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
@@ -91,7 +82,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
 
   if (res.status === 401) {
-    if (background) throw new ApiError(401, ["session ended"]);
+    if (opts.background) throw new ApiError(401, ["session ended"]);
     loginRedirect();
   }
   if (res.status === 204) return undefined as T;
@@ -104,7 +95,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
-  get: <T>(path: string): Promise<T> => request<T>("GET", path),
+  get: <T>(path: string, opts?: ReadOpts): Promise<T> => request<T>("GET", path, undefined, opts),
   post: <T>(path: string, body?: unknown): Promise<T> => request<T>("POST", path, body),
   put: <T>(path: string, body?: unknown): Promise<T> => request<T>("PUT", path, body),
   delete: <T = void>(path: string): Promise<T> => request<T>("DELETE", path),

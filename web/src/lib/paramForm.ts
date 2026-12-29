@@ -57,12 +57,15 @@ function convert(p: PackCommandParam, field: ParamField): Converted {
     if (field === "") return { omitted: true };
     return field === "true" || field === "false" ? { value: field === "true" } : { error: "not true or false" };
   }
+  // Values go as typed — the server takes a string verbatim, blanks included: only an empty
+  // field (or, in a list, an empty line) is no value.
   if (p.type === "string_array") {
-    const items = field.split("\n").map((s) => s.trim()).filter((s) => s.length > 0);
+    const items = field.split("\n").filter((s) => s !== "");
     return items.length === 0 ? { omitted: true } : { value: items };
   }
+  if (field === "") return { omitted: true };
+  // A number's surrounding blanks are no part of it; a blank-only one is no number.
   const text = field.trim();
-  if (text === "") return { omitted: true };
   if (p.type === "integer") {
     if (!INTEGER.test(text)) return { error: "not a whole number" };
     const n = Number(text);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Schedules (roadmap Fáze 3): cron triggers starting an approved script. No catch-up after an
 // outage; an overlapping firing is skipped.
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { schedulesApi } from "@/api";
 import type { ScheduleView } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
@@ -18,13 +18,10 @@ import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import { formatDateTime } from "@/lib/format";
 import { writeButtonClass } from "@/lib/formStyle";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const schedules = ref<ScheduleView[]>([]);
-const { loading, error, load } = useLatestLoad(() => schedulesApi.list(), (v) => (schedules.value = v), { loading: true });
-useRefreshOnReturn(() => load(true));
-onMounted(() => load());
+const { loading, error, load } = useViewLoad((o) => schedulesApi.list(o), (v) => (schedules.value = v), { loading: true });
 
 const { filter, rows } = useListFilter(computed(() => schedules.value), {
   text: (r: ScheduleView) => [r.slug, r.script ?? "", r.description ?? "", r.cron],

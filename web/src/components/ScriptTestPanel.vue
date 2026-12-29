@@ -15,7 +15,8 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScriptFailureView from "@/components/ScriptFailureView.vue";
 import ScriptCallBreakdown from "@/components/ScriptCallBreakdown.vue";
 
-const props = defineProps<{ script: ScriptView; exposures: ToolExposure[] }>();
+// `editTo`: the script's edit form, when the viewer may edit it (a failure links there).
+const props = defineProps<{ script: ScriptView; exposures: ToolExposure[]; editTo?: string }>();
 
 const endpointSlug = ref(props.exposures[0]?.endpointSlug ?? "");
 const argsForm = ref<InstanceType<typeof ArgsForm> | null>(null);
@@ -80,7 +81,7 @@ async function run(): Promise<void> {
           </RouterLink>
         </div>
 
-        <ScriptFailureView v-if="result.failure" :source="script.source" :failure="result.failure" />
+        <ScriptFailureView v-if="result.failure" :source="script.source" :failure="result.failure" :edit-to="editTo" />
         <div v-else>
           <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">returned value</div>
           <DataViewer :value="result.value" />

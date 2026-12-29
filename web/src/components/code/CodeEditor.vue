@@ -8,10 +8,19 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { textareaClass } from "@/lib/formStyle";
 import type { EditorLang } from "@/lib/editor/lang";
 import type { EditorHandle } from "@/lib/editor/codemirror";
+import type { EditorMark } from "@/lib/editor/marks";
 
 const props = withDefaults(
-  defineProps<{ modelValue: string; lang: EditorLang; rows?: number; placeholder?: string; label?: string }>(),
-  { rows: 8, placeholder: undefined, label: undefined },
+  defineProps<{
+    modelValue: string;
+    lang: EditorLang;
+    rows?: number;
+    placeholder?: string;
+    label?: string;
+    /** Errors from outside the editor (a script test's failure), shown on their lines. */
+    marks?: EditorMark[];
+  }>(),
+  { rows: 8, placeholder: undefined, label: undefined, marks: () => [] },
 );
 const emit = defineEmits<{ "update:modelValue": [string] }>();
 
@@ -39,6 +48,7 @@ onMounted(async () => {
     }
     // A value set while the chunk loaded (a form filled from a fetch) reached only the textarea.
     handle.setValue(props.modelValue);
+    if (props.marks.length) handle.setMarks(props.marks);
     editor = handle;
     ready.value = true;
   } catch {
@@ -52,6 +62,10 @@ onBeforeUnmount(() => {
 watch(
   () => props.modelValue,
   (v) => editor?.setValue(v),
+);
+watch(
+  () => props.marks,
+  (m) => editor?.setMarks(m),
 );
 </script>
 

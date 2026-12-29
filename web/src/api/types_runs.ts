@@ -149,10 +149,14 @@ export const INPUT_STATE = "<state>";
 export const INPUT_TRUNCATED = "… (truncated)";
 
 /** How a setup step ended, as the runner reported it (protocol v4); `exit_code: null` and not
- * `timed_out`: killed by a signal, or never started (a bad path or ref, a failed spawn). */
+ * `timed_out`: killed by a signal, or never started (a bad path or ref, a failed spawn) — or,
+ * with `interrupted`, still running when the run was cancelled, timed out or lost its runner
+ * (the server's mark, #59). */
 export interface RunSetupResult {
   exit_code: number | null;
   timed_out: boolean;
+  /** The step was running when the run's lease ended early. */
+  interrupted?: boolean;
   duration_ms: number;
   /** A successful checkout's commit (40 or 64 hex digits). */
   commit?: string;

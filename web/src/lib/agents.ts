@@ -1,9 +1,21 @@
 // The agent forms' helpers (Fáze 7). Structured fields parse with `parseJsonField` (lib/structured).
 import type { AgentSpec } from "@/api";
 
+/** The runtimes an agent may name, value → label. The server's `agent::check` accepts only
+ * `claude_code`, which is also what an absent `runtime` means. */
+export const AGENT_RUNTIMES: readonly { value: string; label: string }[] = [{ value: "claude_code", label: "Claude Code" }];
+export const DEFAULT_RUNTIME = "claude_code";
+
+/** A runtime's label; an unknown one as its own value. */
+export function runtimeLabel(runtime: string | undefined): string {
+  const value = runtime ?? DEFAULT_RUNTIME;
+  return AGENT_RUNTIMES.find((r) => r.value === value)?.label ?? value;
+}
+
 /** A new agent's starting point: valid once a model and runner labels are filled in. */
 export function blankAgent(): AgentSpec {
   return {
+    runtime: DEFAULT_RUNTIME,
     model: "",
     max_budget_usd: 1,
     prompt_template: "",

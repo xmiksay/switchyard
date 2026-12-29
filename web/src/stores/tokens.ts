@@ -7,9 +7,8 @@ import type { TokenCreateRequest, TokenCreateResponse, TokenView } from "@/api";
 import { invalidateLists } from "@/lib/freshness";
 import { cachedList } from "./cachedList";
 
-
 export const useTokensStore = defineStore("tokens", () => {
-  const { items, loaded, loading, error, fetchList, mutate } = cachedList<TokenView>("tokens", () => tokensApi.list());
+  const { items, loaded, loading, error, fetchList, mutate } = cachedList<TokenView>("tokens", (o) => tokensApi.list("personal", o));
 
   /**
    * Throws `ApiError` on failure — same contract as `createResourceStore`'s writes, so the form

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A session agent's sessions (Fáze 8): the newest first (for whoever reads its runs) and a new
 // one from a prompt and vars.
-import { onMounted, ref } from "vue";
+import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError, agentSessionsApi } from "@/api";
 import type { SessionSummary } from "@/api";
@@ -10,8 +10,7 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { parseJsonField } from "@/lib/structured";
 import { formatCost } from "@/lib/format";
 import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
 
 const props = defineProps<{ slug: string }>();
 const router = useRouter();
@@ -23,13 +22,11 @@ const starting = ref(false);
 
 // Sessions are started elsewhere too (over MCP `agent.test`, by scripts): re-read on return. A
 // failed read leaves `null` — the list is only for readers of this agent's runs.
-const { load } = useLatestLoad(
-  () => agentSessionsApi.list(props.slug),
+useViewLoad(
+  (o) => agentSessionsApi.list(props.slug, o),
   (v) => (sessions.value = v),
   { onError: () => (sessions.value = null) },
 );
-onMounted(() => load());
-useRefreshOnReturn(() => load(true));
 
 async function start(): Promise<void> {
   errors.value = [];

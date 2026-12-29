@@ -16,6 +16,40 @@ describe("lineDiff", () => {
     expect(lineDiff("a", "").map((l) => l.op)).toEqual(["removed"]);
   });
 
+  it("adds no empty row for a created or deleted entry's final newline", () => {
+    const yaml = prettyData({ a: 1, b: 2 }, "yaml");
+    expect(yaml.endsWith("\n")).toBe(true);
+    expect(lineDiff("", yaml)).toEqual([
+      { op: "added", text: "a: 1" },
+      { op: "added", text: "b: 2" },
+    ]);
+    expect(lineDiff(yaml, "").map((l) => l.text)).toEqual(["a: 1", "b: 2"]);
+    expect(lineDiff("a\n", "b\n")).toEqual([
+      { op: "removed", text: "a" },
+      { op: "added", text: "b" },
+    ]);
+  });
+
+  it("still shows a final newline only one side has", () => {
+    expect(lineDiff("a", "a\n")).toEqual([
+      { op: "same", text: "a" },
+      { op: "added", text: "" },
+    ]);
+  });
+
+  it("keeps a CR, so CRLF against LF is a change that shows", () => {
+    const d = lineDiff("a\nb", "a\r\nb");
+    expect(d).toEqual([
+      { op: "removed", text: "a" },
+      { op: "added", text: "a\r" },
+      { op: "same", text: "b" },
+    ]);
+    expect(visibleWhitespace(d[1]!.text)).toEqual([
+      { text: "a", ws: false },
+      { text: "␍", ws: true },
+    ]);
+  });
+
   it("finds the longest common run", () => {
     const ops = lineDiff("1\n2\n3\n4", "0\n1\n2\n4").map((l) => `${l.op}:${l.text}`);
     expect(ops).toEqual(["added:0", "same:1", "same:2", "removed:3", "same:4"]);
@@ -53,6 +87,16 @@ describe("visibleWhitespace", () => {
       { text: "b", ws: false },
       { text: "··", ws: true },
     ]);
+    expect(visibleWhitespace("a b  \r")).toEqual([
+      { text: "a b", ws: false },
+      { text: "··␍", ws: true },
+    ]);
+    expect(visibleWhitespace("a\rb")).toEqual([
+      { text: "a", ws: false },
+      { text: "␍", ws: true },
+      { text: "b", ws: false },
+    ]);
+    expect(visibleWhitespace("")).toEqual([]);
     const spaces = lineDiff("run: |\n  echo a", "run: |\n\techo a").filter((l) => l.op !== "same");
     expect(spaces.map((l) => visibleWhitespace(l.text).map((p) => p.text).join(""))).toEqual(["  echo a", "→echo a"]);
   });

@@ -24,7 +24,7 @@ import type { ScopeKind } from "@/api";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("service");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("service");
 const store = useServicesStore();
 
 function blank(): PackService {
@@ -50,7 +50,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       form.value = { ...existing };
       scope.value = existing.scope;
     }
@@ -85,12 +85,18 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
-      await saveTags(slugInput.value);
-      router.push(`/services/${slugInput.value}`);
+      await finishTags(slugInput.value, {
+        created: true,
+        done: `/services/${slugInput.value}`,
+        edit: `/services/${slugInput.value}/edit`,
+      });
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
-      await saveTags(props.slug);
-      router.push(`/services/${props.slug}`);
+      await finishTags(props.slug, {
+        created: false,
+        done: `/services/${props.slug}`,
+        edit: `/services/${props.slug}/edit`,
+      });
     }
   } catch (e) {
     errors.value = errorMessages(e);

@@ -14,10 +14,11 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { linter, lintGutter, type Diagnostic } from "@codemirror/lint";
+import { linter, lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { classHighlighter } from "@lezer/highlight";
 import { parseStructured } from "@/lib/structured";
 import type { EditorLang } from "./lang";
+import { markRange, type EditorMark } from "./marks";
 
 export interface EditorOptions {
   doc: string;
@@ -30,14 +31,17 @@ export interface EditorOptions {
 
 export interface EditorHandle {
   setValue(value: string): void;
+  /** Show errors from outside (a script test's failure) on their lines, scrolled to the first. */
+  setMarks(marks: EditorMark[]): void;
   destroy(): void;
 }
 
 async function language(lang: EditorLang): Promise<Extension> {
   switch (lang) {
     case "rune":
-      // Rune has no grammar of its own; Rust's is close enough.
-      return (await import("@codemirror/lang-rust")).rust();
+      // Rune has no grammar of its own; Rust's is close enough. The lint gutter shows a script
+      // test's failure (`setMarks`).
+      return [(await import("@codemirror/lang-rust")).rust(), lintGutter()];
     case "shell":
       return StreamLanguage.define((await import("@codemirror/legacy-modes/mode/shell")).shell);
     case "markdown": {
@@ -87,6 +91,14 @@ const theme = (minLines: number) =>
     { dark: true },
   );
 
+/** The page's CSP nonce for `<style>`: the server injects it into every `index.html` it serves (#59).
+ * CodeMirror mounts its styles as one `<style>` element (style-mod), which the production CSP blocks
+ * unless it carries this nonce — without it the gutter renders above the text. Empty under vite dev,
+ * which sends no CSP. */
+export function cspNonce(): string {
+  return document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content ?? "";
+}
+
 /** Marks a value set from outside (a form loaded from a fetch): not the user's edit. */
 const external = Annotation.define<boolean>();
 
@@ -108,6 +120,7 @@ export async function mountEditor(parent: HTMLElement, opts: EditorOptions): Pro
     state: EditorState.create({
       doc: opts.doc,
       extensions: [
+        EditorView.cspNonce.of(cspNonce()),
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
@@ -133,6 +146,16 @@ export async function mountEditor(parent: HTMLElement, opts: EditorOptions): Pro
     setValue(value: string) {
       const spec = externalSet(view.state, value);
       if (spec) view.dispatch(spec);
+    },
+    setMarks(marks: EditorMark[]) {
+      const doc = view.state.doc.toString();
+      const diagnostics: Diagnostic[] = [];
+      for (const m of marks) {
+        const r = markRange(doc, m);
+        if (r) diagnostics.push({ ...r, severity: "error", message: m.message });
+      }
+      view.dispatch(setDiagnostics(view.state, diagnostics));
+      if (diagnostics[0]) view.dispatch({ effects: EditorView.scrollIntoView(diagnostics[0].from, { y: "center" }) });
     },
     destroy: () => view.destroy(),
   };

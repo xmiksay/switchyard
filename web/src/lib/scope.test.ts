@@ -3,7 +3,7 @@ import type { MeView } from "@/api";
 import { canApprove, canDiscard, canTag, canWrite, canWriteCredentials, canWriteSpace, displayName } from "./scope";
 
 function me(roles: MeView["roles"], id = "u1"): MeView {
-  return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false, k8s: false };
+  return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false, k8s: false, personal_runners: true };
 }
 
 describe("canWrite", () => {
@@ -63,6 +63,13 @@ describe("canTag", () => {
     expect(canTag(me(["member"], "u1"), "runner", { scope: "personal", owner_id: "u1" })).toBe(true);
     expect(canTag(me(["member", "admin"], "u2"), "script", { scope: "personal", owner_id: "u1" })).toBe(false);
     expect(canTag(null, "script", { scope: "personal", owner_id: "u1" })).toBe(false);
+  });
+
+  it("refuses a personal runner while personal runners are off", () => {
+    const off = { ...me(["member"], "u1"), personal_runners: false };
+    expect(canTag(off, "runner", { scope: "personal", owner_id: "u1" })).toBe(false);
+    expect(canTag(off, "script", { scope: "personal", owner_id: "u1" })).toBe(true);
+    expect(canTag({ ...me(["member", "admin"]), personal_runners: false }, "runner", { scope: "space" })).toBe(true);
   });
 
   it("keeps plugins and space variables admin's, personal variables the caller's", () => {

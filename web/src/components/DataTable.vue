@@ -13,14 +13,17 @@ import { useRouter } from "vue-router";
 import type { Column } from "@/lib/table";
 
 // `rowTo` names where a row leads (a route path, `null` for a row that leads nowhere). A row that
-// leads somewhere is a link: Enter or Space opens it, and Ctrl/⌘/Shift-click or a middle click
-// opens it in a new tab like any link would. A table nobody opens rows of does not look clickable.
+// leads somewhere opens like a link: Enter or Space on the focused row, and Ctrl/⌘/Shift-click or
+// a middle click opens it in a new tab. The row keeps its own role (a `role=link` with an
+// `aria-label` would replace its cells with that name for a screen reader): its first cell carries
+// a real, visually hidden link for assistive technology instead. A table nobody opens rows of does
+// not look clickable.
 const props = defineProps<{
   columns: Column[];
   rows: T[];
   rowKey: (row: T) => string;
   rowTo?: (row: T) => string | null;
-  /** The accessible name of a row that is a link; `open <row key>` when absent. */
+  /** The text of a row's link for assistive technology; `open <row key>` when absent. */
   rowLabel?: (row: T) => string;
 }>();
 
@@ -69,14 +72,16 @@ function cell(row: T, key: string): unknown {
           class="border-b border-border last:border-b-0"
           :class="target(row) ? 'cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none' : ''"
           :tabindex="target(row) ? 0 : undefined"
-          :role="target(row) ? 'link' : undefined"
-          :aria-label="target(row) ? (rowLabel?.(row) ?? `open ${rowKey(row)}`) : undefined"
           @click="open(row, $event)"
           @auxclick="$event.button === 1 && open(row, $event)"
           @keydown.enter.self="open(row, $event)"
           @keydown.space.self.prevent="open(row, $event)"
         >
-          <td v-for="col in columns" :key="col.key" class="px-3 py-2 align-top" :class="col.class">
+          <td v-for="(col, c) in columns" :key="col.key" class="px-3 py-2 align-top" :class="col.class">
+            <!-- Out of the tab order: the row itself is the keyboard stop. -->
+            <RouterLink v-if="c === 0 && router && target(row)" :to="target(row)!" tabindex="-1" class="sr-only">
+              {{ rowLabel?.(row) ?? `open ${rowKey(row)}` }}
+            </RouterLink>
             <slot :name="`cell-${col.key}`" :row="row" :value="cell(row, col.key)">
               {{ cell(row, col.key) }}
             </slot>

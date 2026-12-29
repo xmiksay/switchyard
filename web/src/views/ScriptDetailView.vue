@@ -81,7 +81,11 @@ async function remove(apply = false): Promise<void> {
     <ValidationErrors :errors="deleteErrors" />
 
     <DetailSection v-if="testing" title="test">
-      <ScriptTestPanel :script="script" :exposures="exposures" />
+      <ScriptTestPanel
+        :script="script"
+        :exposures="exposures"
+        :edit-to="canWrite(session.me, script) ? `/scripts/${script.slug}/edit` : undefined"
+      />
     </DetailSection>
 
     <DetailSection title="declared">

@@ -19,9 +19,11 @@ const GRAMMAR: Record<CodeLabel, CodeLang> = {
   text: "text",
 };
 
-const props = withDefaults(defineProps<{ code: string; lang?: CodeLabel; collapseAfterLines?: number }>(), {
+// `label`: shown instead of the language (a run output block's stream).
+const props = withDefaults(defineProps<{ code: string; lang?: CodeLabel; collapseAfterLines?: number; label?: string }>(), {
   lang: "rune",
   collapseAfterLines: 24,
+  label: undefined,
 });
 
 const segments = computed(() => [{ text: props.code, lang: GRAMMAR[props.lang] }]);
@@ -33,7 +35,7 @@ const { copied, copy: copyText } = useClipboard();
 <template>
   <div class="relative border border-border bg-surface">
     <div class="flex items-center justify-between border-b border-border px-2 py-1">
-      <span class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">{{ lang }}</span>
+      <span class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">{{ label ?? lang }}</span>
       <button
         type="button"
         class="text-[10px] tracking-wide text-ink-dim uppercase hover:text-read"

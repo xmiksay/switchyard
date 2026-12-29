@@ -5,7 +5,7 @@ import { reactive, ref } from "vue";
 import { defineStore } from "pinia";
 import { errorMessage, runsApi } from "@/api";
 import { useLatestLoad } from "@/composables/useLatestLoad";
-import type { RunDetailView, RunFilterParams, RunSummaryView } from "@/api";
+import type { ReadOpts, RunDetailView, RunFilterParams, RunSummaryView } from "@/api";
 import type { RunsFilter } from "@/lib/runsQuery";
 
 export const PAGE_SIZE = 50;
@@ -20,11 +20,11 @@ export const useRunsStore = defineStore("runs", () => {
   /** One past the end of the current page implies more; the API returns no total count. */
   const hasMore = ref(false);
 
-  function readPage(): Promise<RunSummaryView[]> {
+  function readPage(opts: ReadOpts): Promise<RunSummaryView[]> {
     const params: RunFilterParams = { limit: PAGE_SIZE + 1, offset: filter.offset };
     if (filter.endpoint) params.endpoint = filter.endpoint;
     if (filter.status) params.status = filter.status;
-    return runsApi.list(params);
+    return runsApi.list(params, opts);
   }
 
   // A filter or page change may overtake a read in flight; only the latest read is applied, and a
@@ -34,7 +34,8 @@ export const useRunsStore = defineStore("runs", () => {
     items.value = rows.slice(0, PAGE_SIZE);
   });
 
-  /** `quiet`: a refresh when the tab comes back — the page stays shown, a failure keeps it. */
+  /** `quiet`: a refresh when the tab comes back — a background read; the page stays shown, a
+   * failure keeps it. */
   function fetchList(quiet = false): Promise<void> {
     return load(quiet);
   }

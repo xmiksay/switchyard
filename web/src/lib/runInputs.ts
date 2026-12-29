@@ -48,8 +48,9 @@ function legacyMarker(v: string, env: boolean): InputMarker | null {
 
 export type StepTone = "ok" | "error" | "live" | "muted";
 
-/** One line per setup step: how it ended, or — without a result — that it is still to come
- * while the run is live (the first one "running…" once the run runs), "not run" once it ended. */
+/** One line per setup step: how it ended ("interrupted": running when the run was stopped), or
+ * — without a result — that it is still to come while the run is live (the first one
+ * "running…" once the run runs), "not run" once it ended. */
 export function setupStepStates(steps: RunSetupInput[], status: RunStatus): { label: string; tone: StepTone }[] {
   const live = runIsLive(status);
   const current = status === "running" ? steps.findIndex((s) => !s.result) : -1;
@@ -59,6 +60,7 @@ export function setupStepStates(steps: RunSetupInput[], status: RunStatus): { la
       if (!live) return { label: "not run", tone: "muted" };
       return i === current ? { label: "running…", tone: "live" } : { label: "pending", tone: "muted" };
     }
+    if (r.interrupted) return { label: "interrupted", tone: "error" };
     if (r.timed_out) return { label: "timed out", tone: "error" };
     if (r.exit_code === null) return { label: "failed to start (or killed by a signal)", tone: "error" };
     return { label: `exit ${r.exit_code}`, tone: r.exit_code === 0 ? "ok" : "error" };

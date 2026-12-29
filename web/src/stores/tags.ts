@@ -10,14 +10,9 @@ import { invalidateLists } from "@/lib/freshness";
 import { cachedList } from "./cachedList";
 
 export const useTagsStore = defineStore("tags", () => {
-  const { items, loaded, loading, error, fetchList } = cachedList<Tag>("tags", () => tagsApi.list());
+  const { items, loaded, loading, error, fetchList, ensure } = cachedList<Tag>("tags", (o) => tagsApi.list(o));
 
   const bySlug = computed(() => new Map(items.value.map((t) => [t.slug, t])));
-
-  /** For a component that may mount outside a list view (a detail's chips): read once if nobody has. */
-  function ensure(): void {
-    if (!loaded.value && !loading.value) void fetchList();
-  }
 
   /** The store's tags among `slugs`, in their order; a slug the store does not hold is hidden. */
   function known(slugs: readonly string[] | undefined): Tag[] {

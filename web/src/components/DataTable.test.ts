@@ -1,0 +1,46 @@
+// @vitest-environment jsdom
+import { mount } from "@vue/test-utils";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { describe, expect, it } from "vitest";
+import DataTable from "./DataTable.vue";
+
+interface Row {
+  slug: string;
+  status: string;
+}
+
+const columns = [
+  { key: "slug", label: "slug" },
+  { key: "status", label: "status" },
+];
+
+function mountTable(rowTo?: (r: Row) => string | null) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:any(.*)", component: { template: "<div />" } }] });
+  return mount(DataTable<Row>, {
+    props: { columns, rows: [{ slug: "a", status: "ok" }], rowKey: (r: Row) => r.slug, rowTo, rowLabel: (r: Row) => `open run ${r.slug}` },
+    global: { plugins: [router] },
+  });
+}
+
+describe("DataTable", () => {
+  it("a row that leads somewhere keeps its cells readable and carries a real link", () => {
+    const w = mountTable((r) => `/runs/${r.slug}`);
+    const tr = w.find("tbody tr");
+    // No role/name override: a screen reader reads the row's cells, not one label.
+    expect(tr.attributes("role")).toBeUndefined();
+    expect(tr.attributes("aria-label")).toBeUndefined();
+    expect(tr.attributes("tabindex")).toBe("0");
+    expect(tr.text()).toContain("ok");
+    const links = tr.findAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0]!.attributes("href")).toBe("/runs/a");
+    expect(links[0]!.text()).toBe("open run a");
+    expect(links[0]!.attributes("tabindex")).toBe("-1");
+  });
+
+  it("a row that leads nowhere has no link and no tab stop", () => {
+    const tr = mountTable().find("tbody tr");
+    expect(tr.findAll("a")).toHaveLength(0);
+    expect(tr.attributes("tabindex")).toBeUndefined();
+  });
+});

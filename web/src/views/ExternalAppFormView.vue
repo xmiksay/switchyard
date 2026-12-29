@@ -21,7 +21,7 @@ import { slugError } from "@/lib/slug";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("external_app");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("external_app");
 const store = useExternalAppsStore();
 
 const slugInput = ref(props.slug ?? "");
@@ -36,7 +36,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       form.value = { issuer: existing.issuer, client_id: existing.client_id, client_auth: existing.client_auth };
       hasSecret.value = existing.has_client_secret;
     }
@@ -57,8 +57,11 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") await store.create(slugInput.value, { ...payload, scope: "space" }, { apply });
     else if (props.slug) await store.update(props.slug, payload, { apply });
-    await saveTags(props.slug ?? slugInput.value);
-    router.push("/external-apps");
+    await finishTags(props.slug ?? slugInput.value, {
+      created: props.mode === "create",
+      done: "/external-apps",
+      edit: `/external-apps/${props.slug ?? slugInput.value}/edit`,
+    });
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {

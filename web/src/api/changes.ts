@@ -2,6 +2,7 @@
 // a change set happens only here, in a signed-in session; the set hash the screen showed travels
 // with the decision so a set that moved meanwhile is refused (409).
 import { api } from "./client";
+import type { ReadOpts } from "./client";
 
 export type ObjectKind =
   | "external_app"
@@ -65,7 +66,7 @@ export interface VersionHistoryEntry {
 }
 
 export const changesApi = {
-  list: (): Promise<ChangeSetView[]> => api.get("/api/changes"),
+  list: (opts?: ReadOpts): Promise<ChangeSetView[]> => api.get("/api/changes", opts),
   get: (versionId: string): Promise<ChangeSetDetail> =>
     api.get(`/api/changes/${encodeURIComponent(versionId)}`),
   decide: (versionId: string, decision: Decision, setHash: string): Promise<unknown> =>

@@ -71,6 +71,15 @@ describe("setupStepStates", () => {
     expect(states.map((s) => s.label)).toEqual(["failed to start (or killed by a signal)", "timed out"]);
     expect(states.every((s) => s.tone === "error")).toBe(true);
   });
+
+  it("says interrupted for the step running when the run was stopped (#59)", () => {
+    const steps = [step(done(0)), step({ ...done(null), interrupted: true }), step()];
+    expect(setupStepStates(steps, "cancelled")).toEqual([
+      { label: "exit 0", tone: "ok" },
+      { label: "interrupted", tone: "error" },
+      { label: "not run", tone: "muted" },
+    ]);
+  });
 });
 
 describe("promptParts", () => {

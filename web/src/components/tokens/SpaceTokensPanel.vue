@@ -16,8 +16,8 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { checkboxClass, fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import { tokenState, tokenStateTone } from "@/lib/tone";
 import { formatDateTime } from "@/lib/format";
-import { useLatestLoad } from "@/composables/useLatestLoad";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
+import { useViewLoad } from "@/composables/useViewLoad";
+import { invalidateLists } from "@/lib/freshness";
 
 const endpoints = useEndpointsStore();
 const tokens = ref<TokenView[]>([]);
@@ -30,14 +30,10 @@ const busy = ref(false);
 
 const spaceEndpoints = computed(() => endpoints.items.filter((e) => e.scope === "space"));
 
-const { load } = useLatestLoad(() => tokensApi.list("space"), (v) => (tokens.value = v), {
+const { load } = useViewLoad((o) => tokensApi.list("space", o), (v) => (tokens.value = v), {
   onError: (e) => (errors.value = errorMessages(e)),
 });
-useRefreshOnReturn(() => load(true));
-onMounted(() => {
-  endpoints.fetchList();
-  load();
-});
+onMounted(() => endpoints.fetchList());
 
 // Its own query keys (`space_q`, `space_tag`, …): the page's personal list has the plain ones.
 const { filter, rows } = useListFilter(tokens, { ...tokenFilterOptions(useTagFacet<TokenView>()), prefix: "space_" });
@@ -60,6 +56,7 @@ async function mint(): Promise<void> {
     });
     label.value = "";
     chosen.value = [];
+    invalidateLists();
     await load();
   } catch (e) {
     errors.value = errorMessages(e);
@@ -71,6 +68,7 @@ async function mint(): Promise<void> {
 async function revoke(id: string): Promise<void> {
   try {
     await tokensApi.revoke(id);
+    invalidateLists();
     await load();
   } catch (e) {
     errors.value = errorMessages(e);

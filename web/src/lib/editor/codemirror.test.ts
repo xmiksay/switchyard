@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { history, undo, undoDepth } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
-import { externalSet, mountEditor } from "./codemirror";
+import { forEachDiagnostic } from "@codemirror/lint";
+import { cspNonce, externalSet, mountEditor } from "./codemirror";
 import type { EditorLang } from "./lang";
 
 describe("mountEditor", () => {
@@ -21,6 +22,47 @@ describe("mountEditor", () => {
     expect(seen).toEqual(["xb: 1"]);
     editor.destroy();
     parent.remove();
+  });
+});
+
+describe("setMarks", () => {
+  it("shows a failure from outside as a diagnostic on its line", async () => {
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const editor = await mountEditor(parent, { doc: "let a = 1;\nboom();", lang: "rune", minLines: 2, onChange: () => {} });
+    editor.setMarks([{ line: 2, column: 1, message: "runtime error: boom" }]);
+    const view = EditorView.findFromDOM(parent.querySelector<HTMLElement>(".cm-editor")!)!;
+    const found: { from: number; to: number; message: string }[] = [];
+    forEachDiagnostic(view.state, (d, from, to) => found.push({ from, to, message: d.message }));
+    expect(found).toEqual([{ from: 11, to: 18, message: "runtime error: boom" }]);
+    editor.setMarks([]);
+    let left = 0;
+    forEachDiagnostic(view.state, () => left++);
+    expect(left).toBe(0);
+    editor.destroy();
+    parent.remove();
+  });
+});
+
+describe("cspNonce", () => {
+  it("puts the page's CSP nonce on the editor's style element", async () => {
+    const meta = Object.assign(document.createElement("meta"), { name: "csp-nonce", content: "n0nce-from-server" });
+    document.head.appendChild(meta);
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const editor = await mountEditor(parent, { doc: "a", lang: "structured", minLines: 2, onChange: () => {} });
+    const view = EditorView.findFromDOM(parent.querySelector<HTMLElement>(".cm-editor")!)!;
+    expect(view.state.facet(EditorView.cspNonce)).toBe("n0nce-from-server");
+    // style-mod's one <style> for the document, holding the base theme and ours.
+    const style = [...document.head.querySelectorAll("style")].find((s) => s.textContent?.includes(".cm-gutters"));
+    expect(style?.getAttribute("nonce")).toBe("n0nce-from-server");
+    editor.destroy();
+    parent.remove();
+    meta.remove();
+  });
+
+  it("is empty without the meta (vite dev sends no CSP)", () => {
+    expect(cspNonce()).toBe("");
   });
 });
 

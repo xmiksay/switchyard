@@ -5,7 +5,6 @@
 import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import { varsApi } from "@/api";
 import type { Access, PackCommand, VarView } from "@/api";
@@ -34,8 +33,7 @@ import CommandScriptField from "@/components/form/CommandScriptField.vue";
 import type { SetupStep } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
-const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("command");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("command");
 const store = useCommandsStore();
 const session = useSessionStore();
 const roles = session.me?.roles ?? [];
@@ -100,7 +98,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
-      loadTags(existing);
+      errors.value = loadTags(existing);
       // Absent on the wire means write; keep it explicit so a read → write edit sends "write".
       form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
@@ -149,12 +147,18 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
-      await saveTags(slugInput.value);
-      router.push(`/commands/${slugInput.value}`);
+      await finishTags(slugInput.value, {
+        created: true,
+        done: `/commands/${slugInput.value}`,
+        edit: `/commands/${slugInput.value}/edit`,
+      });
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
-      await saveTags(props.slug);
-      router.push(`/commands/${props.slug}`);
+      await finishTags(props.slug, {
+        created: false,
+        done: `/commands/${props.slug}`,
+        edit: `/commands/${props.slug}/edit`,
+      });
     }
   } catch (e) {
     errors.value = errorMessages(e);

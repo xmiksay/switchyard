@@ -6,8 +6,11 @@
 import { computed } from "vue";
 import type { ScriptFailure } from "@/api";
 import StatusPill from "@/components/StatusPill.vue";
+import { FAILURE_STATE_KEY, failureMark } from "@/lib/editor/marks";
 
-const props = defineProps<{ source: string; failure: ScriptFailure }>();
+// `editTo`: the script's edit form, for an author — the failure opens there as an editor marker.
+const props = defineProps<{ source: string; failure: ScriptFailure; editTo?: string }>();
+const mark = computed(() => failureMark(props.failure));
 
 const lines = computed(() => props.source.split("\n"));
 /** The `^`-under-the-column line is the snippet's own second line — see `ScriptFailure::build`. */
@@ -24,6 +27,13 @@ const kindLabel = computed(() => props.failure.kind.replace(/_/g, " "));
         line {{ failure.line }}<span v-if="failure.column">, column {{ failure.column }}</span>
       </span>
       <span class="text-sm text-ink">{{ failure.message }}</span>
+      <RouterLink
+        v-if="editTo && mark"
+        :to="{ path: editTo, state: { [FAILURE_STATE_KEY]: { ...mark } } }"
+        class="ml-auto text-xs text-read hover:underline"
+      >
+        show in editor
+      </RouterLink>
     </div>
     <div v-if="failure.line" class="max-h-80 overflow-auto p-2 font-mono text-xs leading-relaxed">
       <template v-for="(line, i) in lines" :key="i">

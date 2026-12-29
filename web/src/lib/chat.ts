@@ -5,6 +5,7 @@
 // and a turn's end as a separator. Pure: the components only render the rows.
 import type { ChatAuthor, ChatItem } from "@/api";
 import { toYamlSegments, type Segment } from "./yaml";
+import { prettyJson } from "./lineDiff";
 
 export type ToolRow = {
   kind: "tool";
@@ -50,6 +51,18 @@ export function toolInputSegments(input: string): Segment[] {
     // Cut (or not JSON at all): shown as text below.
   }
   return [{ text: unescapeJson(input), lang: "text" }];
+}
+
+/** A tool's (or subagent's) output preview for the read-only viewer (#59): an object or array
+ * as formatted JSON, anything else — plain text, a preview cut short — as written. */
+export function toolOutputView(output: string): { code: string; lang: "json" | "text" } {
+  try {
+    const value: unknown = JSON.parse(output);
+    if (typeof value === "object" && value !== null) return { code: prettyJson(value), lang: "json" };
+  } catch {
+    // Not JSON, or cut: shown as text.
+  }
+  return { code: output, lang: "text" };
 }
 
 const JSON_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" };

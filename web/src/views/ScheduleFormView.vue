@@ -5,7 +5,6 @@
 import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 import { errorMessages, ApiError, schedulesApi } from "@/api";
 import { useScriptsStore } from "@/stores/scripts";
 import PageHeader from "@/components/PageHeader.vue";
@@ -21,8 +20,7 @@ import { slugError } from "@/lib/slug";
 import { browserZone, cronShapeProblem } from "@/lib/triggers";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
-const router = useRouter();
-const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("schedule");
+const { tags: formTags, load: loadTags, finish: finishTags } = useFormTags("schedule");
 const scripts = useScriptsStore();
 
 const slugInput = ref(props.slug ?? "");
@@ -43,14 +41,14 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     try {
       const s = await schedulesApi.get(props.slug);
-      loadTags(s);
+      errors.value = loadTags(s);
       description.value = s.description ?? "";
       script.value = s.script ?? "";
       args.value = formatStructured(s.args);
       cron.value = s.cron;
       timezone.value = s.timezone;
       enabled.value = s.enabled;
-      errors.value = s.problems;
+      errors.value = [...errors.value, ...s.problems];
     } catch (e) {
       errors.value = errorMessages(e);
     }
@@ -98,8 +96,11 @@ async function submit(): Promise<void> {
   try {
     if (props.mode === "create") await schedulesApi.create({ ...body, slug: slugInput.value });
     else if (props.slug) await schedulesApi.update(props.slug, body);
-    await saveTags(props.slug ?? slugInput.value);
-    router.push(`/schedules/${props.slug ?? slugInput.value}`);
+    await finishTags(props.slug ?? slugInput.value, {
+      created: props.mode === "create",
+      done: `/schedules/${props.slug ?? slugInput.value}`,
+      edit: `/schedules/${props.slug ?? slugInput.value}/edit`,
+    });
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {
