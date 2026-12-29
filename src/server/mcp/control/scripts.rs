@@ -12,9 +12,7 @@ use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::ToolOutcome;
-use super::schema::{
-    access_schema, budgets_schema, params_array_schema, slug_schema, tags_schema, with_slug,
-};
+use super::schema::{access_schema, budgets_schema, params_array_schema, slug_schema, with_slug};
 use super::support::{SlugArgs, api_error_outcome, outcome_of, parse_args};
 
 fn pack_script_schema() -> Value {
@@ -73,7 +71,6 @@ fn pack_script_schema() -> Value {
                     the resulting tool. Without one, the tool falls back to a generic \
                     \"script: <name>\" label."
             },
-            "tags": tags_schema(),
             "output_schema": {
                 "type": ["object", "boolean"],
                 "description": "Mandatory JSON Schema (draft 2020-12) the script's value must \

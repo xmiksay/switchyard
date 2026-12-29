@@ -50,7 +50,7 @@ fn pack_with(services: &[(&str, &str)], instance: (&str, &str, Option<&str>)) ->
         skills: Default::default(),
         agents: Default::default(),
         endpoints: BTreeMap::new(),
-        tags: BTreeSet::new(),
+        legacy_tags: None,
     }
 }
 

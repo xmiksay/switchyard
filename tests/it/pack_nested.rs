@@ -3,7 +3,7 @@
 
 use crate::common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 
@@ -47,7 +47,7 @@ fn nesting_pack() -> Pack {
             ),
             ("beta".to_owned(), endpoint(Vec::new())),
         ]),
-        tags: BTreeSet::new(),
+        legacy_tags: None,
     }
 }
 

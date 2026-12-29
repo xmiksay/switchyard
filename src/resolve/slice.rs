@@ -6,7 +6,7 @@
 //! Every collection here is a `BTreeMap` or a pack type of them, and `serde_json` never runs with
 //! `preserve_order`, so `serde_json::to_vec` of a slice is byte-stable across runs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -45,7 +45,7 @@ pub(crate) fn budgets(b: &Budgets) -> Value {
 }
 
 pub(crate) fn api_call(c: &ApiCall) -> Value {
-    keyed(&c.slug, convert::api_call_to_pack(c, &BTreeSet::new()))
+    keyed(&c.slug, convert::api_call_to_pack(c))
 }
 
 pub(crate) fn service(s: &Service) -> Value {
@@ -53,7 +53,7 @@ pub(crate) fn service(s: &Service) -> Value {
 }
 
 pub(crate) fn script(s: &ScriptDef) -> Value {
-    keyed(&s.slug, convert::script_to_pack(s, &BTreeSet::new()))
+    keyed(&s.slug, convert::script_to_pack(s))
 }
 
 /// The authorization's shape: its kind, slug and parameters — never a credential.

@@ -70,3 +70,33 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   variables" row is the definition's `vars` (secret names); only the API body keeps `vars`.
 - **A table row that leads somewhere is a link** (`DataTable`'s `rowTo`): `role="link"`, Enter or
   Space opens it, Ctrl/⌘/Shift-click and a middle click open a new tab.
+- **Tags are labels from one admin-managed store** (#53). `stores/tags` caches `GET /api/tags`
+  (`{slug, name, description, color}`) for the Tags page (`views/TagsView`, nav "tags": members
+  read, `admin` creates, edits and deletes — at once, not versioned), the chips and the pickers.
+  `components/tags/TagChip` draws one tag on its own background; the user picks only that colour
+  and the text is black or white, whichever has the higher WCAG contrast ratio against it
+  (`lib/tagColor::readableText` — relative luminance, at least 4.5:1 for any background), so a
+  chip reads the same on any page theme. A tag without a colour takes the theme's `--color-tag` /
+  `--color-tag-ink` pair. `TagChips` shows an object's tags and hides a slug the store does not
+  hold. `TagPicker` picks existing tags only (filter by slug or name, arrows + Enter); typing never
+  creates one. Tags are not part of a definition: every form (`components/tags/TagsField` +
+  `composables/useFormTags`) saves them with `PUT /api/object_tags/{kind}/{key}` *after* the
+  definition's own save and only when they changed (a failure says the definition itself was
+  saved). Every list row and every detail view also offers `TagEditor` — chips plus an inline
+  "edit" that applies at once, no draft, even on a space object (runners and tokens, which have no
+  form, are tagged only there). The control shows only where `lib/scope::canTag` allows — a space
+  object: `editor`/`admin` (`admin` alone for external apps, authorizations, hooks, schedules,
+  space tokens and space runners); a personal one: its owner — and the server enforces it anyway.
+- **Every list filters client-side, its state in the URL** (#53). `composables/useListFilter`
+  (rows + `{text, facets, prefix?}`) and `components/filters/ListFilters` (search box, facets, a
+  "N of M · clear" line; its default slot is the list, replaced by "nothing matches" when the
+  filter leaves no row) are the one implementation; the pure half is `lib/listFilter` (text terms
+  ANDed, values within a facet ORed, facets ANDed; disjunctive counts — a facet's counts ignore its
+  own selection) and the shared facets `lib/facets` (`tag`, `scope`, `version` = pending/approved
+  for space objects, `fieldFacet` for anything else: service, access, kind, state, …). Above
+  `MANY_ROWS` (12) rows, or with a facet of more than `MANY_VALUES` (8) values, the filters are a
+  faceted panel with a count per value; below, one row of chips. **URL contract:** `q` is the
+  search text; each facet's key repeats per selected value (`?tag=crm&tag=mail&scope=space`); a
+  second filtered list on one page namespaces its keys (`prefix`, the space tokens' `space_q`,
+  `space_tag`, …); keys it does not own are kept. A facet click or "clear" is a `router.push` (back
+  undoes it), typing is a `router.replace` (no history entry per key).

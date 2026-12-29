@@ -55,7 +55,7 @@ pub use state::{
     StateCompareOutcome, StateEntry, StateLimits, StateMode, StatePartition, StateWrite,
     StateWriteOutcome,
 };
-pub use tag::Tag;
+pub use tag::{TagColor, TagColorError, TagDef, TagKind};
 pub use trigger::{HookDef, HookLimits, Preset, ScheduleDef, TriggerKind, TriggerTarget, Verify};
 pub use var::ScopeVar;
 pub use version::{Decision, ObjectKey, ObjectKind, VersionRecord, VersionStatus};

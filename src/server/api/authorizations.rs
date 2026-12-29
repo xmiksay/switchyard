@@ -15,6 +15,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::model::TagKind;
 use crate::model::{
     Authorization, AuthorizationKind, DelegatedFlow, LOGIN_APP, Scope, ScopeKind, Slug,
 };
@@ -23,6 +24,7 @@ use crate::server::state::AppState;
 
 use super::access::{self, Kind, ScopeQuery, ScopeView};
 use super::convert::parse_slug;
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -196,7 +198,7 @@ pub(crate) fn from_body(
     })
 }
 
-async fn list(
+async fn list_views(
     State(state): State<AppState>,
     caller: Caller,
     Query(q): Query<ScopeQuery>,
@@ -218,6 +220,28 @@ async fn list(
     Ok(Json(out))
 }
 
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(q): Query<ScopeQuery>,
+) -> Result<Json<Vec<Tagged<AuthorizationView>>>, ApiError> {
+    let Json(views) = list_views(State(state.clone()), caller, Query(q)).await?;
+    Ok(Json(
+        tag_all(&state, TagKind::Authorization, views, |v| v.slug.clone()).await?,
+    ))
+}
+
+async fn get_one(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+) -> Result<Json<Tagged<AuthorizationView>>, ApiError> {
+    let Json(view) = get_one_view(State(state.clone()), caller, Path(slug.clone())).await?;
+    Ok(Json(
+        tag_one(&state, TagKind::Authorization, view, &slug).await?,
+    ))
+}
+
 async fn load(state: &AppState, scope: Scope, slug: &str) -> Result<Authorization, ApiError> {
     let parsed = parse_slug(slug).map_err(ApiError::BadRequest)?;
     state
@@ -229,7 +253,7 @@ async fn load(state: &AppState, scope: Scope, slug: &str) -> Result<Authorizatio
         .ok_or_else(|| ApiError::NotFound(format!("authorization {slug:?} not found")))
 }
 
-async fn get_one(
+async fn get_one_view(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,

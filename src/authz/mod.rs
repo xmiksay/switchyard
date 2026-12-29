@@ -22,6 +22,7 @@ mod perms;
 mod plugins;
 mod runners;
 pub mod scope_rules;
+mod tags;
 mod triggers;
 mod vars;
 
@@ -36,6 +37,7 @@ pub use drafts::{
 pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};
 pub use runners::{can_manage_runner, can_read_runner, sees_token_prefix};
+pub use tags::{TagRule, can_manage_tags, can_tag};
 pub use triggers::{can_manage_trigger, can_read_trigger};
 pub use vars::{can_read_vars, can_write_vars};
 

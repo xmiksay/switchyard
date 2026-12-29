@@ -28,7 +28,6 @@ fn reports_every_failure_at_once() {
             timeout_ms: None,
             max_response_bytes: None,
             params: Vec::new(),
-            tags: BTreeSet::new(),
             description: None,
         },
     );
@@ -46,7 +45,6 @@ fn reports_every_failure_at_once() {
             agents: Default::default(),
             budgets: Default::default(),
             description: None,
-            tags: BTreeSet::new(),
             v1: Default::default(),
         },
     );
@@ -98,7 +96,6 @@ fn fixed_param_shape_matches_url_template() {
                 description: None,
                 position: 0,
             }],
-            tags: BTreeSet::new(),
             description: None,
         },
     );
@@ -143,7 +140,6 @@ fn a_header_param_named_authorization_is_rejected_at_validate_time() {
                 description: None,
                 position: 0,
             }],
-            tags: BTreeSet::new(),
             description: None,
         },
     );
@@ -186,7 +182,6 @@ fn a_header_param_using_an_allowed_name_passes() {
                 description: None,
                 position: 0,
             }],
-            tags: BTreeSet::new(),
             description: None,
         },
     );

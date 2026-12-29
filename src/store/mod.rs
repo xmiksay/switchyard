@@ -75,7 +75,7 @@ mod version;
 
 pub use agent::{AgentStore, SkillStore};
 pub use agent_session::AgentSessionStore;
-pub use api_call::{ApiCallStore, TaggedApiCall};
+pub use api_call::ApiCallStore;
 pub use authorization::{AuthorizationStore, StoredAuthorization};
 pub(crate) use change_set::Audit;
 pub use command::CommandStore;
@@ -103,7 +103,7 @@ pub use run_agent::{AgentLoad, RunTokenRun};
 pub use run_codec::{channel_to_str, outcome_to_str, state_to_str};
 pub use runner::{RUNNER_TOKEN_PREFIX, ResolvedRunner, RunnerStore};
 pub use schedule::{ScheduleStore, ScheduleWrite};
-pub use script::{ScriptStore, TaggedScript};
+pub use script::ScriptStore;
 pub use sealed::{RotateReport, SEALED_COLUMNS, SealedColumn, SealedStore};
 pub use service::ServiceStore;
 pub use service_token::{

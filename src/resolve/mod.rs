@@ -294,12 +294,10 @@ async fn load_script<C: Conn>(
     let not_found = || ResolveError::ScriptNotFound {
         script: slug.as_str().to_owned(),
     };
-    let script = stores
+    stores
         .script()
         .get(scope, slug)
         .await
         .map_err(|e| ResolveError::Store(e.to_string()))?
-        .ok_or_else(not_found)?
-        .script;
-    Ok(script)
+        .ok_or_else(not_found)
 }

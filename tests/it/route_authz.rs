@@ -208,10 +208,10 @@ async fn no_session_route_takes_a_service_token() -> Result<()> {
 }
 
 /// A's personal objects, by the route prefix that addresses them.
-struct Mine {
-    owner: uuid::Uuid,
-    cookie: String,
-    ids: Vec<(&'static str, String)>,
+pub(crate) struct Mine {
+    pub(crate) owner: uuid::Uuid,
+    pub(crate) cookie: String,
+    pub(crate) ids: Vec<(&'static str, String)>,
 }
 
 async fn created(h: &Harness, cookie: &str, path: &str, body: serde_json::Value) -> Result<()> {
@@ -220,7 +220,7 @@ async fn created(h: &Harness, cookie: &str, path: &str, body: serde_json::Value)
     Ok(())
 }
 
-async fn alices(h: &Harness) -> Result<Mine> {
+pub(crate) async fn alices(h: &Harness) -> Result<Mine> {
     let (owner, cookie) = h.cookie_for(&["member", "editor"]).await?;
     let base = "http://127.0.0.1:9";
     created(

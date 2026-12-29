@@ -104,14 +104,11 @@ async fn a_pending_tool_of_b_is_absent_from_a_until_approved() -> Result<()> {
     let (_, token) = w.user_token(&["member", "endpoint.a.call"]).await?;
     let svc = nested_support::service(&w.fixture)?;
     let mut calls = nested_support::calls();
-    calls.push((
-        call(
-            "list-items",
-            http::Method::GET,
-            "/items",
-            switchyard::model::Access::Read,
-        ),
-        BTreeSet::new(),
+    calls.push(call(
+        "list-items",
+        http::Method::GET,
+        "/items",
+        switchyard::model::Access::Read,
     ));
     common::versions::propose(
         &w.stores,

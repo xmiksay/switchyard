@@ -1,7 +1,4 @@
-//! `run.list`/`run.get` — the audit trail, so an agent can see what its own tools actually did —
-//! and `tag.list`, the tag vocabulary an api_call's/script's own `tags` (labels only) draw
-//! from. Grouped into one file: both are small, read-only, and neither needs the definition
-//! CRUD/validation machinery the other resource files reuse from `server::api`.
+//! `run.list`/`run.get` — the audit trail, so an agent can see what its own tools actually did.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -80,12 +77,6 @@ pub(super) fn descriptors() -> Vec<Value> {
                 "required": ["id"]
             }
         }),
-        json!({
-            "name": "tag.list",
-            "description": "List the tag names in use by the api_calls and scripts you can \
-                see — the labels an api_call's/script's own `tags` can be drawn from.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
-        }),
     ]
 }
 
@@ -106,7 +97,6 @@ pub(super) async fn dispatch(
             ),
             Err(o) => o,
         },
-        "tag.list" => outcome_of(crate::server::api::tags::list_visible(state, caller).await),
         _ => return None,
     })
 }

@@ -30,10 +30,12 @@ use axum::routing::{delete, get};
 use axum::{Json, Router};
 
 use crate::model::Slug;
+use crate::model::TagKind;
 use crate::server::state::AppState;
 use crate::store::ServiceTokenRecord;
 
 use super::convert::parse_slug;
+use super::object_tags::{Tagged, tag_all};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -210,7 +212,7 @@ fn space_admin(caller: &Caller) -> Result<Uuid, ApiError> {
     }
 }
 
-async fn list(
+async fn list_views(
     State(state): State<AppState>,
     caller: Caller,
     axum::extract::Query(q): axum::extract::Query<TokenQuery>,
@@ -224,6 +226,17 @@ async fn list(
     }
     .map_err(ApiError::from_store)?;
     Ok(Json(tokens.into_iter().map(to_view).collect()))
+}
+
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    axum::extract::Query(q): axum::extract::Query<TokenQuery>,
+) -> Result<Json<Vec<Tagged<TokenView>>>, ApiError> {
+    let Json(views) = list_views(State(state.clone()), caller, axum::extract::Query(q)).await?;
+    Ok(Json(
+        tag_all(&state, TagKind::Token, views, |v| v.id.to_string()).await?,
+    ))
 }
 
 async fn revoke(

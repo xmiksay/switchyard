@@ -12,7 +12,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use switchyard::model::{
     Access, ApiCall, Budgets, Cardinality, EndpointDef, EndpointItem, Origin, Pagination, Param,
-    ParamLocation, ParamType, Projection, ProjectionField, Scope, ScriptDef, Service, Slug, Tag,
+    ParamLocation, ParamType, Projection, ProjectionField, Scope, ScriptDef, Service, Slug,
 };
 use switchyard::store::Stores;
 use uuid::Uuid;
@@ -138,10 +138,7 @@ async fn api_call_test_run_returns_raw_and_projected_side_by_side_and_writes_a_r
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-test-run", &fixture).await?;
     h.stores
         .api_call()
-        .create(
-            &get_item_call(h.admin_id, &service_slug),
-            &BTreeSet::from([Tag(slug("tr"))]),
-        )
+        .create(&get_item_call(h.admin_id, &service_slug))
         .await?;
     h.stores
         .endpoint()
@@ -234,40 +231,30 @@ async fn script_test_run_reports_the_per_call_breakdown_in_input_order() -> Resu
     );
 
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-script-run", &fixture).await?;
-    let tag = Tag(slug("tr-script"));
     h.stores
         .api_call()
-        .create(
-            &get_item_call(h.admin_id, &service_slug),
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&get_item_call(h.admin_id, &service_slug))
         .await?;
     h.stores
         .api_call()
-        .create(
-            &list_items_call(h.admin_id, &service_slug),
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&list_items_call(h.admin_id, &service_slug))
         .await?;
     h.stores
         .script()
-        .create(
-            &ScriptDef {
-                access: switchyard::model::Access::Read,
-                output_schema: serde_json::json!({}),
-                scope: h.admin_scope(),
-                slug: slug("item-summary"),
-                source: SUMMARY_SCRIPT_SOURCE.to_owned(),
-                params: Vec::new(),
-                instances: BTreeSet::from([common::inst(&service_slug)]),
-                budgets: Budgets::default(),
-                description: None,
-                endpoints: Default::default(),
-                commands: Default::default(),
-                agents: Default::default(),
-            },
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&ScriptDef {
+            access: switchyard::model::Access::Read,
+            output_schema: serde_json::json!({}),
+            scope: h.admin_scope(),
+            slug: slug("item-summary"),
+            source: SUMMARY_SCRIPT_SOURCE.to_owned(),
+            params: Vec::new(),
+            instances: BTreeSet::from([common::inst(&service_slug)]),
+            budgets: Budgets::default(),
+            description: None,
+            endpoints: Default::default(),
+            commands: Default::default(),
+            agents: Default::default(),
+        })
         .await?;
     h.stores
         .endpoint()
@@ -326,27 +313,23 @@ async fn a_failing_script_test_reports_a_line_number_and_snippet() -> Result<()>
     let h = setup().await?;
     let fixture = Fixture::start().await;
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-script-fail", &fixture).await?;
-    let tag = Tag(slug("tr-fail"));
     h.stores
         .script()
-        .create(
-            &ScriptDef {
-                access: switchyard::model::Access::Read,
-                output_schema: serde_json::json!({}),
-                scope: h.admin_scope(),
-                slug: slug("broken-script"),
-                // A syntax error on a real line: no network, and `snippet_with_caret` quotes it.
-                source: "let x = 1;\nlet y = ;".to_owned(),
-                params: Vec::new(),
-                instances: BTreeSet::new(),
-                budgets: Budgets::default(),
-                description: None,
-                endpoints: Default::default(),
-                commands: Default::default(),
-                agents: Default::default(),
-            },
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&ScriptDef {
+            access: switchyard::model::Access::Read,
+            output_schema: serde_json::json!({}),
+            scope: h.admin_scope(),
+            slug: slug("broken-script"),
+            // A syntax error on a real line: no network, and `snippet_with_caret` quotes it.
+            source: "let x = 1;\nlet y = ;".to_owned(),
+            params: Vec::new(),
+            instances: BTreeSet::new(),
+            budgets: Budgets::default(),
+            description: None,
+            endpoints: Default::default(),
+            commands: Default::default(),
+            agents: Default::default(),
+        })
         .await?;
     h.stores
         .endpoint()

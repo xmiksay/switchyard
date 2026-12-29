@@ -46,6 +46,7 @@ mod hook_deliveries;
 mod hooks;
 pub(crate) mod instances;
 mod me;
+pub(crate) mod object_tags;
 mod packs;
 mod plugins;
 mod plugins_views;
@@ -91,6 +92,7 @@ pub fn router() -> Router<AppState> {
         .merge(runs_output::router())
         .merge(endpoints::router())
         .merge(tags::router())
+        .merge(object_tags::router())
         .merge(runs::router())
         .merge(tokens::router())
         .merge(packs::router())

@@ -81,10 +81,7 @@ async fn seeded(stores: &Stores, scope: Scope, name: &str, allow_self: bool) -> 
     stores.service().create(&svc).await?;
     stores
         .api_call()
-        .create(
-            &call(scope, &svc.slug, &format!("{name}-call")),
-            &BTreeSet::new(),
-        )
+        .create(&call(scope, &svc.slug, &format!("{name}-call")))
         .await?;
     common::instance_for(stores, &svc).await
 }
@@ -99,10 +96,7 @@ async fn seeded_space(stores: &Stores, user: uuid::Uuid, name: &str) -> Result<S
         vec![
             common::versions::service(
                 &svc,
-                &[(
-                    call(Scope::Space, &svc.slug, &format!("{name}-call")),
-                    BTreeSet::new(),
-                )],
+                &[call(Scope::Space, &svc.slug, &format!("{name}-call"))],
             ),
             common::versions::instance(&inst),
         ],
@@ -154,7 +148,7 @@ async fn an_instance_bound_to_another_origin_fails_the_plan() -> Result<()> {
     stores.service().create(&svc).await?;
     stores
         .api_call()
-        .create(&call(scope, &svc.slug, "call-i5"), &BTreeSet::new())
+        .create(&call(scope, &svc.slug, "call-i5"))
         .await?;
     stores
         .instance()
@@ -191,10 +185,7 @@ async fn a_personal_instance_over_a_space_service_resolves() -> Result<()> {
         owner,
         vec![common::versions::service(
             &svc,
-            &[(
-                call(Scope::Space, &svc.slug, "shared-call"),
-                BTreeSet::new(),
-            )],
+            &[call(Scope::Space, &svc.slug, "shared-call")],
         )],
     )
     .await?;

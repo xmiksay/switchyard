@@ -5,9 +5,7 @@ use crate::model::Scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
-use crate::model::{
-    AliasTarget, ApiCall, EndpointDef, EndpointItem, Instance, ScriptDef, Slug, Tag,
-};
+use crate::model::{AliasTarget, ApiCall, EndpointDef, EndpointItem, Instance, ScriptDef, Slug};
 
 use super::{
     ConvertError, access_from_str, budgets_from_pack, budgets_to_pack, pagination_from_pack,
@@ -18,7 +16,7 @@ use crate::pack::{
     PackAliasTarget, PackApiCall, PackEndpoint, PackEndpointItem, PackInstance, PackScript,
 };
 
-pub(crate) fn api_call_to_pack(c: &ApiCall, tags: &BTreeSet<Tag>) -> PackApiCall {
+pub(crate) fn api_call_to_pack(c: &ApiCall) -> PackApiCall {
     PackApiCall {
         service: c.service_slug.as_str().to_owned(),
         method: c.method.as_str().to_owned(),
@@ -32,7 +30,6 @@ pub(crate) fn api_call_to_pack(c: &ApiCall, tags: &BTreeSet<Tag>) -> PackApiCall
         timeout_ms: c.timeout_ms,
         max_response_bytes: c.max_response_bytes,
         params: c.params.iter().map(param_to_pack).collect(),
-        tags: tags.iter().map(|t| t.0.as_str().to_owned()).collect(),
         description: c.description.clone(),
     }
 }
@@ -72,7 +69,7 @@ pub(crate) fn api_call_from_pack(
     })
 }
 
-pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript {
+pub(crate) fn script_to_pack(s: &ScriptDef) -> PackScript {
     PackScript {
         kind: crate::pack::SCRIPT_KIND_RUNE.to_owned(),
         source: s.source.clone(),
@@ -83,7 +80,6 @@ pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript 
         agents: s.agents.iter().map(|c| c.as_str().to_owned()).collect(),
         budgets: budgets_to_pack(&s.budgets),
         description: s.description.clone(),
-        tags: tags.iter().map(|t| t.0.as_str().to_owned()).collect(),
         v1: Default::default(),
         output_schema: s.output_schema.clone(),
         access: s.access.as_str().to_owned(),

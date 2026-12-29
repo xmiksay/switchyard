@@ -12,12 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::model::TagKind;
 use crate::model::{ScheduleDef, TriggerKind};
 use crate::server::state::AppState;
 use crate::server::triggers::scheduler::start;
 use crate::store::{FiringRecord, FiringStatus, RunOutcome, RunState, ScheduleWrite};
 use crate::trigger::cron;
 
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::triggers::{self, Proposed, TriggerHead};
 use super::{ApiError, Caller};
 
@@ -83,7 +85,11 @@ fn view(s: &ScheduleDef) -> ScheduleView {
     }
 }
 
-async fn readable(state: &AppState, caller: &Caller, slug: &str) -> Result<ScheduleDef, ApiError> {
+pub(crate) async fn readable(
+    state: &AppState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<ScheduleDef, ApiError> {
     let parsed = triggers::parse_slug(slug).map_err(|_| triggers::not_found(slug))?;
     let s = state
         .stores()
@@ -102,7 +108,7 @@ async fn managed(state: &AppState, caller: &Caller, slug: &str) -> Result<Schedu
     Ok(s)
 }
 
-async fn list(
+async fn list_views(
     State(state): State<AppState>,
     caller: Caller,
 ) -> Result<Json<Vec<ScheduleView>>, ApiError> {
@@ -116,7 +122,26 @@ async fn list(
     Ok(Json(found.iter().map(view).collect()))
 }
 
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<Json<Vec<Tagged<ScheduleView>>>, ApiError> {
+    let Json(views) = list_views(State(state.clone()), caller).await?;
+    Ok(Json(
+        tag_all(&state, TagKind::Schedule, views, |v| v.head.slug.clone()).await?,
+    ))
+}
+
 async fn get_one(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+) -> Result<Json<Tagged<ScheduleView>>, ApiError> {
+    let Json(view) = get_one_view(State(state.clone()), caller, Path(slug.clone())).await?;
+    Ok(Json(tag_one(&state, TagKind::Schedule, view, &slug).await?))
+}
+
+async fn get_one_view(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,

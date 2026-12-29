@@ -13,13 +13,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use crate::agent::{AgentDef, AgentSpec, SkillDef, SkillSpec};
-use crate::model::{ObjectKind, Scope, ScopeKind};
+use crate::model::{ObjectKind, Scope, ScopeKind, TagKind};
 use crate::server::state::AppState;
 use crate::versioning::content::Content;
 
 use super::access::{self, Kind, ScopeQuery, ScopeView};
 use super::convert::parse_slug;
 use super::dto::{AgentCreate, AgentView, SkillCreate, SkillView};
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
 
@@ -117,7 +118,7 @@ macro_rules! spec_routes {
                 state: &AppState,
                 caller: &Caller,
                 filter: Option<ScopeKind>,
-            ) -> Result<Vec<$view>, ApiError> {
+            ) -> Result<Vec<Tagged<$view>>, ApiError> {
                 let mut out = Vec::new();
                 for scope in access::visible_scopes(state, caller, filter).await? {
                     if scope.is_space() {
@@ -136,10 +137,19 @@ macro_rules! spec_routes {
                         out.extend(all.iter().map(view));
                     }
                 }
-                Ok(out)
+                tag_all(state, TagKind::$kind, out, |v| v.slug.clone()).await
             }
 
             pub(crate) async fn get_visible(
+                state: &AppState,
+                caller: &Caller,
+                slug: &str,
+            ) -> Result<Tagged<$view>, ApiError> {
+                let view = get_view(state, caller, slug).await?;
+                tag_one(state, TagKind::$kind, view, slug).await
+            }
+
+            async fn get_view(
                 state: &AppState,
                 caller: &Caller,
                 slug: &str,
@@ -214,7 +224,7 @@ macro_rules! spec_routes {
                 State(state): State<AppState>,
                 caller: Caller,
                 Query(q): Query<ScopeQuery>,
-            ) -> Result<Json<Vec<$view>>, ApiError> {
+            ) -> Result<Json<Vec<Tagged<$view>>>, ApiError> {
                 Ok(Json(list_visible(&state, &caller, q.scope).await?))
             }
 
@@ -222,7 +232,7 @@ macro_rules! spec_routes {
                 State(state): State<AppState>,
                 caller: Caller,
                 Path(slug): Path<String>,
-            ) -> Result<Json<$view>, ApiError> {
+            ) -> Result<Json<Tagged<$view>>, ApiError> {
                 Ok(Json(get_visible(&state, &caller, &slug).await?))
             }
 

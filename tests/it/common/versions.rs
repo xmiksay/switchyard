@@ -1,13 +1,11 @@
 //! Space objects in tests: the space changes only through drafts and an approval (roadmap 2c),
 //! so these helpers propose and approve in one go, as an approver would in the UI.
 
-use std::collections::BTreeSet;
-
 use anyhow::{Context, Result, anyhow};
 use switchyard::authz::Approver;
 use switchyard::model::{
     ApiCall, Authorization, EndpointDef, ExternalApp, Instance, Origin, Scope, ScriptDef, Service,
-    Slug, Tag,
+    Slug,
 };
 use switchyard::store::Stores;
 use switchyard::versioning::content::Content;
@@ -50,7 +48,7 @@ pub async fn put(stores: &Stores, user: Uuid, changes: Vec<DraftChange>) -> Resu
     approve_all(stores, user).await
 }
 
-pub fn service(service: &Service, calls: &[(ApiCall, BTreeSet<Tag>)]) -> DraftChange {
+pub fn service(service: &Service, calls: &[ApiCall]) -> DraftChange {
     DraftChange::upsert(service.slug.clone(), Content::service(service, calls))
 }
 
@@ -62,7 +60,7 @@ pub fn instance(i: &Instance) -> DraftChange {
 }
 
 pub fn script(s: &ScriptDef) -> DraftChange {
-    DraftChange::upsert(s.slug.clone(), Content::script(s, &BTreeSet::new()))
+    DraftChange::upsert(s.slug.clone(), Content::script(s))
 }
 
 pub fn command(c: &switchyard::model::CommandDef) -> DraftChange {

@@ -43,7 +43,6 @@ pub async fn export_endpoint(
 ) -> Result<Pack, ExportError> {
     let mut scripts = BTreeMap::new();
     let mut instance_slugs: BTreeSet<Slug> = BTreeSet::new();
-    let mut tags: BTreeSet<String> = BTreeSet::new();
     let mut endpoints = BTreeMap::new();
     let mut command_slugs: BTreeSet<Slug> = BTreeSet::new();
     let mut queue = vec![slug.clone()];
@@ -70,7 +69,7 @@ pub async fn export_endpoint(
                 // A skill travels as a draft of its own, not in an endpoint's pack (Fáze 7).
                 EndpointItem::Skill(_) => {}
                 EndpointItem::Script(s) => {
-                    let tagged = stores
+                    let script = stores
                         .script()
                         .get(scope, s)
                         .await
@@ -79,12 +78,10 @@ pub async fn export_endpoint(
                             kind: "script",
                             slug: s.as_str().to_owned(),
                         })?;
-                    instance_slugs.extend(tagged.script.instances.iter().cloned());
-                    reached.extend(tagged.script.endpoints.iter().cloned());
-                    command_slugs.extend(tagged.script.commands.iter().cloned());
-                    let packed = convert::script_to_pack(&tagged.script, &tagged.tags);
-                    tags.extend(packed.tags.iter().cloned());
-                    scripts.insert(s.as_str().to_owned(), packed);
+                    instance_slugs.extend(script.instances.iter().cloned());
+                    reached.extend(script.endpoints.iter().cloned());
+                    command_slugs.extend(script.commands.iter().cloned());
+                    scripts.insert(s.as_str().to_owned(), convert::script_to_pack(&script));
                 }
             }
         }
@@ -159,15 +156,10 @@ pub async fn export_endpoint(
             .await
             .map_err(store_err)?
         {
-            let tagged = stores
-                .api_call()
-                .get(service_ref.scope, &call.service_slug, &call.slug)
-                .await
-                .map_err(store_err)?;
-            let call_tags = tagged.map(|t| t.tags).unwrap_or_default();
-            let packed = convert::api_call_to_pack(&call, &call_tags);
-            tags.extend(packed.tags.iter().cloned());
-            api_calls.insert(call.slug.as_str().to_owned(), packed);
+            api_calls.insert(
+                call.slug.as_str().to_owned(),
+                convert::api_call_to_pack(&call),
+            );
         }
     }
 
@@ -182,6 +174,6 @@ pub async fn export_endpoint(
         // An endpoint's pack carries no agents or skills (Fáze 7: they travel as drafts).
         skills: Default::default(),
         agents: Default::default(),
-        tags,
+        legacy_tags: None,
     })
 }

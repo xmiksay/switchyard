@@ -7,16 +7,16 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::model::{Scope, ScopeKind, ScriptDef, Tag};
+use crate::model::TagKind;
+use crate::model::{Scope, ScopeKind, ScriptDef};
 use crate::pack::PackScript;
 use crate::server::state::AppState;
 
-use std::collections::BTreeSet;
-
 use super::access::{self, Kind, ScopeQuery};
-use super::convert::{parse_slug, tags_from_pack};
+use super::convert::parse_slug;
 use super::convert::{script_from_pack, script_to_pack};
 use super::dto::{ScriptCreate, ScriptView};
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::test_run::{ScriptTestResult, run_script_test};
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
@@ -28,11 +28,11 @@ pub fn router() -> Router<AppState> {
         .route("/scripts/{slug}/test", post(test))
 }
 
-fn to_view(s: &ScriptDef, tags: &BTreeSet<Tag>) -> ScriptView {
+fn to_view(s: &ScriptDef) -> ScriptView {
     ScriptView {
         slug: s.slug.as_str().to_owned(),
         scope: s.scope.into(),
-        def: script_to_pack(s, tags),
+        def: script_to_pack(s),
     }
 }
 
@@ -46,7 +46,7 @@ async fn list_for_owner(state: &AppState, scope: Scope) -> Result<Vec<ScriptView
         .list_all(scope)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(all.iter().map(|t| to_view(&t.script, &t.tags)).collect())
+    Ok(all.iter().map(to_view).collect())
 }
 
 async fn get_by_owner(state: &AppState, scope: Scope, slug: &str) -> Result<ScriptView, ApiError> {
@@ -58,7 +58,7 @@ async fn get_by_owner(state: &AppState, scope: Scope, slug: &str) -> Result<Scri
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("script {slug:?} not found")))?;
-    Ok(to_view(&t.script, &t.tags))
+    Ok(to_view(&t))
 }
 
 async fn create_for_owner(
@@ -68,7 +68,6 @@ async fn create_for_owner(
     def: PackScript,
 ) -> Result<ScriptView, ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let tags = tags_from_pack(&def.tags).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
         scope,
@@ -80,10 +79,10 @@ async fn create_for_owner(
     state
         .stores()
         .script()
-        .create(&script, &tags)
+        .create(&script)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(to_view(&script, &tags))
+    Ok(to_view(&script))
 }
 
 async fn update_for_owner(
@@ -93,7 +92,6 @@ async fn update_for_owner(
     def: PackScript,
 ) -> Result<ScriptView, ApiError> {
     let parsed = parse_slug(&slug).map_err(ApiError::BadRequest)?;
-    let tags = tags_from_pack(&def.tags).map_err(ApiError::BadRequest)?;
     validate_change(
         &state.stores(),
         scope,
@@ -105,10 +103,10 @@ async fn update_for_owner(
     state
         .stores()
         .script()
-        .update(&script, &tags)
+        .update(&script)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(to_view(&script, &tags))
+    Ok(to_view(&script))
 }
 
 async fn delete_for_owner(state: &AppState, scope: Scope, slug: String) -> Result<(), ApiError> {
@@ -129,7 +127,7 @@ pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
     filter: Option<ScopeKind>,
-) -> Result<Vec<ScriptView>, ApiError> {
+) -> Result<Vec<Tagged<ScriptView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(state, caller, filter).await? {
         if scope.is_space() {
@@ -138,19 +136,24 @@ pub(crate) async fn list_visible(
             out.extend(list_for_owner(state, scope).await?);
         }
     }
-    Ok(out)
+    tag_all(state, TagKind::Script, out, |v| v.slug.clone()).await
+}
+
+async fn get_view(state: &AppState, caller: &Caller, slug: &str) -> Result<ScriptView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Script, slug).await?;
+    if scope.is_space() {
+        return super::space::get_script(state, slug).await;
+    }
+    get_by_owner(state, scope, slug).await
 }
 
 pub(crate) async fn get_visible(
     state: &AppState,
     caller: &Caller,
     slug: &str,
-) -> Result<ScriptView, ApiError> {
-    let scope = access::readable(state, caller, Kind::Script, slug).await?;
-    if scope.is_space() {
-        return super::space::get_script(state, slug).await;
-    }
-    get_by_owner(state, scope, slug).await
+) -> Result<Tagged<ScriptView>, ApiError> {
+    let view = get_view(state, caller, slug).await?;
+    tag_one(state, TagKind::Script, view, slug).await
 }
 
 pub(crate) async fn create_as(
@@ -197,7 +200,7 @@ async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<ScriptView>>, ApiError> {
+) -> Result<Json<Vec<Tagged<ScriptView>>>, ApiError> {
     Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
@@ -205,7 +208,7 @@ async fn get_one(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,
-) -> Result<Json<ScriptView>, ApiError> {
+) -> Result<Json<Tagged<ScriptView>>, ApiError> {
     Ok(Json(get_visible(&state, &caller, &slug).await?))
 }
 

@@ -164,10 +164,7 @@ async fn space_triggers_are_admins_and_secrets_never_leave() -> Result<()> {
     // A space hook may not start a personal script.
     let (owner, _) = w.cookie(&["member"]).await?;
     let theirs = script(Scope::User(owner), "theirs", "1", &[], &[]);
-    w.stores
-        .script()
-        .create(&theirs, &Default::default())
-        .await?;
+    w.stores.script().create(&theirs).await?;
     let (status, _) = w
         .create_hook(&w.admin_cookie, hook_body("x", "theirs", false))
         .await;

@@ -16,7 +16,6 @@ use serde_json::json;
 
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Scope, Service, Slug,
-    Tag,
 };
 use switchyard::store::Stores;
 
@@ -82,13 +81,14 @@ async fn execution_start_round_trips_and_the_detail_route_exposes_the_full_recor
     fixture.set("/thing", Behavior::Json(json!({"n": 1})));
 
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-detail", &fixture).await?;
-    let tag = Tag(slug("tag-detail"));
     h.stores
         .api_call()
-        .create(
-            &plain_get_call(h.admin_id, "thing", &service_slug, "/thing"),
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&plain_get_call(
+            h.admin_id,
+            "thing",
+            &service_slug,
+            "/thing",
+        ))
         .await?;
     h.stores
         .endpoint()
@@ -222,11 +222,7 @@ async fn a_credential_used_by_a_call_appears_in_neither_the_list_nor_the_detail_
 
     // Every api_call of the service is a method of the instance, so it goes out with the token.
     let call = plain_get_call(h.admin_id, "secure-thing", &service_slug, "/secure");
-    let tag = Tag(slug("tag-cred"));
-    h.stores
-        .api_call()
-        .create(&call, &BTreeSet::from([tag.clone()]))
-        .await?;
+    h.stores.api_call().create(&call).await?;
     h.stores
         .endpoint()
         .create(&EndpointDef {

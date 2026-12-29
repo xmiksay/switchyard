@@ -19,7 +19,6 @@
 //! their parent, and adding it speculatively would be scaffolding ahead of a caller.
 
 pub mod api_call_params;
-pub mod api_call_tags;
 pub mod api_calls;
 pub mod authorizations;
 pub mod change_sets;
@@ -40,6 +39,7 @@ pub mod oauth_codes;
 pub mod oauth_consent_requests;
 pub mod oauth_consents;
 pub mod oauth_tokens;
+pub mod object_tags;
 pub mod plugins;
 pub mod run_calls;
 pub mod runners;
@@ -51,7 +51,6 @@ pub mod script_commands;
 pub mod script_endpoints;
 pub mod script_instances;
 pub mod script_params;
-pub mod script_tags;
 pub mod scripts;
 pub mod service_token_endpoints;
 pub mod service_tokens;

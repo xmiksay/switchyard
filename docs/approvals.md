@@ -447,3 +447,23 @@ command nemohl říct, že jen čte.
   odmítne (`is declared "write", above this endpoint's write_ceiling "read"`). Před importem
   doplňte `access: read` skriptům, které jen čtou (nebo endpointu `write_ceiling: write`).
   Formát zůstává `version: 2` — mění se jen to, co validace přijme.
+
+## Tagy (#53)
+
+- **Tagy nejsou součást definice.** Sklad tagů (`tags`: `slug`, `name`, `description`,
+  `color`) spravuje `admin` a není verzovaný; které tagy objekt nese, drží `object_tags (kind,
+  object_key)` mimo verzi, obsah verze, hash, pin i pack. Přetagování platí hned, bez
+  schvalování, i u space objektu — smí ho ten, kdo smí objekt měnit (`authz::can_tag`: space
+  `editor`/`admin`, u externích aplikací, autorizací, hooků, schedulů a tokenů jen `admin`, u
+  runnerů `can_manage_runner`; osobní objekt jen vlastník, cizímu se odpoví jako neexistujícímu).
+- **Hash starých verzí zůstává.** Před #53 nesl obsah verze api_callu (uvnitř verze služby) a
+  skriptu pole `tags` a hash ho pokrýval (`versioning::hash::version_hash` hashuje uložený
+  `content` tak, jak je). m0020 obsah verzí **nepřepisuje**: `heads::recompute_one`
+  (`src/versioning/heads.rs:148`) přepočítává hash z uloženého obsahu, takže stará schválená
+  verze s `tags` dál sedí na svůj uložený hash a nevzniká jí falešná přepinovaná verze. Typy
+  obsahu (`PackApiCall`, `PackScript`) pole nemají, serde ho při čtení ignoruje; nová verze se
+  zapíše bez něj (test `tags_upgrade::an_approved_version_with_tags_in_its_content_keeps_its_hash`).
+  Jediný důsledek: první nové uložení takového objektu je změna obsahu (zmizí `tags`), tedy nová
+  čekající verze jako každá jiná úprava.
+- **Pack tagy nenese.** Starý pack s `tags` (slovník nahoře i u api_callu a skriptu) se přijme
+  a pole se zahodí; export ho nikdy nezapíše.

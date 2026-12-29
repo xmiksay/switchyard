@@ -151,20 +151,11 @@ pub fn service(fixture: &Fixture) -> Result<Service> {
     })
 }
 
-pub fn calls() -> Vec<(ApiCall, BTreeSet<switchyard::model::Tag>)> {
+pub fn calls() -> Vec<ApiCall> {
     vec![
-        (
-            call("get-item", http::Method::GET, "/items/{id}", Access::Read),
-            BTreeSet::new(),
-        ),
-        (
-            call("put-item", http::Method::POST, "/items", Access::Write),
-            BTreeSet::new(),
-        ),
-        (
-            call("slow-item", http::Method::GET, "/slow", Access::Read),
-            BTreeSet::new(),
-        ),
+        call("get-item", http::Method::GET, "/items/{id}", Access::Read),
+        call("put-item", http::Method::POST, "/items", Access::Write),
+        call("slow-item", http::Method::GET, "/slow", Access::Read),
     ]
 }
 

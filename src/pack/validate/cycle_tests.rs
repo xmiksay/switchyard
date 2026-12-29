@@ -33,7 +33,6 @@ fn script(endpoints: &[&str]) -> PackScript {
         agents: Default::default(),
         budgets: Default::default(),
         description: None,
-        tags: BTreeSet::new(),
         v1: Default::default(),
     }
 }

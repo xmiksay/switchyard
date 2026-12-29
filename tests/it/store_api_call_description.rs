@@ -66,10 +66,7 @@ async fn api_call_description_round_trips() -> Result<()> {
 
     let mut api_call = sample_api_call(owner_id, &service.slug, "get-thing");
     api_call.description = Some("Fetch one thing by id; returns its title and owner.".to_owned());
-    stores
-        .api_call()
-        .create(&api_call, &BTreeSet::new())
-        .await?;
+    stores.api_call().create(&api_call).await?;
 
     let fetched = stores
         .api_call()
@@ -77,7 +74,7 @@ async fn api_call_description_round_trips() -> Result<()> {
         .await?
         .expect("api_call exists");
     assert_eq!(
-        fetched.api_call.description.as_deref(),
+        fetched.description.as_deref(),
         Some("Fetch one thing by id; returns its title and owner.")
     );
 
@@ -98,17 +95,14 @@ async fn absent_api_call_description_comes_back_as_none_not_empty_string() -> Re
     // definer who never set one leaves behind. This is what tells `registry::describe` to
     // fall back to its synthesized method/path string instead.
     let undocumented = sample_api_call(owner_id, &service.slug, "get-other");
-    stores
-        .api_call()
-        .create(&undocumented, &BTreeSet::new())
-        .await?;
+    stores.api_call().create(&undocumented).await?;
 
     let fetched = stores
         .api_call()
         .get(Scope::User(owner_id), &service.slug, &undocumented.slug)
         .await?
         .expect("api_call exists");
-    assert_eq!(fetched.api_call.description, None);
+    assert_eq!(fetched.description, None);
 
     db.teardown().await
 }

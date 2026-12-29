@@ -1,5 +1,6 @@
 //! `GET/POST/PUT/DELETE /api/services[/{slug}]`.
 
+use crate::model::TagKind;
 use crate::model::{Scope, ScopeKind, Service};
 use crate::pack::PackService;
 use crate::server::state::AppState;
@@ -11,6 +12,7 @@ use axum::{Json, Router};
 use super::access::{self, Kind, ScopeQuery};
 use super::convert::{parse_slug, service_from_pack, service_to_pack};
 use super::dto::{ServiceCreate, ServiceView};
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
 
@@ -121,7 +123,7 @@ pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
     filter: Option<ScopeKind>,
-) -> Result<Vec<ServiceView>, ApiError> {
+) -> Result<Vec<Tagged<ServiceView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(state, caller, filter).await? {
         if scope.is_space() {
@@ -130,19 +132,24 @@ pub(crate) async fn list_visible(
             out.extend(list_for_owner(state, scope).await?);
         }
     }
-    Ok(out)
+    tag_all(state, TagKind::Service, out, |v| v.slug.clone()).await
+}
+
+async fn get_view(state: &AppState, caller: &Caller, slug: &str) -> Result<ServiceView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Service, slug).await?;
+    if scope.is_space() {
+        return super::space::get_service(state, slug).await;
+    }
+    get_by_owner(state, scope, slug).await
 }
 
 pub(crate) async fn get_visible(
     state: &AppState,
     caller: &Caller,
     slug: &str,
-) -> Result<ServiceView, ApiError> {
-    let scope = access::readable(state, caller, Kind::Service, slug).await?;
-    if scope.is_space() {
-        return super::space::get_service(state, slug).await;
-    }
-    get_by_owner(state, scope, slug).await
+) -> Result<Tagged<ServiceView>, ApiError> {
+    let view = get_view(state, caller, slug).await?;
+    tag_one(state, TagKind::Service, view, slug).await
 }
 
 pub(crate) async fn create_as(
@@ -189,7 +196,7 @@ async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<ServiceView>>, ApiError> {
+) -> Result<Json<Vec<Tagged<ServiceView>>>, ApiError> {
     Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
@@ -197,7 +204,7 @@ async fn get_one(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,
-) -> Result<Json<ServiceView>, ApiError> {
+) -> Result<Json<Tagged<ServiceView>>, ApiError> {
     Ok(Json(get_visible(&state, &caller, &slug).await?))
 }
 

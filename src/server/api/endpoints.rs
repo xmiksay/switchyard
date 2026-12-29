@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 
+use crate::model::TagKind;
 use crate::model::{Budgets, EndpointDef, Scope, ScopeKind};
 use crate::pack::PackEndpoint;
 use crate::resolve::plan::ToolTarget;
@@ -19,6 +20,7 @@ use super::access::{self, Kind, ScopeQuery};
 use super::convert::parse_slug;
 use super::convert::{endpoint_from_pack, endpoint_to_pack};
 use super::dto::{EndpointCreate, EndpointView};
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::test_run::resolve_plan;
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
@@ -133,7 +135,7 @@ pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
     filter: Option<ScopeKind>,
-) -> Result<Vec<EndpointView>, ApiError> {
+) -> Result<Vec<Tagged<EndpointView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(state, caller, filter).await? {
         if scope.is_space() {
@@ -142,19 +144,24 @@ pub(crate) async fn list_visible(
             out.extend(list_for_owner(state, scope).await?);
         }
     }
-    Ok(out)
+    tag_all(state, TagKind::Endpoint, out, |v| v.slug.clone()).await
+}
+
+async fn get_view(state: &AppState, caller: &Caller, slug: &str) -> Result<EndpointView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Endpoint, slug).await?;
+    if scope.is_space() {
+        return super::space::get_endpoint(state, slug).await;
+    }
+    get_by_owner(state, scope, slug).await
 }
 
 pub(crate) async fn get_visible(
     state: &AppState,
     caller: &Caller,
     slug: &str,
-) -> Result<EndpointView, ApiError> {
-    let scope = access::readable(state, caller, Kind::Endpoint, slug).await?;
-    if scope.is_space() {
-        return super::space::get_endpoint(state, slug).await;
-    }
-    get_by_owner(state, scope, slug).await
+) -> Result<Tagged<EndpointView>, ApiError> {
+    let view = get_view(state, caller, slug).await?;
+    tag_one(state, TagKind::Endpoint, view, slug).await
 }
 
 pub(crate) async fn create_as(
@@ -202,7 +209,7 @@ async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<EndpointView>>, ApiError> {
+) -> Result<Json<Vec<Tagged<EndpointView>>>, ApiError> {
     Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
@@ -210,7 +217,7 @@ async fn get_one(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,
-) -> Result<Json<EndpointView>, ApiError> {
+) -> Result<Json<Tagged<EndpointView>>, ApiError> {
     Ok(Json(get_visible(&state, &caller, &slug).await?))
 }
 

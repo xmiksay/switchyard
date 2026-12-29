@@ -1,9 +1,9 @@
 //! `meta` façade — a generic key/value table whose one load-bearing row is
 //! `definitions_generation`, the counter [`crate::resolve`]'s plan cache is keyed
 //! on. Every write path in this module that changes a definition (a service, auth
-//! provider, api_call, script, endpoint, or tag membership) bumps this counter in the same
-//! transaction as its own write, so a cached `EndpointPlan` invalidates the moment anything
-//! it was built from changes.
+//! provider, api_call, script or endpoint — never a tag, which no plan reads) bumps this counter
+//! in the same transaction as its own write, so a cached `EndpointPlan` invalidates the moment
+//! anything it was built from changes.
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,

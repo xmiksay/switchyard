@@ -7,11 +7,11 @@
 //! is created as `none`, and re-importing over an existing one keeps the authorization a human
 //! wired up — import never touches a credential binding (I5), and refuses outright to move an
 //! authorized instance to another service or origin, or to change the origin of a service such an
-//! instance is bound over ([`ensure_bindings_kept`]). Child rows (params, tag membership,
+//! instance is bound over ([`ensure_bindings_kept`]). Child rows (params,
 //! `script_instances`, `endpoint_items`, `endpoint_aliases`) are never patched incrementally: every
 //! aggregate's own `update()` always replaces its full child-row set from the value just written
 //! (`store::api_call::update`, `store::script::update`, `store::endpoint::update` all do this
-//! already), so an import can never leave a stale param or tag membership behind.
+//! already), so an import can never leave a stale param behind.
 //!
 //! One thing this module deliberately does **not** achieve, documented here rather than glossed
 //! over: a single Postgres transaction spanning the whole import, with
@@ -165,17 +165,16 @@ pub async fn import(
         let slug = convert::parse_slug(slug_str)?;
         let service_slug = convert::parse_slug(&call.service)?;
         let model = convert::api_call_from_pack(scope, slug.clone(), service_slug.clone(), call)?;
-        let tags = convert::tags_from_pack(&call.tags)?;
         let existing = stores.api_call().get(scope, &service_slug, &slug).await?;
         let change = match &existing {
             None => ImportChange::Created,
-            Some(row) if row.api_call == model && row.tags == tags => ImportChange::Unchanged,
+            Some(row) if row == &model => ImportChange::Unchanged,
             Some(_) => ImportChange::Updated,
         };
         if !dry_run {
             match existing {
-                None => stores.api_call().create(&model, &tags).await?,
-                Some(_) => stores.api_call().update(&model, &tags).await?,
+                None => stores.api_call().create(&model).await?,
+                Some(_) => stores.api_call().update(&model).await?,
             }
         }
         report.api_calls.push((slug_str.clone(), change));
@@ -262,17 +261,16 @@ async fn import_script(
 ) -> Result<ImportChange, ImportError> {
     let slug = convert::parse_slug(slug_str)?;
     let model = convert::script_from_pack(scope, slug.clone(), script)?;
-    let tags = convert::tags_from_pack(&script.tags)?;
     let existing = stores.script().get(scope, &slug).await?;
     let change = match &existing {
         None => ImportChange::Created,
-        Some(row) if row.script == model && row.tags == tags => ImportChange::Unchanged,
+        Some(row) if row == &model => ImportChange::Unchanged,
         Some(_) => ImportChange::Updated,
     };
     if !dry_run {
         match existing {
-            None => stores.script().create(&model, &tags).await?,
-            Some(_) => stores.script().update(&model, &tags).await?,
+            None => stores.script().create(&model).await?,
+            Some(_) => stores.script().update(&model).await?,
         }
     }
     Ok(change)

@@ -91,7 +91,7 @@ async fn deleting_a_user_removes_their_2b_definitions() -> Result<()> {
         commands: Default::default(),
         agents: Default::default(),
     };
-    stores.script().create(&script, &BTreeSet::new()).await?;
+    stores.script().create(&script).await?;
     stores
         .endpoint()
         .create(&EndpointDef {

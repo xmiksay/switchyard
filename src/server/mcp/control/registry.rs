@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 use super::{
-    agents, api_calls, commands, endpoints, instances, runs_tags, scripts, services, skills, vars,
+    agents, api_calls, commands, endpoints, instances, runs, scripts, services, skills, tags, vars,
 };
 
 pub(super) fn descriptors() -> Vec<Value> {
@@ -20,6 +20,7 @@ pub(super) fn descriptors() -> Vec<Value> {
     tools.extend(vars::descriptors());
     tools.extend(endpoints::descriptors());
     tools.extend(instances::descriptors());
-    tools.extend(runs_tags::descriptors());
+    tools.extend(runs::descriptors());
+    tools.extend(tags::descriptors());
     tools
 }

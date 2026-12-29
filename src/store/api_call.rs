@@ -1,6 +1,5 @@
 //! `api_calls` façade. [`ApiCallStore::get`] does the composite read in one pass — the
-//! api_call row, its params (ordered by `position`, I7), its service slug, and its tags —
-//! because MCP, the CLI, the admin API and pack export all need exactly this shape; giving it
+//! api_call row, its params (ordered by `position`, I7) and its service slug — because MCP, the CLI, the admin API and pack export all need exactly this shape; giving it
 //! one home here means the join is written once. An api_call names no auth provider of its
 //! own — an instance binds a service to an authorization, and every api_call of the service is a
 //! method of that instance; see `resolve::instance_bind`.
@@ -9,7 +8,6 @@
 //! [`crate::model::Projection`]/[`crate::model::Pagination`] (and reporting a malformed
 //! shape as [`StoreError::Malformed`]) is this module's job, not a caller's.
 
-use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use sea_orm::{
@@ -18,7 +16,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::api_calls;
-use crate::model::{ApiCall, Scope, Slug, Tag};
+use crate::model::{ApiCall, Scope, Slug};
 
 use super::api_call_params::{load_params, replace_params};
 use super::api_call_projection::{
@@ -26,19 +24,9 @@ use super::api_call_projection::{
 };
 use super::conn::{Conn, Writes};
 use super::{
-    ServiceStore, StoreError, TagStore, db_err, in_scope, json_string_map, parse_slug, slug_taken,
+    ServiceStore, StoreError, db_err, in_scope, json_string_map, parse_slug, slug_taken,
     str_to_access, string_map_to_json,
 };
-
-/// An api_call plus the tags it carries. Tags aren't a field of [`ApiCall`] itself (tag
-/// membership is a join, not part of an api_call's own definition, and tags are only labels) —
-/// this pairing exists for the views that show both (the API's and the MCP control plane's
-/// api_call list/get) and for `server::api::validate_write`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaggedApiCall {
-    pub api_call: ApiCall,
-    pub tags: BTreeSet<Tag>,
-}
 
 #[derive(Clone)]
 pub struct ApiCallStore<C = DatabaseConnection> {
@@ -75,7 +63,7 @@ impl<C: Conn> ApiCallStore<C> {
         scope: Scope,
         service_slug: &Slug,
         slug: &Slug,
-    ) -> Result<Option<TaggedApiCall>, StoreError> {
+    ) -> Result<Option<ApiCall>, StoreError> {
         let service_id = match self.services().id_by_slug(scope, service_slug).await {
             Ok(id) => id,
             Err(StoreError::NotFound) => return Ok(None),
@@ -96,7 +84,7 @@ impl<C: Conn> ApiCallStore<C> {
 
     /// Every api_call `scope` owns, for `resolve::build_plan`'s enumeration. Not paginated:
     /// the definition set is operator-curated, not user-generated data.
-    pub async fn list_all(&self, scope: Scope) -> Result<Vec<TaggedApiCall>, StoreError> {
+    pub async fn list_all(&self, scope: Scope) -> Result<Vec<ApiCall>, StoreError> {
         let rows = api_calls::Entity::find()
             .filter(in_scope(api_calls::Column::OwnerId, scope))
             .order_by_asc(api_calls::Column::Slug)
@@ -123,12 +111,12 @@ impl<C: Conn> ApiCallStore<C> {
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let service_slug = self.services().slug_by_id(row.service_id).await?;
-            out.push(self.assemble(row, service_slug).await?.api_call);
+            out.push(self.assemble(row, service_slug).await?);
         }
         Ok(out)
     }
 
-    pub async fn create(&self, api_call: &ApiCall, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
+    pub async fn create(&self, api_call: &ApiCall) -> Result<(), StoreError> {
         if let Some(existing) = self.scope_of(&api_call.slug).await? {
             if existing != api_call.scope {
                 return Err(slug_taken("api_call", &api_call.slug));
@@ -158,14 +146,11 @@ impl<C: Conn> ApiCallStore<C> {
             .await
             .map_err(db_err("api_call::create"))?;
         replace_params(&txn, id, &api_call.params).await?;
-        TagStore::new(self.db.clone())
-            .set_api_call_tags(&txn, id, tags)
-            .await?;
         self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("api_call::create"))
     }
 
-    pub async fn update(&self, api_call: &ApiCall, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
+    pub async fn update(&self, api_call: &ApiCall) -> Result<(), StoreError> {
         let id = self
             .id_by_slug(api_call.scope, &api_call.service_slug, &api_call.slug)
             .await?;
@@ -179,9 +164,6 @@ impl<C: Conn> ApiCallStore<C> {
             .await
             .map_err(db_err("api_call::update"))?;
         replace_params(&txn, id, &api_call.params).await?;
-        TagStore::new(self.db.clone())
-            .set_api_call_tags(&txn, id, tags)
-            .await?;
         self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("api_call::update"))
     }
@@ -251,12 +233,9 @@ impl<C: Conn> ApiCallStore<C> {
         &self,
         row: api_calls::Model,
         service_slug: Slug,
-    ) -> Result<TaggedApiCall, StoreError> {
-        let id = row.id;
-        let params = load_params(&self.db, id).await?;
-        let tags = TagStore::new(self.db.clone()).tags_for_api_call(id).await?;
-        let api_call = to_model(row, service_slug, params)?;
-        Ok(TaggedApiCall { api_call, tags })
+    ) -> Result<ApiCall, StoreError> {
+        let params = load_params(&self.db, row.id).await?;
+        to_model(row, service_slug, params)
     }
 
     fn services(&self) -> ServiceStore<C> {

@@ -4,7 +4,9 @@
 
 use serde_json::{Value, json};
 
+use crate::model::TagKind;
 use crate::server::api::access;
+use crate::server::api::object_tags::{Tagged, tag_all};
 use crate::server::api::{authorizations, instances};
 use crate::server::error::ApiError;
 use crate::server::identity::Caller;
@@ -44,7 +46,7 @@ pub(super) async fn dispatch(state: &AppState, caller: &Caller, name: &str) -> O
 async fn list_instances(
     state: &AppState,
     caller: &Caller,
-) -> Result<Vec<instances::InstanceView>, ApiError> {
+) -> Result<Vec<Tagged<instances::InstanceView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(state, caller, None).await? {
         let items = state
@@ -55,13 +57,13 @@ async fn list_instances(
             .map_err(ApiError::from_store)?;
         out.extend(items.iter().map(instances::to_view));
     }
-    Ok(out)
+    tag_all(state, TagKind::Instance, out, |v| v.slug.clone()).await
 }
 
 async fn list_authorizations(
     state: &AppState,
     caller: &Caller,
-) -> Result<Vec<authorizations::AuthorizationView>, ApiError> {
+) -> Result<Vec<Tagged<authorizations::AuthorizationView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(state, caller, None).await? {
         let items = state
@@ -72,5 +74,5 @@ async fn list_authorizations(
             .map_err(ApiError::from_store)?;
         out.extend(items.iter().map(authorizations::to_view));
     }
-    Ok(out)
+    tag_all(state, TagKind::Authorization, out, |v| v.slug.clone()).await
 }

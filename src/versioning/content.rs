@@ -12,16 +12,13 @@ use serde_json::Value;
 
 use crate::model::{
     ApiCall, Authorization, EndpointDef, ExternalApp, Instance, ObjectKey, ObjectKind, ScriptDef,
-    Service, Slug, Tag,
+    Service, Slug,
 };
 use crate::pack::convert::{self, ConvertError};
 use crate::pack::{
     PackAliasTarget, PackApiCall, PackCommand, PackEndpoint, PackEndpointItem, PackScript,
     PackService,
 };
-
-/// A service's api_calls with their tags, as the stores take them.
-pub type TaggedCalls = Vec<(ApiCall, BTreeSet<Tag>)>;
 
 /// A service with its api_calls, which belong to it and are approved with its version
 /// (approvals.md).
@@ -228,7 +225,7 @@ impl Content {
 
 /// Content from the model types (what the API and tests hold).
 impl Content {
-    pub fn service(service: &Service, calls: &[(ApiCall, BTreeSet<Tag>)]) -> Self {
+    pub fn service(service: &Service, calls: &[ApiCall]) -> Self {
         Content::Service(ServiceContent::from_models(service, calls))
     }
 
@@ -245,8 +242,8 @@ impl Content {
         InstanceContent::from_model(i).map(Content::Instance)
     }
 
-    pub fn script(s: &ScriptDef, tags: &BTreeSet<Tag>) -> Self {
-        Content::Script(convert::script_to_pack(s, tags))
+    pub fn script(s: &ScriptDef) -> Self {
+        Content::Script(convert::script_to_pack(s))
     }
 
     pub fn endpoint(e: &EndpointDef) -> Self {

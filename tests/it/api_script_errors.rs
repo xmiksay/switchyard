@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Param, ParamLocation,
-    ParamType, Scope, ScriptDef, Service, Slug, Tag,
+    ParamType, Scope, ScriptDef, Service, Slug,
 };
 
 use api_support::{Harness, admin, bearer, setup};
@@ -43,8 +43,6 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
     };
     h.stores.service().create(&service).await?;
     let inst = common::instance_for(&h.stores, &service).await?;
-
-    let tag = Tag(slug("errs"));
     let call = ApiCall {
         scope: Scope::User(owner_id),
         slug: slug("get-item"),
@@ -72,29 +70,23 @@ async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) ->
         }],
         description: None,
     };
-    h.stores
-        .api_call()
-        .create(&call, &BTreeSet::from([tag.clone()]))
-        .await?;
+    h.stores.api_call().create(&call).await?;
     h.stores
         .script()
-        .create(
-            &ScriptDef {
-                access: switchyard::model::Access::Read,
-                output_schema: serde_json::json!({}),
-                scope: Scope::User(owner_id),
-                slug: slug("probe"),
-                source: source.to_owned(),
-                params: Vec::new(),
-                instances: BTreeSet::from([inst.clone()]),
-                budgets,
-                description: None,
-                endpoints: Default::default(),
-                commands: Default::default(),
-                agents: Default::default(),
-            },
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&ScriptDef {
+            access: switchyard::model::Access::Read,
+            output_schema: serde_json::json!({}),
+            scope: Scope::User(owner_id),
+            slug: slug("probe"),
+            source: source.to_owned(),
+            params: Vec::new(),
+            instances: BTreeSet::from([inst.clone()]),
+            budgets,
+            description: None,
+            endpoints: Default::default(),
+            commands: Default::default(),
+            agents: Default::default(),
+        })
         .await?;
     h.stores
         .endpoint()

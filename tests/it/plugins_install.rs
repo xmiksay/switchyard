@@ -147,7 +147,7 @@ async fn collisions_are_refused_whole_and_nothing_is_written() -> Result<()> {
             switchyard::model::Access::Read,
         )
     };
-    w.stores.api_call().create(&call, &BTreeSet::new()).await?;
+    w.stores.api_call().create(&call).await?;
     w.stores
         .hook()
         .create(

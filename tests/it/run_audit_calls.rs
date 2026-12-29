@@ -15,7 +15,7 @@ use serde_json::json;
 
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Param, ParamLocation,
-    ParamType, Scope, ScriptDef, Service, Slug, Tag,
+    ParamType, Scope, ScriptDef, Service, Slug,
 };
 use switchyard::store::Stores;
 
@@ -86,13 +86,9 @@ async fn a_404_response_still_writes_a_run_calls_row_and_names_the_failure() -> 
     fixture.set("/things/1", Behavior::Status(404));
 
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-404", &fixture).await?;
-    let tag = Tag(slug("tag-404"));
     h.stores
         .api_call()
-        .create(
-            &call_with_required_id(h.admin_id, &service_slug),
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&call_with_required_id(h.admin_id, &service_slug))
         .await?;
     h.stores
         .endpoint()
@@ -167,13 +163,9 @@ async fn bad_arguments_fail_before_sending_and_write_no_run_calls_row() -> Resul
     // fixture answers 404 rather than letting a silently-passing test hide the bug.
 
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-bad-args", &fixture).await?;
-    let tag = Tag(slug("tag-bad-args"));
     h.stores
         .api_call()
-        .create(
-            &call_with_required_id(h.admin_id, &service_slug),
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&call_with_required_id(h.admin_id, &service_slug))
         .await?;
     h.stores
         .endpoint()
@@ -238,33 +230,26 @@ async fn a_scripts_middle_call_failing_still_records_all_three_rows_in_seq_order
     fixture.set("/things/3", Behavior::Json(json!({"id": "3"})));
 
     let service_slug = seed_service(&h.stores, h.admin_id, "svc-three-calls", &fixture).await?;
-    let tag = Tag(slug("tag-three-calls"));
     h.stores
         .api_call()
-        .create(
-            &call_with_required_id(h.admin_id, &service_slug),
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&call_with_required_id(h.admin_id, &service_slug))
         .await?;
     h.stores
         .script()
-        .create(
-            &ScriptDef {
-                access: switchyard::model::Access::Read,
-                output_schema: serde_json::json!({}),
-                scope: h.admin_scope(),
-                slug: slug("three-calls"),
-                source: THREE_CALLS_SCRIPT.to_owned(),
-                params: Vec::new(),
-                instances: BTreeSet::from([common::inst(&service_slug)]),
-                budgets: Budgets::default(),
-                description: None,
-                endpoints: Default::default(),
-                commands: Default::default(),
-                agents: Default::default(),
-            },
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&ScriptDef {
+            access: switchyard::model::Access::Read,
+            output_schema: serde_json::json!({}),
+            scope: h.admin_scope(),
+            slug: slug("three-calls"),
+            source: THREE_CALLS_SCRIPT.to_owned(),
+            params: Vec::new(),
+            instances: BTreeSet::from([common::inst(&service_slug)]),
+            budgets: Budgets::default(),
+            description: None,
+            endpoints: Default::default(),
+            commands: Default::default(),
+            agents: Default::default(),
+        })
         .await?;
     h.stores
         .endpoint()

@@ -36,6 +36,10 @@
 //! / `{endpoint: z}` since 2d), scripts carry their `instances` (and, since 2d, `endpoints`)
 //! manifest, and an alias names `{method: {instance, method}}`, `{script: y}` or
 //! `{endpoint_tool: {endpoint, tool}}`.
+//!
+//! **No tags** (issue #53): tags are orientation only, outside every definition. An older
+//! pack's `tags` (the top-level vocabulary, an api_call's or a script's own) is accepted and
+//! ignored; export never writes one.
 
 mod command;
 pub(crate) mod convert;
@@ -91,12 +95,10 @@ pub struct Pack {
     /// Agents (Fáze 7): oneshot Claude Code packages.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agents: BTreeMap<String, crate::agent::AgentSpec>,
-    /// The full tag vocabulary used by [`Self::api_calls`] and [`Self::scripts`] in this pack —
-    /// informational (a human skimming the YAML sees the vocabulary in one place without
-    /// hunting through every item) and checked by [`validate`] to actually equal that union, so
-    /// it can never silently drift from what the items themselves declare.
-    #[serde(default)]
-    pub tags: BTreeSet<String>,
+    /// A pack carries no tags (issue #53: tags are orientation, outside every definition); an
+    /// older pack's tag vocabulary is accepted and ignored, never written.
+    #[serde(default, rename = "tags", skip_serializing)]
+    pub legacy_tags: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -232,8 +234,6 @@ pub struct PackApiCall {
     pub max_response_bytes: Option<u64>,
     #[serde(default)]
     pub params: Vec<PackParam>,
-    #[serde(default)]
-    pub tags: BTreeSet<String>,
     /// What a model reads to decide whether and when to call this tool. See this module's
     /// doc and `server::mcp::registry::describe` for why this is worth more than the
     /// method/path fallback synthesized when it's absent.
@@ -269,8 +269,6 @@ pub struct PackScript {
     pub budgets: PackBudgets,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default)]
-    pub tags: BTreeSet<String>,
     /// The JSON Schema its value must conform to — mandatory (Fáze 11; `{}` accepts anything).
     pub output_schema: serde_json::Value,
     /// Its declared access, `"read"` or `"write"` (issue #52) — see [`default_access`].

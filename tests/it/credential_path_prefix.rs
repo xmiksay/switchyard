@@ -83,26 +83,23 @@ async fn seed(h: &Harness, name: &str, base_url: url::Url) -> Result<()> {
     for (call, path) in [("get-me", "/getMe"), ("redirected", "/redir")] {
         h.stores
             .api_call()
-            .create(
-                &ApiCall {
-                    scope: h.admin_scope(),
-                    slug: slug(&format!("{name}-{call}")),
-                    service_slug: slug(name),
-                    method: http::Method::GET,
-                    path_template: path.to_owned(),
-                    query_fixed: BTreeMap::new(),
-                    body_template: None,
-                    access: Access::Read,
-                    idempotent: true,
-                    projection: None,
-                    pagination: Pagination::None,
-                    timeout_ms: None,
-                    max_response_bytes: None,
-                    params: vec![],
-                    description: None,
-                },
-                &BTreeSet::new(),
-            )
+            .create(&ApiCall {
+                scope: h.admin_scope(),
+                slug: slug(&format!("{name}-{call}")),
+                service_slug: slug(name),
+                method: http::Method::GET,
+                path_template: path.to_owned(),
+                query_fixed: BTreeMap::new(),
+                body_template: None,
+                access: Access::Read,
+                idempotent: true,
+                projection: None,
+                pagination: Pagination::None,
+                timeout_ms: None,
+                max_response_bytes: None,
+                params: vec![],
+                description: None,
+            })
             .await?;
     }
     h.stores

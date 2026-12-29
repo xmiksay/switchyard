@@ -18,7 +18,6 @@ use fixture::{Behavior, Fixture};
 use switchyard::http::{SsrfPolicy, UpstreamPool};
 use switchyard::model::{
     Access, ApiCall, Budgets, EndpointDef, EndpointItem, Origin, Pagination, Scope, Service, Slug,
-    Tag,
 };
 use switchyard::pack::{self, Pack};
 use switchyard::resolve::build_plan;
@@ -27,10 +26,6 @@ use uuid::Uuid;
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
-}
-
-fn tag(s: &str) -> Tag {
-    Tag(slug(s))
 }
 
 fn service(owner_id: Uuid, name: &str) -> Service {
@@ -70,10 +65,7 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid, suffix: &str) -> Result<S
         params: Vec::new(),
         description: Some("Fetch every thing.".to_owned()),
     };
-    stores
-        .api_call()
-        .create(&call, &BTreeSet::from([tag("expose")]))
-        .await?;
+    stores.api_call().create(&call).await?;
     let ep = EndpointDef {
         scope: Scope::User(owner_id),
         slug: slug(&format!("ep-{suffix}")),

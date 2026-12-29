@@ -133,7 +133,7 @@ async fn a_control_token_can_list_and_create_and_the_result_becomes_callable() -
         call_tool(
             3,
             "api_call.create",
-            api_call_body("get-item", "svc-a", "/items/1", &["x"]),
+            api_call_body("get-item", "svc-a", "/items/1"),
         ),
     )
     .await;
@@ -306,7 +306,7 @@ async fn a_control_plane_token_reads_its_own_test_run() -> Result<()> {
         call_tool(
             2,
             "api_call.create",
-            api_call_body("get-item", "svc-t", "/items/1", &[]),
+            api_call_body("get-item", "svc-t", "/items/1"),
         ),
     )
     .await;

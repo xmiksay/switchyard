@@ -58,7 +58,7 @@ async fn no_tool_or_field_on_the_control_plane_ever_mentions_an_auth_provider() 
 
     // Sending `auth_provider` anyway (a field the schema never advertises) must still not
     // attach one — this tool can neither see nor set that binding, whatever a caller sends.
-    let mut body = api_call_body("get-item-b", "svc-b", "/items/1", &[]);
+    let mut body = api_call_body("get-item-b", "svc-b", "/items/1");
     body["auth_provider"] = json!("whatever");
     let created = rpc(
         &h.router,
@@ -114,7 +114,7 @@ async fn an_api_call_with_no_auth_provider_sends_no_credential_and_records_a_nor
         call_tool(
             2,
             "api_call.create",
-            api_call_body("get-secret", "svc-c", "/secret", &[]),
+            api_call_body("get-secret", "svc-c", "/secret"),
         ),
     )
     .await;

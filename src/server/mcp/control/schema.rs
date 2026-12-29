@@ -173,15 +173,6 @@ pub(super) fn access_schema(what: &str) -> Value {
     })
 }
 
-pub(super) fn tags_schema() -> Value {
-    json!({
-        "type": "array",
-        "items": {"type": "string"},
-        "description": "Tag names (each a slug: lowercase letters, digits, '_', '-'). Labels \
-            only: an endpoint lists its items explicitly, never by tag."
-    })
-}
-
 pub(super) fn slug_schema(what: &str) -> Value {
     json!({
         "type": "string",

@@ -50,10 +50,7 @@ pub enum PendingChange {
     RemoveAgent(String),
 }
 
-/// Applies `change` to `pack` in place, then recomputes `pack.tags` from the (possibly just
-/// changed) union of every api_call's and script's own tags — `pack::validate`'s tag-vocabulary
-/// check compares `pack.tags` against exactly that union, and this API always derives the
-/// vocabulary rather than asking a caller to keep it in sync by hand.
+/// Applies `change` to `pack` in place.
 fn apply_change(pack: &mut Pack, change: PendingChange) {
     match change {
         PendingChange::UpsertService(slug, s) => {
@@ -99,7 +96,6 @@ fn apply_change(pack: &mut Pack, change: PendingChange) {
             pack.agents.remove(&slug);
         }
     }
-    crate::pack::snapshot::recompute_tags(pack);
 }
 
 /// Builds the full-database snapshot, applies `change`, and runs [`crate::pack::validate`] over
@@ -140,7 +136,6 @@ pub async fn validate_change(
     // nor a partial fix. A pack rule's message names its object and item, so it is the key.
     let mut before = before;
     strip_broken(&mut before, &broken);
-    crate::pack::snapshot::recompute_tags(&mut before);
     let existing = messages(&before);
     let new: Vec<String> = problems.difference(&existing).cloned().collect();
     if new.is_empty() { Ok(()) } else { Err(new) }

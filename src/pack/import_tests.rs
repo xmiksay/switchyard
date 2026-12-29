@@ -21,7 +21,7 @@ fn service(name: &str) -> PackService {
 }
 
 fn basic_pack() -> Pack {
-    let mut pack = Pack {
+    Pack {
         version: super::super::PACK_VERSION,
         services: BTreeMap::from([("svc-import".to_owned(), service("svc-import"))]),
         api_calls: BTreeMap::from([(
@@ -39,7 +39,6 @@ fn basic_pack() -> Pack {
                 timeout_ms: None,
                 max_response_bytes: None,
                 params: Vec::new(),
-                tags: BTreeSet::from(["expose".to_owned()]),
                 description: Some("Fetch every thing.".to_owned()),
             },
         )]),
@@ -66,11 +65,8 @@ fn basic_pack() -> Pack {
                 v1: Default::default(),
             },
         )]),
-        tags: BTreeSet::from(["expose".to_owned()]),
-    };
-    // Keep `validate`'s tag-vocabulary check happy without pulling it into every test here.
-    pack.tags = BTreeSet::from(["expose".to_owned()]);
-    pack
+        legacy_tags: None,
+    }
 }
 
 #[tokio::test]

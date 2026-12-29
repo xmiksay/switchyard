@@ -4,15 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Scope, Tag};
+use crate::model::Scope;
 use crate::store::{Conn, StoreError, Stores};
 
 use super::convert;
 use super::{Pack, PackAliasTarget, PackEndpointItem};
-
-fn tags_to_strings(tags: &BTreeSet<Tag>) -> BTreeSet<String> {
-    tags.iter().map(|t| t.0.as_str().to_owned()).collect()
-}
 
 /// Builds a [`Pack`] holding every definition in `scope` (the space or one personal space) —
 /// the "current state of the world" a pending change is validated against. Scoped, not the
@@ -31,9 +27,9 @@ pub async fn build_full_pack<C: Conn>(
         services_map.insert(svc.slug.as_str().to_owned(), convert::service_to_pack(svc));
     }
 
-    let tagged_calls = stores.api_call().list_all(scope).await?;
+    let calls = stores.api_call().list_all(scope).await?;
     let instances = stores.instance().list(scope).await?;
-    let tagged_scripts = stores.script().list_all(scope).await?;
+    let script_defs = stores.script().list_all(scope).await?;
     let endpoints = stores.endpoint().list_all(scope).await?;
     let commands = stores
         .command()
@@ -58,22 +54,13 @@ pub async fn build_full_pack<C: Conn>(
         .collect();
 
     let mut api_calls = BTreeMap::new();
-    let mut tags: BTreeSet<String> = BTreeSet::new();
-    for t in &tagged_calls {
-        api_calls.insert(
-            t.api_call.slug.as_str().to_owned(),
-            convert::api_call_to_pack(&t.api_call, &t.tags),
-        );
-        tags.extend(tags_to_strings(&t.tags));
+    for c in &calls {
+        api_calls.insert(c.slug.as_str().to_owned(), convert::api_call_to_pack(c));
     }
 
     let mut scripts = BTreeMap::new();
-    for t in &tagged_scripts {
-        scripts.insert(
-            t.script.slug.as_str().to_owned(),
-            convert::script_to_pack(&t.script, &t.tags),
-        );
-        tags.extend(tags_to_strings(&t.tags));
+    for s in &script_defs {
+        scripts.insert(s.slug.as_str().to_owned(), convert::script_to_pack(s));
     }
 
     // A personal instance may run over a space service (identity §1); its service and methods
@@ -103,13 +90,9 @@ pub async fn build_full_pack<C: Conn>(
             if space_calls.is_none() {
                 space_calls = Some(stores.api_call().list_all(Scope::Space).await?);
             }
-            for t in space_calls.iter().flatten() {
-                if &t.api_call.service_slug == service_slug {
-                    api_calls.insert(
-                        t.api_call.slug.as_str().to_owned(),
-                        convert::api_call_to_pack(&t.api_call, &t.tags),
-                    );
-                    tags.extend(tags_to_strings(&t.tags));
+            for c in space_calls.iter().flatten() {
+                if &c.service_slug == service_slug {
+                    api_calls.insert(c.slug.as_str().to_owned(), convert::api_call_to_pack(c));
                 }
             }
         }
@@ -130,7 +113,7 @@ pub async fn build_full_pack<C: Conn>(
         endpoints: endpoints_map,
         skills,
         agents,
-        tags,
+        legacy_tags: None,
     };
     Ok((pack, broken))
 }
@@ -151,19 +134,6 @@ pub fn strip_broken(pack: &mut Pack, broken: &BTreeSet<String>) {
     }
 }
 
-/// `pack.tags` as the union of every api_call's and script's own tags — `validate` compares the
-/// two, and a snapshot always derives the vocabulary.
-pub fn recompute_tags(pack: &mut Pack) {
-    let mut tags = BTreeSet::new();
-    for c in pack.api_calls.values() {
-        tags.extend(c.tags.iter().cloned());
-    }
-    for s in pack.scripts.values() {
-        tags.extend(s.tags.iter().cloned());
-    }
-    pack.tags = tags;
-}
-
 /// Validates every definition `scope` holds right now, as one pack: every problem found, as
 /// messages (empty: valid). `Err` only when the definitions cannot be read.
 pub async fn scope_problems<C: Conn>(
@@ -172,7 +142,6 @@ pub async fn scope_problems<C: Conn>(
 ) -> Result<Vec<String>, StoreError> {
     let (mut pack, broken) = build_full_pack(stores, scope).await?;
     strip_broken(&mut pack, &broken);
-    recompute_tags(&mut pack);
     Ok(super::validate(&pack)
         .err()
         .map(|errors| errors.iter().map(|e| e.to_string()).collect())

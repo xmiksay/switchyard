@@ -73,10 +73,7 @@ async fn instance(
     for (call, access) in calls {
         stores
             .api_call()
-            .create(
-                &api_call(owner_id, &svc.slug, call, *access),
-                &BTreeSet::new(),
-            )
+            .create(&api_call(owner_id, &svc.slug, call, *access))
             .await?;
     }
     common::instance_for(stores, &svc).await
@@ -145,10 +142,7 @@ async fn a_listed_instance_exposes_every_method_and_a_script_its_manifest() -> R
     .await?;
     stores
         .script()
-        .create(
-            &script(owner, "script-a", &[&hidden], Budgets::default()),
-            &BTreeSet::new(),
-        )
+        .create(&script(owner, "script-a", &[&hidden], Budgets::default()))
         .await?;
     let ep = endpoint(
         owner,
@@ -242,10 +236,12 @@ async fn a_read_ceiling_filters_write_methods_out_of_tools_and_manifests() -> Re
     .await?;
     stores
         .script()
-        .create(
-            &script(owner, "script-ceiling", &[&inst], Budgets::default()),
-            &BTreeSet::new(),
-        )
+        .create(&script(
+            owner,
+            "script-ceiling",
+            &[&inst],
+            Budgets::default(),
+        ))
         .await?;
     let ep = endpoint(
         owner,
@@ -282,10 +278,7 @@ async fn script_budget_narrows_but_never_widens_the_endpoints() -> Result<()> {
         ..Budgets::default()
     };
     for (name, b) in [("script-narrow", narrow), ("script-wide", wide)] {
-        stores
-            .script()
-            .create(&script(owner, name, &[], b), &BTreeSet::new())
-            .await?;
+        stores.script().create(&script(owner, name, &[], b)).await?;
     }
     let mut ep = endpoint(
         owner,
@@ -332,7 +325,7 @@ async fn digest_is_stable_and_changes_with_a_definition() -> Result<()> {
 
     let mut changed = api_call(owner, &slug("svc-digest"), "call-d", Access::Read);
     changed.path_template = "/other-things".to_owned();
-    stores.api_call().update(&changed, &BTreeSet::new()).await?;
+    stores.api_call().update(&changed).await?;
     let plan3 = build_plan(&stores, Scope::User(owner), &ep.slug).await?;
     assert_ne!(plan1.digest, plan3.digest);
     db.teardown().await

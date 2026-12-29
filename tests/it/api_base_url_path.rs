@@ -5,15 +5,14 @@
 use crate::api_support;
 use crate::fixture;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Pagination, Param, ParamLocation, ParamType, Scope,
-    Slug, Tag,
+    Access, ApiCall, Budgets, EndpointDef, Pagination, Param, ParamLocation, ParamType, Scope, Slug,
 };
 
 use api_support::{admin, setup};
@@ -84,14 +83,9 @@ async fn an_api_call_on_a_base_url_with_a_path_requests_the_prefixed_path() -> R
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body: {resp:?}");
-
-    let tag = Tag(slug("prefixed"));
     h.stores
         .api_call()
-        .create(
-            &get_item_call(h.admin_id, &slug("svc-prefixed")),
-            &BTreeSet::from([tag.clone()]),
-        )
+        .create(&get_item_call(h.admin_id, &slug("svc-prefixed")))
         .await?;
     h.stores
         .endpoint()

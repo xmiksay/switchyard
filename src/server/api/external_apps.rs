@@ -13,12 +13,14 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::model::TagKind;
 use crate::model::{ClientAuth, ExternalApp, Scope, ScopeKind, Slug};
 use crate::secret::Secret;
 use crate::server::state::AppState;
 
 use super::access::{self, Kind, ScopeView};
 use super::convert::parse_url;
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -112,7 +114,7 @@ fn space() -> ScopeKind {
     ScopeKind::Space
 }
 
-async fn list(
+async fn list_views(
     State(state): State<AppState>,
     caller: Caller,
 ) -> Result<Json<Vec<ExternalAppView>>, ApiError> {
@@ -124,7 +126,28 @@ async fn list(
     ))
 }
 
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<Json<Vec<Tagged<ExternalAppView>>>, ApiError> {
+    let Json(views) = list_views(State(state.clone()), caller).await?;
+    Ok(Json(
+        tag_all(&state, TagKind::ExternalApp, views, |v| v.slug.clone()).await?,
+    ))
+}
+
 async fn get_one(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+) -> Result<Json<Tagged<ExternalAppView>>, ApiError> {
+    let Json(view) = get_one_view(State(state.clone()), caller, Path(slug.clone())).await?;
+    Ok(Json(
+        tag_one(&state, TagKind::ExternalApp, view, &slug).await?,
+    ))
+}
+
+async fn get_one_view(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,

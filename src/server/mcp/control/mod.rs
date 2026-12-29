@@ -44,13 +44,14 @@ mod endpoints;
 mod instances;
 mod instructions;
 mod registry;
-mod runs_tags;
+mod runs;
 mod schema;
 mod schema_exec;
 mod scripts;
 mod services;
 mod skills;
 mod support;
+mod tags;
 mod vars;
 
 use serde_json::{Value, json};
@@ -166,7 +167,10 @@ async fn dispatch(
     if let Some(o) = instances::dispatch(state, caller, name).await {
         return Some(o);
     }
-    runs_tags::dispatch(state, caller, name, args).await
+    if let Some(o) = tags::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    runs::dispatch(state, caller, name, args).await
 }
 
 async fn tools_call(

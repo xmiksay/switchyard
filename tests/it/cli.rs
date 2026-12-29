@@ -19,7 +19,7 @@ use serde_json::json;
 
 use switchyard::cli::{call, script};
 use switchyard::http::SsrfPolicy;
-use switchyard::model::{Scope, ScriptDef, Slug, StateLimits, Tag};
+use switchyard::model::{Scope, ScriptDef, Slug, StateLimits};
 use switchyard::pack::{self, Pack};
 use switchyard::resolve::{EndpointPlan, build_plan};
 use switchyard::script::RunScriptError;
@@ -212,10 +212,7 @@ async fn script_run_surfaces_the_failing_line_and_a_non_ok_status() -> Result<()
         commands: Default::default(),
         agents: Default::default(),
     };
-    stores
-        .script()
-        .create(&broken, &BTreeSet::from([Tag(slug("demo"))]))
-        .await?;
+    stores.script().create(&broken).await?;
     let mut demo = stores
         .endpoint()
         .get(Scope::User(owner), &slug("demo"))

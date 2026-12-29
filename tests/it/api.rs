@@ -1,5 +1,5 @@
 //! Integration tests for the read routes of chunk C14's admin JSON API — `GET /api/health`,
-//! `/api/me`, `/api/tags`, `/api/runs[/{id}]`, `/api/endpoints/{slug}/plan` — plus the structural
+//! `/api/me`, `/api/runs[/{id}]`, `/api/endpoints/{slug}/plan` — plus the structural
 //! authentication check every route in `server::api` shares: no route accepts a bearer service
 //! token because [`switchyard::server::identity::Caller`] only ever extracts from a session cookie.
 //! CRUD write flows live in `tests/api_write.rs`; the test-run routes in `tests/api_test_run.rs`.
@@ -13,7 +13,7 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
-use switchyard::model::{Access, ApiCall, EndpointDef, Origin, Pagination, Scope, Service, Tag};
+use switchyard::model::{Access, ApiCall, EndpointDef, Origin, Pagination, Scope, Service};
 use switchyard::store::Stores;
 use uuid::Uuid;
 
@@ -57,10 +57,7 @@ async fn seed_minimal(stores: &Stores, owner_id: Uuid) -> Result<()> {
         params: Vec::new(),
         description: Some("read things".to_owned()),
     };
-    stores
-        .api_call()
-        .create(&call, &BTreeSet::from([Tag(slug("read-tag"))]))
-        .await?;
+    stores.api_call().create(&call).await?;
 
     let endpoint = EndpointDef {
         scope: Scope::User(owner_id),
@@ -98,24 +95,6 @@ async fn me_reports_the_calling_session() -> Result<()> {
     assert_eq!(body["kind"], json!("session"));
     // No `is_admin` flag any more: the caller's roles and permissions (2a authz) replace it.
     assert!(body.get("is_admin").is_none());
-
-    h.db.teardown().await
-}
-
-#[tokio::test]
-async fn list_tags_reflects_seeded_tags() -> Result<()> {
-    let h = setup().await?;
-    seed_minimal(&h.stores, h.admin_id).await?;
-
-    let (status, body) = admin(&h, Method::GET, "/api/tags", None).await;
-    assert_eq!(status, StatusCode::OK);
-    let tags: Vec<&str> = body
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap())
-        .collect();
-    assert!(tags.contains(&"read-tag"));
 
     h.db.teardown().await
 }

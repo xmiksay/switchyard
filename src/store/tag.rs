@@ -1,23 +1,22 @@
-//! `tags` façade — the label vocabulary of api_calls and scripts (labels only: an endpoint lists
-//! its items explicitly), plus
-//! the `api_call_tags`/`script_tags` membership joins. Membership-setting is
-//! `pub(crate)`: it's an internal helper `store::api_call`/`store::script` use while
-//! writing an aggregate, not something callers reach directly (a tag write always happens
-//! as part of writing the api_call/script that carries it).
+//! `tags` + `object_tags` façade (issue #53): the global tag store and which tags an object
+//! carries. Neither is versioned or stamped with a version, and neither bumps the definition
+//! generation — tags change no plan. Who may write either is `authz::tags`'s call, made by the
+//! API before it reaches here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, QuerySelect, QueryTrait, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
-use crate::entity::{api_call_tags, api_calls, script_tags, scripts, tags};
-use crate::model::{Scope, Tag};
+use crate::entity::{object_tags, tags};
+use crate::model::{Slug, TagColor, TagDef, TagKind};
 
 use super::conn::Conn;
-use super::{StoreError, db_err, in_scope, parse_slug};
+use super::spec_rows::stmt;
+use super::{StoreError, db_err, parse_slug};
 
 #[derive(Clone)]
 pub struct TagStore<C = DatabaseConnection> {
@@ -29,186 +28,182 @@ impl<C: Conn> TagStore<C> {
         Self { db }
     }
 
-    /// The tags attached to at least one api_call or script in `scopes`. The vocabulary is a
-    /// global table, but a tag used only by another user's personal objects is metadata about
-    /// them, so it is listed only to a caller who can see one of those objects.
-    pub async fn list_in(&self, scopes: &[Scope]) -> Result<BTreeSet<Tag>, StoreError> {
-        if scopes.is_empty() {
-            return Ok(BTreeSet::new());
-        }
-        let call_ids = api_calls::Entity::find()
-            .select_only()
-            .column(api_calls::Column::Id)
-            .filter(in_any_scope(api_calls::Column::OwnerId, scopes))
-            .into_query();
-        let script_ids = scripts::Entity::find()
-            .select_only()
-            .column(scripts::Column::Id)
-            .filter(in_any_scope(scripts::Column::OwnerId, scopes))
-            .into_query();
-        let call_tag_ids = api_call_tags::Entity::find()
-            .select_only()
-            .column(api_call_tags::Column::TagId)
-            .filter(api_call_tags::Column::ApiCallId.in_subquery(call_ids))
-            .into_query();
-        let script_tag_ids = script_tags::Entity::find()
-            .select_only()
-            .column(script_tags::Column::TagId)
-            .filter(script_tags::Column::ScriptId.in_subquery(script_ids))
-            .into_query();
-        let rows = tags::Entity::find()
-            .filter(
-                Condition::any()
-                    .add(tags::Column::Id.in_subquery(call_tag_ids))
-                    .add(tags::Column::Id.in_subquery(script_tag_ids)),
-            )
-            .all(&self.db)
-            .await
-            .map_err(db_err("tag::list_in"))?;
-        rows.into_iter()
-            .map(|r| parse_slug(&r.name).map(Tag))
-            .collect()
-    }
-
-    pub(crate) async fn tags_for_api_call(
-        &self,
-        api_call_id: Uuid,
-    ) -> Result<BTreeSet<Tag>, StoreError> {
-        let ids: Vec<Uuid> = api_call_tags::Entity::find()
-            .filter(api_call_tags::Column::ApiCallId.eq(api_call_id))
-            .all(&self.db)
-            .await
-            .map_err(db_err("tag::tags_for_api_call"))?
-            .into_iter()
-            .map(|r| r.tag_id)
-            .collect();
-        self.tags_by_ids(&ids).await
-    }
-
-    pub(crate) async fn tags_for_script(
-        &self,
-        script_id: Uuid,
-    ) -> Result<BTreeSet<Tag>, StoreError> {
-        let ids: Vec<Uuid> = script_tags::Entity::find()
-            .filter(script_tags::Column::ScriptId.eq(script_id))
-            .all(&self.db)
-            .await
-            .map_err(db_err("tag::tags_for_script"))?
-            .into_iter()
-            .map(|r| r.tag_id)
-            .collect();
-        self.tags_by_ids(&ids).await
-    }
-
-    /// Replaces every tag membership row for `api_call_id` with `wanted`, creating any tag
-    /// that doesn't exist yet. Takes the caller's connection (generic over
-    /// [`ConnectionTrait`], matching `EndpointStore::replace_items`/`replace_aliases`
-    /// and `ScriptStore::replace_instances`/`replace_params`) rather than opening its own
-    /// transaction: `ApiCallStore::create`/`update` call this while their own row insert is
-    /// still uncommitted on a separate transaction, so a second, independent transaction here
-    /// couldn't see that row yet and every tag insert would trip the `api_call_tags` foreign
-    /// key. Composing into the caller's transaction is what makes the api_call row and its
-    /// tags commit — or fail — atomically, and is also what lets a reader never observe a
-    /// half-updated tag set.
-    pub(crate) async fn set_api_call_tags<K: ConnectionTrait>(
-        &self,
-        conn: &K,
-        api_call_id: Uuid,
-        wanted: &BTreeSet<Tag>,
-    ) -> Result<(), StoreError> {
-        api_call_tags::Entity::delete_many()
-            .filter(api_call_tags::Column::ApiCallId.eq(api_call_id))
-            .exec(conn)
-            .await
-            .map_err(db_err("tag::set_api_call_tags"))?;
-        for tag in wanted {
-            let tag_id = self.ensure(conn, tag).await?;
-            api_call_tags::ActiveModel {
-                api_call_id: Set(api_call_id),
-                tag_id: Set(tag_id),
-            }
-            .insert(conn)
-            .await
-            .map_err(db_err("tag::set_api_call_tags"))?;
-        }
-        Ok(())
-    }
-
-    /// See [`Self::set_api_call_tags`] for why this takes the caller's connection instead of
-    /// opening its own transaction.
-    pub(crate) async fn set_script_tags<K: ConnectionTrait>(
-        &self,
-        conn: &K,
-        script_id: Uuid,
-        wanted: &BTreeSet<Tag>,
-    ) -> Result<(), StoreError> {
-        script_tags::Entity::delete_many()
-            .filter(script_tags::Column::ScriptId.eq(script_id))
-            .exec(conn)
-            .await
-            .map_err(db_err("tag::set_script_tags"))?;
-        for tag in wanted {
-            let tag_id = self.ensure(conn, tag).await?;
-            script_tags::ActiveModel {
-                script_id: Set(script_id),
-                tag_id: Set(tag_id),
-            }
-            .insert(conn)
-            .await
-            .map_err(db_err("tag::set_script_tags"))?;
-        }
-        Ok(())
-    }
-
-    async fn tags_by_ids(&self, ids: &[Uuid]) -> Result<BTreeSet<Tag>, StoreError> {
-        if ids.is_empty() {
-            return Ok(BTreeSet::new());
-        }
-        let rows = tags::Entity::find()
-            .filter(tags::Column::Id.is_in(ids.to_vec()))
-            .all(&self.db)
-            .await
-            .map_err(db_err("tag::tags_by_ids"))?;
-        rows.into_iter()
-            .map(|r| parse_slug(&r.name).map(Tag))
-            .collect()
-    }
-
-    /// Gets-or-creates a tag row for `tag.0`'s name, returning its primary key. Takes a
-    /// generic connection so it can run inside the caller's transaction.
-    async fn ensure<K: ConnectionTrait>(&self, conn: &K, tag: &Tag) -> Result<Uuid, StoreError> {
-        if let Some(row) = tags::Entity::find()
-            .filter(tags::Column::Name.eq(tag.0.as_str()))
-            .one(conn)
-            .await
-            .map_err(db_err("tag::ensure"))?
-        {
-            return Ok(row.id);
-        }
-        let id = Uuid::new_v4();
-        let active = tags::ActiveModel {
-            id: Set(id),
-            name: Set(tag.0.as_str().to_owned()),
-            ..Default::default()
-        };
-        // A concurrent insert of the same name would trip the unique index; treat that race
-        // as "someone else just created it" and look the row up again rather than surface a
-        // raw constraint violation.
-        if active.insert(conn).await.is_ok() {
-            return Ok(id);
-        }
+    /// Every tag of the store, by slug.
+    pub async fn list(&self) -> Result<Vec<TagDef>, StoreError> {
         tags::Entity::find()
-            .filter(tags::Column::Name.eq(tag.0.as_str()))
-            .one(conn)
+            .order_by_asc(tags::Column::Slug)
+            .all(&self.db)
             .await
-            .map_err(db_err("tag::ensure"))?
-            .map(|r| r.id)
-            .ok_or(StoreError::Db)
+            .map_err(db_err("tag::list"))?
+            .into_iter()
+            .map(to_model)
+            .collect()
+    }
+
+    pub async fn get(&self, slug: &Slug) -> Result<Option<TagDef>, StoreError> {
+        self.row(slug).await?.map(to_model).transpose()
+    }
+
+    pub async fn create(&self, tag: &TagDef) -> Result<(), StoreError> {
+        tags::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            slug: Set(tag.slug.as_str().to_owned()),
+            name: Set(tag.name.clone()),
+            description: Set(tag.description.clone()),
+            color: Set(tag.color.as_ref().map(|c| c.as_str().to_owned())),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await
+        .map_err(|e| match e.sql_err() {
+            Some(sea_orm::SqlErr::UniqueConstraintViolation(_)) => {
+                StoreError::Conflict(format!("tag {:?} already exists", tag.slug.as_str()))
+            }
+            _ => db_err("tag::create")(e),
+        })?;
+        Ok(())
+    }
+
+    /// Changes a tag's name, description and colour; its slug stays.
+    pub async fn update(&self, tag: &TagDef) -> Result<(), StoreError> {
+        let row = self.row(&tag.slug).await?.ok_or(StoreError::NotFound)?;
+        tags::ActiveModel {
+            id: Set(row.id),
+            name: Set(tag.name.clone()),
+            description: Set(tag.description.clone()),
+            color: Set(tag.color.as_ref().map(|c| c.as_str().to_owned())),
+            updated_at: Set(chrono::Utc::now().into()),
+            ..Default::default()
+        }
+        .update(&self.db)
+        .await
+        .map_err(db_err("tag::update"))?;
+        Ok(())
+    }
+
+    /// Deletes a tag; its assignments go with it (`ON DELETE CASCADE`) — nothing is blocked.
+    pub async fn delete(&self, slug: &Slug) -> Result<(), StoreError> {
+        let res = tags::Entity::delete_many()
+            .filter(tags::Column::Slug.eq(slug.as_str()))
+            .exec(&self.db)
+            .await
+            .map_err(db_err("tag::delete"))?;
+        if res.rows_affected == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// The tag slugs of every object of `kind` that carries any: object key → slugs (sorted).
+    /// The caller shows only the rows it already lists, so nothing here leaks an object.
+    pub async fn of_kind(
+        &self,
+        kind: TagKind,
+    ) -> Result<BTreeMap<String, Vec<String>>, StoreError> {
+        let rows = self
+            .db
+            .query_all(stmt(
+                "SELECT o.object_key, t.slug FROM object_tags o JOIN tags t ON t.id = o.tag_id \
+                 WHERE o.kind = $1 ORDER BY o.object_key, t.slug",
+                vec![kind.as_str().into()],
+            ))
+            .await
+            .map_err(db_err("tag::of_kind"))?;
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for r in rows {
+            let key: String = r
+                .try_get("", "object_key")
+                .map_err(db_err("tag::of_kind"))?;
+            let slug: String = r.try_get("", "slug").map_err(db_err("tag::of_kind"))?;
+            out.entry(key).or_default().push(slug);
+        }
+        Ok(out)
+    }
+
+    /// The tag slugs one object carries (sorted).
+    pub async fn of_object(&self, kind: TagKind, key: &str) -> Result<Vec<String>, StoreError> {
+        of_object_on(&self.db, kind, key).await
+    }
+
+    /// Replaces the tags `(kind, key)` carries with `wanted`, **silently dropping** every slug
+    /// the store does not hold (issue #53: a loose binding, never an error). Returns what it
+    /// now carries. The kept tags are share-locked so a concurrent delete cannot slip between
+    /// the lookup and the insert.
+    pub async fn assign(
+        &self,
+        kind: TagKind,
+        key: &str,
+        wanted: &BTreeSet<String>,
+    ) -> Result<Vec<String>, StoreError> {
+        let ctx = "tag::assign";
+        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        object_tags::Entity::delete_many()
+            .filter(object_tags::Column::Kind.eq(kind.as_str()))
+            .filter(object_tags::Column::ObjectKey.eq(key))
+            .exec(&txn)
+            .await
+            .map_err(db_err(ctx))?;
+        let known = if wanted.is_empty() {
+            Vec::new()
+        } else {
+            tags::Entity::find()
+                .filter(tags::Column::Slug.is_in(wanted.iter().cloned()))
+                .lock_shared()
+                .all(&txn)
+                .await
+                .map_err(db_err(ctx))?
+        };
+        if !known.is_empty() {
+            object_tags::Entity::insert_many(known.iter().map(|t| object_tags::ActiveModel {
+                kind: Set(kind.as_str().to_owned()),
+                object_key: Set(key.to_owned()),
+                tag_id: Set(t.id),
+            }))
+            .exec(&txn)
+            .await
+            .map_err(db_err(ctx))?;
+        }
+        let now = of_object_on(&txn, kind, key).await?;
+        txn.commit().await.map_err(db_err(ctx))?;
+        Ok(now)
+    }
+
+    async fn row(&self, slug: &Slug) -> Result<Option<tags::Model>, StoreError> {
+        tags::Entity::find()
+            .filter(tags::Column::Slug.eq(slug.as_str()))
+            .one(&self.db)
+            .await
+            .map_err(db_err("tag::get"))
     }
 }
 
-fn in_any_scope<C: ColumnTrait>(owner_col: C, scopes: &[Scope]) -> Condition {
-    scopes
-        .iter()
-        .fold(Condition::any(), |c, s| c.add(in_scope(owner_col, *s)))
+async fn of_object_on<K: ConnectionTrait>(
+    conn: &K,
+    kind: TagKind,
+    key: &str,
+) -> Result<Vec<String>, StoreError> {
+    let rows = conn
+        .query_all(stmt(
+            "SELECT t.slug FROM object_tags o JOIN tags t ON t.id = o.tag_id \
+             WHERE o.kind = $1 AND o.object_key = $2 ORDER BY t.slug",
+            vec![kind.as_str().into(), key.into()],
+        ))
+        .await
+        .map_err(db_err("tag::of_object"))?;
+    rows.iter()
+        .map(|r| r.try_get("", "slug").map_err(db_err("tag::of_object")))
+        .collect()
+}
+
+fn to_model(row: tags::Model) -> Result<TagDef, StoreError> {
+    Ok(TagDef {
+        slug: parse_slug(&row.slug)?,
+        name: row.name,
+        description: row.description,
+        color: row
+            .color
+            .map(|c| c.parse::<TagColor>())
+            .transpose()
+            .map_err(|e| StoreError::Malformed(e.to_string()))?,
+    })
 }

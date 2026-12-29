@@ -1,47 +1,38 @@
 //! The model conversions of [`super::Content`]'s kinds — split from `content.rs` to keep it under
 //! the line cap.
 
-use std::collections::BTreeSet;
-
 use crate::model::{
     ApiCall, Authorization, AuthorizationKind, ClientAuth, CommandDef, DelegatedFlow, EndpointDef,
-    ExternalApp, Instance, ObjectKind, Scope, ScriptDef, Service, Slug, Tag,
+    ExternalApp, Instance, ObjectKind, Scope, ScriptDef, Service, Slug,
 };
 use crate::pack::convert;
 use crate::pack::{PackCommand, PackEndpoint, PackScript};
 
 use super::{
-    AuthorizationContent, ContentError, ExternalAppContent, InstanceContent, ServiceContent,
-    TaggedCalls, shape,
+    AuthorizationContent, ContentError, ExternalAppContent, InstanceContent, ServiceContent, shape,
 };
 
 impl ServiceContent {
-    pub fn to_models(&self, slug: &Slug) -> Result<(Service, TaggedCalls), ContentError> {
+    pub fn to_models(&self, slug: &Slug) -> Result<(Service, Vec<ApiCall>), ContentError> {
         let service = convert::service_from_pack(Scope::Space, slug.clone(), &self.service)?;
         let mut calls = Vec::with_capacity(self.api_calls.len());
         for (call_slug, call) in &self.api_calls {
-            let api_call = convert::api_call_from_pack(
+            calls.push(convert::api_call_from_pack(
                 Scope::Space,
                 convert::parse_slug(call_slug)?,
                 slug.clone(),
                 call,
-            )?;
-            calls.push((api_call, convert::tags_from_pack(&call.tags)?));
+            )?);
         }
         Ok((service, calls))
     }
 
-    pub fn from_models(service: &Service, calls: &[(ApiCall, BTreeSet<Tag>)]) -> Self {
+    pub fn from_models(service: &Service, calls: &[ApiCall]) -> Self {
         Self {
             service: convert::service_to_pack(service),
             api_calls: calls
                 .iter()
-                .map(|(c, tags)| {
-                    (
-                        c.slug.as_str().to_owned(),
-                        convert::api_call_to_pack(c, tags),
-                    )
-                })
+                .map(|c| (c.slug.as_str().to_owned(), convert::api_call_to_pack(c)))
                 .collect(),
         }
     }
@@ -168,14 +159,8 @@ impl InstanceContent {
     }
 }
 
-pub fn script_to_model(
-    slug: &Slug,
-    s: &PackScript,
-) -> Result<(ScriptDef, BTreeSet<Tag>), ContentError> {
-    Ok((
-        convert::script_from_pack(Scope::Space, slug.clone(), s)?,
-        convert::tags_from_pack(&s.tags)?,
-    ))
+pub fn script_to_model(slug: &Slug, s: &PackScript) -> Result<ScriptDef, ContentError> {
+    Ok(convert::script_from_pack(Scope::Space, slug.clone(), s)?)
 }
 
 pub fn endpoint_to_model(slug: &Slug, e: &PackEndpoint) -> Result<EndpointDef, ContentError> {

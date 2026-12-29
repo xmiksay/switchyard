@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 
 use crate::model::{
     Access, Budgets, Cardinality, Origin, Pagination, Param, ParamLocation, ParamType, Projection,
-    ProjectionField, Service, Slug, SlugError, Tag,
+    ProjectionField, Service, Slug, SlugError,
 };
 
 use super::{
@@ -270,12 +270,6 @@ pub(crate) fn service_from_pack(
         rate_limit_per_min: s.rate_limit_per_min,
         max_response_bytes: s.max_response_bytes,
     })
-}
-
-pub(crate) fn tags_from_pack(tags: &BTreeSet<String>) -> Result<BTreeSet<Tag>, ConvertError> {
-    tags.iter()
-        .map(|t| Ok(Tag(parse_slug(t)?)))
-        .collect::<Result<BTreeSet<_>, ConvertError>>()
 }
 
 #[cfg(test)]

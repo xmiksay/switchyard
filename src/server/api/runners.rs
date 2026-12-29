@@ -18,10 +18,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::authz;
+use crate::model::TagKind;
 use crate::model::{Runner, Scope, ScopeKind};
 use crate::server::state::AppState;
 
 use super::access::{self, ScopeQuery};
+use super::object_tags::{Tagged, tag_all};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -95,7 +97,7 @@ fn check(name: &str, labels: &BTreeSet<String>) -> Result<(), ApiError> {
     }
 }
 
-async fn list(
+async fn list_views(
     State(state): State<AppState>,
     caller: Caller,
     Query(q): Query<ScopeQuery>,
@@ -114,6 +116,17 @@ async fn list(
         out.extend(runners.into_iter().map(|r| view(&state, &caller, r)));
     }
     Ok(Json(out))
+}
+
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(q): Query<ScopeQuery>,
+) -> Result<Json<Vec<Tagged<RunnerView>>>, ApiError> {
+    let Json(views) = list_views(State(state.clone()), caller, Query(q)).await?;
+    Ok(Json(
+        tag_all(&state, TagKind::Runner, views, |v| v.id.to_string()).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

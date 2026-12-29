@@ -108,24 +108,16 @@ async fn api_call_params_come_back_in_position_order() -> Result<()> {
         plain_param("beta", 1),
     ];
     let api_call = sample_api_call(owner_id, &service.slug, "list", params);
-    stores
-        .api_call()
-        .create(&api_call, &BTreeSet::new())
-        .await?;
+    stores.api_call().create(&api_call).await?;
 
     let fetched = stores
         .api_call()
         .get(Scope::User(owner_id), &service.slug, &api_call.slug)
         .await?
         .expect("api_call exists");
-    let names: Vec<&str> = fetched
-        .api_call
-        .params
-        .iter()
-        .map(|p| p.name.as_str())
-        .collect();
+    let names: Vec<&str> = fetched.params.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, vec!["alpha", "beta", "gamma"]);
-    let positions: Vec<i32> = fetched.api_call.params.iter().map(|p| p.position).collect();
+    let positions: Vec<i32> = fetched.params.iter().map(|p| p.position).collect();
     assert_eq!(positions, vec![0, 1, 2]);
 
     db.teardown().await
@@ -142,8 +134,8 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
     stores.service().create(&service).await?;
     let call_a = sample_api_call(owner_id, &service.slug, "call-a", vec![]);
     let call_b = sample_api_call(owner_id, &service.slug, "call-b", vec![]);
-    stores.api_call().create(&call_a, &BTreeSet::new()).await?;
-    stores.api_call().create(&call_b, &BTreeSet::new()).await?;
+    stores.api_call().create(&call_a).await?;
+    stores.api_call().create(&call_b).await?;
 
     let inst = common::instance_for(&stores, &service).await?;
     let manifest = BTreeSet::from([inst.clone()]);
@@ -173,21 +165,21 @@ async fn script_declared_call_allowlist_round_trips() -> Result<()> {
         commands: Default::default(),
         agents: Default::default(),
     };
-    stores.script().create(&script, &BTreeSet::new()).await?;
+    stores.script().create(&script).await?;
 
     let fetched = stores
         .script()
         .get(Scope::User(owner_id), &script.slug)
         .await?
         .expect("script exists");
-    assert_eq!(fetched.script.instances, manifest);
-    assert_eq!(fetched.script.params.len(), 1);
-    assert_eq!(fetched.script.params[0].location, ParamLocation::Local);
+    assert_eq!(fetched.instances, manifest);
+    assert_eq!(fetched.params.len(), 1);
+    assert_eq!(fetched.params[0].location, ParamLocation::Local);
     assert_eq!(
-        fetched.script.params[0].description.as_deref(),
+        fetched.params[0].description.as_deref(),
         Some("how many rows to fetch")
     );
-    assert_eq!(fetched.script.budgets, budgets);
+    assert_eq!(fetched.budgets, budgets);
 
     db.teardown().await
 }
@@ -256,10 +248,7 @@ async fn endpoint_round_trips_items_aliases_and_budgets() -> Result<()> {
     stores.service().create(&service).await?;
     stores
         .api_call()
-        .create(
-            &sample_api_call(user, &service.slug, "ep-call", vec![]),
-            &BTreeSet::new(),
-        )
+        .create(&sample_api_call(user, &service.slug, "ep-call", vec![]))
         .await?;
     let inst = common::instance_for(&stores, &service).await?;
     let endpoint = EndpointDef {
@@ -311,10 +300,7 @@ async fn api_call_param_description_round_trips() -> Result<()> {
         ..plain_param("q", 0)
     };
     let api_call = sample_api_call(owner_id, &service.slug, "search", vec![param]);
-    stores
-        .api_call()
-        .create(&api_call, &BTreeSet::new())
-        .await?;
+    stores.api_call().create(&api_call).await?;
 
     let fetched = stores
         .api_call()
@@ -322,7 +308,7 @@ async fn api_call_param_description_round_trips() -> Result<()> {
         .await?
         .expect("api_call exists");
     assert_eq!(
-        fetched.api_call.params[0].description.as_deref(),
+        fetched.params[0].description.as_deref(),
         Some("the search query")
     );
 

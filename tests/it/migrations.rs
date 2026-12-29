@@ -38,8 +38,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "script_instances",
     "script_endpoints",
     "tags",
-    "api_call_tags",
-    "script_tags",
+    "object_tags",
     "endpoints",
     "endpoint_aliases",
     "endpoint_items",
@@ -192,17 +191,11 @@ async fn api_call_slug_is_unique_across_services_for_the_same_owner() -> Result<
 
     stores
         .api_call()
-        .create(
-            &sample_api_call(owner_id, &a.slug, "shared"),
-            &BTreeSet::new(),
-        )
+        .create(&sample_api_call(owner_id, &a.slug, "shared"))
         .await?;
     let err = stores
         .api_call()
-        .create(
-            &sample_api_call(owner_id, &b.slug, "shared"),
-            &BTreeSet::new(),
-        )
+        .create(&sample_api_call(owner_id, &b.slug, "shared"))
         .await
         .expect_err("a globally unique slug must reject a second service reusing it");
     assert!(

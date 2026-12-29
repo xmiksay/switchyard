@@ -93,7 +93,7 @@ async fn propose_world(stores: &Stores, editor: Uuid) -> Result<()> {
         stores,
         editor,
         vec![
-            v::service(&s, &[(call("crm", "list-things"), BTreeSet::new())]),
+            v::service(&s, &[call("crm", "list-things")]),
             v::instance(&inst),
             v::script(&script("report", &inst.slug)),
             v::endpoint(&endpoint(
@@ -148,10 +148,7 @@ async fn a_change_set_switches_atomically() -> Result<()> {
 
     // A new method cascades: the instance, the script and the endpoint get re-pinned versions.
     let s = svc("crm");
-    let calls = [
-        (call("crm", "list-things"), BTreeSet::new()),
-        (call("crm", "get-thing"), BTreeSet::new()),
-    ];
+    let calls = [call("crm", "list-things"), call("crm", "get-thing")];
     v::propose(&stores, editor, vec![v::service(&s, &calls)]).await?;
     let sets = versioning::change_sets(&stores).await?;
     assert_eq!(sets.len(), 1);
@@ -171,10 +168,7 @@ async fn a_change_set_switches_atomically() -> Result<()> {
     assert!(plan.tool("get-thing").is_none());
 
     // A second edit keeps the pending version's id and changes its hash.
-    let calls = [
-        (call("crm", "list-things"), BTreeSet::new()),
-        (call("crm", "get-thing-v2"), BTreeSet::new()),
-    ];
+    let calls = [call("crm", "list-things"), call("crm", "get-thing-v2")];
     v::propose(&stores, editor, vec![v::service(&s, &calls)]).await?;
     let again = versioning::load_set(&stores, service_version)
         .await?
@@ -333,11 +327,7 @@ async fn an_invalid_switch_rolls_back_entirely() -> Result<()> {
     let mut personal = script("late", &inst);
     personal.scope = Scope::User(mallory);
     personal.instances.clear();
-    let err = stores
-        .script()
-        .create(&personal, &BTreeSet::new())
-        .await
-        .unwrap_err();
+    let err = stores.script().create(&personal).await.unwrap_err();
     assert!(err.to_string().contains("already taken"), "{err}");
     // Only a row slipped in past the stores (no create path allows it) makes approval fail.
     use sea_orm::ConnectionTrait;

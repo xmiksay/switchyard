@@ -11,11 +11,13 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::model::TagKind;
 use crate::model::{HookDef, HookLimits, TriggerKind, Verify};
 use crate::secret::Secret;
 use crate::server::state::AppState;
 use crate::store::HookWrite;
 
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::triggers::{self, Proposed, TriggerHead};
 use super::{ApiError, Caller};
 
@@ -107,7 +109,7 @@ pub(crate) async fn managed(
     Ok(hook)
 }
 
-async fn list(
+async fn list_views(
     State(state): State<AppState>,
     caller: Caller,
 ) -> Result<Json<Vec<HookView>>, ApiError> {
@@ -121,7 +123,26 @@ async fn list(
     Ok(Json(hooks.iter().map(|h| view(&state, h)).collect()))
 }
 
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<Json<Vec<Tagged<HookView>>>, ApiError> {
+    let Json(views) = list_views(State(state.clone()), caller).await?;
+    Ok(Json(
+        tag_all(&state, TagKind::Hook, views, |v| v.head.slug.clone()).await?,
+    ))
+}
+
 async fn get_one(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+) -> Result<Json<Tagged<HookView>>, ApiError> {
+    let Json(view) = get_one_view(State(state.clone()), caller, Path(slug.clone())).await?;
+    Ok(Json(tag_one(&state, TagKind::Hook, view, &slug).await?))
+}
+
+async fn get_one_view(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,

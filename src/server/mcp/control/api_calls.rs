@@ -17,7 +17,7 @@ use crate::server::state::AppState;
 
 use super::ToolOutcome;
 use super::schema::{
-    pagination_schema, params_array_schema, projection_schema, slug_schema, tags_schema, with_slug,
+    pagination_schema, params_array_schema, projection_schema, slug_schema, with_slug,
 };
 use super::support::{SlugArgs, api_error_outcome, outcome_of, parse_args};
 
@@ -56,7 +56,6 @@ fn pack_api_call_schema() -> Value {
             "timeout_ms": {"type": "integer"},
             "max_response_bytes": {"type": "integer"},
             "params": params_array_schema(),
-            "tags": tags_schema(),
             "description": {
                 "type": "string",
                 "description": "What a calling model reads to decide whether and how to call \

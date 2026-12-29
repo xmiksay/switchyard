@@ -1,7 +1,7 @@
 //! `scripts` façade. [`ScriptStore::get`] mirrors `api_call.rs`'s composite read: the
 //! script row, its `script_params`, its `script_instances` manifest (I1's *declarative* half —
 //! the fixed, human-curated set of instances a script may name in `api()`, resolved here into
-//! [`crate::model::ScriptDef::instances`], each in the script's own scope) and its tags.
+//! [`crate::model::ScriptDef::instances`], each in the script's own scope).
 //!
 //! `scripts` stores its own [`crate::model::Budgets`] opinion (I6) as five nullable
 //! columns, one per axis, rather than one JSONB blob — see the migration's module doc for
@@ -18,23 +18,15 @@ use uuid::Uuid;
 
 use crate::authz::scope_rules::Reference;
 use crate::entity::{script_instances, script_params, scripts};
-use crate::model::{Param, ParamLocation, Scope, ScriptDef, Slug, Tag};
+use crate::model::{Param, ParamLocation, Scope, ScriptDef, Slug};
 
 use super::InstanceStore;
 use super::api_call_params::{data_type_to_str, str_to_data_type};
 use super::conn::{Conn, Writes};
 use super::{
-    StoreError, TagStore, check_reference, db_err, enum_values_to_json, in_scope,
-    json_to_enum_values, parse_slug, slug_taken,
+    StoreError, check_reference, db_err, enum_values_to_json, in_scope, json_to_enum_values,
+    parse_slug, slug_taken,
 };
-
-/// A script plus the tags it carries — see [`super::api_call::TaggedApiCall`] for why this
-/// pairing lives outside `model::ScriptDef` itself.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TaggedScript {
-    pub script: ScriptDef,
-    pub tags: BTreeSet<Tag>,
-}
 
 #[derive(Clone)]
 pub struct ScriptStore<C = DatabaseConnection> {
@@ -68,7 +60,7 @@ impl<C: Conn> ScriptStore<C> {
             .map(|row| Scope::from_owner(row.owner_id)))
     }
 
-    pub async fn get(&self, scope: Scope, slug: &Slug) -> Result<Option<TaggedScript>, StoreError> {
+    pub async fn get(&self, scope: Scope, slug: &Slug) -> Result<Option<ScriptDef>, StoreError> {
         let Some(row) = scripts::Entity::find()
             .filter(in_scope(scripts::Column::OwnerId, scope))
             .filter(scripts::Column::Slug.eq(slug.as_str()))
@@ -81,7 +73,7 @@ impl<C: Conn> ScriptStore<C> {
         self.assemble(row).await.map(Some)
     }
 
-    pub async fn list_all(&self, scope: Scope) -> Result<Vec<TaggedScript>, StoreError> {
+    pub async fn list_all(&self, scope: Scope) -> Result<Vec<ScriptDef>, StoreError> {
         let rows = scripts::Entity::find()
             .filter(in_scope(scripts::Column::OwnerId, scope))
             .order_by_asc(scripts::Column::Slug)
@@ -95,7 +87,7 @@ impl<C: Conn> ScriptStore<C> {
         Ok(out)
     }
 
-    pub async fn create(&self, script: &ScriptDef, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
+    pub async fn create(&self, script: &ScriptDef) -> Result<(), StoreError> {
         if let Some(existing) = self.scope_of(&script.slug).await? {
             if existing != script.scope {
                 return Err(slug_taken("script", &script.slug));
@@ -128,14 +120,11 @@ impl<C: Conn> ScriptStore<C> {
             .await?;
         self.replace_commands(&txn, script.scope, id, &script.commands)
             .await?;
-        TagStore::new(self.db.clone())
-            .set_script_tags(&txn, id, tags)
-            .await?;
         self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("script::create"))
     }
 
-    pub async fn update(&self, script: &ScriptDef, tags: &BTreeSet<Tag>) -> Result<(), StoreError> {
+    pub async fn update(&self, script: &ScriptDef) -> Result<(), StoreError> {
         let id = self.id_by_slug(script.scope, &script.slug).await?;
         let txn = self.db.begin().await.map_err(db_err("script::update"))?;
         to_active_model(script, id, self.w.version_id(script.scope)?)
@@ -150,9 +139,6 @@ impl<C: Conn> ScriptStore<C> {
         self.replace_agents(&txn, script.scope, id, &script.agents)
             .await?;
         self.replace_commands(&txn, script.scope, id, &script.commands)
-            .await?;
-        TagStore::new(self.db.clone())
-            .set_script_tags(&txn, id, tags)
             .await?;
         self.w.bump(&txn).await?;
         txn.commit().await.map_err(db_err("script::update"))
@@ -192,16 +178,15 @@ impl<C: Conn> ScriptStore<C> {
         parse_slug(&row.slug)
     }
 
-    async fn assemble(&self, row: scripts::Model) -> Result<TaggedScript, StoreError> {
+    async fn assemble(&self, row: scripts::Model) -> Result<ScriptDef, StoreError> {
         let id = row.id;
         let params = load_script_params(&self.db, id).await?;
         let instances = self.load_instances(id).await?;
-        let tags = TagStore::new(self.db.clone()).tags_for_script(id).await?;
         let mut script = to_model(row, params, instances)?;
         script.endpoints = self.load_endpoints(id).await?;
         script.commands = self.load_commands(id).await?;
         script.agents = self.load_agents(id).await?;
-        Ok(TaggedScript { script, tags })
+        Ok(script)
     }
 
     async fn load_instances(&self, script_id: Uuid) -> Result<BTreeSet<Slug>, StoreError> {

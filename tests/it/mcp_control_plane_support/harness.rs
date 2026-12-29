@@ -107,14 +107,13 @@ pub fn service_body(slug: &str, base_url: &url::Url) -> Value {
     })
 }
 
-pub fn api_call_body(slug: &str, service: &str, path: &str, tags: &[&str]) -> Value {
+pub fn api_call_body(slug: &str, service: &str, path: &str) -> Value {
     json!({
         "slug": slug,
         "service": service,
         "method": "GET",
         "path_template": path,
-        "access": "read",
-        "tags": tags
+        "access": "read"
     })
 }
 

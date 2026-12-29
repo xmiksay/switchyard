@@ -10,7 +10,7 @@ use anyhow::Result;
 use common::ScratchDb;
 
 use switchyard::model::{
-    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug, Tag,
+    Access, ApiCall, Budgets, EndpointDef, Origin, Pagination, Scope, Service, Slug,
 };
 use switchyard::pack;
 use switchyard::store::Stores;
@@ -18,10 +18,6 @@ use uuid::Uuid;
 
 fn slug(s: &str) -> Slug {
     s.parse().expect("valid slug")
-}
-
-fn tag(s: &str) -> Tag {
-    Tag(slug(s))
 }
 
 fn service(owner_id: Uuid, name: &str) -> Service {
@@ -60,10 +56,7 @@ async fn seed(stores: &Stores, owner_id: Uuid) -> Result<Slug> {
         params: Vec::new(),
         description: Some("Fetch every thing.".to_owned()),
     };
-    stores
-        .api_call()
-        .create(&call, &BTreeSet::from([tag("expose")]))
-        .await?;
+    stores.api_call().create(&call).await?;
     let ep = EndpointDef {
         scope: Scope::User(owner_id),
         slug: slug("ep-desc"),
@@ -124,10 +117,7 @@ async fn api_call_description_survives_export_and_import() -> Result<()> {
         )
         .await?
         .expect("api_call imported");
-    assert_eq!(
-        fetched.api_call.description.as_deref(),
-        Some("Fetch every thing.")
-    );
+    assert_eq!(fetched.description.as_deref(), Some("Fetch every thing."));
 
     source.teardown().await?;
     target.teardown().await?;

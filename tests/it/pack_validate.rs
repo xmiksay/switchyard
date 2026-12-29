@@ -1,7 +1,7 @@
 //! `pack::validate`'s refusals that need no database — split out of `tests/pack_roundtrip.rs` to
 //! keep that file under the 400-line cap.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use switchyard::pack::{self, Pack};
 
@@ -35,7 +35,7 @@ fn validation_reports_multiple_independent_failures_at_once() {
                 v1: Default::default(),
             },
         )]),
-        tags: BTreeSet::from(["orphaned-tag".to_owned()]), // failure #4: tag vocabulary mismatch
+        legacy_tags: None,
     };
     let errors = pack::validate(&pack).unwrap_err();
     assert!(

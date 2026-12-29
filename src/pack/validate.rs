@@ -8,7 +8,7 @@
 //! A pack carries no authorization (see `pack`'s own module doc); an instance's `bound_origin`
 //! is checked against its service at plan-build time (`resolve::instance_bind`, I5).
 //!
-//! Split into this file (version, slugs, services, the tag vocabulary) and [`items`] (api_calls,
+//! Split into this file (version, slugs, services) and [`items`] (api_calls,
 //! scripts, endpoints — the shapes that reference the former) to keep both under the workspace's
 //! 400-line cap.
 
@@ -47,8 +47,6 @@ pub enum ValidationError {
     Agent { slug: String, message: String },
     #[error("endpoints.{slug}: {message}")]
     Endpoint { slug: String, message: String },
-    #[error("tags: {0}")]
-    Tags(String),
     #[error("{location}.{field} looks like it contains a credential value, not a reference to one")]
     Credential { location: String, field: String },
 }
@@ -105,7 +103,6 @@ pub fn validate(pack: &Pack) -> Result<(), Vec<ValidationError>> {
         items::validate_endpoint(&mut errors, pack, slug, endpoint);
     }
 
-    validate_tag_vocabulary(&mut errors, pack);
     validate_credentials::scan(pack, &mut errors);
 
     if errors.is_empty() {
@@ -178,24 +175,6 @@ pub(super) fn contains_origin(allowlist: &BTreeSet<String>, origin: &crate::mode
         o.parse::<crate::model::Origin>()
             .is_ok_and(|p| &p == origin)
     })
-}
-
-fn validate_tag_vocabulary(errors: &mut Vec<ValidationError>, pack: &Pack) {
-    let mut union: BTreeSet<&String> = BTreeSet::new();
-    for call in pack.api_calls.values() {
-        union.extend(call.tags.iter());
-    }
-    for script in pack.scripts.values() {
-        union.extend(script.tags.iter());
-    }
-    let declared: BTreeSet<&String> = pack.tags.iter().collect();
-    if union != declared {
-        let missing: Vec<&&String> = union.difference(&declared).collect();
-        let extra: Vec<&&String> = declared.difference(&union).collect();
-        errors.push(ValidationError::Tags(format!(
-            "declared `tags` does not equal the union of every item's own tags (missing: {missing:?}, extra: {extra:?})"
-        )));
-    }
 }
 
 /// A pack's scripts and endpoints (`script:<slug>` / `endpoint:<slug>`), each after the ones it
@@ -273,7 +252,7 @@ mod tests {
             skills: Default::default(),
             agents: Default::default(),
             endpoints: BTreeMap::new(),
-            tags: BTreeSet::new(),
+            legacy_tags: None,
         }
     }
 
@@ -375,7 +354,6 @@ mod tests {
                 timeout_ms: None,
                 max_response_bytes: None,
                 params: Vec::new(),
-                tags: BTreeSet::new(),
                 description: None,
             },
         );

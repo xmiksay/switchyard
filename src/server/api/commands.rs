@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
+use crate::model::TagKind;
 use crate::model::{ObjectKind, Scope, ScopeKind};
 use crate::pack::PackCommand;
 use crate::server::state::AppState;
@@ -20,6 +21,7 @@ use crate::server::state::AppState;
 use super::access::{self, Kind, ScopeQuery};
 use super::convert::parse_slug;
 use super::dto::{CommandCreate, CommandView};
+use super::object_tags::{Tagged, tag_all, tag_one};
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
 
@@ -87,7 +89,7 @@ pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
     filter: Option<ScopeKind>,
-) -> Result<Vec<CommandView>, ApiError> {
+) -> Result<Vec<Tagged<CommandView>>, ApiError> {
     let mut out = Vec::new();
     for scope in access::visible_scopes(state, caller, filter).await? {
         if scope.is_space() {
@@ -102,19 +104,24 @@ pub(crate) async fn list_visible(
             out.extend(all.iter().map(view));
         }
     }
-    Ok(out)
+    tag_all(state, TagKind::Command, out, |v| v.slug.clone()).await
+}
+
+async fn get_view(state: &AppState, caller: &Caller, slug: &str) -> Result<CommandView, ApiError> {
+    let scope = access::readable(state, caller, Kind::Command, slug).await?;
+    if scope.is_space() {
+        return super::space::get_command(state, slug).await;
+    }
+    personal_one(state, scope, slug).await
 }
 
 pub(crate) async fn get_visible(
     state: &AppState,
     caller: &Caller,
     slug: &str,
-) -> Result<CommandView, ApiError> {
-    let scope = access::readable(state, caller, Kind::Command, slug).await?;
-    if scope.is_space() {
-        return super::space::get_command(state, slug).await;
-    }
-    personal_one(state, scope, slug).await
+) -> Result<Tagged<CommandView>, ApiError> {
+    let view = get_view(state, caller, slug).await?;
+    tag_one(state, TagKind::Command, view, slug).await
 }
 
 /// Creates a command: personal at once, a space one as a draft (`editor`/`admin`).
@@ -188,7 +195,7 @@ async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<CommandView>>, ApiError> {
+) -> Result<Json<Vec<Tagged<CommandView>>>, ApiError> {
     Ok(Json(list_visible(&state, &caller, q.scope).await?))
 }
 
@@ -196,7 +203,7 @@ async fn get_one(
     State(state): State<AppState>,
     caller: Caller,
     Path(slug): Path<String>,
-) -> Result<Json<CommandView>, ApiError> {
+) -> Result<Json<Tagged<CommandView>>, ApiError> {
     Ok(Json(get_visible(&state, &caller, &slug).await?))
 }
 

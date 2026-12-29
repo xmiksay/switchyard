@@ -1,4 +1,5 @@
-//! `tags` — labels on api_calls and scripts, for finding them; they select nothing (2b).
+//! `tags` — the tag store (issue #53): labels for orientation in the UI, `admin`'s, not
+//! versioned. Objects carry them through [`super::object_tags`].
 
 use sea_orm::entity::prelude::*;
 
@@ -7,8 +8,13 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    pub slug: String,
     pub name: String,
+    pub description: String,
+    /// `#rrggbb`; `NULL` is the UI's default colour.
+    pub color: Option<String>,
     pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

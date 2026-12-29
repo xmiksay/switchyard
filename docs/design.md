@@ -42,7 +42,8 @@ fází.
   jen session cookie. Veřejné `/api/v1/*` a `/mcp/*` přijímají **jen bearer tokeny**,
   session cookie ne (žádné CSRF).
 - Tagy jsou jen štítky pro hledání a filtrování v UI. Na práva ani obsah endpointů vliv
-  nemají.
+  nemají. Jsou to objekty globálního skladu (`admin`, neverzované); objekt je nese volnou vazbou
+  podle slugu mimo svou definici, verzi a pack (#53, [`approvals.md`](approvals.md#tagy-53)).
 - Každá definice i run má `scope_kind ∈ {space, user}` a `owner_id` (NULL pro space).
 - **Slug je unikátní per druh v celém systému** (`api`, `script`, `agent`, `command`,
   `endpoint`, …), napříč space i všemi osobními prostory. **Stínění neexistuje**, každé jméno

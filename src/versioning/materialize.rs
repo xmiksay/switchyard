@@ -153,15 +153,15 @@ async fn write<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Err
                 store.create(&service).await?;
                 BTreeSet::new()
             };
-            let wanted: BTreeSet<&Slug> = calls.iter().map(|(c, _)| &c.slug).collect();
+            let wanted: BTreeSet<&Slug> = calls.iter().map(|c| &c.slug).collect();
             for gone in existing.iter().filter(|e| !wanted.contains(e)) {
                 api.delete(Scope::Space, slug, gone).await?;
             }
-            for (call, tags) in &calls {
+            for call in &calls {
                 if existing.contains(&call.slug) {
-                    api.update(call, tags).await?;
+                    api.update(call).await?;
                 } else {
-                    api.create(call, tags).await?;
+                    api.create(call).await?;
                 }
             }
         }
@@ -204,12 +204,12 @@ async fn write<C: Conn>(stores: &Stores<C>, v: &VersionRecord) -> Result<(), Err
             store.put(&def, create).await?;
         }
         Content::Script(c) => {
-            let (script, tags) = script_to_model(slug, &c)?;
+            let script = script_to_model(slug, &c)?;
             let store = s.script();
             if exists("script", slug, store.scope_of(slug).await?)? {
-                store.update(&script, &tags).await?;
+                store.update(&script).await?;
             } else {
-                store.create(&script, &tags).await?;
+                store.create(&script).await?;
             }
         }
         Content::Endpoint(c) => {

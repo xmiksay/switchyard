@@ -23,7 +23,7 @@ fn minimal_pack() -> Pack {
         skills: Default::default(),
         agents: Default::default(),
         endpoints: BTreeMap::new(),
-        tags: BTreeSet::new(),
+        legacy_tags: None,
     }
 }
 
@@ -41,7 +41,7 @@ fn missing_optional_fields_default_sensibly() {
     let pack: Pack = serde_norway::from_str(yaml).expect("deserializes");
     assert_eq!(pack.version, 2);
     assert!(pack.api_calls.is_empty());
-    assert!(pack.tags.is_empty());
+    assert!(pack.legacy_tags.is_none());
 }
 
 /// The specific regression Change 2 exists to prevent: an older pack's top-level
@@ -84,4 +84,16 @@ fn items_and_aliases_have_the_documented_yaml_shape() {
             method: "list-things".into()
         }
     );
+}
+
+/// Issue #53: a pack carries no tags. An older pack's tag vocabulary and an api_call's or a
+/// script's own `tags` parse, validate and are dropped; a written pack never has them.
+#[test]
+fn an_old_packs_tags_are_accepted_and_never_written() {
+    let yaml = "version: 2\ntags: [crm]\nservices:\n  svc:\n    base_url: https://svc.example.com/\n    origin_allowlist: [https://svc.example.com]\n    timeout_ms: 1000\n    max_concurrency: 1\n    max_response_bytes: 1000\napi_calls:\n  c:\n    service: svc\n    method: GET\n    path_template: /x\n    access: read\n    tags: [crm]\nscripts:\n  s:\n    source: \"1\"\n    output_schema: {}\n    tags: [crm]\n";
+    let pack: Pack = serde_norway::from_str(yaml).expect("parses");
+    assert!(pack.legacy_tags.is_some());
+    validate(&pack).expect("valid");
+    let written = serde_norway::to_string(&pack).expect("writes");
+    assert!(!written.contains("tags"), "{written}");
 }

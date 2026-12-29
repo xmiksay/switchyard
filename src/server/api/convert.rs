@@ -4,9 +4,7 @@
 //! reported one at a time, not `pack::validate`'s "every failure at once" contract — that runs
 //! separately (`validate_write`) once conversion has produced a well-typed value.
 
-use std::collections::BTreeSet;
-
-use crate::model::{ApiCall, EndpointDef, Origin, Scope, ScriptDef, Service, Slug, Tag};
+use crate::model::{ApiCall, EndpointDef, Origin, Scope, ScriptDef, Service, Slug};
 use crate::pack::convert as pack;
 use crate::pack::{PackApiCall, PackEndpoint, PackScript, PackService};
 
@@ -28,10 +26,6 @@ pub(crate) fn parse_url(s: &str) -> Result<url::Url, String> {
 
 pub(crate) fn parse_origin(s: &str) -> Result<Origin, String> {
     pack::parse_origin(s).map_err(msg)
-}
-
-pub(crate) fn tags_from_pack(tags: &BTreeSet<String>) -> Result<BTreeSet<Tag>, String> {
-    pack::tags_from_pack(tags).map_err(msg)
 }
 
 pub(crate) fn service_from_pack(

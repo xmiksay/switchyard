@@ -62,7 +62,7 @@ async fn a_pending_space_slug_cannot_be_taken_personally() -> Result<()> {
 
     // A space draft of service `crm` with api_call `list-things`, not approved.
     let space = svc("crm", Scope::Space);
-    let calls = [(call("crm", "list-things", Scope::Space), BTreeSet::new())];
+    let calls = [call("crm", "list-things", Scope::Space)];
     v::propose(&stores, editor, vec![v::service(&space, &calls)]).await?;
 
     let err = stores
@@ -75,13 +75,13 @@ async fn a_pending_space_slug_cannot_be_taken_personally() -> Result<()> {
     stores.service().create(&svc("mine", mine)).await?;
     let err = stores
         .api_call()
-        .create(&call("mine", "list-things", mine), &BTreeSet::new())
+        .create(&call("mine", "list-things", mine))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("already taken"), "{err}");
     stores
         .api_call()
-        .create(&call("mine", "free-name", mine), &BTreeSet::new())
+        .create(&call("mine", "free-name", mine))
         .await?;
     db.teardown().await
 }

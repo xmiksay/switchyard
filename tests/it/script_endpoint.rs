@@ -94,10 +94,7 @@ async fn a_personal_script_reaches_a_space_endpoint_only_with_its_owners_call() 
         let host = format!("host-{suffix}");
         w.stores
             .script()
-            .create(
-                &endpoint_script(Scope::User(user), &script, "b"),
-                &Default::default(),
-            )
+            .create(&endpoint_script(Scope::User(user), &script, "b"))
             .await?;
         w.stores
             .endpoint()
