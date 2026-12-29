@@ -47,12 +47,12 @@ pub async fn run() -> Result<()> {
         );
     }
 
-    let leader = Arc::new(db::Leader::acquire(&cfg.database_url).await?);
+    let leader = Arc::new(db::Leader::acquire(cfg.database_url.expose_for_connection()).await?);
     tracing::info!("holding the leader lock");
     db::run_migrations_locked(&leader.conn)
         .await
         .context("running startup migrations")?;
-    let conn = db::connect(&cfg.database_url).await?;
+    let conn = db::connect(cfg.database_url.expose_for_connection()).await?;
 
     let cfg = Arc::new(cfg);
     let upstream = Arc::new(UpstreamPool::new(

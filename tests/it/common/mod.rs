@@ -169,7 +169,12 @@ impl ScratchDb {
 /// Replace the trailing `/<database>` path of a Postgres URL, keeping the rest
 /// (credentials, host, port, query string) intact.
 fn with_db_name(url: &str, database: &str) -> Result<String> {
-    let mut parsed = url::Url::parse(url).with_context(|| format!("parsing {url:?} as a URL"))?;
+    let mut parsed = url::Url::parse(url).with_context(|| {
+        format!(
+            "parsing {} as a URL",
+            switchyard::config::redact_db_url(url)
+        )
+    })?;
     parsed.set_path(&format!("/{database}"));
     Ok(parsed.into())
 }

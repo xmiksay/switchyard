@@ -42,11 +42,12 @@ pub struct OidcConfig {
     pub tenant_id: Option<String>,
 }
 
-/// Not `PartialEq`/`Eq`: [`Secret`] deliberately implements neither (see its own module doc), so
-/// deriving here would require it to. Nothing in this crate compares two `Config`s for equality.
+/// Not `PartialEq`/`Eq`: [`Keyring`] implements neither. Nothing in this crate compares two
+/// `Config`s for equality. Every secret here is a [`Secret`], so the derived `Debug` redacts it.
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub database_url: String,
+    /// `DATABASE_URL`: a DSN usually carrying the password — exposed only to connect.
+    pub database_url: Secret,
     pub host: String,
     pub port: u16,
     /// Public origin this server is reached at. It is the OAuth issuer and the base for the
@@ -93,7 +94,7 @@ pub struct Config {
     /// `SY_AGENT_*` (Fáze 7).
     pub agents: crate::agent::config::AgentConfig,
     /// `SY_METRICS_TOKEN`: the bearer `/metrics` asks for; unset, `/metrics` is not served.
-    pub metrics_token: Option<crate::secret::Secret>,
+    pub metrics_token: Option<Secret>,
 }
 
 impl Config {
@@ -118,7 +119,9 @@ impl Config {
             .unwrap_or_else(|| format!("http://{host}:{port}"));
         let oidc = build_oidc_config(&get, &base_url)?;
         let cfg = Self {
-            database_url: get("DATABASE_URL").context("DATABASE_URL must be set")?,
+            database_url: get("DATABASE_URL")
+                .map(Secret::from_raw)
+                .context("DATABASE_URL must be set")?,
             base_url,
             host,
             port,
@@ -145,7 +148,7 @@ impl Config {
                 "SY_MAX_REQUEST_BYTES",
             )?,
             oidc,
-            metrics_token: get("SY_METRICS_TOKEN").map(crate::secret::Secret::from_raw),
+            metrics_token: get("SY_METRICS_TOKEN").map(Secret::from_raw),
             state: state_limits(&get)?,
             keyring: Keyring::parse(&get("SY_SECRET_KEYS").context(
                 "SY_SECRET_KEYS must be set (kid:base64 of 32 random bytes, e.g. \
@@ -164,6 +167,7 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
+        refuse_userinfo("SY_BASE_URL", &self.base_url)?;
         if !self.base_url.starts_with("http://") && !self.base_url.starts_with("https://") {
             bail!(
                 "SY_BASE_URL must start with http:// or https://, got {:?}",
@@ -181,7 +185,7 @@ impl Config {
     #[doc(hidden)]
     pub fn for_tests() -> Self {
         Self {
-            database_url: "postgres://unused/unused".into(),
+            database_url: Secret::for_tests("postgres://unused/unused"),
             host: "127.0.0.1".into(),
             port: 8080,
             base_url: "http://127.0.0.1:8080".into(),
@@ -213,7 +217,7 @@ impl Config {
     /// is far cheaper to diagnose from one line than from a reproduction.
     pub fn log_summary(&self) {
         tracing::info!(
-            database_url = %redact_db_url(&self.database_url),
+            database_url = %redact_db_url(self.database_url.expose_for_connection()),
             bind = %self.bind_addr(),
             base_url = %self.base_url,
             password_login = self.password_login,
@@ -258,6 +262,7 @@ fn build_oidc_config(
     match (issuer, client_id, client_secret) {
         (None, None, None) => Ok(None),
         (Some(issuer), Some(client_id), Some(client_secret)) => {
+            refuse_userinfo("SY_OIDC_ISSUER", &issuer)?;
             // The ID token is trusted without a signature check (OIDC Core §3.1.3.7), which
             // is only sound over TLS: its claims are the user's permissions.
             if !is_tls_or_loopback(&issuer) {
@@ -290,24 +295,6 @@ fn build_oidc_config(
     }
 }
 
-/// True for an `https` URL, or a plain `http` one to a loopback host (`localhost`,
-/// `127.0.0.0/8`, `::1`) — the test IdP and local development.
-pub fn is_tls_or_loopback(raw: &str) -> bool {
-    let Ok(u) = url::Url::parse(raw) else {
-        return false;
-    };
-    match u.scheme() {
-        "https" => true,
-        "http" => match u.host() {
-            Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            None => false,
-        },
-        _ => false,
-    }
-}
-
 /// A comma-separated list, trimmed, empties dropped.
 fn list(v: Option<String>) -> Vec<String> {
     v.map(|v| {
@@ -318,22 +305,6 @@ fn list(v: Option<String>) -> Vec<String> {
             .collect()
     })
     .unwrap_or_default()
-}
-
-/// Replace the password in a Postgres DSN with `***`. Returns the input unchanged when it does
-/// not parse as a URL — a malformed DSN is about to fail loudly anyway, and guessing at its
-/// structure risks printing the very thing we are hiding.
-pub fn redact_db_url(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_string();
-    };
-    let Some((creds, tail)) = rest.split_once('@') else {
-        return url.to_string();
-    };
-    match creds.split_once(':') {
-        Some((user, _)) => format!("{scheme}://{user}:***@{tail}"),
-        None => format!("{scheme}://{creds}@{tail}"),
-    }
 }
 
 /// `SY_STATE_*` limits for the script state store, each falling back to [`StateLimits::default`].
@@ -384,6 +355,11 @@ fn parse_bool(v: Option<String>) -> Result<bool> {
         Some("1" | "true" | "TRUE" | "yes" | "on")
     ))
 }
+
+#[path = "config_urls.rs"]
+mod urls;
+pub(crate) use urls::refuse_userinfo;
+pub use urls::{is_tls_or_loopback, redact_db_url};
 
 #[cfg(test)]
 #[path = "config_tests.rs"]

@@ -26,6 +26,7 @@ use super::claude_ws::{drop_settings, is_settings_file};
 use super::{AgentRuntime, Observed, Prepared, Seen, stream};
 use crate::exec::Workspace;
 use crate::runner::protocol::{AgentJob, AgentReport};
+use crate::secret::Secret;
 
 /// The daemon's own variables an agent's CLI receives (its operator's login and proxy).
 pub const PASSTHROUGH: &[&str] = &[
@@ -54,8 +55,9 @@ pub struct ClaudeConfig {
     /// `SY_RUNNER_CLAUDE_CONFIG_DIR`: where the operator logged the CLI in (`None`: the run's
     /// own empty `home/.claude`).
     pub config_dir: Option<PathBuf>,
-    /// [`PASSTHROUGH`] variables of the daemon's environment.
-    pub passthrough: BTreeMap<String, String>,
+    /// [`PASSTHROUGH`] variables of the daemon's environment — all [`Secret`]s (the derived
+    /// `Debug` redacts them): the login ones are credentials, and a proxy URL may carry one.
+    pub passthrough: BTreeMap<String, Secret>,
 }
 
 pub struct ClaudeCode {
@@ -186,9 +188,10 @@ impl AgentRuntime for ClaudeCode {
         env.insert("CLAUDE_CONFIG_DIR".into(), config_dir.display().to_string());
         let mut secrets = Vec::new();
         for (k, v) in &self.cfg.passthrough {
-            env.insert(k.clone(), v.clone());
+            let v = v.expose_for_process();
+            env.insert(k.clone(), v.to_owned());
             if SECRET_PASSTHROUGH.contains(&k.as_str()) && !v.is_empty() {
-                secrets.push(v.clone());
+                secrets.push(v.to_owned());
             }
         }
         Ok(Prepared {
@@ -221,6 +224,17 @@ mod tests {
     use super::*;
     use crate::agent::runtime::claude_ws::TestDir;
 
+    #[test]
+    fn debug_never_prints_a_passthrough_value() {
+        let cfg = ClaudeConfig {
+            program: "/usr/local/bin/claude".into(),
+            server: "http://127.0.0.1:8080/".parse().unwrap(),
+            config_dir: None,
+            passthrough: BTreeMap::from([("ANTHROPIC_API_KEY".into(), Secret::for_tests("sk-x9"))]),
+        };
+        assert!(!format!("{cfg:?}").contains("sk-x9"));
+    }
+
     fn job() -> AgentJob {
         AgentJob {
             runtime: "claude_code".into(),
@@ -248,7 +262,7 @@ mod tests {
             program: "/usr/local/bin/claude".into(),
             server: "http://127.0.0.1:8080/".parse().unwrap(),
             config_dir: None,
-            passthrough: BTreeMap::from([("ANTHROPIC_API_KEY".into(), "sk-x".into())]),
+            passthrough: BTreeMap::from([("ANTHROPIC_API_KEY".into(), Secret::for_tests("sk-x"))]),
         });
         let p = rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
         let mcp = std::fs::read_to_string(ws.ws().join(".mcp.json")).unwrap();

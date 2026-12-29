@@ -9,17 +9,19 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::runner::protocol::{RunnerFrame, ServerFrame, max_message_bytes};
+use crate::secret::Secret;
 
 pub type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// Opens the connection with `token`; frames up to the size a job of `max_output_bytes` needs.
-pub async fn dial(url: &url::Url, token: &str, max_output_bytes: usize) -> Result<Ws> {
+pub async fn dial(url: &url::Url, token: &Secret, max_output_bytes: usize) -> Result<Ws> {
     let mut request = url.as_str().into_client_request()?;
     request.headers_mut().insert(
         http::header::AUTHORIZATION,
-        format!("Bearer {token}")
-            .parse()
+        token
+            .clone()
+            .into_header_value("Bearer ")
             .context("the token is not a header value")?,
     );
     let max = max_message_bytes(max_output_bytes as u64) as usize;

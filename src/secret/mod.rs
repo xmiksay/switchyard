@@ -112,6 +112,17 @@ impl Secret {
         self.0.as_str()
     }
 
+    /// A connection string with credentials (`DATABASE_URL`) handed to the database driver, or to
+    /// `config::redact_db_url` for a log line — never stored back as a `String`.
+    pub(crate) fn expose_for_connection(&self) -> &str {
+        self.0.as_str()
+    }
+
+    /// Whether the value is empty — a fact about its shape, not the value.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// A shared secret as the HMAC key or the token to compare against — a hook's (Fáze 3,
     /// `trigger::verify`) or `SY_METRICS_TOKEN` (`server::health`); nothing computed from it
     /// leaves the server.

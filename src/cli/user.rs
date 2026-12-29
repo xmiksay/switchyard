@@ -24,15 +24,8 @@ pub async fn run(action: UserAction) -> Result<()> {
 
     match action {
         UserAction::List => list(&stores).await,
-        UserAction::Add {
-            email,
-            password,
-            perms,
-        } => {
-            let password = match password {
-                Some(p) => p,
-                None => read_new_password()?,
-            };
+        UserAction::Add { email, perms } => {
+            let password = read_new_password()?;
             validate_password(&password)?;
             add(&stores, &email, &password, perms).await
         }

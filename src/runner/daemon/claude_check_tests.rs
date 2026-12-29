@@ -23,7 +23,12 @@ fn cfg(root: &Path, config_dir: Option<PathBuf>, login: Option<&str>) -> ClaudeC
         server: "http://127.0.0.1:8080".parse().unwrap(),
         config_dir,
         passthrough: login
-            .map(|k| BTreeMap::from([(k.to_owned(), "secret-value".to_owned())]))
+            .map(|k| {
+                BTreeMap::from([(
+                    k.to_owned(),
+                    crate::secret::Secret::for_tests("secret-value"),
+                )])
+            })
             .unwrap_or_default(),
     }
 }

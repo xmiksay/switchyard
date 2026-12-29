@@ -28,13 +28,24 @@ use crate::entity::{authorizations, endpoints, external_apps, instances, scripts
 use super::meta::MetaStore;
 use super::{StoreError, db_err, json_string_array, strings_to_json};
 
-#[derive(Debug, Clone)]
+/// No derived `Debug`: it would print the plaintext password (the impl below redacts it).
+#[derive(Clone)]
 pub struct NewUser {
     pub email: String,
     /// Plaintext, hashed inside [`UserStore::create`]. Never stored or logged as-is.
     pub password: String,
     /// The local permission list, same strings as the IdP claim.
     pub perms: Vec<String>,
+}
+
+impl std::fmt::Debug for NewUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewUser")
+            .field("email", &self.email)
+            .field("password", &"<redacted>")
+            .field("perms", &self.perms)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,22 +384,5 @@ fn to_model(row: users::Model) -> Result<UserRecord, StoreError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hash_and_verify_roundtrip() {
-        let hash = hash_password("correct horse battery staple").unwrap();
-        let parsed = PasswordHash::new(&hash).unwrap();
-        assert!(
-            Argon2::default()
-                .verify_password(b"correct horse battery staple", &parsed)
-                .is_ok()
-        );
-        assert!(
-            Argon2::default()
-                .verify_password(b"wrong password", &parsed)
-                .is_err()
-        );
-    }
-}
+#[path = "user_tests.rs"]
+mod tests;

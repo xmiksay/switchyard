@@ -127,7 +127,8 @@ impl ScratchDb {
 }
 
 fn with_db_name(url: &str, database: &str) -> Result<String> {
-    let mut parsed = url::Url::parse(url).with_context(|| format!("parsing {url:?} as a URL"))?;
+    let mut parsed = url::Url::parse(url)
+        .with_context(|| format!("parsing {} as a URL", crate::config::redact_db_url(url)))?;
     parsed.set_path(&format!("/{database}"));
     Ok(parsed.into())
 }

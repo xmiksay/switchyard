@@ -94,7 +94,7 @@ impl FakeK8s {
         let addr = (*self.server.lock().unwrap()).ok_or_else(|| anyhow::anyhow!("no server"))?;
         Ok(JobConfig {
             connect_url: format!("ws://{addr}/runner/connect").parse()?,
-            token: token.to_owned(),
+            token: switchyard::secret::Secret::for_tests(token),
             exec: CommandConfig {
                 workdir: PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
                     .join(format!("sy-pod-{}", Uuid::new_v4())),

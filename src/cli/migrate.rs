@@ -13,7 +13,7 @@ use crate::migration::Migrator;
 pub async fn run(action: MigrateAction) -> Result<()> {
     let cfg = Config::from_env()?;
     // One session: the migration lock and its unlock must reach the same backend.
-    let conn = db::connect_session(&cfg.database_url).await?;
+    let conn = db::connect_session(cfg.database_url.expose_for_connection()).await?;
 
     match action {
         MigrateAction::Up => {

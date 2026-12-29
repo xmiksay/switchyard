@@ -8,7 +8,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-pub fn read(path: &Path) -> Result<String> {
+use crate::secret::Secret;
+
+pub fn read(path: &Path) -> Result<Secret> {
     let meta = std::fs::metadata(path)
         .with_context(|| format!("reading the runner token file {}", path.display()))?;
     if meta.permissions().mode() & 0o077 != 0 {
@@ -19,7 +21,7 @@ pub fn read(path: &Path) -> Result<String> {
     }
     let token = std::fs::read_to_string(path)
         .with_context(|| format!("reading the runner token file {}", path.display()))?;
-    Ok(token.trim().to_owned())
+    Ok(Secret::from_raw(token.trim().to_owned()))
 }
 
 pub fn write(path: &Path, token: &str) -> Result<()> {
@@ -59,7 +61,7 @@ mod tests {
             0o600
         );
         write(&path, "sy_runner_two\n").unwrap();
-        assert_eq!(read(&path).unwrap(), "sy_runner_two");
+        assert_eq!(read(&path).unwrap(), Secret::for_tests("sy_runner_two"));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(read(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

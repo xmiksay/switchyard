@@ -124,7 +124,7 @@ DEV_EMAIL ?= dev@example.com
 DEV_PASSWORD ?= development
 DEV_PERMS ?= member,admin
 dev-user: ## Create a local password user (DEV_EMAIL/DEV_PASSWORD/DEV_PERMS) for SY_PASSWORD_LOGIN
-	$(NOUI) cargo run -- user add $(DEV_EMAIL) --password $(DEV_PASSWORD) --perms $(DEV_PERMS)
+	SY_CLI_PASSWORD=$(DEV_PASSWORD) $(NOUI) cargo run -- user add $(DEV_EMAIL) --perms $(DEV_PERMS)
 
 demo-upstream: ## Run the fake upstream the demo pack curates (port 8089)
 	$(NOUI) cargo run --example demo_upstream

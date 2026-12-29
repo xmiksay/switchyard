@@ -20,6 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::agent::runtime::ClaudeCode;
 use crate::exec::{CommandConfig, JobExecutor, LocalExecutor};
 use crate::runner::protocol::{PROTOCOL, RunnerFrame, ServerFrame};
+use crate::secret::Secret;
 
 use super::config::{claude_config, job_connect_url};
 use super::{conn, jobs, queue};
@@ -28,10 +29,11 @@ use super::{conn, jobs, queue};
 pub const CONNECT_FOR: Duration = Duration::from_secs(30);
 const WELCOME_WITHIN: Duration = Duration::from_secs(10);
 
-/// The job runner's settings (no `Debug`: it holds the token).
+/// The job runner's settings. The token is a [`Secret`], so the derived `Debug` redacts it.
+#[derive(Debug)]
 pub struct JobConfig {
     pub connect_url: url::Url,
-    pub token: String,
+    pub token: Secret,
     pub exec: CommandConfig,
     pub claude: crate::agent::runtime::ClaudeConfig,
 }
@@ -42,10 +44,12 @@ impl JobConfig {
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let get = |k: &str| get(k).filter(|v| !v.trim().is_empty());
         let server = get("SY_RUNNER_SERVER").context("set SY_RUNNER_SERVER")?;
-        let token = get("SY_RUNNER_JOB_TOKEN")
-            .context("set SY_RUNNER_JOB_TOKEN (the Job's token Secret)")?
-            .trim()
-            .to_owned();
+        let token = Secret::from_raw(
+            get("SY_RUNNER_JOB_TOKEN")
+                .context("set SY_RUNNER_JOB_TOKEN (the Job's token Secret)")?
+                .trim()
+                .to_owned(),
+        );
         let connect_url = job_connect_url(&server)?;
         let base = url::Url::parse(server.trim_end_matches('/'))
             .with_context(|| format!("SY_RUNNER_SERVER {server:?} is not a URL"))?;
@@ -202,7 +206,8 @@ mod tests {
             ("SY_RUNNER_WORKDIR", "/work"),
         ])
         .unwrap();
-        assert_eq!(cfg.token, "sy_job_abc");
+        assert_eq!(cfg.token, Secret::for_tests("sy_job_abc"));
+        assert!(!format!("{cfg:?}").contains("sy_job_abc"));
         assert_eq!(
             cfg.connect_url.as_str(),
             "ws://switchyard.switchyard.svc:8080/runner/connect"

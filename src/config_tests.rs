@@ -158,16 +158,6 @@ fn oidc_issuer_must_carry_a_scheme() {
 }
 
 #[test]
-fn db_url_password_is_redacted() {
-    assert_eq!(
-        redact_db_url("postgres://u:hunter2@h:5432/d"),
-        "postgres://u:***@h:5432/d"
-    );
-    assert_eq!(redact_db_url("postgres://h:5432/d"), "postgres://h:5432/d");
-    assert_eq!(redact_db_url("not a url"), "not a url");
-}
-
-#[test]
 fn raw_token_settings_parse_with_defaults() {
     let base = [
         ("DATABASE_URL", "postgres://x/y"),
@@ -259,16 +249,6 @@ fn oidc_issuer_must_be_https_unless_loopback() {
 }
 
 #[test]
-fn tls_or_loopback_classifies_urls() {
-    assert!(is_tls_or_loopback("https://idp.example.com/token"));
-    assert!(is_tls_or_loopback("http://127.0.0.2/token"));
-    assert!(!is_tls_or_loopback("http://idp.example.com/token"));
-    assert!(!is_tls_or_loopback("http://localhost.evil.com/token"));
-    assert!(!is_tls_or_loopback("ftp://idp.example.com"));
-    assert!(!is_tls_or_loopback("not a url"));
-}
-
-#[test]
 fn four_eyes_parses() {
     let c = Config::from_lookup(lookup(&[
         ("DATABASE_URL", "postgres://x/y"),
@@ -313,4 +293,44 @@ fn the_old_retention_variables_are_refused() {
     ]))
     .unwrap();
     assert_eq!(c.retention_days, 0);
+}
+
+#[test]
+fn debug_never_prints_a_secret() {
+    let c = Config::from_lookup(lookup(&[
+        ("DATABASE_URL", "postgres://sy:db-hunter2@h:5432/sy"),
+        ("SY_OIDC_ISSUER", "https://idp.example.com"),
+        ("SY_OIDC_CLIENT_ID", "sy"),
+        ("SY_OIDC_CLIENT_SECRET", "oidc-hunter2"),
+        ("SY_METRICS_TOKEN", "metrics-hunter2"),
+    ]))
+    .unwrap();
+    let all = format!("{c:?}");
+    let oidc = format!("{:?}", c.oidc.as_ref().unwrap());
+    for out in [&all, &oidc] {
+        assert!(!out.contains("hunter2"), "{out}");
+    }
+    assert!(all.contains("Secret(<redacted>)"));
+    assert_eq!(
+        c.database_url.expose_for_connection(),
+        "postgres://sy:db-hunter2@h:5432/sy"
+    );
+}
+
+#[test]
+fn credentials_in_a_logged_url_are_refused() {
+    let oidc = [("SY_OIDC_CLIENT_ID", "sy"), ("SY_OIDC_CLIENT_SECRET", "s")];
+    for (key, value, extra) in [
+        ("SY_BASE_URL", "https://u:hunter2@sy.example.com", &[][..]),
+        (
+            "SY_OIDC_ISSUER",
+            "https://u:hunter2@idp.example.com",
+            &oidc[..],
+        ),
+    ] {
+        let mut pairs = vec![("DATABASE_URL", "postgres://x/y"), (key, value)];
+        pairs.extend_from_slice(extra);
+        let e = format!("{:#}", Config::from_lookup(lookup(&pairs)).err().unwrap());
+        assert!(e.contains(key) && !e.contains("hunter2"), "{e}");
+    }
 }

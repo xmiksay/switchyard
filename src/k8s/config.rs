@@ -123,6 +123,8 @@ impl K8sConfig {
             crate::runner::daemon::config::job_connect_url(url)
                 .map_err(|e| anyhow::anyhow!("SY_K8S_SERVER_URL: {e:#}"))?;
         }
+        let api_url = text("SY_K8S_API_URL", IN_CLUSTER_API);
+        crate::config::refuse_userinfo("SY_K8S_API_URL", &api_url)?;
         Ok(Some(Self {
             namespace,
             runner_image,
@@ -135,7 +137,7 @@ impl K8sConfig {
             cpu,
             memory,
             ephemeral_storage,
-            api_url: text("SY_K8S_API_URL", IN_CLUSTER_API),
+            api_url,
             token_file: PathBuf::from(text("SY_K8S_TOKEN_FILE", &format!("{SA_DIR}/token"))),
             ca_file: PathBuf::from(text("SY_K8S_CA_FILE", &format!("{SA_DIR}/ca.crt"))),
         }))
@@ -222,6 +224,18 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         K8sConfig::from_lookup(&|k: &str| map.get(k).cloned())
+    }
+
+    #[test]
+    fn urls_with_credentials_are_refused_unechoed() {
+        for key in ["SY_K8S_API_URL", "SY_K8S_SERVER_URL"] {
+            let e = parse(&[
+                ("SY_K8S_NAMESPACE", "jobs"),
+                (key, "https://u:hunter2@k8s.example.com"),
+            ])
+            .unwrap_err();
+            assert!(!format!("{e:#}").contains("hunter2"), "{key}");
+        }
     }
 
     #[test]

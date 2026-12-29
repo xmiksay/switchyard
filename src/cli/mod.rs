@@ -201,12 +201,11 @@ pub enum TokenAction {
 pub enum UserAction {
     List,
     /// Create a local password user — the dev/test login, served only with
-    /// `SY_PASSWORD_LOGIN=true`. OIDC users are created by their first sign-in, never here.
+    /// `SY_PASSWORD_LOGIN=true`. OIDC users are created by their first sign-in, never here. The
+    /// password comes from `SY_CLI_PASSWORD`, else a stdin prompt — never an argument, which `ps`
+    /// and the derived `Debug` would show.
     Add {
         email: String,
-        /// The password. Falls back to `SY_CLI_PASSWORD`, then an interactive prompt.
-        #[arg(long)]
-        password: Option<String>,
         /// Comma-separated permission claims, e.g. `member,admin` or
         /// `member,endpoint.demo.call`. Same strings as the IdP claim.
         #[arg(long, value_delimiter = ',', default_value = "member")]
@@ -278,7 +277,7 @@ pub async fn run(cli: Cli) -> Result<()> {
 
 /// Connects with the process configuration: the database and the secret backend (the keyring).
 pub(crate) async fn connect_stores(cfg: &crate::config::Config) -> Result<crate::store::Stores> {
-    let conn = crate::db::connect(&cfg.database_url).await?;
+    let conn = crate::db::connect(cfg.database_url.expose_for_connection()).await?;
     Ok(crate::store::Stores::new(
         conn,
         std::sync::Arc::new(cfg.keyring.clone()),
