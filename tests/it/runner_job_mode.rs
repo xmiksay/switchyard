@@ -204,6 +204,7 @@ async fn a_daemon_refuses_a_lease_with_an_image() -> Result<()> {
         token_file: crate::command_support::runner::token_file(TOKEN)?,
         exec: job.exec.clone(),
         claude: job.claude.clone(),
+        home: None,
     };
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let daemon = tokio::spawn(switchyard::runner::daemon::run(cfg, async move {

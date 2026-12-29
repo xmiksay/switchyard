@@ -122,6 +122,7 @@ pub async fn start(
             config_dir: None,
             passthrough: Default::default(),
         },
+        home: None,
     };
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(switchyard::runner::daemon::run(cfg, async move {

@@ -36,7 +36,9 @@ Každý run agenta dostane vlastní kořenový adresář `{runner_workdir_root}/
 nedůvěřuje, a `permissions.allow` z projektového souboru proto ignoruje (s varováním na
 stderr). Pravidla nástrojů a režim jdou jen jako flagy — `--allowedTools` (`allowed_tools`),
 `--disallowedTools` (`disallowed_tools` + vždy `AskUserQuestion`) a `--permission-mode`
-(`permission_mode`) — které CLI respektuje bez ohledu na důvěru adresáře. Preview i vstupy runu
+(`permission_mode`) — které CLI respektuje bez ohledu na důvěru adresáře. Soubor
+`.claude/settings.json` / `settings.local.json`, který do workspace dostal setup krok, repo
+nebo dřívější run session, runner před spuštěním CLI smaže (i při pokračování session). Preview i vstupy runu
 je ukazují jako pole, ne jako soubor.
 
 Agent startuje v kořeni, takže skills a subagenti platí nad všemi checkouty a do cizího repa
@@ -81,8 +83,9 @@ implementuje jen `claude_code`.
 
 `claude -p --output-format stream-json --verbose` s `--model`, `--effort`,
 `--max-budget-usd`, `--append-system-prompt` (system_prompt), `--mcp-config .mcp.json
---strict-mcp-config`, `--setting-sources project` (načte se jen vygenerovaný `.claude/`,
-nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté verzi CLI.
+--strict-mcp-config`, `--setting-sources project` (načte se jen `.claude/` workspace —
+agents, skills, `CLAUDE.md`; jeho settings soubory runner předem smaže — nikdy `~/.claude`
+hostitele). Přesná sada flagů se ověří proti pinnuté verzi CLI.
 
 - **oneshot:** prompt = `prompt_template` + prompt volání (případně `/<skill> …`),
   `--json-schema`, výsledek se navíc validuje na serveru (`schema_violation`).

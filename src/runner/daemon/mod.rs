@@ -85,8 +85,7 @@ pub async fn run(cfg: DaemonConfig, shutdown: impl std::future::Future<Output = 
         );
     }
     token_file::read(&cfg.token_file)?;
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    for warning in claude_check::warnings(&cfg.claude, home.as_deref()) {
+    for warning in claude_check::warnings(&cfg.claude, cfg.home.as_deref()) {
         tracing::warn!("runner: {warning}");
     }
     let claude = crate::agent::runtime::ClaudeCode::new(cfg.claude.clone());

@@ -14,17 +14,23 @@ use std::path::{Path, PathBuf};
 use crate::agent::runtime::{ClaudeConfig, claude_code_login_vars};
 
 /// What is wrong with the agent CLI's setup, as lines for `tracing::warn!`. `home` is the
-/// daemon's `$HOME`.
+/// daemon's `$HOME`. Silent when nothing says the runner is meant to run agents (no CLI, no
+/// `SY_RUNNER_CLAUDE_CONFIG_DIR`, no login variable): a commands-only runner.
 pub fn warnings(cfg: &ClaudeConfig, home: Option<&Path>) -> Vec<String> {
-    if !cfg.program.is_file() {
-        // No CLI installed: a commands-only runner.
-        return Vec::new();
-    }
     let env_login = claude_code_login_vars()
         .iter()
         .any(|k| cfg.passthrough.get(*k).is_some_and(|v| !v.is_empty()));
-    let home_config = home.map(|h| h.join(".claude.json")).filter(|p| p.is_file());
     let mut out = Vec::new();
+    if !cfg.program.is_file() {
+        if !env_login && cfg.config_dir.is_none() {
+            return out;
+        }
+        out.push(format!(
+            "SY_RUNNER_CLAUDE {} not found — agent runs will fail",
+            cfg.program.display()
+        ));
+    }
+    let home_config = home.map(|h| h.join(".claude.json")).filter(|p| p.is_file());
     let Some(dir) = &cfg.config_dir else {
         if !env_login {
             out.push(format!(
@@ -43,43 +49,76 @@ pub fn warnings(cfg: &ClaudeConfig, home: Option<&Path>) -> Vec<String> {
         }
         return out;
     };
+    let config = dir.join(".claude.json");
+    // The simplest fix when `claude login` ran without `CLAUDE_CONFIG_DIR`.
+    let home_hint = home_config.map(|p| {
+        format!(
+            "; {} exists (the CLI was logged in without CLAUDE_CONFIG_DIR={}): copy it there — \
+             cp {0} {} — or log in again with the variable set",
+            p.display(),
+            dir.display(),
+            config.display()
+        )
+    });
     if !dir.is_dir() {
-        out.push(format!(
-            "SY_RUNNER_CLAUDE_CONFIG_DIR {} is not a directory: log the CLI in as this user with \
-             CLAUDE_CONFIG_DIR={0} claude login",
+        let mut line = format!(
+            "SY_RUNNER_CLAUDE_CONFIG_DIR {} is not a directory",
             dir.display()
-        ));
+        );
+        if env_login {
+            line.push_str(
+                ": create it, owned by the runner's user (the CLI keeps its config there)",
+            );
+        } else {
+            line.push_str(&format!(
+                ": log the CLI in as this user with CLAUDE_CONFIG_DIR={} claude login; agent \
+                 runs end runner_not_logged_in",
+                dir.display()
+            ));
+        }
+        line.push_str(home_hint.as_deref().unwrap_or_default());
+        out.push(line);
+        // Every other check is about a file in it.
         return out;
     }
-    let config = dir.join(".claude.json");
-    if !config.is_file() {
+    let backup = latest_backup(dir);
+    // A fresh env login has no `.claude.json` yet (the CLI writes it); a backup beside a missing
+    // one is the broken state the CLI warns about on every run.
+    if !config.is_file() && (!env_login || backup.is_some()) {
         let mut line = format!(
             "agent CLI config {} is missing (the CLI warns on every run)",
             config.display()
         );
-        if let Some(backup) = latest_backup(dir) {
+        if let Some(b) = &backup {
             line.push_str(&format!(
                 "; restore the latest backup: cp {} {}",
-                backup.display(),
+                b.display(),
                 config.display()
             ));
         }
-        if let Some(p) = home_config {
+        line.push_str(home_hint.as_deref().unwrap_or_default());
+        out.push(line);
+    }
+    // On macOS the OAuth login lives in the Keychain, not in a file.
+    let credentials = dir.join(".credentials.json");
+    if cfg!(target_os = "linux") && !env_login && !credentials.is_file() {
+        let mut line = format!(
+            "agent CLI does not appear logged in: no {} and none of {} set; agent runs end \
+             runner_not_logged_in",
+            credentials.display(),
+            claude_code_login_vars().join("/")
+        );
+        let home_creds = home
+            .map(|h| h.join(".claude/.credentials.json"))
+            .filter(|p| p.is_file());
+        if let Some(h) = home_creds {
             line.push_str(&format!(
-                "; {} exists: the CLI was logged in without CLAUDE_CONFIG_DIR={}",
-                p.display(),
+                "; {} exists: copy it there too, or log in again with CLAUDE_CONFIG_DIR={}",
+                h.display(),
                 dir.display()
             ));
         }
         out.push(line);
-    }
-    if !env_login && !dir.join(".credentials.json").is_file() {
-        out.push(format!(
-            "agent CLI does not appear logged in: no {} and none of {} set; agent runs end \
-             runner_not_logged_in",
-            dir.join(".credentials.json").display(),
-            claude_code_login_vars().join("/")
-        ));
     }
     out
 }
@@ -132,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn no_cli_no_warning_and_a_full_login_is_quiet() {
+    fn no_cli_is_silent_without_agent_intent_and_a_full_login_is_quiet() {
         let d = scratch();
         let mut c = cfg(&d.0, None, None);
         c.program = d.0.join("bin/none");
@@ -141,9 +180,19 @@ mod tests {
         std::fs::create_dir_all(&conf).unwrap();
         std::fs::write(conf.join(".claude.json"), "{}").unwrap();
         std::fs::write(conf.join(".credentials.json"), "{}").unwrap();
-        assert!(warnings(&cfg(&d.0, Some(conf), None), None).is_empty());
+        assert!(warnings(&cfg(&d.0, Some(conf.clone()), None), None).is_empty());
         let env = cfg(&d.0, None, Some("CLAUDE_CODE_OAUTH_TOKEN"));
         assert!(warnings(&env, None).is_empty());
+        // A config dir or a login variable is agent intent: a missing CLI is reported.
+        for mut c in [
+            cfg(&d.0, Some(conf), None),
+            cfg(&d.0, None, Some("ANTHROPIC_API_KEY")),
+        ] {
+            c.program = d.0.join("bin/none");
+            let w = warnings(&c, None);
+            assert_eq!(w.len(), 1, "{w:?}");
+            assert!(w[0].contains("bin/none not found"), "{w:?}");
+        }
     }
 
     #[test]
@@ -156,16 +205,57 @@ mod tests {
         assert_eq!(w.len(), 2, "{w:?}");
         assert!(w[0].contains("runner_not_logged_in"), "{w:?}");
         assert!(w[1].contains("home/.claude.json"), "{w:?}");
-        let gone = cfg(&d.0, Some(d.0.join("nope")), None);
-        assert!(warnings(&gone, None)[0].contains("not a directory"));
     }
 
     #[test]
-    fn a_missing_config_names_the_latest_backup_and_never_reads_credentials() {
+    fn a_missing_config_dir_advises_by_the_kind_of_login() {
         let d = scratch();
         let home = d.0.join("home");
-        let conf = home.join(".claude");
+        std::fs::create_dir_all(&home).unwrap();
+        let gone = d.0.join("nope");
+        let w = warnings(&cfg(&d.0, Some(gone.clone()), None), None);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(
+            w[0].contains("not a directory") && w[0].contains("claude login"),
+            "{w:?}"
+        );
+        let w = warnings(
+            &cfg(&d.0, Some(gone.clone()), Some("ANTHROPIC_API_KEY")),
+            None,
+        );
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(
+            w[0].contains("create it") && !w[0].contains("claude login"),
+            "{w:?}"
+        );
+        // The home config hint is not skipped.
+        std::fs::write(home.join(".claude.json"), "{}").unwrap();
+        let w = warnings(&cfg(&d.0, Some(gone), None), Some(&home));
+        assert!(w[0].contains("copy it there"), "{w:?}");
+    }
+
+    #[test]
+    fn a_fresh_env_login_with_an_empty_config_dir_is_quiet() {
+        let d = scratch();
+        let conf = d.0.join("conf");
+        std::fs::create_dir_all(&conf).unwrap();
+        let env = cfg(&d.0, Some(conf.clone()), Some("CLAUDE_CODE_OAUTH_TOKEN"));
+        assert!(warnings(&env, None).is_empty());
+        // ...unless a backup says the config was lost.
         std::fs::create_dir_all(conf.join("backups")).unwrap();
+        std::fs::write(conf.join("backups/.claude.json.backup.1"), "{}").unwrap();
+        let w = warnings(&env, None);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("backup.1"), "{w:?}");
+    }
+
+    #[test]
+    fn a_missing_config_names_the_latest_backup_and_the_home_copy() {
+        let d = scratch();
+        let home = d.0.join("home");
+        let conf = d.0.join("conf");
+        std::fs::create_dir_all(conf.join("backups")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(".claude.json"), "{}").unwrap();
         for ts in ["1766000000000", "1767000000000"] {
             std::fs::write(conf.join(format!("backups/.claude.json.backup.{ts}")), "{}").unwrap();
@@ -175,14 +265,32 @@ mod tests {
             Some(&home),
         );
         assert_eq!(w.len(), 1, "{w:?}");
-        assert!(w[0].contains(".claude/.claude.json is missing"), "{w:?}");
+        assert!(w[0].contains("conf/.claude.json is missing"), "{w:?}");
         assert!(w[0].contains("backup.1767000000000"), "{w:?}");
-        assert!(w[0].contains("without CLAUDE_CONFIG_DIR"), "{w:?}");
+        let cp = format!(
+            "cp {} {}",
+            home.join(".claude.json").display(),
+            conf.join(".claude.json").display()
+        );
+        assert!(w[0].contains(&cp), "{w:?}");
         assert!(!w[0].contains("secret-value"));
-        // Without an env login the missing credentials file is a second warning.
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn without_an_env_login_a_missing_credentials_file_is_reported() {
+        let d = scratch();
+        let home = d.0.join("home");
+        let conf = d.0.join("conf");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(&conf).unwrap();
         std::fs::write(conf.join(".claude.json"), "{}").unwrap();
-        let w = warnings(&cfg(&d.0, Some(conf), None), Some(&home));
+        let w = warnings(&cfg(&d.0, Some(conf.clone()), None), Some(&home));
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(w[0].contains(".credentials.json"), "{w:?}");
+        assert!(!w[0].contains("copy it there"), "{w:?}");
+        std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+        let w = warnings(&cfg(&d.0, Some(conf), None), Some(&home));
+        assert!(w[0].contains("copy it there too"), "{w:?}");
     }
 }

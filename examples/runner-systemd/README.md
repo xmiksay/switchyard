@@ -25,10 +25,13 @@ commandů má práva daemonu, uživatel proto nic jiného nevlastní a token má
    Musí vzniknout `/var/lib/switchyard-runner/.claude/.claude.json`. Chybí-li (hláška
    `Claude configuration file not found at: …`), zkopíruj na jeho místo nejnovější
    `/var/lib/switchyard-runner/.claude/backups/.claude.json.backup.<ts>` (jako uživatel
-   runneru), nebo se přihlas znovu. Místo loginu lze nastavit `CLAUDE_CODE_OAUTH_TOKEN` /
+   runneru; nejnovější = největší `<ts>`, `ls … | sort | tail -1`), nebo — proběhl-li login
+   bez proměnné — `/var/lib/switchyard-runner/.claude.json`, nebo se přihlas znovu. Místo loginu lze nastavit `CLAUDE_CODE_OAUTH_TOKEN` /
    `ANTHROPIC_API_KEY`. Pak `sudo systemctl restart switchyard-runner`.
 5. **Kontrola:** `journalctl -u switchyard-runner -f` ukáže `runner: connected`; varování
-   `runner: agent CLI …` při startu znamená chybějící konfiguraci nebo přihlášení CLI
+   `runner: …` o CLI při startu (`agent CLI …`, `SY_RUNNER_CLAUDE … not found`,
+   `SY_RUNNER_CLAUDE_CONFIG_DIR … is not a directory`) znamená chybějící CLI, konfiguraci nebo
+   přihlášení
    (`docs/runners.md`, Daemon).
 
 Jiný home (např. jiný disk): změň cestu v `install.sh` (`home=`), v `env` a v unitu

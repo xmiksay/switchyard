@@ -238,17 +238,31 @@ Daemon dá CLI `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` a CLI v něm 
    `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=/var/lib/switchyard-runner/.claude claude login`.
    Bez `CLAUDE_CONFIG_DIR` zapíše CLI `~/.claude.json`, který run nikdy nečte.
 2. **Ověřit:** `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=… claude doctor`; soubor
-   `$CLAUDE_CONFIG_DIR/.claude.json` musí existovat. Po restartu daemonu nesmí log obsahovat
-   varování `runner: agent CLI …` (startovní kontrola jen existence souborů a proměnných
-   `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN`; start neblokuje).
+   `$CLAUDE_CONFIG_DIR/.claude.json` musí existovat (s přihlášením přes proměnnou ho CLI
+   vytvoří až první run). Po restartu daemonu nesmí log obsahovat varování `runner: …` o CLI
+   (`agent CLI …`, `SY_RUNNER_CLAUDE … not found`, `SY_RUNNER_CLAUDE_CONFIG_DIR … is not a
+   directory`; startovní kontrola jen existence souborů a proměnných `ANTHROPIC_API_KEY` /
+   `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN`, `.credentials.json` jen na Linuxu —
+   na macOS je login v Keychainu; start neblokuje).
 3. **Chybějící `.claude.json`** (stderr runu: `Claude configuration file not found at:
    <home>/.claude/.claude.json`, `A backup file exists at: <home>/.claude/backups/.claude.json.backup.<ts>`):
    jako uživatel daemonu zkopírovat nejnovější zálohu
-   (`ls -t $CLAUDE_CONFIG_DIR/backups/.claude.json.backup.* | head -1`) na
-   `$CLAUDE_CONFIG_DIR/.claude.json` (`0600`), nebo se přihlásit znovu podle bodu 1. Run sám
+   (`ls $CLAUDE_CONFIG_DIR/backups/.claude.json.backup.* | sort | tail -1` — nejnovější podle
+   časové značky v názvu, stejně jako ji jmenuje varování daemonu) na
+   `$CLAUDE_CONFIG_DIR/.claude.json` (`0600`), nebo se přihlásit znovu podle bodu 1. Proběhl-li
+   login bez proměnné, stačí zkopírovat `~/.claude.json` (a `~/.claude/.credentials.json`)
+   uživatele daemonu do `$CLAUDE_CONFIG_DIR` — varování daemonu přesný `cp` jmenuje. Run sám
    projde i bez něj, jen každý hlásí varování.
 
 Od #49 workspace agenta nemá `.claude/settings.json`: pravidla nástrojů jdou jen jako flagy
 CLI (`--allowedTools`, `--disallowedTools`, `--permission-mode`), takže zmizí i varování
 `Ignoring … permissions.allow entries from .claude/settings.json: this workspace has not been
-trusted`. Upgrade nic nevyžaduje — runner zapíše, co mu server pošle, protokol se nemění.
+trusted`. Runner navíc před každým spuštěním CLI **smaže** `ws/.claude/settings.json` i
+`settings.local.json` (zasazené setup krokem, repem nebo dřívějším runem session; `.claude`
+jako symlink run odmítne), protože `--setting-sources project` by jejich `hooks`/`env`/
+`apiKeyHelper` načetl do procesu s přihlášením provozovatele. Platí to i pro pokračování
+session (`--resume`): starý workspace `{workdir}/sessions/{id}/ws` ze starší verze ještě
+`settings.json` od serveru má a nová verze runneru ho při pokračování smaže. Upgrade proto
+vyžaduje **runner této verze** (server a runner se nasazují spolu, protokol se nemění); dokud
+běží starší runner, jeho pokračující session dál čtou svůj starý `settings.json` (jen
+`permissions`, které CLI v nedůvěřovaném adresáři ignoruje).

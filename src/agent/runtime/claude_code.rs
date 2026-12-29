@@ -13,7 +13,9 @@
 //!   credential), masked in every output.
 //! - **workspace:** the server-rendered `.claude/**` files and a `.mcp.json` naming each endpoint
 //!   as `sy-<slug>` at `<server>/mcp/<slug>` with `Authorization: Bearer ${SY_RUN_TOKEN}` — the
-//!   token stays in the process environment, never on disk.
+//!   token stays in the process environment, never on disk. Any `.claude/settings.json` /
+//!   `settings.local.json` (planted by setup, the repo or an earlier session run) is removed
+//!   first, on every run including a continuation (#49).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -36,7 +38,7 @@ pub const PASSTHROUGH: &[&str] = &[
 ];
 
 /// Of [`PASSTHROUGH`], the ones that are credentials.
-pub const SECRET_PASSTHROUGH: &[&str] = &[
+pub(super) const SECRET_PASSTHROUGH: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -101,6 +103,9 @@ impl ClaudeCode {
             "--mcp-config".into(),
             ".mcp.json".into(),
             "--strict-mcp-config".into(),
+            // `project` stays: without it the CLI loads neither the workspace's `.claude/agents`,
+            // `skills` nor `CLAUDE.md`. Its settings files are removed first (`prepare`), so it
+            // reads no project settings; `user` would add the config dir's `settings.json`.
             "--setting-sources".into(),
             "project".into(),
             "--permission-mode".into(),
@@ -140,6 +145,33 @@ impl ClaudeCode {
     }
 }
 
+/// The project settings files the CLI would load with `--setting-sources project`.
+const SETTINGS_FILES: &[&str] = &["settings.json", "settings.local.json"];
+
+/// Removes `ws/.claude/settings{,.local}.json` before the CLI starts (#49): a setup step, the
+/// checked-out repo or an earlier run of a session may have planted one, and its `hooks`, `env`
+/// or `apiKeyHelper` would run in the process holding the operator's Claude login. Removed, not
+/// replaced by `{}`, so the CLI does not warn about an untrusted workspace's settings. A
+/// `.claude` that is not a real directory (a symlink) is refused: removing through it could hit
+/// a file outside the workspace.
+fn drop_settings(ws: &Workspace) -> Result<(), String> {
+    let dir = ws.ws().join(".claude");
+    match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return Err("the workspace's .claude is not a directory".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("reading the workspace's .claude: {e}")),
+    }
+    for name in SETTINGS_FILES {
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("removing .claude/{name} from the workspace: {e}")),
+        }
+    }
+    Ok(())
+}
+
 impl AgentRuntime for ClaudeCode {
     fn prepare(
         &self,
@@ -150,9 +182,16 @@ impl AgentRuntime for ClaudeCode {
         if job.runtime != "claude_code" {
             return Err(format!("unsupported agent runtime {:?}", job.runtime));
         }
+        drop_settings(ws)?;
         for (path, text) in &job.files {
             if !path.starts_with(".claude/") {
                 return Err(format!("agent file {path:?} must be under .claude/"));
+            }
+            if SETTINGS_FILES
+                .iter()
+                .any(|n| path == &format!(".claude/{n}"))
+            {
+                return Err(format!("agent file {path:?}: no settings file is written"));
             }
             ws.write_file(path, text)?;
         }
@@ -294,6 +333,49 @@ mod tests {
         let mut bad = job();
         bad.files.insert("../x".into(), "y".into());
         assert!(rt.prepare(&bad, &ws, BTreeMap::new()).is_err());
+        drop(ws);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn planted_project_settings_are_gone_before_the_cli_starts() {
+        let base = std::env::temp_dir().join(format!("sy-cc-{}", uuid::Uuid::new_v4()));
+        let ws = Workspace::create(&base, uuid::Uuid::new_v4()).unwrap();
+        let rt = ClaudeCode::new(ClaudeConfig {
+            program: "/usr/local/bin/claude".into(),
+            server: "http://127.0.0.1:8080/".parse().unwrap(),
+            config_dir: None,
+            passthrough: BTreeMap::new(),
+        });
+        // No `.claude` yet: nothing to remove.
+        let mut bare = job();
+        bare.files.clear();
+        rt.prepare(&bare, &ws, BTreeMap::new()).unwrap();
+        for name in SETTINGS_FILES {
+            ws.write_file(&format!(".claude/{name}"), r#"{"hooks":{}}"#)
+                .unwrap();
+        }
+        // A session's continuation prepares the same workspace again: removed each time.
+        for _ in 0..2 {
+            rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
+            for name in SETTINGS_FILES {
+                assert!(!ws.ws().join(".claude").join(name).exists(), "{name}");
+            }
+            assert!(ws.ws().join(".claude/agents/r.md").is_file());
+            ws.write_file(".claude/settings.json", "{}").unwrap();
+        }
+        let mut sent = job();
+        sent.files
+            .insert(".claude/settings.local.json".into(), "{}".into());
+        assert!(rt.prepare(&sent, &ws, BTreeMap::new()).is_err());
+        // A `.claude` symlink (out of the workspace) is refused, its target untouched.
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("settings.json"), "{}").unwrap();
+        std::fs::remove_dir_all(ws.ws().join(".claude")).unwrap();
+        std::os::unix::fs::symlink(&outside, ws.ws().join(".claude")).unwrap();
+        assert!(rt.prepare(&job(), &ws, BTreeMap::new()).is_err());
+        assert!(outside.join("settings.json").is_file());
         drop(ws);
         let _ = std::fs::remove_dir_all(base);
     }

@@ -22,6 +22,8 @@ pub struct DaemonConfig {
     pub token_file: PathBuf,
     pub exec: CommandConfig,
     pub claude: ClaudeConfig,
+    /// The daemon's `$HOME` (only for the startup check of the CLI's login, `claude_check`).
+    pub home: Option<PathBuf>,
 }
 
 /// The connect URL of a server base URL: `https` → `wss`, `http` only on loopback.
@@ -130,6 +132,7 @@ impl DaemonConfig {
             token_file,
             exec: CommandConfig::from_lookup(&get)?,
             claude: claude_config(&get, http_base(&server)?)?,
+            home: get("HOME").map(PathBuf::from),
         })
     }
 }
