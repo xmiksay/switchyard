@@ -154,13 +154,15 @@ export function cachedValue<T>(
    * settled within `MIN_RETURN_AGE_MS`. A value never asked for (or gone) stays unasked; one no
    * mounted view holds is only marked stale. */
   function invalidate(reason: RefreshReason = "write"): void {
-    if (inFlight) {
-      if (reason === "write") again = true;
-      return;
-    }
     if (!asked) return;
+    // Checked before a read in flight: its view may have unmounted meanwhile, and an unheld value
+    // is never re-read in the background.
     if (holders.size === 0) {
       stale = true;
+      return;
+    }
+    if (inFlight) {
+      if (reason === "write") again = true;
       return;
     }
     if (reason === "return" && Date.now() - settledAt < MIN_RETURN_AGE_MS) return;

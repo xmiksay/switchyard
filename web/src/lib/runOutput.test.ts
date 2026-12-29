@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { appendOutput, outputBlocks, type OutputBlock } from "./runOutput";
+import { appendOutput, BLOCK_LINES, outputBlocks, type OutputBlock } from "./runOutput";
 
 describe("outputBlocks", () => {
   it("groups consecutive lines of a stream, in order, and knows a JSON one", () => {
@@ -11,9 +11,9 @@ describe("outputBlocks", () => {
       { seq: 5, stream: "agent", line: "not json {" },
     ]);
     expect(blocks).toEqual([
-      { key: 1, stream: "agent", lang: "json", text: '{"type":"system"}\n[1, 2]' },
-      { key: 3, stream: "stderr", lang: "text", text: "warning: x" },
-      { key: 4, stream: "agent", lang: "text", text: '{"type":"result"}\nnot json {' },
+      { key: 1, stream: "agent", lang: "json", text: '{"type":"system"}\n[1, 2]', lines: 2 },
+      { key: 3, stream: "stderr", lang: "text", text: "warning: x", lines: 1 },
+      { key: 4, stream: "agent", lang: "text", text: '{"type":"result"}\nnot json {', lines: 2 },
     ]);
   });
 
@@ -33,7 +33,7 @@ describe("outputBlocks", () => {
     appendOutput(blocks, [{ seq: 3, stream: "agent", line: '{"b":2}' }]);
     expect(parse).toHaveBeenCalledTimes(1);
     expect(blocks[0]).toBe(first);
-    expect(blocks[1]).toEqual({ key: 2, stream: "agent", lang: "json", text: '{"a":1}\n{"b":2}' });
+    expect(blocks[1]).toEqual({ key: 2, stream: "agent", lang: "json", text: '{"a":1}\n{"b":2}', lines: 2 });
 
     // A text line makes the block text for good; later lines are not parsed at all.
     appendOutput(blocks, [{ seq: 4, stream: "agent", line: "plain" }]);
@@ -54,5 +54,23 @@ describe("outputBlocks", () => {
     const one: OutputBlock[] = [];
     for (const l of lines) appendOutput(one, [l]);
     expect(one).toEqual(outputBlocks([...lines]));
+  });
+
+  it("caps a block at BLOCK_LINES, so a poll never re-highlights the whole transcript, in order", () => {
+    const blocks: OutputBlock[] = [];
+    const total = BLOCK_LINES * 2 + 1;
+    for (let seq = 1; seq <= total; seq++) appendOutput(blocks, [{ seq, stream: "agent", line: `{"n":${seq}}` }]);
+    expect(blocks.map((b) => [b.key, b.lines])).toEqual([
+      [1, BLOCK_LINES],
+      [BLOCK_LINES + 1, BLOCK_LINES],
+      [BLOCK_LINES * 2 + 1, 1],
+    ]);
+    expect(blocks.every((b) => b.stream === "agent" && b.lang === "json")).toBe(true);
+    const all = blocks.flatMap((b) => b.text.split("\n"));
+    expect(all).toEqual(Array.from({ length: total }, (_, i) => `{"n":${i + 1}}`));
+    // A full block is never replaced again: its viewer is not redrawn.
+    const full = blocks[0];
+    appendOutput(blocks, [{ seq: total + 1, stream: "agent", line: "x" }]);
+    expect(blocks[0]).toBe(full);
   });
 });

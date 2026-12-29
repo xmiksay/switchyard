@@ -68,6 +68,24 @@ describe("held cached values (#59)", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
+  it("a read in flight while its view unmounted is not read again by a write: the value only goes stale", async () => {
+    const answers: Array<(v: Tag[]) => void> = [];
+    const list = vi.spyOn(tagsApi, "list").mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const store = useTagsStore();
+    const chips = mountedScope();
+    chips.run(() => store.ensure());
+    chips.stop(); // unmounts with its read in flight
+    invalidateLists();
+    answers[0]!([]);
+    await settle();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    held(() => store.ensure()); // stale: the next view that shows it reads it
+    expect(list).toHaveBeenCalledTimes(2);
+    answers[1]!([]);
+    await settle();
+  });
+
   it("leaving a page that loaded every endpoint plan stops refreshing them", async () => {
     vi.spyOn(endpointsApi, "list").mockResolvedValue([ep("a"), ep("b")]);
     const read = vi.spyOn(endpointsApi, "plan").mockImplementation(async (slug) => plan(slug));

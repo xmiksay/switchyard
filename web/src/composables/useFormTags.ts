@@ -2,33 +2,42 @@
 // a form saves them with `PUT /api/object_tags` *after* the definition's own save succeeded — on
 // the slug just created or updated — and only when they changed.
 import { ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ApiError, errorMessage, errorMessages, tagsApi } from "@/api";
 import type { TagKind } from "@/api";
 
 /**
  * A create whose tags failed hands its error and unsaved tags to the edit form it moved to. The
- * edit view is a fresh component (`RouterView` is keyed by path), so this lives at module level,
- * keyed by kind and slug, and is taken (deleted) by that form's `load`.
+ * edit view is a fresh component (`RouterView` is keyed by path), so this lives at module level.
+ * It is a one-shot handoff, like `lib/editor/marks`: every form takes it in setup, and only the one
+ * at the path it was handed to keeps it — so a failed load there, or a navigation elsewhere,
+ * never leaves a stale error for a later visit.
  */
-const carried = new Map<string, { tags: string[]; errors: string[] }>();
+let handed: { path: string; tags: string[]; errors: string[] } | null = null;
 
+function takeHanded(path: string): { tags: string[]; errors: string[] } | null {
+  const h = handed;
+  handed = null;
+  return h && h.path === path ? h : null;
+}
+
+/** Call in a form's setup, before any `await`: it takes the handoff for the current route. */
 export function useFormTags(kind: TagKind) {
   const router = useRouter();
+  let mine = takeHanded(useRoute().path);
   const tags = ref<string[]>([]);
   let initial: string[] = [];
 
   /**
    * Prefill from the object being edited. Answers the errors a failed tag save right after its
-   * create carried over (and restores the tags that save did not store), else `[]`.
+   * create carried over (and restores the tags that save did not store), once, else `[]`.
    */
-  function load(view: { slug: string; tags?: readonly string[] }): string[] {
+  function load(view: { tags?: readonly string[] }): string[] {
     initial = [...(view.tags ?? [])];
-    const key = `${kind}/${view.slug}`;
-    const handed = carried.get(key);
-    carried.delete(key);
-    tags.value = handed ? [...handed.tags] : [...initial];
-    return handed?.errors ?? [];
+    const h = mine;
+    mine = null;
+    tags.value = h ? [...h.tags] : [...initial];
+    return h?.errors ?? [];
   }
 
   /** After the definition's save; a failure throws an `ApiError` saying the definition was saved. */
@@ -53,7 +62,7 @@ export function useFormTags(kind: TagKind) {
       await save(key);
     } catch (e) {
       if (!to.created) throw e;
-      carried.set(`${kind}/${key}`, { tags: [...tags.value], errors: errorMessages(e) });
+      handed = { path: to.edit, tags: [...tags.value], errors: errorMessages(e) };
       await router.replace(to.edit);
       return;
     }

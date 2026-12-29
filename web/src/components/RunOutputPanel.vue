@@ -3,7 +3,8 @@
 // the run is open, then once more for the tail. Renders nothing for a run without output, unless
 // `collapsed`: then it is a closed section that reads nothing until opened (an agent run's raw
 // `agent` + `stderr` streams under its chat, Fáze 8 — for debugging). Shown in the read-only code
-// viewer, one block per run of a stream's lines (an agent's stream-json as JSON, #59).
+// viewer, one block per run of a stream's lines, capped so a live block's re-highlight per poll
+// stays bounded (an agent's stream-json as JSON, #59).
 import { onUnmounted, ref, shallowRef, triggerRef, watch } from "vue";
 import { runsApi } from "@/api";
 import type { RunOutputLine } from "@/api";

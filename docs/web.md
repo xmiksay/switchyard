@@ -44,8 +44,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`components/code/ExecView`), a non-JSON upstream body as text (`BodyViewer`). Read-only code
   and text go through `components/code/CodeBlock` (highlighted, copyable, collapsible): a run's
   streamed output (`RunOutputPanel`, the live output and an agent's raw `agent` + `stderr` streams)
-  as one block per run of a stream's lines, in order, labelled with the stream and shown as JSON
-  when every line is a JSON object or array (`lib/runOutput`); a chat tool's or subagent's output
+  as one block per run of a stream's lines (at most `BLOCK_LINES`, so a poll that extends the live
+  block re-highlights a bounded block, not the whole transcript), in order, labelled with the
+  stream and shown as JSON when every line is a JSON object or array (`lib/runOutput`); a chat tool's or subagent's output
   (`ChatToolRow`, `ChatSubagentRow`) as formatted JSON when it parses to an object or array, else
   as written (`lib/chat::toolOutputView`, a cut preview stays text). The change-set diff
   (`lib/lineDiff`) takes a final newline as the last line's end — no empty row for a created or
@@ -145,7 +146,8 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   definition's own save and only when they changed (a failure says the definition itself was
   saved). When the tags fail right after a *create*, the form still moves to the new object's edit
   route (`useFormTags::finish`) — a second create would answer `409` — and shows the error there
-  with the unsaved tags restored. Every list row and every detail view also offers `TagEditor` — chips plus an inline
+  with the unsaved tags restored (a one-shot handoff by path, taken in the next form's setup, so a
+  failed load or a navigation elsewhere leaves nothing for a later visit). Every list row and every detail view also offers `TagEditor` — chips plus an inline
   "edit" that applies at once, no draft, even on a space object (runners and tokens, which have no
   form, are tagged only there). The control shows only where `lib/scope::canTag` allows — a space
   object: `editor`/`admin` (`admin` alone for external apps, authorizations, hooks, schedules,
