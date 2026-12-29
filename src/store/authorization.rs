@@ -44,7 +44,7 @@ pub struct StoredAuthorization {
 
 #[derive(Clone)]
 pub struct AuthorizationStore<C = DatabaseConnection> {
-    db: C,
+    pub(super) db: C,
     w: Writes,
     secrets: Arc<dyn SecretBackend>,
 }

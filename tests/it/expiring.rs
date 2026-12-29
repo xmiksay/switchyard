@@ -19,9 +19,9 @@ use switchyard::store::{NewGrant, NewOauthClient, TokenGrant};
 
 use crate::api_support::{self, Harness, admin, approve_all, bearer, setup};
 
-const DAY: u64 = 24 * 3600;
+pub(crate) const DAY: u64 = 24 * 3600;
 
-async fn report(h: &Harness, cookie: &str) -> Value {
+pub(crate) async fn report(h: &Harness, cookie: &str) -> Value {
     let (status, body) =
         api_support::with_cookie(h, cookie, Method::GET, "/api/expiring", None).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
@@ -29,7 +29,7 @@ async fn report(h: &Harness, cookie: &str) -> Value {
 }
 
 /// `(kind, name)` of every item, and the item named `name`.
-fn names(report: &Value) -> BTreeSet<(String, String)> {
+pub(crate) fn names(report: &Value) -> BTreeSet<(String, String)> {
     report["items"]
         .as_array()
         .into_iter()
@@ -41,14 +41,14 @@ fn names(report: &Value) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-fn item<'a>(report: &'a Value, name: &str) -> &'a Value {
+pub(crate) fn item<'a>(report: &'a Value, name: &str) -> &'a Value {
     report["items"]
         .as_array()
         .and_then(|items| items.iter().find(|i| i["name"] == name))
         .unwrap_or(&Value::Null)
 }
 
-fn set(pairs: &[(&str, &str)]) -> BTreeSet<(String, String)> {
+pub(crate) fn set(pairs: &[(&str, &str)]) -> BTreeSet<(String, String)> {
     pairs
         .iter()
         .map(|(k, n)| ((*k).to_owned(), (*n).to_owned()))
@@ -65,7 +65,7 @@ async fn token(h: &Harness, owner: Uuid, label: &str, days: Option<i64>) -> Resu
     Ok(minted.record.id)
 }
 
-async fn runner(h: &Harness, name: &str, scope: Scope, ttl_days: u64) -> Result<Uuid> {
+pub(crate) async fn runner(h: &Harness, name: &str, scope: Scope, ttl_days: u64) -> Result<Uuid> {
     let (r, _) = h
         .stores
         .runner()
@@ -80,13 +80,13 @@ async fn runner(h: &Harness, name: &str, scope: Scope, ttl_days: u64) -> Result<
     Ok(r.id)
 }
 
-async fn authorization(h: &Harness, cookie: &str, body: Value) {
+pub(crate) async fn authorization(h: &Harness, cookie: &str, body: Value) {
     let (status, resp) =
         api_support::with_cookie(h, cookie, Method::POST, "/api/authorizations", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{resp:?}");
 }
 
-fn token_auth(slug: &str, scope: &str, days: Option<i64>) -> Value {
+pub(crate) fn token_auth(slug: &str, scope: &str, days: Option<i64>) -> Value {
     let mut body = json!({"slug": slug, "scope": scope, "kind": "token",
                           "credential": format!("SECRET-{slug}")});
     if let Some(d) = days {

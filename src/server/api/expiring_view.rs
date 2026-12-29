@@ -65,7 +65,7 @@ pub struct ExpiringItem {
     pub bucket: Bucket,
     /// `authorization`: `token` | `app` | `delegated`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authorization_kind: Option<&'static str>,
+    pub authorization_kind: Option<String>,
     /// `authorization`: whether it exists only as a never-approved space draft (its expiry is
     /// the draft's).
     #[serde(skip_serializing_if = "Option::is_none")]

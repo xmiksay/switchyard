@@ -34,6 +34,7 @@ mod m0019_run_inputs;
 mod m0020_tag_store;
 mod m0021_tag_plugins_vars;
 mod m0022_oauth_code_family;
+mod m0023_oauth_tokens_user_family;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -65,6 +66,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0020_tag_store::Migration),
             Box::new(m0021_tag_plugins_vars::Migration),
             Box::new(m0022_oauth_code_family::Migration),
+            Box::new(m0023_oauth_tokens_user_family::Migration),
         ]
     }
 }

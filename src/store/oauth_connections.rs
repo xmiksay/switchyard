@@ -22,12 +22,18 @@ pub struct OauthConnection {
 }
 
 impl OauthStore {
-    /// `user_id`'s connections with a refresh token, expired ones included; `family_ttl_days` is
-    /// the absolute family lifetime.
+    /// `user_id`'s connections with a refresh token; `family_ttl_days` is the absolute family
+    /// lifetime. An expired one is listed only when it expired after `expired_since`: nothing
+    /// purges `oauth_tokens`, and a connection without a grant cannot be revoked from the UI, so
+    /// without that bound a long-gone client would stay on the report forever.
+    ///
+    /// One pass over the user's rows (`ix_oauth_tokens_user_family`, m0023): the window gives each
+    /// row its family's first issuance, sorted by the index already.
     pub async fn connections(
         &self,
         user_id: Uuid,
         family_ttl_days: i32,
+        expired_since: DateTime<Utc>,
     ) -> Result<Vec<OauthConnection>, StoreError> {
         let ctx = "oauth::connections";
         let rows = sea_orm::ConnectionTrait::query_all(
@@ -35,15 +41,17 @@ impl OauthStore {
             stmt(
                 "SELECT t.client_id, c.client_name, t.grant_id, \
                         MAX(LEAST(t.refresh_expires_at, \
-                                  f.started + make_interval(days => $2))) AS expires_at \
-                 FROM oauth_tokens t \
-                 JOIN (SELECT family_id, MIN(created_at) AS started FROM oauth_tokens \
-                       WHERE user_id = $1 GROUP BY family_id) f ON f.family_id = t.family_id \
+                                  t.started + make_interval(days => $2))) AS expires_at \
+                 FROM (SELECT client_id, grant_id, revoked, refresh_expires_at, \
+                              MIN(created_at) OVER (PARTITION BY family_id) AS started \
+                       FROM oauth_tokens WHERE user_id = $1) t \
                  JOIN oauth_clients c ON c.id = t.client_id \
-                 WHERE t.user_id = $1 AND NOT t.revoked AND t.refresh_expires_at IS NOT NULL \
+                 WHERE NOT t.revoked AND t.refresh_expires_at IS NOT NULL \
                  GROUP BY t.client_id, c.client_name, t.grant_id \
+                 HAVING MAX(LEAST(t.refresh_expires_at, \
+                                  t.started + make_interval(days => $2))) > $3 \
                  ORDER BY expires_at, t.client_id",
-                vec![user_id.into(), family_ttl_days.into()],
+                vec![user_id.into(), family_ttl_days.into(), expired_since.into()],
             ),
         )
         .await
