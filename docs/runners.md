@@ -163,11 +163,16 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   --setting-sources project --strict-mcp-config --permission-mode … [--allowedTools …]
   [--disallowedTools …]`. Pravidla nástrojů jsou **jen flagy** (#49): workspace je pro CLI
   nedůvěřovaný adresář a `permissions.allow` z `.claude/settings.json` by ignoroval, proto se
-  žádný `settings.json` nepíše (server ho ani poslat nesmí). Naopak `ws/.claude/settings.json`
-  a `settings.local.json`, které zasadil setup krok, repo nebo dřívější run session, runtime
-  před každým spuštěním CLI **smaže** (i při `--resume`; `.claude` jako symlink → run selže
-  při přípravě): `--setting-sources project` zůstává kvůli `.claude/agents`, `skills` a
-  `CLAUDE.md`, ale jejich `hooks`/`env`/`apiKeyHelper` by běžely s přihlášením provozovatele.
+  žádný `settings.json` nepíše (pošle-li ho server starší verze, runner ho tiše přeskočí).
+  Naopak `ws/.claude/settings.json`, který zasadil setup krok, repo nebo dřívější run session,
+  runtime před každým spuštěním CLI **smaže** (`agent::runtime::claude_ws`, i při `--resume`):
+  `--setting-sources project` zůstává kvůli `.claude/agents`, `skills` a `CLAUDE.md`, ale
+  `hooks`/`env`/`apiKeyHelper`/permissions toho souboru by platily v procesu s přihlášením
+  provozovatele. `settings.local.json` patří ke zdroji `local`, který CLI nedostane; maže se
+  jako obrana do hloubky. Je-li `ws/.claude` symlink, runner odlinkuje samotný odkaz (cíl
+  nesleduje ani nemění), vytvoří skutečný adresář a zaloguje varování. Není to sandbox pro
+  obsah repa: checkout do `.` dál dodá CLI své `.claude/agents`, `skills` a `commands`
+  (frontmatter může nést hooky) — repa patří do podadresáře ([`agents.md`](agents.md#setup)).
   Stdout čte po řádcích (stream `agent`),
   z posledního `system/init` a `result` sestaví hlášení. **Přihlášení CLI je věc provozovatele**
   (Rozhodnutí 7/Q2): buď `claude login` pro uživatele daemonu a `SY_RUNNER_CLAUDE_CONFIG_DIR`
@@ -186,9 +191,11 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   (vlastník uživatel daemonu, `0600`), nebo se přihlásit znovu s proměnnou. Kontrola:
   `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=… claude doctor`. Daemon při startu
   (`runner::daemon::claude_check`) varuje v logu: když `SY_RUNNER_CLAUDE` neexistuje, ale
-  `SY_RUNNER_CLAUDE_CONFIG_DIR` nebo login proměnná říkají, že runner má běžet agenty (bez
-  nich mlčí — runner jen pro commandy); když adresář `SY_RUNNER_CLAUDE_CONFIG_DIR` chybí (rada
-  podle druhu loginu); když `.claude.json` chybí a není login proměnnou, nebo existuje záloha
+  `SY_RUNNER_CLAUDE_CONFIG_DIR`, login proměnná nebo `$HOME/.claude.json` říkají, že runner
+  má běžet agenty (bez nich mlčí úplně, i s nainstalovaným CLI — runner jen pro commandy); když
+  adresář `SY_RUNNER_CLAUDE_CONFIG_DIR` chybí (rada podle druhu loginu); když soubor nebo
+  adresář nejde přečíst (`cannot be read: <druh chyby>`, např. `permission denied` — ne
+  „chybí“); když `.claude.json` chybí a není login proměnnou, nebo existuje záloha
   (jmenuje nejnovější; s loginem proměnnou ho CLI vytvoří samo) — a existuje-li
   `$HOME/.claude.json` daemonu, jmenuje `cp` do konfiguračního adresáře; a na Linuxu, když CLI
   nevypadá přihlášené (žádný `.credentials.json` ani

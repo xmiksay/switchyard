@@ -4,6 +4,7 @@
 //! It lives in the daemon; the server never runs it.
 
 mod claude_code;
+mod claude_ws;
 pub mod stream;
 mod stream_chat;
 

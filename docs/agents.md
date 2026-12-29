@@ -38,8 +38,10 @@ stderr). Pravidla nástrojů a režim jdou jen jako flagy — `--allowedTools` (
 `--disallowedTools` (`disallowed_tools` + vždy `AskUserQuestion`) a `--permission-mode`
 (`permission_mode`) — které CLI respektuje bez ohledu na důvěru adresáře. Soubor
 `.claude/settings.json` / `settings.local.json`, který do workspace dostal setup krok, repo
-nebo dřívější run session, runner před spuštěním CLI smaže (i při pokračování session). Preview i vstupy runu
-je ukazují jako pole, ne jako soubor.
+nebo dřívější run session, runner před spuštěním CLI smaže (i při pokračování session), aby
+se z něj nenačetly `hooks`/`env`/`apiKeyHelper`/permissions; `settings.json`, který pošle
+server starší verze, runner nezapíše. Preview i vstupy runu je ukazují jako pole, ne jako
+soubor.
 
 Agent startuje v kořeni, takže skills a subagenti platí nad všemi checkouty a do cizího repa
 se nic nezapíše. Session pokračující přes `--resume` použije týž adresář (runner ho drží
@@ -63,6 +65,12 @@ setup:
 - `checkout`: `url`, `ref` (statický nebo `{param: x}`), `path`, volitelně `depth`,
   `username` a `auth` (instance `token`/`app`, jejíž origin musí být origin URL, I5).
   Credential jde jen do env procesu gitu, nikdy do `.git/config`.
+- **Checkout do podadresáře** (`path: repo`, ne `.`): `--setting-sources project` načítá
+  `.claude/` z kořene workspace, tedy u repa checkoutnutého do `.` i jeho `.claude/agents`,
+  `skills` a `commands` (frontmatter může nést hooky). Runner smaže jen settings soubory, není
+  to sandbox pro obsah repa. U repa v `.` navíc smazaný trackovaný `.claude/settings.json`
+  ukáže `git status` jako smazaný a `.claude` jako symlink runner nahradí (odlinkuje, cíl
+  nesleduje) skutečným adresářem — obojí se v podadresáři nestane.
 - **Šablona URL (Fáze 10):** `{param}` smí být **jen v cestě** (text před prvním `{` obsahuje
   celý origin a `/`), takže origin je statický a I5 platí už při uložení. Každý placeholder je
   deklarovaný parametr s `pattern` a jeho hodnota musí projít i pravidly refu
@@ -84,8 +92,8 @@ implementuje jen `claude_code`.
 `claude -p --output-format stream-json --verbose` s `--model`, `--effort`,
 `--max-budget-usd`, `--append-system-prompt` (system_prompt), `--mcp-config .mcp.json
 --strict-mcp-config`, `--setting-sources project` (načte se jen `.claude/` workspace —
-agents, skills, `CLAUDE.md`; jeho settings soubory runner předem smaže — nikdy `~/.claude`
-hostitele). Přesná sada flagů se ověří proti pinnuté verzi CLI.
+agents, skills, `CLAUDE.md`; jeho settings soubory runner předem smaže, viz
+[Setup](#setup) — nikdy `~/.claude` hostitele). Přesná sada flagů se ověří proti pinnuté verzi CLI.
 
 - **oneshot:** prompt = `prompt_template` + prompt volání (případně `/<skill> …`),
   `--json-schema`, výsledek se navíc validuje na serveru (`schema_violation`).

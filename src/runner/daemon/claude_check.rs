@@ -1,7 +1,7 @@
 //! The daemon's startup check of the agent CLI's login (#49): warnings only, never a refusal —
 //! a runner that serves only commands needs no CLI, and a missing login ends an agent run
-//! `runner_not_logged_in` anyway. Only the existence of files and variables is looked at; no
-//! credential is ever read or logged.
+//! `runner_not_logged_in` anyway. Only the metadata of files (and an error's kind) and the
+//! presence of variables are looked at; no credential is ever read or logged.
 //!
 //! The CLI keeps its global config at `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is
 //! set (else `$HOME/.claude.json`) and its login at `$CLAUDE_CONFIG_DIR/.credentials.json`
@@ -13,24 +13,54 @@ use std::path::{Path, PathBuf};
 
 use crate::agent::runtime::{ClaudeConfig, claude_code_login_vars};
 
+/// What `std::fs::metadata` says about a path (`is_file`/`is_dir` would read a permission error
+/// as "missing").
+enum Entry {
+    Missing,
+    File,
+    Dir,
+    Other,
+    /// Any error but `NotFound`; only its kind is ever shown.
+    Unreadable(std::io::ErrorKind),
+}
+
+fn entry(p: &Path) -> Entry {
+    match std::fs::metadata(p) {
+        Ok(m) if m.is_dir() => Entry::Dir,
+        Ok(m) if m.is_file() => Entry::File,
+        Ok(_) => Entry::Other,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Entry::Missing,
+        Err(e) => Entry::Unreadable(e.kind()),
+    }
+}
+
 /// What is wrong with the agent CLI's setup, as lines for `tracing::warn!`. `home` is the
-/// daemon's `$HOME`. Silent when nothing says the runner is meant to run agents (no CLI, no
-/// `SY_RUNNER_CLAUDE_CONFIG_DIR`, no login variable): a commands-only runner.
+/// daemon's `$HOME`. Silent when nothing says the runner is meant to run agents (no
+/// `SY_RUNNER_CLAUDE_CONFIG_DIR`, no login variable, no `$HOME/.claude.json`): a commands-only
+/// runner, whether or not the CLI is installed.
 pub fn warnings(cfg: &ClaudeConfig, home: Option<&Path>) -> Vec<String> {
     let env_login = claude_code_login_vars()
         .iter()
         .any(|k| cfg.passthrough.get(*k).is_some_and(|v| !v.is_empty()));
+    let home_config = home
+        .map(|h| h.join(".claude.json"))
+        .filter(|p| matches!(entry(p), Entry::File));
+    // A `claude login` without `CLAUDE_CONFIG_DIR` leaves `$HOME/.claude.json`: intent too.
+    if !env_login && cfg.config_dir.is_none() && home_config.is_none() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    if !cfg.program.is_file() {
-        if !env_login && cfg.config_dir.is_none() {
-            return out;
-        }
-        out.push(format!(
+    match entry(&cfg.program) {
+        Entry::File => {}
+        Entry::Unreadable(k) => out.push(format!(
+            "SY_RUNNER_CLAUDE {} cannot be read: {k} — agent runs will fail",
+            cfg.program.display()
+        )),
+        _ => out.push(format!(
             "SY_RUNNER_CLAUDE {} not found — agent runs will fail",
             cfg.program.display()
-        ));
+        )),
     }
-    let home_config = home.map(|h| h.join(".claude.json")).filter(|p| p.is_file());
     let Some(dir) = &cfg.config_dir else {
         if !env_login {
             out.push(format!(
@@ -60,65 +90,93 @@ pub fn warnings(cfg: &ClaudeConfig, home: Option<&Path>) -> Vec<String> {
             config.display()
         )
     });
-    if !dir.is_dir() {
-        let mut line = format!(
-            "SY_RUNNER_CLAUDE_CONFIG_DIR {} is not a directory",
-            dir.display()
-        );
-        if env_login {
-            line.push_str(
-                ": create it, owned by the runner's user (the CLI keeps its config there)",
-            );
-        } else {
-            line.push_str(&format!(
-                ": log the CLI in as this user with CLAUDE_CONFIG_DIR={} claude login; agent \
-                 runs end runner_not_logged_in",
+    match entry(dir) {
+        Entry::Dir => {}
+        Entry::Unreadable(k) => {
+            out.push(format!(
+                "SY_RUNNER_CLAUDE_CONFIG_DIR {} cannot be read: {k} — it must belong to the \
+                 runner's user",
                 dir.display()
             ));
+            return out;
         }
-        line.push_str(home_hint.as_deref().unwrap_or_default());
-        out.push(line);
-        // Every other check is about a file in it.
-        return out;
+        _ => {
+            let mut line = format!(
+                "SY_RUNNER_CLAUDE_CONFIG_DIR {} is not a directory",
+                dir.display()
+            );
+            if env_login {
+                line.push_str(
+                    ": create it, owned by the runner's user (the CLI keeps its config there)",
+                );
+            } else {
+                line.push_str(&format!(
+                    ": log the CLI in as this user with CLAUDE_CONFIG_DIR={} claude login; \
+                     agent runs end runner_not_logged_in",
+                    dir.display()
+                ));
+            }
+            line.push_str(home_hint.as_deref().unwrap_or_default());
+            out.push(line);
+            // Every other check is about a file in it.
+            return out;
+        }
     }
     let backup = latest_backup(dir);
     // A fresh env login has no `.claude.json` yet (the CLI writes it); a backup beside a missing
     // one is the broken state the CLI warns about on every run.
-    if !config.is_file() && (!env_login || backup.is_some()) {
-        let mut line = format!(
-            "agent CLI config {} is missing (the CLI warns on every run)",
+    match entry(&config) {
+        Entry::File => {}
+        Entry::Unreadable(k) => out.push(format!(
+            "agent CLI config {} cannot be read: {k}",
             config.display()
-        );
-        if let Some(b) = &backup {
-            line.push_str(&format!(
-                "; restore the latest backup: cp {} {}",
-                b.display(),
+        )),
+        _ if env_login && backup.is_none() => {}
+        _ => {
+            let mut line = format!(
+                "agent CLI config {} is missing (the CLI warns on every run)",
                 config.display()
-            ));
+            );
+            if let Some(b) = &backup {
+                line.push_str(&format!(
+                    "; restore the latest backup: cp {} {}",
+                    b.display(),
+                    config.display()
+                ));
+            }
+            line.push_str(home_hint.as_deref().unwrap_or_default());
+            out.push(line);
         }
-        line.push_str(home_hint.as_deref().unwrap_or_default());
-        out.push(line);
     }
     // On macOS the OAuth login lives in the Keychain, not in a file.
     let credentials = dir.join(".credentials.json");
-    if cfg!(target_os = "linux") && !env_login && !credentials.is_file() {
-        let mut line = format!(
-            "agent CLI does not appear logged in: no {} and none of {} set; agent runs end \
-             runner_not_logged_in",
-            credentials.display(),
-            claude_code_login_vars().join("/")
-        );
-        let home_creds = home
-            .map(|h| h.join(".claude/.credentials.json"))
-            .filter(|p| p.is_file());
-        if let Some(h) = home_creds {
-            line.push_str(&format!(
-                "; {} exists: copy it there too, or log in again with CLAUDE_CONFIG_DIR={}",
-                h.display(),
-                dir.display()
-            ));
+    if cfg!(target_os = "linux") && !env_login {
+        match entry(&credentials) {
+            Entry::File => {}
+            Entry::Unreadable(k) => out.push(format!(
+                "agent CLI login {} cannot be read: {k}",
+                credentials.display()
+            )),
+            _ => {
+                let mut line = format!(
+                    "agent CLI does not appear logged in: no {} and none of {} set; agent runs \
+                     end runner_not_logged_in",
+                    credentials.display(),
+                    claude_code_login_vars().join("/")
+                );
+                let home_creds = home
+                    .map(|h| h.join(".claude/.credentials.json"))
+                    .filter(|p| matches!(entry(p), Entry::File));
+                if let Some(h) = home_creds {
+                    line.push_str(&format!(
+                        "; {} exists: copy it there too, or log in again with CLAUDE_CONFIG_DIR={}",
+                        h.display(),
+                        dir.display()
+                    ));
+                }
+                out.push(line);
+            }
         }
-        out.push(line);
     }
     out
 }
@@ -171,9 +229,11 @@ mod tests {
     }
 
     #[test]
-    fn no_cli_is_silent_without_agent_intent_and_a_full_login_is_quiet() {
+    fn no_agent_intent_is_silent_and_a_full_login_is_quiet() {
         let d = scratch();
         let mut c = cfg(&d.0, None, None);
+        // A commands-only runner, with the CLI installed or not.
+        assert!(warnings(&c, Some(&d.0.join("home"))).is_empty());
         c.program = d.0.join("bin/none");
         assert!(warnings(&c, None).is_empty());
         let conf = d.0.join("home/.claude");
@@ -196,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn no_login_at_all_is_reported_with_a_home_config_hint() {
+    fn a_home_config_without_a_login_is_reported() {
         let d = scratch();
         let home = d.0.join("home");
         std::fs::create_dir_all(&home).unwrap();
@@ -292,5 +352,27 @@ mod tests {
         std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
         let w = warnings(&cfg(&d.0, Some(conf), None), Some(&home));
         assert!(w[0].contains("copy it there too"), "{w:?}");
+    }
+
+    #[test]
+    fn an_unreadable_config_dir_is_not_called_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch();
+        let locked = d.0.join("locked");
+        let conf = locked.join("conf");
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads through any mode: nothing to test there.
+        let denied = std::fs::metadata(&conf).is_err();
+        let w = warnings(&cfg(&d.0, Some(conf), None), None);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if denied {
+            assert_eq!(w.len(), 1, "{w:?}");
+            assert!(
+                w[0].contains("cannot be read: permission denied")
+                    && !w[0].contains("not a directory"),
+                "{w:?}"
+            );
+        }
     }
 }

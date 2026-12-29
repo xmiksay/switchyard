@@ -30,8 +30,8 @@ commandů má práva daemonu, uživatel proto nic jiného nevlastní a token má
    `ANTHROPIC_API_KEY`. Pak `sudo systemctl restart switchyard-runner`.
 5. **Kontrola:** `journalctl -u switchyard-runner -f` ukáže `runner: connected`; varování
    `runner: …` o CLI při startu (`agent CLI …`, `SY_RUNNER_CLAUDE … not found`,
-   `SY_RUNNER_CLAUDE_CONFIG_DIR … is not a directory`) znamená chybějící CLI, konfiguraci nebo
-   přihlášení
+   `SY_RUNNER_CLAUDE_CONFIG_DIR … is not a directory`, `… cannot be read: permission denied`)
+   znamená chybějící nebo nečitelné CLI, konfiguraci nebo přihlášení
    (`docs/runners.md`, Daemon).
 
 Jiný home (např. jiný disk): změň cestu v `install.sh` (`home=`), v `env` a v unitu

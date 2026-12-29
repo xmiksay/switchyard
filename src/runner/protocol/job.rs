@@ -121,7 +121,8 @@ pub struct AgentJob {
     pub disallowed_tools: Vec<String>,
     pub permission_mode: String,
     /// `ws/`-relative path → text (`.claude/agents/*.md`, `.claude/skills/**`), rendered by the
-    /// server. No `.claude/settings.json` (#49): the tool rules are the flags above.
+    /// server. No `.claude/settings.json` (#49): the tool rules are the flags above; a runner
+    /// skips one an older server still sends.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
     /// Endpoint slugs the agent reaches over MCP with its run token (`.mcp.json`).

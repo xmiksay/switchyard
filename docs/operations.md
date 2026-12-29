@@ -241,7 +241,7 @@ Daemon dá CLI `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` a CLI v něm 
    `$CLAUDE_CONFIG_DIR/.claude.json` musí existovat (s přihlášením přes proměnnou ho CLI
    vytvoří až první run). Po restartu daemonu nesmí log obsahovat varování `runner: …` o CLI
    (`agent CLI …`, `SY_RUNNER_CLAUDE … not found`, `SY_RUNNER_CLAUDE_CONFIG_DIR … is not a
-   directory`; startovní kontrola jen existence souborů a proměnných `ANTHROPIC_API_KEY` /
+   directory`, `… cannot be read: <druh chyby>`; startovní kontrola jen existence souborů a proměnných `ANTHROPIC_API_KEY` /
    `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN`, `.credentials.json` jen na Linuxu —
    na macOS je login v Keychainu; start neblokuje).
 3. **Chybějící `.claude.json`** (stderr runu: `Claude configuration file not found at:
@@ -257,12 +257,20 @@ Daemon dá CLI `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` a CLI v něm 
 Od #49 workspace agenta nemá `.claude/settings.json`: pravidla nástrojů jdou jen jako flagy
 CLI (`--allowedTools`, `--disallowedTools`, `--permission-mode`), takže zmizí i varování
 `Ignoring … permissions.allow entries from .claude/settings.json: this workspace has not been
-trusted`. Runner navíc před každým spuštěním CLI **smaže** `ws/.claude/settings.json` i
-`settings.local.json` (zasazené setup krokem, repem nebo dřívějším runem session; `.claude`
-jako symlink run odmítne), protože `--setting-sources project` by jejich `hooks`/`env`/
-`apiKeyHelper` načetl do procesu s přihlášením provozovatele. Platí to i pro pokračování
-session (`--resume`): starý workspace `{workdir}/sessions/{id}/ws` ze starší verze ještě
-`settings.json` od serveru má a nová verze runneru ho při pokračování smaže. Upgrade proto
-vyžaduje **runner této verze** (server a runner se nasazují spolu, protokol se nemění); dokud
-běží starší runner, jeho pokračující session dál čtou svůj starý `settings.json` (jen
-`permissions`, které CLI v nedůvěřovaném adresáři ignoruje).
+trusted`. Runner navíc před každým spuštěním CLI **smaže** `ws/.claude/settings.json`
+(zasazený setup krokem, repem nebo dřívějším runem session), protože `--setting-sources
+project` by jeho `hooks`/`env`/`apiKeyHelper`/permissions načetl do procesu s přihlášením
+provozovatele; `settings.local.json` (zdroj `local`, který CLI nedostane) maže jako obranu do
+hloubky. Platí to i pro pokračování session (`--resume`): starý workspace
+`{workdir}/sessions/{id}/ws` ze starší verze ještě `settings.json` od serveru má a nová verze
+runneru ho při pokračování smaže. Je-li `ws/.claude` symlink, runner ho odlinkuje (cíl
+nesleduje) a vytvoří skutečný adresář. Není to sandbox pro repo checkoutnuté do kořene
+workspace (jeho `.claude/agents`, `skills`, `commands` CLI načte dál) — checkoutovat do
+podadresáře ([`agents.md`](agents.md#setup)).
+
+Smíšené verze fungují oběma směry, protokol se nemění: **starý server + nový runner** — server
+dál posílá `.claude/settings.json` v `files`, runner ho nezapíše (jeho pravidla nesou flagy)
+a run proběhne; **nový server + starý runner** — server soubor nepošle, starý runner jen nic
+nemaže, takže jeho pokračující session dál čtou svůj starý `settings.json` (jen `permissions`,
+které CLI v nedůvěřovaném adresáři ignoruje) a zasazený soubor se načte jako dřív. Ochranu
+proti zasazeným settings dá až runner této verze — aktualizovat ho spolu se serverem.
