@@ -17,6 +17,11 @@ function locationLabel(loc: ParamLocation): string {
 function jsonOrDash(v: unknown): string {
   return v === undefined ? "—" : JSON.stringify(v);
 }
+
+/** A multi-line string value reads as its text, not one line of `\n` escapes (#50). */
+function multiline(v: unknown): v is string {
+  return typeof v === "string" && v.includes("\n");
+}
 </script>
 
 <template>
@@ -54,7 +59,8 @@ function jsonOrDash(v: unknown): string {
           <td class="px-3 py-2 text-ink-dim">{{ p.type }}</td>
           <td class="px-3 py-2 text-ink-dim">{{ p.required ? "yes" : "no" }}</td>
           <td class="px-3 py-2 font-mono text-xs text-ink-dim">
-            {{ p.fixed !== undefined ? jsonOrDash(p.fixed) : jsonOrDash(p.default) }}
+            <pre v-if="multiline(p.fixed ?? p.default)" class="whitespace-pre-wrap">{{ p.fixed ?? p.default }}</pre>
+            <template v-else>{{ p.fixed !== undefined ? jsonOrDash(p.fixed) : jsonOrDash(p.default) }}</template>
             <span v-if="p.enum_values?.length" class="block text-ink-faint">
               one of {{ p.enum_values.map((v) => JSON.stringify(v)).join(", ") }}
             </span>

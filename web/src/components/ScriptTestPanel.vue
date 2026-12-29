@@ -9,7 +9,7 @@ import type { ToolExposure } from "@/composables/useToolExposure";
 import { runTone } from "@/lib/tone";
 import { checkboxClass, fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import ArgsForm from "@/components/form/ArgsForm.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScriptFailureView from "@/components/ScriptFailureView.vue";
@@ -83,7 +83,7 @@ async function run(): Promise<void> {
         <ScriptFailureView v-if="result.failure" :source="script.source" :failure="result.failure" />
         <div v-else>
           <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">returned value</div>
-          <JsonViewer :value="result.value" />
+          <DataViewer :value="result.value" />
         </div>
 
         <div>

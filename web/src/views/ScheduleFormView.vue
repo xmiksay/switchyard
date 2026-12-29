@@ -11,7 +11,10 @@ import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
+import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
+import { parseJsonField } from "@/lib/agents";
+import { formatStructured } from "@/lib/structured";
+import CodeEditor from "@/components/code/CodeEditor.vue";
 import { formatDateTime } from "@/lib/format";
 import { slugError } from "@/lib/slug";
 import { browserZone, cronShapeProblem } from "@/lib/triggers";
@@ -40,7 +43,7 @@ onMounted(async () => {
       const s = await schedulesApi.get(props.slug);
       description.value = s.description ?? "";
       script.value = s.script ?? "";
-      args.value = JSON.stringify(s.args, null, 2);
+      args.value = formatStructured(s.args);
       cron.value = s.cron;
       timezone.value = s.timezone;
       enabled.value = s.enabled;
@@ -74,13 +77,12 @@ const targets = computed(() => scripts.items.filter((s) => s.scope === "space"))
 async function submit(): Promise<void> {
   if (slugProblem.value || cronProblem.value) return;
   errors.value = [];
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(args.value) as Record<string, unknown>;
-  } catch {
-    errors.value = ["the arguments are not valid JSON"];
+  const parsedArgs = parseJsonField<Record<string, unknown>>("arguments", args.value, "object");
+  if ("error" in parsedArgs) {
+    errors.value = [parsedArgs.error];
     return;
   }
+  const parsed = parsedArgs.value;
   submitting.value = true;
   const body = {
     description: description.value || null,
@@ -137,8 +139,8 @@ async function submit(): Promise<void> {
               <option v-for="s in targets" :key="s.slug" :value="s.slug">{{ s.slug }}</option>
             </select>
           </FormField>
-          <FormField label="arguments" help="a JSON object, checked against the script's parameters">
-            <textarea v-model="args" rows="4" :class="textareaClass + ' font-mono'" />
+          <FormField label="arguments" help="an object (YAML or JSON), checked against the script's parameters">
+            <CodeEditor v-model="args" lang="structured" :rows="4" label="arguments" />
           </FormField>
           <label class="flex items-center gap-2 text-sm text-ink-dim">
             <input v-model="enabled" type="checkbox" :class="checkboxClass" /> enabled

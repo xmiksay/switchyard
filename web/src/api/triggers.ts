@@ -1,6 +1,7 @@
 // Hooks and schedules (roadmap Fáze 3) — mirrors `src/server/api/{hooks,hook_deliveries,replay,
 // schedules}.rs`. A hook's secret is write-only: it goes out in a body and never comes back.
 import { api } from "./client";
+import type { RunOutcome, RunStatus } from "./types_runs";
 import type { ScriptTestResult } from "./types_runs_tokens";
 
 export type HmacAlgorithm = "sha256" | "sha512";
@@ -95,6 +96,10 @@ export interface DeliveryView {
   attempts: number;
   next_attempt_at: string | null;
   run_id: string | null;
+  /** The started run's state; null without a run. */
+  run_status: RunStatus | null;
+  /** The started run's outcome; null without a run or until it finished. */
+  run_outcome: RunOutcome | null;
   error: string | null;
   finished_at: string | null;
   headers?: Record<string, string>;
@@ -132,6 +137,10 @@ export interface FiringView {
   fired_at: string;
   status: FiringStatus;
   run_id: string | null;
+  /** The started run's state; null without a run. */
+  run_status: RunStatus | null;
+  /** The started run's outcome; null without a run or until it finished. */
+  run_outcome: RunOutcome | null;
   error: string | null;
 }
 

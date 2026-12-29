@@ -11,6 +11,7 @@ import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
 import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
+import RunStateCell from "@/components/triggers/RunStateCell.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
@@ -113,18 +114,23 @@ const columns: Column[] = [
     </DetailSection>
     <DetailSection v-if="deliveries" title="deliveries">
       <p v-if="deliveries.length === 0" class="text-xs text-ink-faint">no deliveries yet</p>
-      <DataTable v-else :columns="columns" :rows="deliveries" :row-key="(r) => r.id">
+      <DataTable
+        v-else
+        :columns="columns"
+        :rows="deliveries"
+        :row-key="(r) => r.id"
+        :row-clickable="(r) => r.run_id !== null"
+        @row-click="(r) => router.push(`/runs/${r.run_id}`)"
+      >
         <template #cell-received_at="{ row }"><span class="font-mono text-xs">{{ formatDateTime(row.received_at) }}</span></template>
         <template #cell-delivery_id="{ row }"><span class="font-mono text-xs">{{ row.delivery_id }}</span></template>
         <template #cell-status="{ row }">
           <StatusPill :label="row.status" :tone="deliveryTone(row.status)" />
           <span v-if="row.error" class="ml-1.5 text-[11px] text-ink-faint">{{ row.error }}</span>
         </template>
-        <template #cell-run="{ row }">
-          <RouterLink v-if="row.run_id" :to="`/runs/${row.run_id}`" class="text-xs text-read hover:underline">run</RouterLink>
-        </template>
+        <template #cell-run="{ row }"><RunStateCell :row="row" /></template>
         <template #cell-actions="{ row }">
-          <button v-if="manage && !['pending', 'running'].includes(row.status)" type="button" :class="ghostButtonClass" @click="redeliver(row.id)">redeliver</button>
+          <button v-if="manage && !['pending', 'running'].includes(row.status)" type="button" :class="ghostButtonClass" @click.stop="redeliver(row.id)">redeliver</button>
         </template>
       </DataTable>
     </DetailSection>

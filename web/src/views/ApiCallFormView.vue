@@ -23,6 +23,8 @@ import PaginationEditor from "@/components/form/PaginationEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import { formatStructured, parseStructured } from "@/lib/structured";
+import CodeEditor from "@/components/code/CodeEditor.vue";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { ScopeKind } from "@/api";
 
@@ -70,7 +72,7 @@ onMounted(async () => {
       form.value = { ...existing };
       scope.value = existing.scope;
       if (existing.body_template !== undefined) {
-        bodyTemplateText.value = JSON.stringify(existing.body_template, null, 2);
+        bodyTemplateText.value = formatStructured(existing.body_template);
       }
     }
     loading.value = false;
@@ -121,14 +123,14 @@ function syncBodyTemplate(): boolean {
     bodyTemplateError.value = null;
     return true;
   }
-  try {
-    form.value.body_template = JSON.parse(text);
-    bodyTemplateError.value = null;
-    return true;
-  } catch (e) {
-    bodyTemplateError.value = e instanceof Error ? e.message : "invalid JSON";
+  const parsed = parseStructured(text);
+  if ("error" in parsed) {
+    bodyTemplateError.value = parsed.error.line ? `line ${parsed.error.line}: ${parsed.error.message}` : parsed.error.message;
     return false;
   }
+  form.value.body_template = parsed.value;
+  bodyTemplateError.value = null;
+  return true;
 }
 
 /** "Save and approve" (Fáze H): an approver while four eyes are off, for a space object. */
@@ -214,8 +216,8 @@ async function submit(apply = false): Promise<void> {
             <KeyValueEditor v-model="form.query_fixed" />
           </FormField>
 
-          <FormField label="body template (JSON, optional)" :errors="bodyTemplateError ? [bodyTemplateError] : []">
-            <textarea v-model="bodyTemplateText" rows="4" :class="textareaClass + ' font-mono'" placeholder="{}" @blur="syncBodyTemplate" />
+          <FormField label="body template (YAML or JSON, optional)" :errors="bodyTemplateError ? [bodyTemplateError] : []">
+            <CodeEditor v-model="bodyTemplateText" lang="structured" :rows="4" label="body template" placeholder="{}" />
           </FormField>
 
           <label class="flex items-center gap-2 text-xs text-ink-dim">

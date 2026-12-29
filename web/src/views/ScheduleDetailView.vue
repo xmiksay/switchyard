@@ -11,9 +11,10 @@ import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
 import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
+import RunStateCell from "@/components/triggers/RunStateCell.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import type { Column } from "@/lib/table";
 import { formatDateTime } from "@/lib/format";
@@ -97,21 +98,26 @@ const columns: Column[] = [
           <RouterLink v-if="schedule.script" :to="`/scripts/${schedule.script}`" class="text-read hover:underline">{{ schedule.script }}</RouterLink>
           <span v-else class="text-ink-faint">none</span>
         </FieldRow>
-        <FieldRow label="arguments"><JsonViewer :value="schedule.args" /></FieldRow>
+        <FieldRow label="arguments"><DataViewer :value="schedule.args" /></FieldRow>
       </dl>
     </DetailSection>
     <DetailSection v-if="firings" title="firings">
       <p v-if="firings.length === 0" class="text-xs text-ink-faint">no firings yet</p>
-      <DataTable v-else :columns="columns" :rows="firings" :row-key="(r) => r.id">
+      <DataTable
+        v-else
+        :columns="columns"
+        :rows="firings"
+        :row-key="(r) => r.id"
+        :row-clickable="(r) => r.run_id !== null"
+        @row-click="(r) => router.push(`/runs/${r.run_id}`)"
+      >
         <template #cell-scheduled_for="{ row }"><span class="font-mono text-xs">{{ formatDateTime(row.scheduled_for) }}</span></template>
         <template #cell-fired_at="{ row }"><span class="font-mono text-xs">{{ formatDateTime(row.fired_at) }}</span></template>
         <template #cell-status="{ row }">
           <StatusPill :label="row.status" :tone="firingTone(row.status)" />
           <span v-if="row.error" class="ml-1.5 text-[11px] text-ink-faint">{{ row.error }}</span>
         </template>
-        <template #cell-run="{ row }">
-          <RouterLink v-if="row.run_id" :to="`/runs/${row.run_id}`" class="text-xs text-read hover:underline">run</RouterLink>
-        </template>
+        <template #cell-run="{ row }"><RunStateCell :row="row" /></template>
       </DataTable>
     </DetailSection>
   </div>

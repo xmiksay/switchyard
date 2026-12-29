@@ -20,7 +20,9 @@ import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import StringListEditor from "@/components/form/StringListEditor.vue";
 import CommandParamEditor from "@/components/form/CommandParamEditor.vue";
-import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
+import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
+import { formatStructured } from "@/lib/structured";
+import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
@@ -51,9 +53,9 @@ const placeholderProblems = computed(() =>
 function load(a: AgentSpec): void {
   form.value = { ...a, mode: a.mode ?? "oneshot" };
   json.value = {
-    schema: JSON.stringify(a.output_schema ?? {}, null, 2),
-    setup: JSON.stringify(a.setup ?? [], null, 2),
-    subagents: JSON.stringify(a.subagents ?? {}, null, 2),
+    schema: formatStructured(a.output_schema ?? {}),
+    setup: formatStructured(a.setup ?? []),
+    subagents: formatStructured(a.subagents ?? {}),
   };
   lists.value = {
     endpoints: [...(a.endpoints ?? [])],
@@ -186,15 +188,23 @@ async function submit(apply = false): Promise<void> {
         </div>
       </DetailSection>
       <DetailSection title="prompt">
-        <FormField label="system prompt (appended)"><textarea v-model="form.system_prompt" rows="3" :class="textareaClass" /></FormField>
+        <FormField label="system prompt (appended)">
+          <CodeEditor
+            :model-value="form.system_prompt ?? ''"
+            lang="markdown"
+            :rows="3"
+            label="system prompt"
+            @update:model-value="(v) => (form.system_prompt = v || undefined)"
+          />
+        </FormField>
         <FormField label="prompt template ({{param}} from the vars; the caller's prompt follows as <input>)">
-          <textarea v-model="form.prompt_template" rows="4" class="font-mono" :class="textareaClass" />
+          <CodeEditor v-model="form.prompt_template" lang="markdown" :rows="4" label="prompt template" />
         </FormField>
         <p v-if="placeholderProblems.length" class="text-xs text-error">no param named {{ placeholderProblems.join(", ") }}</p>
         <div class="mt-3"><CommandParamEditor v-model="form.params" /></div>
       </DetailSection>
-      <DetailSection v-if="form.mode !== 'session'" title="result (output schema, JSON Schema)">
-        <textarea v-model="json.schema" rows="6" class="font-mono" :class="textareaClass" />
+      <DetailSection v-if="form.mode !== 'session'" title="result (output schema, JSON Schema as YAML or JSON)">
+        <CodeEditor v-model="json.schema" lang="structured" :rows="6" label="output schema" />
       </DetailSection>
       <DetailSection title="reach">
         <div class="grid grid-cols-2 gap-4">
@@ -209,16 +219,16 @@ async function submit(apply = false): Promise<void> {
             </select>
           </FormField>
         </div>
-        <FormField label="subagents (JSON: name → {description, prompt, model?, tools?})">
-          <textarea v-model="json.subagents" rows="5" class="font-mono" :class="textareaClass" />
+        <FormField label="subagents (YAML or JSON: name → {description, prompt, model?, tools?})">
+          <CodeEditor v-model="json.subagents" lang="structured" :rows="5" label="subagents" />
         </FormField>
       </DetailSection>
-      <DetailSection title="setup (JSON steps: checkout / run)">
+      <DetailSection title="setup (YAML or JSON steps: checkout / run)">
         <p class="mb-3 text-xs text-ink-dim">
           <code>{"checkout": {"url", "ref", "path", "auth"}}</code> — <code>{param}</code> in the URL's path takes a param
           with a pattern (the origin stays the instance's) — and <code>{"run": {"script": [..], "max_duration_ms"}}</code>.
         </p>
-        <textarea v-model="json.setup" rows="5" class="font-mono" :class="textareaClass" />
+        <CodeEditor v-model="json.setup" lang="structured" :rows="5" label="setup" />
       </DetailSection>
       <DetailSection title="runner and limits">
         <div class="grid grid-cols-3 gap-4">

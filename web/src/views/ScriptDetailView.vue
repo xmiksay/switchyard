@@ -10,8 +10,8 @@ import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
 import ParamTable from "@/components/ParamTable.vue";
-import CodeBlock from "@/components/CodeBlock.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import CodeBlock from "@/components/code/CodeBlock.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 import BudgetsSummary from "@/components/BudgetsSummary.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
@@ -112,7 +112,7 @@ async function remove(apply = false): Promise<void> {
     </DetailSection>
 
     <DetailSection title="output schema">
-      <CodeBlock :code="JSON.stringify(script.output_schema, null, 2)" />
+      <DataViewer :value="script.output_schema" />
     </DetailSection>
 
     <DetailSection title="exposed as a tool on">
@@ -132,7 +132,7 @@ async function remove(apply = false): Promise<void> {
           <BudgetsSummary :budgets="exp.tool.budgets" />
           <div class="mt-2">
             <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">generated input schema</div>
-            <JsonViewer :value="exp.tool.input_schema" />
+            <DataViewer :value="exp.tool.input_schema" />
           </div>
         </div>
       </div>

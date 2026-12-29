@@ -2,7 +2,7 @@
 // New/edit form for a `PackCommand` (Fáze 4, Fáze 6): shell lines run as one `/bin/sh -e` script
 // on a runner the labels select. A space command is a draft until approved (the approval screen
 // names the runner labels); a personal one is saved at once and runs on its owner's runners.
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import { varsApi } from "@/api";
@@ -10,7 +10,7 @@ import type { Access, PackCommand, VarView } from "@/api";
 import { useCommandsStore } from "@/stores/commands";
 import { useSessionStore } from "@/stores/session";
 import type { ScopeKind } from "@/api";
-import { asPackParams, scriptProblems } from "@/lib/commandScript";
+import { asPackParams, scriptLines, scriptProblems } from "@/lib/commandScript";
 import { imageProblems, runnerOf } from "@/lib/runnerImage";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -27,6 +27,8 @@ import { slugError } from "@/lib/slug";
 import { declaredAccess } from "@/lib/tone";
 import AccessField from "@/components/form/AccessField.vue";
 import { parseJsonField } from "@/lib/agents";
+import { formatStructured } from "@/lib/structured";
+import CodeEditor from "@/components/code/CodeEditor.vue";
 import type { SetupStep } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
@@ -111,14 +113,19 @@ const access = computed({
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 
-// Fáze 7: the output contract, setup steps and state keys, edited as JSON / lists.
+// The script as editor text; `form.script` is its lines.
+const scriptText = ref("");
+watch(scriptText, (t) => (form.value.script = scriptLines(t)));
+
+// Fáze 7: the output contract, setup steps and state keys, edited as YAML or JSON / lists.
 const schemaText = ref("{}");
 const setupText = ref("[]");
 const stateRead = ref<string[]>([]);
 const stateWrite = ref<string[]>([]);
 function loadContract(c: PackCommand): void {
-  schemaText.value = JSON.stringify(c.output_schema ?? {}, null, 2);
-  setupText.value = JSON.stringify(c.setup ?? [], null, 2);
+  scriptText.value = c.script.join("\n");
+  schemaText.value = formatStructured(c.output_schema ?? {});
+  setupText.value = formatStructured(c.setup ?? []);
   stateRead.value = [...(c.state?.read ?? [])];
   stateWrite.value = [...(c.state?.write ?? [])];
 }
@@ -204,7 +211,7 @@ async function submit(apply = false): Promise<void> {
           <code>$ line</code>. Parameters arrive only as environment variables of their name (<code>"$name"</code>) —
           never as text in the script.
         </p>
-        <StringListEditor v-model="form.script" mono placeholder="shell line" />
+        <CodeEditor v-model="scriptText" lang="shell" :rows="8" label="script" placeholder="echo &quot;$name&quot;" />
         <ul v-if="problems.length" class="mt-2 flex flex-col gap-0.5 text-xs text-error">
           <li v-for="p in problems" :key="p">{{ p }}</li>
         </ul>
@@ -260,7 +267,7 @@ async function submit(apply = false): Promise<void> {
           caller gets — MCP, HTTP and <code>command()</code>; the log and exit code stay in the run's detail.
           <code>{}</code> accepts anything (<code>null</code> when nothing was written).
         </p>
-        <textarea v-model="schemaText" rows="6" class="font-mono" :class="textareaClass" />
+        <CodeEditor v-model="schemaText" lang="structured" :rows="6" label="output schema" />
       </DetailSection>
 
       <DetailSection title="setup">
@@ -270,7 +277,7 @@ async function submit(apply = false): Promise<void> {
           takes a param with a pattern) and
           <code>{"run": {"script": [..], "max_duration_ms"}}</code>.
         </p>
-        <textarea v-model="setupText" rows="6" class="font-mono" :class="textareaClass" />
+        <CodeEditor v-model="setupText" lang="structured" :rows="6" label="setup" />
       </DetailSection>
 
       <DetailSection title="state">

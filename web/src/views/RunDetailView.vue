@@ -9,7 +9,8 @@ import FieldRow from "@/components/FieldRow.vue";
 import RunCallTimeline from "@/components/RunCallTimeline.vue";
 import RunBudgetUsage from "@/components/RunBudgetUsage.vue";
 import RunErrorList from "@/components/RunErrorList.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
+import ExecView from "@/components/code/ExecView.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
@@ -179,7 +180,7 @@ const RAW_STREAMS = ["agent", "stderr"];
       >
         {{ showSnapshot ? "hide" : "show" }} definition snapshot
       </button>
-      <JsonViewer v-if="showSnapshot" :value="run.definition_snapshot" />
+      <DataViewer v-if="showSnapshot" :value="run.definition_snapshot" />
     </DetailSection>
 
     <template v-if="run.target_kind === 'agent'">
@@ -193,11 +194,11 @@ const RAW_STREAMS = ["agent", "stderr"];
         What the command's process did on its runner. Its output (masked, cut) is the result below.
       </p>
       <p v-if="runnerLine(run.exec)" class="mb-2 font-mono text-xs">runner: {{ runnerLine(run.exec) }}</p>
-      <JsonViewer :value="run.exec" />
+      <ExecView :exec="run.exec" />
     </DetailSection>
 
     <DetailSection title="input">
-      <JsonViewer :value="run.input_redacted" null-label="no input recorded" />
+      <DataViewer :value="run.input_redacted" null-label="no input recorded" />
     </DetailSection>
 
     <DetailSection title="result">
@@ -211,7 +212,7 @@ const RAW_STREAMS = ["agent", "stderr"];
         </div>
         <div>
           <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">projected output</div>
-          <JsonViewer :value="run.output_redacted" null-label="no output recorded" />
+          <DataViewer :value="run.output_redacted" null-label="no output recorded" />
         </div>
       </div>
     </DetailSection>

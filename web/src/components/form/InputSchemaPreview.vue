@@ -6,12 +6,12 @@
 import { computed } from "vue";
 import type { PackParam } from "@/api";
 import { buildInputSchema } from "@/lib/inputSchema";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 
 const props = defineProps<{ params: PackParam[] }>();
 const schema = computed(() => buildInputSchema(props.params));
 </script>
 
 <template>
-  <JsonViewer :value="schema" />
+  <DataViewer :value="schema" />
 </template>

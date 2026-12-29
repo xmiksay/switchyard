@@ -11,6 +11,7 @@ import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
+import CodeBlock from "@/components/code/CodeBlock.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import PluginApplyPanel from "@/components/plugins/PluginApplyPanel.vue";
@@ -95,7 +96,7 @@ async function uninstall(): Promise<void> {
     <ValidationErrors :errors="errors" />
 
     <DetailSection title="setup">
-      <pre class="font-mono text-xs leading-5 whitespace-pre-wrap text-ink-dim">{{ plugin.setup }}</pre>
+      <CodeBlock :code="plugin.setup" lang="markdown" />
     </DetailSection>
 
     <PluginApplyPanel v-if="admin && plugin.available_version" :plugin="plugin" @applied="applied" />
@@ -122,7 +123,7 @@ async function uninstall(): Promise<void> {
     </DetailSection>
 
     <DetailSection title="manifest">
-      <pre class="overflow-x-auto font-mono text-xs leading-5 text-ink-dim">{{ plugin.manifest }}</pre>
+      <CodeBlock :code="plugin.manifest" lang="yaml" :collapse-after-lines="40" />
     </DetailSection>
   </div>
 </template>

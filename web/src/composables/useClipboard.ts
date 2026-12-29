@@ -1,4 +1,4 @@
-// Shared by JsonViewer and CodeBlock — both want an identical "copy, then show 'copied' briefly"
+// Shared by DataViewer and CodeBlock — both want an identical "copy, then show 'copied' briefly"
 // affordance and neither should re-implement the timeout dance on its own.
 import { ref } from "vue";
 

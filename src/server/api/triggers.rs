@@ -3,12 +3,16 @@
 //! enabled trigger does not check (a disabled one is saved with its problems). Triggers belong
 //! to the space alone (Fáze H): `admin` manages them, every member reads their definitions.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::authz::{self, Denied};
 use crate::model::{Scope, Slug, TriggerKind, TriggerTarget};
 use crate::server::state::AppState;
+use crate::store::{RunOutcome, RunState};
 
 use super::{ApiError, Caller};
 
@@ -88,6 +92,21 @@ pub(crate) async fn check(state: &AppState, p: Proposed<'_>) -> Result<Vec<Strin
         return Err(ApiError::Unprocessable(problems));
     }
     Ok(problems)
+}
+
+/// The state and outcome of the runs a page of firings or deliveries started, in one query.
+/// Shown only beside a row the caller already reviews; nothing else of the run is read.
+pub(crate) async fn run_states(
+    state: &AppState,
+    run_ids: impl Iterator<Item = Uuid>,
+) -> Result<BTreeMap<Uuid, (RunState, Option<RunOutcome>)>, ApiError> {
+    let ids: Vec<Uuid> = run_ids.collect();
+    state
+        .stores()
+        .run()
+        .states(&ids)
+        .await
+        .map_err(ApiError::from_store)
 }
 
 /// What every trigger view shows besides its own fields.

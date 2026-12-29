@@ -7,8 +7,10 @@ import { ref } from "vue";
 import { errorMessages, ApiError, hooksApi } from "@/api";
 import type { DeliveryView, ScriptTestResult } from "@/api";
 import { runTone } from "@/lib/tone";
-import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
-import JsonViewer from "@/components/JsonViewer.vue";
+import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
+import { parseStructured } from "@/lib/structured";
+import CodeEditor from "@/components/code/CodeEditor.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScriptCallBreakdown from "@/components/ScriptCallBreakdown.vue";
@@ -16,18 +18,16 @@ import ScriptCallBreakdown from "@/components/ScriptCallBreakdown.vue";
 const props = defineProps<{ hook: string; deliveries: DeliveryView[] }>();
 
 const source = ref<string>(props.deliveries[0]?.id ?? "paste");
-const headers = ref('{\n  "x-github-event": "push"\n}');
+const headers = ref("x-github-event: push\n");
 const body = ref("{}");
 const running = ref(false);
 const errors = ref<string[]>([]);
 const result = ref<ScriptTestResult | null>(null);
 
 function parse(text: string, what: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new ApiError(400, [`${what} is not valid JSON`]);
-  }
+  const r = parseStructured(text);
+  if ("error" in r) throw new ApiError(400, [`${what} is not valid YAML or JSON: ${r.error.message}`]);
+  return r.value;
 }
 
 async function replay(): Promise<void> {
@@ -59,10 +59,10 @@ async function replay(): Promise<void> {
       <option v-for="d in deliveries" :key="d.id" :value="d.id">delivery {{ d.delivery_id }} ({{ d.status }})</option>
     </select>
     <template v-if="source === 'paste'">
-      <label class="text-[11px] tracking-[0.1em] text-ink-faint uppercase">headers (JSON object; only kept headers reach the script)</label>
-      <textarea v-model="headers" rows="3" :class="textareaClass + ' font-mono'" />
-      <label class="text-[11px] tracking-[0.1em] text-ink-faint uppercase">body (JSON)</label>
-      <textarea v-model="body" rows="5" :class="textareaClass + ' font-mono'" />
+      <label class="text-[11px] tracking-[0.1em] text-ink-faint uppercase">headers (an object, YAML or JSON; only kept headers reach the script)</label>
+      <CodeEditor v-model="headers" lang="structured" :rows="3" label="headers" />
+      <label class="text-[11px] tracking-[0.1em] text-ink-faint uppercase">body (YAML or JSON)</label>
+      <CodeEditor v-model="body" lang="structured" :rows="5" label="body" />
     </template>
     <ValidationErrors :errors="errors" />
     <button type="button" :class="primaryButtonClass + ' self-start'" :disabled="running" @click="replay">
@@ -73,8 +73,8 @@ async function replay(): Promise<void> {
         <StatusPill :label="result.status" :tone="runTone(result.status, result.outcome)" />
         <RouterLink :to="`/runs/${result.run_id}`" class="text-xs text-read hover:underline">view run</RouterLink>
       </div>
-      <JsonViewer v-if="result.failure" :value="result.failure" />
-      <JsonViewer v-else :value="result.value" />
+      <DataViewer v-if="result.failure" :value="result.failure" />
+      <DataViewer v-else :value="result.value" />
       <ScriptCallBreakdown :calls="result.calls" />
     </div>
   </div>

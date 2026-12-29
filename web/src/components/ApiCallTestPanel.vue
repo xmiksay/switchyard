@@ -10,7 +10,8 @@ import type { ToolExposure } from "@/composables/useToolExposure";
 import { runTone } from "@/lib/tone";
 import { checkboxClass, fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import ArgsForm from "@/components/form/ArgsForm.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
+import BodyViewer from "@/components/code/BodyViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 
@@ -85,14 +86,14 @@ async function run(): Promise<void> {
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div>
             <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">raw upstream response</div>
-            <JsonViewer
+            <BodyViewer
               :value="result.raw"
               :null-label="includeRaw ? 'no response body recorded' : 'not requested (include raw)'"
             />
           </div>
           <div>
             <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">projected result</div>
-            <JsonViewer :value="result.projected" null-label="no projected value" />
+            <DataViewer :value="result.projected" null-label="no projected value" />
           </div>
         </div>
       </div>

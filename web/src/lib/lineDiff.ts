@@ -1,6 +1,7 @@
 // A line diff for the approval screen: the longest common subsequence of two texts' lines, as
 // kept / removed / added rows. Hand-written (no dependency): definitions are small, and the
 // O(n·m) table is fine for the few hundred lines a pretty-printed definition has.
+import { toYaml } from "./yaml";
 
 export type DiffOp = "same" | "removed" | "added";
 
@@ -40,6 +41,13 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   while (i < n) out.push({ op: "removed", text: a[i++]! });
   while (j < m) out.push({ op: "added", text: b[j++]! });
   return out;
+}
+
+/** A value as diffable text in the viewer's format: YAML (a script's source line by line) or
+ * canonical JSON — both key-sorted, so a diff shows content changes, not key order. */
+export function prettyData(value: unknown, format: "yaml" | "json"): string {
+  if (value === null || value === undefined) return "";
+  return format === "yaml" ? toYaml(value) : prettyJson(value);
 }
 
 /** Canonical pretty JSON with sorted keys, so a diff shows content changes, not key order. */

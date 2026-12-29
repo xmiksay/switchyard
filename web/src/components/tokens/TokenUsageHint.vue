@@ -14,7 +14,7 @@
 // is the real value (its lifetime is bounded by the reveal panel, which is also where it is shown);
 // afterwards it is a `<token>` placeholder, because the plaintext is unrecoverable by then.
 import { computed } from "vue";
-import CodeBlock from "@/components/CodeBlock.vue";
+import CodeBlock from "@/components/code/CodeBlock.vue";
 
 const props = withDefaults(
   defineProps<{ endpoints: string[]; allSlugs?: string[]; token?: string }>(),

@@ -192,6 +192,14 @@ async fn a_space_hooks_runs_and_deliveries_are_its_reviewers_not_approvers() -> 
     let w = world().await?;
     w.space_hook("gh", "echo", json!({})).await;
     w.deliver_signed("gh", "d-1", json!({})).await;
+    let list = "/api/hooks/gh/deliveries";
+    // Pending: no run yet, so nothing of one.
+    let (_, pending) = w
+        .json(Method::GET, list, None, Some(&w.admin_cookie), None)
+        .await;
+    assert_eq!(pending[0]["run_id"], Value::Null, "{pending:?}");
+    assert_eq!(pending[0]["run_status"], Value::Null);
+    assert_eq!(pending[0]["run_outcome"], Value::Null);
     drain(&w.state).await;
     let run_id = w.deliveries("gh").await[0].run_id.expect("run");
     let (_, reviewer) = w.cookie(&["member", "hook.gh.review"]).await?;
@@ -208,9 +216,21 @@ async fn a_space_hooks_runs_and_deliveries_are_its_reviewers_not_approvers() -> 
         .json(Method::GET, &path, None, Some(&approver), None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let list = "/api/hooks/gh/deliveries";
-    let (status, _) = w.json(Method::GET, list, None, Some(&reviewer), None).await;
+    let (status, rows) = w.json(Method::GET, list, None, Some(&reviewer), None).await;
     assert_eq!(status, StatusCode::OK);
+    // The delivery's row shows how its run came out, the single route too.
+    assert_eq!(rows[0]["run_id"], json!(run_id));
+    assert_eq!(
+        (&rows[0]["run_status"], &rows[0]["run_outcome"]),
+        (&json!("succeeded"), &json!("ok"))
+    );
+    let one = format!("{list}/{}", rows[0]["id"].as_str().expect("id"));
+    let (status, row) = w.json(Method::GET, &one, None, Some(&reviewer), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (&row["run_status"], &row["run_outcome"]),
+        (&json!("succeeded"), &json!("ok"))
+    );
     let (status, _) = w.json(Method::GET, list, None, Some(&approver), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     // The definition itself reads like any space object.

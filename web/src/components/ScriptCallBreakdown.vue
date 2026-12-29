@@ -7,7 +7,7 @@ import { ref } from "vue";
 import type { ScriptCallView } from "@/api";
 import { formatBytes } from "@/lib/format";
 import { httpStatusTone } from "@/lib/tone";
-import JsonViewer from "@/components/JsonViewer.vue";
+import BodyViewer from "@/components/code/BodyViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
 
 defineProps<{ calls: ScriptCallView[] }>();
@@ -46,7 +46,7 @@ function hasResponse(call: ScriptCallView): boolean {
         <span class="font-medium">{{ call.error.kind }}</span>: {{ call.error.message }}
       </p>
       <div v-if="hasResponse(call) && expanded.has(call.seq)" class="border-t border-border p-3">
-        <JsonViewer :value="call.raw" null-label="no response body recorded" />
+        <BodyViewer :value="call.raw" null-label="no response body recorded" />
       </div>
     </li>
   </ol>

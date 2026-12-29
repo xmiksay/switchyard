@@ -7,7 +7,8 @@ import { ref } from "vue";
 import type { RunCallView } from "@/api";
 import { formatBytes } from "@/lib/format";
 import { httpStatusTone } from "@/lib/tone";
-import JsonViewer from "./JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
+import BodyViewer from "@/components/code/BodyViewer.vue";
 import StatusPill from "./StatusPill.vue";
 
 defineProps<{ calls: RunCallView[] }>();
@@ -46,11 +47,11 @@ function toggle(seq: number): void {
         <div class="font-mono text-xs break-all text-ink-dim">{{ call.url_redacted }}</div>
         <div>
           <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">request headers</div>
-          <JsonViewer :value="call.headers_redacted" null-label="no headers recorded" />
+          <DataViewer :value="call.headers_redacted" null-label="no headers recorded" />
         </div>
         <div>
           <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">raw response body</div>
-          <JsonViewer :value="call.raw" null-label="no response body recorded" />
+          <BodyViewer :value="call.raw" null-label="no response body recorded" />
         </div>
       </div>
     </li>

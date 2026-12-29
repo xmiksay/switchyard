@@ -14,7 +14,7 @@ describe("agents lib", () => {
     expect(parseJsonField("schema", "true", "schema")).toEqual({ value: true });
     expect(parseJsonField("schema", "false", "schema")).toEqual({ value: false });
     expect(parseJsonField("schema", "{}", "schema")).toEqual({ value: {} });
-    expect(parseJsonField("schema", "[]", "schema")).toEqual({ error: "schema: must be a JSON object or boolean" });
+    expect(parseJsonField("schema", "[]", "schema")).toEqual({ error: "schema: must be an object or boolean" });
     expect("error" in parseJsonField("schema", "null", "schema")).toBe(true);
   });
 

@@ -69,3 +69,41 @@ body {
   border-radius: 0;
 }
 
+
+/* Syntax colours (#50) for the read-only views (highlight.js `hljs-*`) and the editors (lezer's
+ * `tok-*`): one muted mapping onto the palette, so code reads the same in both. */
+.hljs-keyword, .hljs-selector-tag, .hljs-meta .hljs-keyword, .tok-keyword, .tok-modifier, .tok-controlKeyword {
+  color: var(--color-denied);
+}
+.hljs-string, .hljs-regexp, .hljs-template-variable, .tok-string, .tok-string2 {
+  color: var(--color-ok);
+}
+.hljs-number, .hljs-literal, .hljs-symbol, .tok-number, .tok-bool, .tok-atom, .tok-literal {
+  color: var(--color-budget);
+}
+.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .tok-propertyName, .tok-definition {
+  color: var(--color-read);
+}
+.hljs-title, .hljs-section, .hljs-built_in, .hljs-type, .tok-typeName, .tok-heading, .tok-className, .tok-macroName {
+  color: var(--color-partial);
+}
+.hljs-comment, .hljs-quote, .tok-comment {
+  color: var(--color-ink-faint);
+  font-style: italic;
+}
+.hljs-meta, .hljs-bullet, .hljs-punctuation, .tok-meta, .tok-punctuation, .tok-processingInstruction {
+  color: var(--color-ink-dim);
+}
+.hljs-link, .tok-link, .tok-url {
+  color: var(--color-read);
+  text-decoration: underline;
+}
+.hljs-emphasis, .tok-emphasis {
+  font-style: italic;
+}
+.hljs-strong, .tok-strong, .tok-heading {
+  font-weight: 600;
+}
+.tok-invalid {
+  color: var(--color-error);
+}

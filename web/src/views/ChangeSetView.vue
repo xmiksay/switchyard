@@ -14,7 +14,9 @@ import StatusPill from "@/components/StatusPill.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import AccessChangeNote from "@/components/AccessChangeNote.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import { lineDiff, prettyJson } from "@/lib/lineDiff";
+import { lineDiff, prettyData } from "@/lib/lineDiff";
+import { useDataFormat } from "@/composables/useDataFormat";
+import FormatToggle from "@/components/code/FormatToggle.vue";
 import { objectRoute, runnerLabel, splitEntries, toolsDelta } from "@/lib/changes";
 import { pluginLabel } from "@/lib/plugins";
 import { canApprove, canDiscard } from "@/lib/scope";
@@ -51,8 +53,9 @@ const iAmAuthor = computed(
   () => !!detail.value && detail.value.entries.some((e) => e.author !== null && e.author === session.me?.id),
 );
 
+const { format } = useDataFormat();
 function diff(e: ChangeEntry) {
-  return lineDiff(prettyJson(e.approved), prettyJson(e.pending));
+  return lineDiff(prettyData(e.approved, format.value), prettyData(e.pending, format.value));
 }
 
 async function decide(decision: Decision): Promise<void> {
@@ -134,9 +137,12 @@ async function decide(decision: Decision): Promise<void> {
         {{ runnerLabel(e) }} — approving it lets this {{ e.kind }} run there with the runner's network and user
       </p>
       <AccessChangeNote :entry="e" />
-      <RouterLink v-if="e.change !== 'deleted'" :to="objectRoute(e.kind, e.slug)" class="text-xs text-read hover:underline">
-        open {{ e.kind }}
-      </RouterLink>
+      <div class="flex items-center justify-between gap-3">
+        <RouterLink v-if="e.change !== 'deleted'" :to="objectRoute(e.kind, e.slug)" class="text-xs text-read hover:underline">
+          open {{ e.kind }}
+        </RouterLink>
+        <FormatToggle class="ml-auto" />
+      </div>
       <pre class="mt-2 overflow-x-auto font-mono text-xs leading-5"><template
           v-for="(line, i) in diff(e)"
           :key="i"

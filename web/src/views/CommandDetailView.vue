@@ -16,6 +16,8 @@ import ErrorState from "@/components/ErrorState.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import CommandTestPanel from "@/components/CommandTestPanel.vue";
+import CodeBlock from "@/components/code/CodeBlock.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { accessTone, declaredAccess } from "@/lib/tone";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
@@ -76,23 +78,23 @@ async function remove(apply = false): Promise<void> {
       <dl>
         <FieldRow v-if="command.description" label="description">{{ command.description }}</FieldRow>
         <FieldRow label="script">
-          <pre class="font-mono text-xs whitespace-pre-wrap text-ink"><template v-for="(line, i) in command.script" :key="i"><span class="text-ink-faint">$ </span>{{ line }}
-</template></pre>
+          <CodeBlock :code="command.script.join('\n')" lang="shell" />
         </FieldRow>
         <FieldRow label="runner">
           <span class="font-mono text-xs">{{ command.runner.labels.length ? command.runner.labels.join(", ") : "any runner of its scope" }}</span>
         </FieldRow>
         <FieldRow label="env">
-          <span class="font-mono text-xs">{{ Object.entries(command.env ?? {}).map(([k, v]) => `${k}=${v}`).join(" ") || "—" }}</span>
+          <DataViewer v-if="Object.keys(command.env ?? {}).length" :value="command.env" />
+          <span v-else class="font-mono text-xs">—</span>
         </FieldRow>
         <FieldRow label="vars">
           <span class="font-mono text-xs">{{ (command.vars ?? []).join(", ") || "—" }}</span>
         </FieldRow>
         <FieldRow label="output schema">
-          <pre class="font-mono text-xs whitespace-pre-wrap text-ink">{{ JSON.stringify(command.output_schema ?? {}, null, 2) }}</pre>
+          <DataViewer :value="command.output_schema ?? {}" />
         </FieldRow>
         <FieldRow v-if="command.setup?.length" label="setup">
-          <pre class="font-mono text-xs whitespace-pre-wrap text-ink">{{ JSON.stringify(command.setup, null, 2) }}</pre>
+          <DataViewer :value="command.setup" />
         </FieldRow>
         <FieldRow v-if="command.state?.read?.length || command.state?.write?.length" label="state">
           <span class="font-mono text-xs">read {{ (command.state?.read ?? []).join(", ") || "—" }} · write {{ (command.state?.write ?? []).join(", ") || "—" }}</span>

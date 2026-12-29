@@ -7,7 +7,7 @@ import { useRouter } from "vue-router";
 import { errorMessages, ApiError, agentsApi } from "@/api";
 import type { AgentPreview, AgentTestResult } from "@/api";
 import { canWrite } from "@/lib/scope";
-import { formatCost } from "@/lib/agents";
+import { formatCost, parseJsonField } from "@/lib/agents";
 import { runTone } from "@/lib/tone";
 import { useSessionStore } from "@/stores/session";
 import { useAgentsStore } from "@/stores/agents";
@@ -16,7 +16,9 @@ import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
+import CodeBlock from "@/components/code/CodeBlock.vue";
+import CodeEditor from "@/components/code/CodeEditor.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
@@ -40,7 +42,9 @@ const running = ref(false);
 onMounted(() => store.fetchOne(props.slug));
 
 function args() {
-  return { prompt: prompt.value || undefined, skill: skill.value || undefined, vars: JSON.parse(varsText.value || "{}") };
+  const vars = parseJsonField<Record<string, unknown>>("vars", varsText.value || "{}", "object");
+  if ("error" in vars) throw new Error(vars.error);
+  return { prompt: prompt.value || undefined, skill: skill.value || undefined, vars: vars.value };
 }
 
 async function call(test: boolean): Promise<void> {
@@ -101,8 +105,10 @@ async function remove(apply = false): Promise<void> {
         <FieldRow label="mode">
           <span class="text-xs">{{ agent.mode ?? "oneshot" }}<template v-if="agent.mode === 'session'"> — idle {{ (agent.idle_timeout_ms ?? 0) / 1000 }} s, workspace kept {{ ((agent.workspace_ttl_ms ?? 86400000) / 3600000).toFixed(1) }} h</template></span>
         </FieldRow>
-        <FieldRow v-if="agent.mode !== 'session'" label="output schema"><JsonViewer :value="agent.output_schema ?? null" /></FieldRow>
-        <FieldRow v-if="agent.setup?.length" label="setup"><JsonViewer :value="agent.setup" /></FieldRow>
+        <FieldRow v-if="agent.system_prompt" label="system prompt"><CodeBlock :code="agent.system_prompt" lang="markdown" /></FieldRow>
+        <FieldRow label="prompt template"><CodeBlock :code="agent.prompt_template" lang="markdown" /></FieldRow>
+        <FieldRow v-if="agent.mode !== 'session'" label="output schema"><DataViewer :value="agent.output_schema ?? null" /></FieldRow>
+        <FieldRow v-if="agent.setup?.length" label="setup"><DataViewer :value="agent.setup" /></FieldRow>
       </dl>
     </DetailSection>
     <DetailSection v-if="agent.mode === 'session'" title="sessions">
@@ -111,17 +117,15 @@ async function remove(apply = false): Promise<void> {
     <DetailSection title="preview and test run">
       <div class="flex flex-col gap-3">
         <textarea v-model="prompt" rows="3" placeholder="prompt (data, given as <input>)" :class="textareaClass" />
-        <div class="grid grid-cols-2 gap-3">
-          <input v-model="skill" placeholder="skill (optional)" class="font-mono" :class="fieldClass" />
-          <input v-model="varsText" placeholder="vars JSON" class="font-mono" :class="fieldClass" />
-        </div>
+        <input v-model="skill" placeholder="skill (optional)" class="max-w-96 font-mono" :class="fieldClass" />
+        <CodeEditor v-model="varsText" lang="structured" :rows="2" label="vars (param values, YAML or JSON)" />
         <div class="flex gap-3">
           <button type="button" :class="ghostButtonClass" @click="call(false)">preview</button>
           <button type="button" :class="primaryButtonClass" :disabled="running" @click="call(true)">
             {{ running ? "running…" : "run on a runner" }}
           </button>
         </div>
-        <JsonViewer v-if="preview" :value="preview" />
+        <DataViewer v-if="preview" :value="preview" />
         <div v-if="result" class="flex flex-col gap-2 border border-border p-3">
           <div class="flex items-center gap-3">
             <StatusPill :label="result.outcome ?? result.status" :tone="runTone(result.status, result.outcome)" />
@@ -130,7 +134,7 @@ async function remove(apply = false): Promise<void> {
             <RouterLink :to="`/runs/${result.run_id}`" class="text-xs text-read hover:underline">run</RouterLink>
           </div>
           <p v-if="result.error" class="text-xs text-error">{{ result.error }}</p>
-          <JsonViewer :value="result.value ?? null" />
+          <DataViewer :value="result.value ?? null" />
         </div>
       </div>
     </DetailSection>

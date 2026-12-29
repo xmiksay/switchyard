@@ -11,13 +11,24 @@
 // this needs is confined to `cell()` below instead.
 import type { Column } from "@/lib/table";
 
-defineProps<{
+// `onRowClick` is a prop rather than an emit so the table knows whether anyone listens: a table
+// nobody opens rows of must not look clickable.
+const props = defineProps<{
   columns: Column[];
   rows: T[];
   rowKey: (row: T) => string;
+  onRowClick?: (row: T) => void;
+  /** Which rows open something; every row when absent. */
+  rowClickable?: (row: T) => boolean;
 }>();
 
-const emit = defineEmits<{ rowClick: [row: T] }>();
+function clickable(row: T): boolean {
+  return props.onRowClick !== undefined && (props.rowClickable?.(row) ?? true);
+}
+
+function open(row: T): void {
+  if (clickable(row)) props.onRowClick?.(row);
+}
 
 function cell(row: T, key: string): unknown {
   return (row as Record<string, unknown>)[key];
@@ -43,8 +54,11 @@ function cell(row: T, key: string): unknown {
         <tr
           v-for="row in rows"
           :key="rowKey(row)"
-          class="cursor-pointer border-b border-border last:border-b-0 hover:bg-surface-raised"
-          @click="emit('rowClick', row)"
+          class="border-b border-border last:border-b-0"
+          :class="clickable(row) ? 'cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none' : ''"
+          :tabindex="clickable(row) ? 0 : undefined"
+          @click="open(row)"
+          @keydown.enter.self="open(row)"
         >
           <td v-for="col in columns" :key="col.key" class="px-3 py-2 align-top" :class="col.class">
             <slot :name="`cell-${col.key}`" :row="row" :value="cell(row, col.key)">

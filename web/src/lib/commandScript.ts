@@ -62,3 +62,11 @@ export function asPackParams(params: PackCommandParam[]): PackParam[] {
     position: i,
   }));
 }
+
+/** The editor's text as script lines: one per line, trailing blank lines dropped (a blank line
+ * inside stays, so "line N is empty" points at the editor's line N). */
+export function scriptLines(text: string): string[] {
+  const lines = text.split("\n");
+  while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
+  return lines;
+}

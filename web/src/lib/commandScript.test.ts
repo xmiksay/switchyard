@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isReserved, scriptProblems } from "./commandScript";
+import { isReserved, scriptLines, scriptProblems } from "./commandScript";
 
 describe("scriptProblems", () => {
   it("accepts a plain command", () => {
@@ -29,5 +29,12 @@ describe("scriptProblems", () => {
     expect(isReserved("ld_preload")).toBe(true);
     expect(isReserved("home")).toBe(true);
     expect(isReserved("name")).toBe(false);
+  });
+});
+
+describe("scriptLines", () => {
+  it("splits the editor's text into lines, dropping trailing blank ones", () => {
+    expect(scriptLines("echo a\n\necho b\n\n  \n")).toEqual(["echo a", "", "echo b"]);
+    expect(scriptLines("")).toEqual([]);
   });
 });

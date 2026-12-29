@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// New/edit form for a skill (Fáze 7): its description, the SKILL.md body and its files (JSON of
-// path → text). A space skill is a draft until approved.
+// New/edit form for a skill (Fáze 7): its description, the SKILL.md body and its files (YAML or
+// JSON of path → text). A space skill is a draft until approved.
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
@@ -15,7 +15,9 @@ import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
+import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
+import { formatStructured } from "@/lib/structured";
+import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
@@ -36,7 +38,7 @@ onMounted(async () => {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
       form.value = { description: existing.description, body: existing.body, files: existing.files ?? {} };
-      filesText.value = JSON.stringify(existing.files ?? {}, null, 2);
+      filesText.value = formatStructured(existing.files ?? {});
       scope.value = existing.scope;
     }
     loading.value = false;
@@ -97,10 +99,10 @@ async function submit(apply = false): Promise<void> {
         </div>
       </DetailSection>
       <DetailSection title="SKILL.md body">
-        <textarea v-model="form.body" rows="12" class="font-mono" :class="textareaClass" />
+        <CodeEditor v-model="form.body" lang="markdown" :rows="12" label="SKILL.md body" />
       </DetailSection>
-      <DetailSection title="files (JSON: relative path → text)">
-        <textarea v-model="filesText" rows="6" class="font-mono" :class="textareaClass" />
+      <DetailSection title="files (YAML or JSON: relative path → text)">
+        <CodeEditor v-model="filesText" lang="structured" :rows="6" label="files" />
       </DetailSection>
       <div><button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save" }}</button>
         <button v-if="canApply" type="button" :disabled="submitting" :class="primaryButtonClass" @click="submit(true)">save and approve</button></div>

@@ -214,7 +214,7 @@ Definitions, each in one scope, plus identity, grants, tokens and audit.
 | `plugin` (F5) | An installed built-in plugin, space only (`ck_plugins_space_only`): `version`, the `manifest` YAML, non-secret `params`, `status` (`installed` / `uninstalling`). Provenance is `versions.source_plugin_id` (outside the hash, inherited), copied to the live rows' `source_plugin_id` (`RESTRICT`) on materialization; hooks carry it directly. |
 | `scope_var` (F12) | A secret `NAME = value` of the space or one user's personal space (`scope_vars`, m0016): unique per scope (`NULLS NOT DISTINCT`), `value` sealed (AAD `scope_vars\0value\0<id>`), `updated_by`/`updated_at`; not versioned (space: `admin`; personal: owner). A command, an agent or a setup `run` step names the ones its process gets in `vars`; only that definition's own scope is read. |
 | `hook` (F3) | `POST /hooks/{slug}`: the target script (`script_id`, `SET NULL` on delete → broken), `verify` (jsonb preset document), sealed `secret` (AAD `hooks\0secret\0<id>`), limits (`max_payload_bytes`, `max_concurrent`, `max_pending`, `max_attempts`), `enabled`, stored `problems`, `source_plugin_id`; `verify.challenge` answers a verified URL handshake (F5/O2). Not versioned. `hook_deliveries`: the dispatcher's queue and history (`UNIQUE (hook_id, delivery_id)` = dedupe, plus the partial `UNIQUE (hook_id, body_sha256)` for a hook whose signature covers no timestamp — Rozhodnutí 3/O5; only allowlisted headers). `hook_seen_bodies (hook_id, body_sha256, first_seen)`: a purged delivery's body fingerprint, so retention does not reopen replay (Fáze H); a new secret clears it. |
-| `schedule` (F3) | Cron (5 fields) + IANA zone, target script, static `args`, `next_run_at` (set exactly while enabled), `problems`. `schedule_firings`: each due time once (`started` / `skipped` / `missed` / `refused` / `manual`). |
+| `schedule` (F3) | Cron (5 fields) + IANA zone, target script, static `args`, `next_run_at` (set exactly while enabled), `problems`. `schedule_firings`: each due time once (`started` / `skipped` / `missed` / `refused` / `manual`). The API's firing and delivery rows add their run's `run_status` / `run_outcome` (`RunStore::states`, one query per page; `null` without a run). |
 
 Tags are labels for finding things; they select nothing. Deleting an instance or script an
 endpoint lists, an authorization an instance uses, or an external app an authorization uses is
@@ -391,6 +391,20 @@ definitions are mutable and last-write-wins, and the run's snapshot is their rec
   (`composables/useLatestLoad`: the latest load wins, a quiet one never overtakes a load the user
   started) re-read on mount and on return (`useRefreshOnReturn`). Return refreshes are background
   reads (`api::inBackground`): a `401` there fails quietly instead of redirecting to `/login`.
+- **The SPA shows structured data as YAML and edits code in CodeMirror** (#50).
+  `components/code/DataViewer` renders every JSON value (a run's args, value and snapshot, schemas,
+  plans, test results, the change-set diff) as YAML by default — `lib/yaml`, an own emitter:
+  key-sorted like the server's JSON, multi-line strings as literal block scalars, every string a
+  YAML 1.1/1.2 reader could take for something else quoted — with a JSON toggle remembered per
+  browser (`composables/useDataFormat`, `localStorage` guarded) and copy as JSON. A run's
+  stdout/stderr and an agent's final text (parsed when it is JSON) show as text
+  (`components/code/ExecView`), a non-JSON upstream body as text (`BodyViewer`). Highlighting is
+  highlight.js core with Rust (for Rune), bash, YAML, JSON and Markdown, loaded lazily
+  (`lib/highlight`); purely presentational — masking stays the server's. Code and structured
+  fields are `components/code/CodeEditor`: CodeMirror 6 in lazy chunks (`lib/editor/codemirror`,
+  one chunk per grammar), a plain textarea until it loads and under vitest. A structured field
+  takes YAML or JSON (`lib/structured::parseStructured`, JSON first, then YAML 1.2 core) and the
+  API always gets JSON.
 - **Plans are cached, registries are not.** A client calls `tools/list` on every session start;
   rebuilding a plan each time means re-querying, re-compiling every template and re-generating
   every schema. The cache is keyed on a `meta.definitions_generation` counter.

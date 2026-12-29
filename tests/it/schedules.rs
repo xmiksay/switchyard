@@ -142,6 +142,34 @@ async fn an_overlapping_firing_is_skipped_also_for_run_now() -> Result<()> {
     assert_eq!(status, StatusCode::CONFLICT);
 
     first.started[0].wait(None).await.expect("ended");
+    // The started firing shows how its run came out; a skipped one has no run.
+    let (status, rows) = w
+        .json(
+            Method::GET,
+            "/api/schedules/slowly/firings",
+            None,
+            Some(&w.admin_cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rows:?}");
+    let rows = rows.as_array().expect("a list");
+    let started = rows
+        .iter()
+        .find(|f| f["status"] == "started")
+        .expect("started");
+    assert_eq!(
+        (&started["run_status"], &started["run_outcome"]),
+        (&json!("succeeded"), &json!("ok"))
+    );
+    let skipped = rows
+        .iter()
+        .find(|f| f["status"] == "skipped")
+        .expect("skipped");
+    assert_eq!(
+        (&skipped["run_status"], &skipped["run_outcome"]),
+        (&Value::Null, &Value::Null)
+    );
     let (status, body) = w
         .json(
             Method::POST,

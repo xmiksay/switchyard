@@ -13,7 +13,7 @@ import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
 import ParamTable from "@/components/ParamTable.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 import BudgetsSummary from "@/components/BudgetsSummary.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
@@ -106,7 +106,7 @@ async function remove(apply = false): Promise<void> {
     </DetailSection>
 
     <DetailSection v-if="call.body_template !== undefined" title="body template">
-      <JsonViewer :value="call.body_template" />
+      <DataViewer :value="call.body_template" />
     </DetailSection>
 
     <DetailSection title="parameters">
@@ -159,7 +159,7 @@ async function remove(apply = false): Promise<void> {
           <BudgetsSummary :budgets="exp.tool.budgets" />
           <div class="mt-2">
             <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">generated input schema</div>
-            <JsonViewer :value="exp.tool.input_schema" />
+            <DataViewer :value="exp.tool.input_schema" />
           </div>
         </div>
       </div>

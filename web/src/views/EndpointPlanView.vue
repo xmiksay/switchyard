@@ -9,7 +9,7 @@ import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
 import BudgetsSummary from "@/components/BudgetsSummary.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import type { ToolView } from "@/api";
@@ -97,7 +97,7 @@ onMounted(load);
           <BudgetsSummary :budgets="tool.budgets" />
           <div class="mt-2">
             <div class="mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">input schema</div>
-            <JsonViewer :value="tool.input_schema" />
+            <DataViewer :value="tool.input_schema" />
           </div>
         </div>
       </div>

@@ -10,7 +10,9 @@ import { runTone } from "@/lib/tone";
 import ArgsForm from "@/components/form/ArgsForm.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import JsonViewer from "@/components/JsonViewer.vue";
+import DataViewer from "@/components/code/DataViewer.vue";
+import ExecView from "@/components/code/ExecView.vue";
+import CodeBlock from "@/components/code/CodeBlock.vue";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 
 const props = defineProps<{ command: CommandView }>();
@@ -62,11 +64,9 @@ async function run(): Promise<void> {
         script and environment (nothing ran)
       </div>
       <template v-if="preview.ok">
-        <pre class="font-mono text-xs whitespace-pre-wrap text-ink"><template v-for="(line, i) in preview.script" :key="i">$ {{ line }}
-</template></pre>
-        <ul class="mt-2 flex flex-col gap-0.5 font-mono text-xs text-ink-dim">
-          <li v-for="(v, k) in preview.env" :key="k">{{ k }}={{ JSON.stringify(v) }}</li>
-        </ul>
+        <CodeBlock :code="preview.script.join('\n')" lang="shell" />
+        <div class="mt-2 mb-1 text-[10px] tracking-[0.15em] text-ink-faint uppercase">environment</div>
+        <DataViewer :value="preview.env" />
         <p class="mt-1 text-xs text-ink-faint">
           runner labels: {{ preview.runner.labels.join(", ") || "any runner of its scope" }}
         </p>
@@ -84,18 +84,8 @@ async function run(): Promise<void> {
       </div>
       <p v-if="result.error" class="text-xs text-error">{{ result.error }}</p>
       <div class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">result ($SY_RESULT)</div>
-      <JsonViewer :value="result.value ?? null" />
-      <template v-if="result.exec">
-        <div class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">
-          stdout<span v-if="result.exec.truncated?.stdout"> · truncated</span>
-        </div>
-        <pre class="max-h-64 overflow-auto bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{{ result.exec.stdout }}</pre>
-        <div class="text-[10px] tracking-[0.15em] text-ink-faint uppercase">
-          stderr<span v-if="result.exec.truncated?.stderr"> · truncated</span>
-        </div>
-        <pre class="max-h-64 overflow-auto bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{{ result.exec.stderr }}</pre>
-      </template>
-      <JsonViewer v-if="result.exec" :value="result.exec" />
+      <DataViewer :value="result.value ?? null" />
+      <ExecView v-if="result.exec" :exec="result.exec" />
     </div>
   </div>
 </template>

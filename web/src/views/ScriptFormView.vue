@@ -27,6 +27,8 @@ import { slugError } from "@/lib/slug";
 import { accessTone, declaredAccess } from "@/lib/tone";
 import StatusPill from "@/components/StatusPill.vue";
 import { parseJsonField } from "@/lib/agents";
+import { formatStructured } from "@/lib/structured";
+import CodeEditor from "@/components/code/CodeEditor.vue";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { Access, ScopeKind } from "@/api";
 
@@ -72,13 +74,15 @@ onMounted(async () => {
       // Absent on the wire means write; keep it explicit so a read → write edit sends "write".
       form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
-      schemaText.value = JSON.stringify(existing.output_schema, null, 2);
+      schemaText.value = formatStructured(existing.output_schema);
     }
     loading.value = false;
   } else {
     form.value = blank();
   }
 });
+
+const SOURCE_PLACEHOLDER = 'let listing = api("crm", "list", #{}).await?;\n#{ "count": listing.len() }';
 
 // The output contract is mandatory (Fáze 11); `{}` (or `true`) accepts any value.
 const schemaText = ref("{}");
@@ -221,12 +225,12 @@ async function submit(apply = false): Promise<void> {
       </DetailSection>
 
       <DetailSection title="source">
-        <textarea
+        <CodeEditor
           v-model="form.source"
-          rows="16"
-          spellcheck="false"
-          :class="textareaClass + ' font-mono'"
-          placeholder="let listing = api(&quot;list&quot;, #{}).await?;&#10;#{ &quot;count&quot;: listing.len() }"
+          lang="rune"
+          :rows="16"
+          label="source"
+          :placeholder="SOURCE_PLACEHOLDER"
         />
       </DetailSection>
 
@@ -241,10 +245,10 @@ async function submit(apply = false): Promise<void> {
 
       <DetailSection title="output schema">
         <p class="mb-3 text-xs text-ink-dim">
-          A JSON Schema the script's value must conform to at the end of a run — a mismatch fails the run
+          A JSON Schema (as YAML or JSON) the script's value must conform to at the end of a run — a mismatch fails the run
           (`output_schema_violation`). A schema with `"type": "object"` becomes the tool's MCP `outputSchema`. `{}` accepts any value.
         </p>
-        <textarea v-model="schemaText" rows="6" spellcheck="false" class="font-mono" :class="textareaClass" />
+        <CodeEditor v-model="schemaText" lang="structured" :rows="6" label="output schema" />
       </DetailSection>
 
       <DetailSection title="own budget">

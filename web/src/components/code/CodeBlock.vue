@@ -1,15 +1,30 @@
 <script setup lang="ts">
-// Plain-text source display (Rune script bodies) — JsonViewer's layout without the JSON-specific
-// bits. A script's source is untrusted content in the sense `pack::mod`'s doc means (review it
-// before trusting it), not something to syntax-highlight here.
+// Read-only source (a Rune script, shell lines, a prompt): highlighted, copyable, collapsed when
+// long. A script's source is untrusted content in the sense `pack::mod`'s doc means — this only
+// colours it.
 import { computed, ref } from "vue";
 import { useClipboard } from "@/composables/useClipboard";
+import type { CodeLang } from "@/lib/highlight";
+import HighlightedPre from "./HighlightedPre.vue";
 
-const props = withDefaults(defineProps<{ code: string; lang?: string; collapseAfterLines?: number }>(), {
+/** The label shown; the grammar follows from it. */
+export type CodeLabel = "rune" | "shell" | "yaml" | "json" | "markdown" | "text";
+
+const GRAMMAR: Record<CodeLabel, CodeLang> = {
+  rune: "rust",
+  shell: "bash",
+  yaml: "yaml",
+  json: "json",
+  markdown: "markdown",
+  text: "text",
+};
+
+const props = withDefaults(defineProps<{ code: string; lang?: CodeLabel; collapseAfterLines?: number }>(), {
   lang: "rune",
   collapseAfterLines: 24,
 });
 
+const segments = computed(() => [{ text: props.code, lang: GRAMMAR[props.lang] }]);
 const lineCount = computed(() => props.code.split("\n").length);
 const expanded = ref(false);
 const { copied, copy: copyText } = useClipboard();
@@ -27,10 +42,10 @@ const { copied, copy: copyText } = useClipboard();
         {{ copied ? "copied" : "copy" }}
       </button>
     </div>
-    <pre
-      class="overflow-x-auto p-2 text-xs leading-relaxed text-ink"
+    <HighlightedPre
+      :segments="segments"
       :class="!expanded && lineCount > collapseAfterLines ? 'max-h-80 overflow-y-hidden' : ''"
-    >{{ code }}</pre>
+    />
     <button
       v-if="lineCount > collapseAfterLines"
       type="button"

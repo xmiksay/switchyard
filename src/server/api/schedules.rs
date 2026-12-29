@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::model::{ScheduleDef, TriggerKind};
 use crate::server::state::AppState;
 use crate::server::triggers::scheduler::start;
-use crate::store::{FiringRecord, FiringStatus, ScheduleWrite};
+use crate::store::{FiringRecord, FiringStatus, RunOutcome, RunState, ScheduleWrite};
 use crate::trigger::cron;
 
 use super::triggers::{self, Proposed, TriggerHead};
@@ -226,16 +226,22 @@ pub struct FiringView {
     fired_at: String,
     status: String,
     run_id: Option<Uuid>,
+    /// The started run's lifecycle state; `None` without a run (or once it was purged).
+    run_status: Option<RunState>,
+    /// The started run's outcome; `None` until it finished, or without a run.
+    run_outcome: Option<RunOutcome>,
     error: Option<String>,
 }
 
-fn firing_view(f: &FiringRecord) -> FiringView {
+fn firing_view(f: &FiringRecord, run: Option<(RunState, Option<RunOutcome>)>) -> FiringView {
     FiringView {
         id: f.id,
         scheduled_for: f.scheduled_for.to_rfc3339(),
         fired_at: f.fired_at.to_rfc3339(),
         status: f.status.clone(),
         run_id: f.run_id,
+        run_status: run.map(|r| r.0),
+        run_outcome: run.and_then(|r| r.1),
         error: f.error.clone(),
     }
 }
@@ -253,7 +259,12 @@ async fn firings(
         .firings(s.id, 100)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(rows.iter().map(firing_view).collect()))
+    let runs = triggers::run_states(&state, rows.iter().filter_map(|f| f.run_id)).await?;
+    Ok(Json(
+        rows.iter()
+            .map(|f| firing_view(f, f.run_id.and_then(|id| runs.get(&id).copied())))
+            .collect(),
+    ))
 }
 
 /// "Run now": a `manual` firing, under the overlap rule (a still running previous run makes it
