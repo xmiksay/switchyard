@@ -23,7 +23,7 @@ import PaginationEditor from "@/components/form/PaginationEditor.vue";
 import InputSchemaPreview from "@/components/form/InputSchemaPreview.vue";
 import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
-import { formatStructured, parseStructured } from "@/lib/structured";
+import { formatStructured, parseStructured, structuredError } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { ScopeKind } from "@/api";
@@ -115,26 +115,28 @@ const pathMismatch = computed(() => {
   return JSON.stringify(a) !== JSON.stringify(b);
 });
 
-/** False on a parse error, which the body template's editor already shows under it. */
-function syncBodyTemplate(): boolean {
+/** The body template's parse error, or null once `form.body_template` holds its value. */
+function syncBodyTemplate(): string | null {
   const text = bodyTemplateText.value.trim();
   if (text.length === 0) {
     form.value.body_template = undefined;
-    return true;
+    return null;
   }
   const parsed = parseStructured(text);
-  if ("error" in parsed) return false;
+  if ("error" in parsed) return structuredError("body template", parsed.error);
   form.value.body_template = parsed.value;
-  return true;
+  return null;
 }
 
 /** "Save and approve" (Fáze H): an approver while four eyes are off, for a space object. */
 const canApply = computed(() => Boolean(session.me?.can_apply) && scope.value === "space");
 
 async function submit(apply = false): Promise<void> {
-  if (slugProblem.value || !syncBodyTemplate()) return;
+  if (slugProblem.value) return;
+  const bodyProblem = syncBodyTemplate();
+  errors.value = bodyProblem ? [bodyProblem] : [];
+  if (bodyProblem) return;
   submitting.value = true;
-  errors.value = [];
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });

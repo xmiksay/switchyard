@@ -1,7 +1,7 @@
 // The CodeMirror 6 editor behind components/code/CodeEditor.vue (#50). Only ever loaded through a
 // dynamic import, so it and the grammars stay out of the main bundle; each grammar is a chunk of
 // its own, loaded for the field that needs it.
-import { EditorState, type Extension } from "@codemirror/state";
+import { Annotation, EditorState, Transaction, type Extension, type TransactionSpec } from "@codemirror/state";
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
@@ -87,6 +87,20 @@ const theme = (minLines: number) =>
     { dark: true },
   );
 
+/** Marks a value set from outside (a form loaded from a fetch): not the user's edit. */
+const external = Annotation.define<boolean>();
+
+/** The transaction that puts `value` in the editor from outside, or null when it is already there.
+ * It stays out of undo history (Ctrl+Z right after a load must not empty the field) and is not
+ * reported back as a change. */
+export function externalSet(state: EditorState, value: string): TransactionSpec | null {
+  if (value === state.doc.toString()) return null;
+  return {
+    changes: { from: 0, to: state.doc.length, insert: value },
+    annotations: [Transaction.addToHistory.of(false), external.of(true)],
+  };
+}
+
 export async function mountEditor(parent: HTMLElement, opts: EditorOptions): Promise<EditorHandle> {
   const lang = await language(opts.lang);
   const view = new EditorView({
@@ -110,16 +124,15 @@ export async function mountEditor(parent: HTMLElement, opts: EditorOptions): Pro
         opts.placeholder ? placeholder(opts.placeholder) : [],
         EditorView.contentAttributes.of(opts.label ? { "aria-label": opts.label } : {}),
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) opts.onChange(u.state.doc.toString());
+          if (u.docChanged && !u.transactions.every((t) => t.annotation(external))) opts.onChange(u.state.doc.toString());
         }),
       ],
     }),
   });
   return {
     setValue(value: string) {
-      if (value !== view.state.doc.toString()) {
-        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
-      }
+      const spec = externalSet(view.state, value);
+      if (spec) view.dispatch(spec);
     },
     destroy: () => view.destroy(),
   };

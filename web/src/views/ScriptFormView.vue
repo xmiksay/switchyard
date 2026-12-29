@@ -26,8 +26,7 @@ import { checkboxClass, fieldClass, ghostButtonClass, primaryButtonClass, textar
 import { slugError } from "@/lib/slug";
 import { accessTone, declaredAccess } from "@/lib/tone";
 import StatusPill from "@/components/StatusPill.vue";
-import { parseJsonField } from "@/lib/agents";
-import { formatStructured } from "@/lib/structured";
+import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { Access, ScopeKind } from "@/api";

@@ -8,7 +8,7 @@ import { errorMessages, ApiError, hooksApi } from "@/api";
 import type { DeliveryView, ScriptTestResult } from "@/api";
 import { runTone } from "@/lib/tone";
 import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
-import { parseStructured } from "@/lib/structured";
+import { parseStructured, structuredError } from "@/lib/structured";
 import { replayHeaders } from "@/lib/replayHeaders";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 import DataViewer from "@/components/code/DataViewer.vue";
@@ -27,7 +27,7 @@ const result = ref<ScriptTestResult | null>(null);
 
 function parseBody(text: string): unknown {
   const r = parseStructured(text);
-  if ("error" in r) throw new ApiError(400, [`body is not valid YAML or JSON: ${r.error.message}`]);
+  if ("error" in r) throw new ApiError(400, [structuredError("body", r.error)]);
   return r.value;
 }
 

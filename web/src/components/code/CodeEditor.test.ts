@@ -34,14 +34,12 @@ describe("CodeEditor", () => {
     expect(handle.setValue).toHaveBeenLastCalledWith("typed");
   });
 
-  it("edits the value in the textarea fallback and marks a parse error once the parser is loaded", async () => {
+  it("edits the value in the textarea fallback", async () => {
     const w = mount(CodeEditor, { props: { modelValue: "a: 1", lang: "structured" } });
+    expect((w.find("textarea").element as HTMLTextAreaElement).value).toBe("a: 1");
     await w.find("textarea").setValue("a: [");
     expect(w.emitted("update:modelValue")?.at(-1)).toEqual(["a: ["]);
-    await w.setProps({ modelValue: "a: [" });
-    await vi.waitFor(() => expect(w.find("[role=alert]").exists()).toBe(true));
-    expect(w.find("[role=alert]").text()).toMatch(/not valid YAML or JSON — line 1/);
-    await w.setProps({ modelValue: "a: 1" });
-    expect(w.find("[role=alert]").exists()).toBe(false);
+    await w.setProps({ modelValue: "loaded" });
+    expect((w.find("textarea").element as HTMLTextAreaElement).value).toBe("loaded");
   });
 });

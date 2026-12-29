@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { toYaml, toYamlSegments } from "./yaml";
+import { compareKeys, toYaml, toYamlSegments } from "./yaml";
 
 /** What a YAML 1.1 reader would also have to see as a string: parse with both schemas. */
 function roundTrips(value: unknown): void {
@@ -21,6 +21,14 @@ describe("toYaml", () => {
     expect(toYaml({ b: 1, a: { d: [{ z: 1, x: 2 }], c: true } })).toBe(
       "a:\n  c: true\n  d:\n    - x: 2\n      z: 1\nb: 1\n",
     );
+  });
+
+  it("sorts keys by UTF-8 bytes like serde's BTreeMap, not by UTF-16 code units", () => {
+    const astral = "\u{1F600}";
+    const privateUse = "\uE000";
+    expect(Object.keys(parse(toYaml({ [astral]: 1, [privateUse]: 2, ab: 3, a: 4 })))).toEqual(["a", "ab", privateUse, astral]);
+    expect([astral, privateUse].sort(compareKeys)).toEqual([privateUse, astral]);
+    expect(["ab", "a", ""].sort(compareKeys)).toEqual(["", "a", "ab"]);
   });
 
   it("quotes every string a reader could take for something else", () => {

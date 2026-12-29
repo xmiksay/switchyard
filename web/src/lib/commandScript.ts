@@ -15,21 +15,52 @@ export function isReserved(name: string): boolean {
   return RESERVED.has(upper) || upper.startsWith("SY_") || upper.startsWith("LD_");
 }
 
-/** Every problem the server would refuse the script / params / variables / labels for. */
-export function scriptProblems(
-  script: string[],
+const MAX_LINES = 200;
+const MAX_LINE_BYTES = 4096;
+const NO_LINES = "the script needs at least one line";
+const tooLong = (n: number) => `line ${n} is longer than ${MAX_LINE_BYTES} bytes`;
+const bytes = (line: string) => new TextEncoder().encode(line).length;
+
+/** The problems of a script kept as a list (one row per item), numbered by row. */
+export function scriptItemProblems(script: string[]): string[] {
+  const problems: string[] = [];
+  if (script.length === 0) problems.push(NO_LINES);
+  if (script.length > MAX_LINES) problems.push(`at most ${MAX_LINES} lines`);
+  script.forEach((line, i) => {
+    if (!line.trim()) problems.push(`line ${i + 1} is empty`);
+    if (bytes(line) > MAX_LINE_BYTES) problems.push(tooLong(i + 1));
+  });
+  return problems;
+}
+
+/** The problems of a script edited as text, numbered by editor line. Blank lines are dropped by
+ * `scriptLines`, so they are no problem. */
+export function scriptTextProblems(text: string): string[] {
+  const lines = text.split("\n");
+  const kept = lines.filter((l) => l.trim() !== "").length;
+  const problems: string[] = [];
+  if (kept === 0) problems.push(NO_LINES);
+  if (kept > MAX_LINES) problems.push(`at most ${MAX_LINES} lines`);
+  lines.forEach((line, i) => {
+    if (bytes(line) > MAX_LINE_BYTES) problems.push(tooLong(i + 1));
+  });
+  return problems;
+}
+
+/** A script with an item spanning lines (a heredoc, a multi-line `if … fi`): one line per item in
+ * a text editor would split it, so it is edited as a list. */
+export function hasMultiLineItem(script: string[]): boolean {
+  return script.some((line) => line.includes("\n"));
+}
+
+/** Every problem the server would refuse the params / variables / labels for. */
+export function variableProblems(
   params: PackCommandParam[],
   env: Record<string, string>,
   vars: string[],
   labels: string[],
 ): string[] {
   const problems: string[] = [];
-  if (script.length === 0) problems.push("the script needs at least one line");
-  if (script.length > 200) problems.push("at most 200 lines");
-  script.forEach((line, i) => {
-    if (!line.trim()) problems.push(`line ${i + 1} is empty`);
-    if (new TextEncoder().encode(line).length > 4096) problems.push(`line ${i + 1} is longer than 4096 bytes`);
-  });
   const seen = new Set<string>();
   for (const p of params) {
     if (!PARAM.test(p.name)) problems.push(`param ${p.name || "(empty)"} must match [A-Za-z_][A-Za-z0-9_]*`);

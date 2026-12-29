@@ -3,14 +3,11 @@
 // text it was written as (`007` stays `007`, `1.0` stays `1.0`); a null, list or map is refused,
 // since no header carries one.
 import { parse } from "yaml";
-import { parseStructured } from "./structured";
+import { parseStructured, structuredError } from "./structured";
 
 export function replayHeaders(text: string): { value: Record<string, string> } | { error: string } {
   const parsed = parseStructured(text);
-  if ("error" in parsed) {
-    const at = parsed.error.line ? ` at line ${parsed.error.line}` : "";
-    return { error: `headers: not valid YAML or JSON${at} (${parsed.error.message})` };
-  }
+  if ("error" in parsed) return { error: structuredError("headers", parsed.error) };
   const v = parsed.value;
   if (typeof v !== "object" || v === null || Array.isArray(v)) {
     return { error: "headers: must be a map of header name to value" };

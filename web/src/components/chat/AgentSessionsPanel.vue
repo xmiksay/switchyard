@@ -7,7 +7,7 @@ import { ApiError, agentSessionsApi } from "@/api";
 import type { SessionSummary } from "@/api";
 import StatusPill from "@/components/StatusPill.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import { parseJsonField } from "@/lib/agents";
+import { parseJsonField } from "@/lib/structured";
 import { formatCost } from "@/lib/format";
 import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
 import { useLatestLoad } from "@/composables/useLatestLoad";

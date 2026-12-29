@@ -2,7 +2,7 @@
 // New/edit form for a `PackCommand` (Fáze 4, Fáze 6): shell lines run as one `/bin/sh -e` script
 // on a runner the labels select. A space command is a draft until approved (the approval screen
 // names the runner labels); a personal one is saved at once and runs on its owner's runners.
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import { varsApi } from "@/api";
@@ -10,7 +10,7 @@ import type { Access, PackCommand, VarView } from "@/api";
 import { useCommandsStore } from "@/stores/commands";
 import { useSessionStore } from "@/stores/session";
 import type { ScopeKind } from "@/api";
-import { asPackParams, scriptLines, scriptProblems } from "@/lib/commandScript";
+import { asPackParams, variableProblems } from "@/lib/commandScript";
 import { imageProblems, runnerOf } from "@/lib/runnerImage";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -26,9 +26,9 @@ import { fieldClass, ghostButtonClass, primaryButtonClass, textareaClass } from 
 import { slugError } from "@/lib/slug";
 import { declaredAccess } from "@/lib/tone";
 import AccessField from "@/components/form/AccessField.vue";
-import { parseJsonField } from "@/lib/agents";
-import { formatStructured } from "@/lib/structured";
+import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
+import CommandScriptField from "@/components/form/CommandScriptField.vue";
 import type { SetupStep } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
@@ -40,7 +40,7 @@ const scope = ref<ScopeKind>(roles.includes("editor") || roles.includes("admin")
 
 function blank(): PackCommand {
   return {
-    script: [""],
+    script: [],
     params: [],
     env: {},
     vars: [],
@@ -65,7 +65,7 @@ const loading = ref(props.mode === "edit");
 const scopeVars = ref<VarView[]>([]);
 const available = computed(() => scopeVars.value.filter((v) => v.scope === scope.value).map((v) => v.name));
 const problems = computed(() => [
-  ...scriptProblems(form.value.script, form.value.params, form.value.env ?? {}, form.value.vars ?? [], form.value.runner.labels),
+  ...variableProblems(form.value.params, form.value.env ?? {}, form.value.vars ?? [], form.value.runner.labels),
   ...imageProblems(form.value.runner, scope.value),
 ]);
 const labelsText = computed({
@@ -113,17 +113,12 @@ const access = computed({
 
 const slugProblem = computed(() => (props.mode === "create" ? slugError(slugInput.value) : null));
 
-// The script as editor text; `form.script` is its lines.
-const scriptText = ref("");
-watch(scriptText, (t) => (form.value.script = scriptLines(t)));
-
 // Fáze 7: the output contract, setup steps and state keys, edited as YAML or JSON / lists.
 const schemaText = ref("{}");
 const setupText = ref("[]");
 const stateRead = ref<string[]>([]);
 const stateWrite = ref<string[]>([]);
 function loadContract(c: PackCommand): void {
-  scriptText.value = c.script.join("\n");
   schemaText.value = formatStructured(c.output_schema ?? {});
   setupText.value = formatStructured(c.setup ?? []);
   stateRead.value = [...(c.state?.read ?? [])];
@@ -211,7 +206,7 @@ async function submit(apply = false): Promise<void> {
           <code>$ line</code>. Parameters arrive only as environment variables of their name (<code>"$name"</code>) —
           never as text in the script. Blank lines are only separators and are dropped.
         </p>
-        <CodeEditor v-model="scriptText" lang="shell" :rows="8" label="script" placeholder="echo &quot;$name&quot;" />
+        <CommandScriptField v-model="form.script" />
         <ul v-if="problems.length" class="mt-2 flex flex-col gap-0.5 text-xs text-error">
           <li v-for="p in problems" :key="p">{{ p }}</li>
         </ul>

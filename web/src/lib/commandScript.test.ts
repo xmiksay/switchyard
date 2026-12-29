@@ -1,20 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { isReserved, scriptLines, scriptProblems } from "./commandScript";
+import { hasMultiLineItem, isReserved, scriptItemProblems, scriptLines, scriptTextProblems, variableProblems } from "./commandScript";
 
-describe("scriptProblems", () => {
+describe("script problems", () => {
   it("accepts a plain command", () => {
-    expect(scriptProblems(['dig +short "$name"'], [{ name: "name", type: "string" }], {}, [], ["linux"])).toEqual([]);
+    expect(scriptItemProblems(['dig +short "$name"'])).toEqual([]);
+    expect(scriptTextProblems('dig +short "$name"\n')).toEqual([]);
+    expect(variableProblems([{ name: "name", type: "string" }], {}, [], ["linux"])).toEqual([]);
   });
 
-  it("flags empty scripts, bad and shadowed params, reserved variables and bad labels", () => {
-    const p = scriptProblems(
-      ["", "ok"],
+  it("numbers a list's problems by row and a text's by editor line, blank lines being no problem", () => {
+    expect(scriptItemProblems(["", "ok"])).toContain("line 1 is empty");
+    expect(scriptTextProblems(`\n\necho a\n${"x".repeat(4097)}`)).toEqual(["line 4 is longer than 4096 bytes"]);
+  });
+
+  it("asks for a line the same way whether the editor is empty, blank or the list has none", () => {
+    for (const p of [scriptTextProblems(""), scriptTextProblems(" \n\t\n"), scriptItemProblems([])]) {
+      expect(p).toEqual(["the script needs at least one line"]);
+    }
+  });
+
+  it("knows a script with an item spanning lines", () => {
+    expect(hasMultiLineItem(["echo a", "cat <<EOF\na\nEOF"])).toBe(true);
+    expect(hasMultiLineItem(["echo a"])).toBe(false);
+  });
+
+  it("flags bad and shadowed params, reserved variables and bad labels", () => {
+    const p = variableProblems(
       [{ name: "TOKEN", type: "string" }, { name: "PATH", type: "string" }, { name: "1x", type: "string" }],
       { SY_X: "v", TOKEN: "x" },
       ["TOKEN", "lower"],
       ["Bad Label"],
     );
-    expect(p.some((e) => e.includes("line 1 is empty"))).toBe(true);
     expect(p.some((e) => e.includes("TOKEN has the name"))).toBe(true);
     expect(p.some((e) => e.includes("PATH is a reserved"))).toBe(true);
     expect(p.some((e) => e.includes("1x must match"))).toBe(true);
@@ -22,7 +38,6 @@ describe("scriptProblems", () => {
     expect(p.some((e) => e.includes("vars: TOKEN is also set"))).toBe(true);
     expect(p.some((e) => e.includes("variable lower must match"))).toBe(true);
     expect(p.some((e) => e.includes("runner label"))).toBe(true);
-    expect(scriptProblems([], [], {}, [], [])).toContain("the script needs at least one line");
   });
 
   it("knows the reserved names in any case", () => {

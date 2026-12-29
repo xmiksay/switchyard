@@ -2,11 +2,11 @@
 // A code editor field (#50): CodeMirror 6 — line numbers, highlighting, Tab indentation, a YAML/
 // JSON field's parse errors marked — loaded lazily, so the main bundle never carries it. Until it
 // arrives (or if it fails to load, or under vitest's jsdom) the same value is edited in a plain
-// textarea, which is also what a component test types into.
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+// textarea, which is also what a component test types into. A form reports a field's parse error
+// itself on submit; the editor's lint marker is the only one shown while typing.
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { textareaClass } from "@/lib/formStyle";
 import type { EditorLang } from "@/lib/editor/lang";
-import type { parseStructured } from "@/lib/structured";
 import type { EditorHandle } from "@/lib/editor/codemirror";
 
 const props = withDefaults(
@@ -20,14 +20,7 @@ const ready = ref(false);
 let editor: EditorHandle | null = null;
 let gone = false;
 
-// The YAML/JSON parser (~100 kB) comes with the field that needs it, not with every route that
-// only shows data; the editor chunk shares it.
-const parser = shallowRef<typeof parseStructured | null>(null);
-
 onMounted(async () => {
-  if (props.lang === "structured") {
-    import("@/lib/structured").then((m) => (parser.value = m.parseStructured)).catch(() => undefined);
-  }
   if (import.meta.env.MODE === "test") return;
   try {
     const { mountEditor } = await import("@/lib/editor/codemirror");
@@ -60,14 +53,6 @@ watch(
   () => props.modelValue,
   (v) => editor?.setValue(v),
 );
-
-/** A YAML/JSON field's parse error, shown under it (the form still checks its shape on save). */
-const problem = computed(() => {
-  if (props.lang !== "structured" || props.modelValue.trim() === "" || !parser.value) return null;
-  const r = parser.value(props.modelValue);
-  if (!("error" in r)) return null;
-  return r.error.line ? `line ${r.error.line}: ${r.error.message}` : r.error.message;
-});
 </script>
 
 <template>
@@ -83,6 +68,5 @@ const problem = computed(() => {
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
     />
     <div v-show="ready" ref="host" />
-    <p v-if="problem" class="mt-1 text-xs text-error" role="alert">not valid YAML or JSON — {{ problem }}</p>
   </div>
 </template>

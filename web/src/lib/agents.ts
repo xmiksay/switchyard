@@ -1,27 +1,5 @@
-// The agent and command forms' structured fields (Fáze 7): an output schema, setup steps, subagents
-// and skill files are edited as YAML or JSON text (#50); these parse them back with a message per
-// field instead of sending something the server would only refuse. The server is the authority.
+// The agent forms' helpers (Fáze 7). Structured fields parse with `parseJsonField` (lib/structured).
 import type { AgentSpec } from "@/api";
-import { parseStructured } from "./structured";
-
-/** `text` (YAML or JSON) as a JSON value of the wanted shape, or the problem. A `schema` is a JSON
- * Schema: an object or a boolean (`true` accepts anything, `false` nothing). */
-export function parseJsonField<T>(
-  label: string,
-  text: string,
-  shape: "object" | "array" | "schema",
-): { value: T } | { error: string } {
-  const parsed = parseStructured(text);
-  if ("error" in parsed) {
-    const at = parsed.error.line ? ` at line ${parsed.error.line}` : "";
-    return { error: `${label}: not valid YAML or JSON${at} (${parsed.error.message})` };
-  }
-  const value = parsed.value;
-  const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
-  const ok = shape === "array" ? Array.isArray(value) : isObject || (shape === "schema" && typeof value === "boolean");
-  const wanted = shape === "schema" ? "an object or boolean" : `an ${shape}`;
-  return ok ? { value: value as T } : { error: `${label}: must be ${wanted}` };
-}
 
 /** A new agent's starting point: valid once a model and runner labels are filled in. */
 export function blankAgent(): AgentSpec {

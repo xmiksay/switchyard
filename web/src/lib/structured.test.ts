@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatStructured, parseStructured } from "./structured";
-import { parseJsonField } from "./agents";
+import { formatStructured, parseJsonField, parseStructured, structuredError } from "./structured";
 import { setDataFormat } from "@/composables/useDataFormat";
 import { memoryStorage, throwingStorage } from "@/test/storage";
 
@@ -33,10 +32,37 @@ describe("parseStructured", () => {
     expect("error" in parseStructured("   ")).toBe(true);
   });
 
+  it("refuses a JSON number out of range rather than reading it as null", () => {
+    expect(parseStructured('{"max": 1e999}')).toEqual({ error: { message: "Infinity is not a JSON number" } });
+    expect(parseStructured("[1, -1e999]")).toEqual({ error: { message: "-Infinity is not a JSON number" } });
+    expect(parseStructured('{"max": 1e308}')).toEqual({ value: { max: 1e308 } });
+  });
+
   it("feeds the forms' shape check", () => {
     expect(parseJsonField("setup", "- run: make\n", "array")).toEqual({ value: [{ run: "make" }] });
     const bad = parseJsonField("schema", "a: [", "schema");
     expect("error" in bad && bad.error).toMatch(/^schema: not valid YAML or JSON at line/);
+  });
+
+  it("parses JSON fields by shape", () => {
+    expect(parseJsonField("schema", '{"type":"object"}', "object")).toEqual({ value: { type: "object" } });
+    expect(parseJsonField("setup", "[]", "array")).toEqual({ value: [] });
+    expect("error" in parseJsonField("schema", "[]", "object")).toBe(true);
+    expect("error" in parseJsonField("schema", "{", "object")).toBe(true);
+    expect("error" in parseJsonField("schema", "true", "object")).toBe(true);
+  });
+
+  it("accepts a boolean JSON Schema", () => {
+    expect(parseJsonField("schema", "true", "schema")).toEqual({ value: true });
+    expect(parseJsonField("schema", "false", "schema")).toEqual({ value: false });
+    expect(parseJsonField("schema", "{}", "schema")).toEqual({ value: {} });
+    expect(parseJsonField("schema", "[]", "schema")).toEqual({ error: "schema: must be an object or boolean" });
+    expect("error" in parseJsonField("schema", "null", "schema")).toBe(true);
+  });
+
+  it("words a parse error the same for every field", () => {
+    expect(structuredError("body", { message: "bad", line: 3 })).toBe("body: not valid YAML or JSON at line 3 (bad)");
+    expect(structuredError("headers", { message: "empty" })).toBe("headers: not valid YAML or JSON (empty)");
   });
 });
 

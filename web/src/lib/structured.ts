@@ -20,12 +20,14 @@ export type StructuredResult = { value: unknown } | { error: StructuredError };
 /** `text` as a JSON value, read as JSON or YAML. Empty text is an error, not `null`. */
 export function parseStructured(text: string): StructuredResult {
   if (text.trim() === "") return { error: { message: "empty" } };
+  let value: unknown;
   try {
-    return { value: JSON.parse(text) };
+    // `1e999` is valid JSON that parses to Infinity, which has no JSON form: checked below too.
+    value = JSON.parse(text);
+    return jsonValue(value);
   } catch {
     // Not JSON: read it as YAML below.
   }
-  let value: unknown;
   try {
     value = parse(text, { schema: "core", uniqueKeys: true, maxAliasCount: 100 });
   } catch (e) {
@@ -37,8 +39,34 @@ export function parseStructured(text: string): StructuredResult {
     }
     return { error: { message: e instanceof Error ? e.message : "parse error" } };
   }
+  return jsonValue(value);
+}
+
+function jsonValue(value: unknown): StructuredResult {
   const bad = nonJson(value);
   return bad ? { error: { message: bad } } : { value };
+}
+
+/** A structured field's parse error as one message, worded the same for every field. */
+export function structuredError(label: string, error: StructuredError): string {
+  const at = error.line ? ` at line ${error.line}` : "";
+  return `${label}: not valid YAML or JSON${at} (${error.message})`;
+}
+
+/** `text` (YAML or JSON) as a JSON value of the wanted shape, or the problem. A `schema` is a JSON
+ * Schema: an object or a boolean (`true` accepts anything, `false` nothing). */
+export function parseJsonField<T>(
+  label: string,
+  text: string,
+  shape: "object" | "array" | "schema",
+): { value: T } | { error: string } {
+  const parsed = parseStructured(text);
+  if ("error" in parsed) return { error: structuredError(label, parsed.error) };
+  const value = parsed.value;
+  const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
+  const ok = shape === "array" ? Array.isArray(value) : isObject || (shape === "schema" && typeof value === "boolean");
+  const wanted = shape === "schema" ? "an object or boolean" : `an ${shape}`;
+  return ok ? { value: value as T } : { error: `${label}: must be ${wanted}` };
 }
 
 /** Why a parsed YAML value has no JSON form, or null when it has one. */

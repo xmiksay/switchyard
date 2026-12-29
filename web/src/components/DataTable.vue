@@ -24,9 +24,9 @@ const props = defineProps<{
   rowLabel?: (row: T) => string;
 }>();
 
-// Only a table whose rows lead somewhere needs the router (a component test of the others may
-// mount them without one).
-const router = props.rowTo ? useRouter() : null;
+// Composables run unconditionally; a component test may mount a table without a router, where this
+// is undefined and only matters to a table whose rows lead somewhere.
+const router = useRouter() as ReturnType<typeof useRouter> | undefined;
 
 function target(row: T): string | null {
   return props.rowTo?.(row) ?? null;

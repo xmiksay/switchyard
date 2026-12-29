@@ -7,7 +7,7 @@ import { useRouter } from "vue-router";
 import { errorMessages, ApiError, agentsApi } from "@/api";
 import type { AgentPreview, AgentTestResult } from "@/api";
 import { canWrite } from "@/lib/scope";
-import { parseJsonField } from "@/lib/agents";
+import { parseJsonField } from "@/lib/structured";
 import { formatCost } from "@/lib/format";
 import { runTone } from "@/lib/tone";
 import { useSessionStore } from "@/stores/session";
@@ -43,7 +43,7 @@ const running = ref(false);
 onMounted(() => store.fetchOne(props.slug));
 
 function args() {
-  const vars = parseJsonField<Record<string, unknown>>("vars", varsText.value || "{}", "object");
+  const vars = parseJsonField<Record<string, unknown>>("vars", varsText.value.trim() || "{}", "object");
   if ("error" in vars) throw new Error(vars.error);
   return { prompt: prompt.value || undefined, skill: skill.value || undefined, vars: vars.value };
 }

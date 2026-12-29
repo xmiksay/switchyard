@@ -14,7 +14,7 @@ import StatusPill from "@/components/StatusPill.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import AccessChangeNote from "@/components/AccessChangeNote.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import { lineDiff, prettyData } from "@/lib/lineDiff";
+import { lineDiff, prettyData, visibleWhitespace } from "@/lib/lineDiff";
 import { useDataFormat } from "@/composables/useDataFormat";
 import FormatToggle from "@/components/code/FormatToggle.vue";
 import { objectRoute, runnerLabel, splitEntries, toolsDelta } from "@/lib/changes";
@@ -148,7 +148,11 @@ async function decide(decision: Decision): Promise<void> {
           :key="i"
         ><span
           :class="line.op === 'added' ? 'bg-ok/10 text-ok' : line.op === 'removed' ? 'bg-error/10 text-error' : 'text-ink-dim'"
-        >{{ line.op === "added" ? "+ " : line.op === "removed" ? "- " : "  " }}{{ line.text }}
+        >{{ line.op === "added" ? "+ " : line.op === "removed" ? "- " : "  "
+        }}<template v-for="(piece, j) in visibleWhitespace(line.text)" :key="j"
+          ><span v-if="piece.ws" class="text-ink-faint">{{ piece.text }}</span
+          ><template v-else>{{ piece.text }}</template></template
+        >
 </span></template></pre>
     </DetailSection>
 

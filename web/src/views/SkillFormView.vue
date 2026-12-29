@@ -7,7 +7,6 @@ import { errorMessages } from "@/api";
 import type { ScopeKind, SkillSpec } from "@/api";
 import { useSkillsStore } from "@/stores/agents";
 import { useSessionStore } from "@/stores/session";
-import { parseJsonField } from "@/lib/agents";
 import { slugError } from "@/lib/slug";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -16,7 +15,7 @@ import ErrorState from "@/components/ErrorState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
-import { formatStructured } from "@/lib/structured";
+import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();

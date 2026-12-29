@@ -1,7 +1,7 @@
 // A line diff for the approval screen: the longest common subsequence of two texts' lines, as
 // kept / removed / added rows. Hand-written (no dependency): definitions are small, and the
 // O(n·m) table is fine for the few hundred lines a pretty-printed definition has.
-import { toYaml } from "./yaml";
+import { compareKeys, toYaml } from "./yaml";
 
 export type DiffOp = "same" | "removed" | "added";
 
@@ -43,6 +43,26 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
+export interface DiffPiece {
+  text: string;
+  /** A tab or trailing space, drawn visibly: a whitespace-only change must not look unchanged. */
+  ws: boolean;
+}
+
+/** A diff line's text in pieces, with each tab shown as `→` and each trailing space as `·`. */
+export function visibleWhitespace(text: string): DiffPiece[] {
+  const body = text.replace(/ +$/, "");
+  const pieces: DiffPiece[] = [];
+  const push = (t: string, ws: boolean) => {
+    const last = pieces[pieces.length - 1];
+    if (last && last.ws === ws) last.text += t;
+    else if (t) pieces.push({ text: t, ws });
+  };
+  for (const part of body.split(/(\t+)/)) push(part.startsWith("\t") ? "→".repeat(part.length) : part, part.startsWith("\t"));
+  push("·".repeat(text.length - body.length), true);
+  return pieces;
+}
+
 /** A value as diffable text in the viewer's format: YAML (a script's source line by line) or
  * canonical JSON — both key-sorted, so a diff shows content changes, not key order. */
 export function prettyData(value: unknown, format: "yaml" | "json"): string {
@@ -62,7 +82,7 @@ function sortKeys(value: unknown): unknown {
     const record = value as Record<string, unknown>;
     return Object.fromEntries(
       Object.keys(record)
-        .sort()
+        .sort(compareKeys)
         .map((k) => [k, sortKeys(record[k])]),
     );
   }

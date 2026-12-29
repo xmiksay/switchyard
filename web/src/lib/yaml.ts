@@ -58,11 +58,27 @@ function isMap(v: unknown): v is Record<string, Json> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** Code point order, which is UTF-8 byte order: serde's `BTreeMap<String, _>` order. A plain
+ * `.sort()` compares UTF-16 code units and puts an astral key (a surrogate pair, 0xD800…) before
+ * one at U+E000–U+FFFF. */
+export function compareKeys(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const x = a.codePointAt(i)!;
+    const y = b.codePointAt(j)!;
+    if (x !== y) return x - y;
+    i += x > 0xffff ? 2 : 1;
+    j += y > 0xffff ? 2 : 1;
+  }
+  return a.length - i - (b.length - j);
+}
+
 function sortedKeys(m: Record<string, unknown>): string[] {
   // Keys of a JSON object; `undefined` values are dropped exactly as JSON.stringify drops them.
   return Object.keys(m)
     .filter((k) => m[k] !== undefined)
-    .sort();
+    .sort(compareKeys);
 }
 
 function emitTop(out: Out, v: unknown): void {

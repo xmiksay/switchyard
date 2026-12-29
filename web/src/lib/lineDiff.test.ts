@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineDiff, prettyData, prettyJson } from "./lineDiff";
+import { lineDiff, prettyData, prettyJson, visibleWhitespace } from "./lineDiff";
 
 describe("lineDiff", () => {
   it("keeps common lines and marks the rest", () => {
@@ -37,5 +37,23 @@ describe("prettyData", () => {
     expect(changed.map((l) => l.text.trim())).toEqual(["let a = 1;", "let a = 2;"]);
     expect(prettyData(null, "yaml")).toBe("");
     expect(prettyData({ b: 1, a: 2 }, "json")).toBe(prettyJson({ a: 2, b: 1 }));
+  });
+});
+
+describe("visibleWhitespace", () => {
+  it("draws tabs and trailing spaces, so a spaces-to-tabs change is visible", () => {
+    expect(visibleWhitespace("  echo a")).toEqual([{ text: "  echo a", ws: false }]);
+    expect(visibleWhitespace("\techo a")).toEqual([
+      { text: "→", ws: true },
+      { text: "echo a", ws: false },
+    ]);
+    expect(visibleWhitespace("a\t\tb  ")).toEqual([
+      { text: "a", ws: false },
+      { text: "→→", ws: true },
+      { text: "b", ws: false },
+      { text: "··", ws: true },
+    ]);
+    const spaces = lineDiff("run: |\n  echo a", "run: |\n\techo a").filter((l) => l.op !== "same");
+    expect(spaces.map((l) => visibleWhitespace(l.text).map((p) => p.text).join(""))).toEqual(["  echo a", "→echo a"]);
   });
 });

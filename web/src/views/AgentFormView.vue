@@ -9,7 +9,7 @@ import { errorMessages } from "@/api";
 import type { AgentSpec, ScopeKind, SetupStep, SubagentSpec } from "@/api";
 import { useAgentsStore } from "@/stores/agents";
 import { useSessionStore } from "@/stores/session";
-import { blankAgent, parseJsonField, unknownPlaceholders } from "@/lib/agents";
+import { blankAgent, unknownPlaceholders } from "@/lib/agents";
 import { imageProblems, runnerOf } from "@/lib/runnerImage";
 import { slugError } from "@/lib/slug";
 import PageHeader from "@/components/PageHeader.vue";
@@ -21,7 +21,7 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import StringListEditor from "@/components/form/StringListEditor.vue";
 import CommandParamEditor from "@/components/form/CommandParamEditor.vue";
 import { fieldClass, primaryButtonClass } from "@/lib/formStyle";
-import { formatStructured } from "@/lib/structured";
+import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
