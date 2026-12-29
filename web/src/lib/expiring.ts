@@ -45,14 +45,27 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** A row's identity: an `mcp_client` item is one per (client, grant), so the client id repeats. */
+export function rowKey(item: ExpiringItem): string {
+  return `${item.kind}:${item.id}:${item.grant_id ?? ""}`;
+}
+
+/** The item's bucket at `nowMs`, by the server's rule (`expiring_view::Bucket::of`), so an open page
+ * moves a row on as time passes. Time only moves forward, so this never widens a bucket. */
+export function bucketAt(expiresAt: string, nowMs: number): ExpiryBucket {
+  const diff = Date.parse(expiresAt) - nowMs;
+  if (diff <= 0) return "expired";
+  return diff <= 7 * DAY ? "week" : "month";
+}
+
 function span(ms: number): string {
   const [n, unit] = ms < HOUR ? [Math.floor(ms / MINUTE), "minute"] : ms < 2 * DAY ? [Math.floor(ms / HOUR), "hour"] : [Math.floor(ms / DAY), "day"];
   return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
-/** "in 3 days", "expired 2 hours ago" — against `now` (the report's, so the server's clock). */
-export function relativeExpiry(expiresAt: string, now: string): string {
-  const diff = Date.parse(expiresAt) - Date.parse(now);
+/** "in 3 days", "expired 2 hours ago" — against `nowMs` (the server's clock, `useServerClock`). */
+export function relativeExpiry(expiresAt: string, nowMs: number): string {
+  const diff = Date.parse(expiresAt) - nowMs;
   if (Number.isNaN(diff)) return "";
   if (diff <= 0) return -diff < MINUTE ? "expired just now" : `expired ${span(-diff)} ago`;
   return diff < MINUTE ? "in under a minute" : `in ${span(diff)}`;

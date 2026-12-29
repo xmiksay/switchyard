@@ -2,7 +2,8 @@
 // Expiring (#66): what already expired or expires within 30 days — your tokens, authorization
 // credentials, runner tokens and MCP clients; an admin also sees the space's. Each row links to the
 // kind's own page to renew it and revokes through the kind's own route. Things without an expiry
-// are never listed. The nav badges read the same store.
+// are never listed. The nav badges read the same store. Relative times and buckets follow the
+// server's clock while the page stays open (`useServerClock`).
 import { computed, onMounted, ref } from "vue";
 import { errorMessages } from "@/api";
 import type { ExpiringItem } from "@/api";
@@ -19,17 +20,18 @@ import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter } from "@/composables/useListFilter";
 import { fieldFacet, scopeFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
-import { BUCKET_LABELS, KIND_LABELS, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight } from "@/lib/expiring";
+import { BUCKET_LABELS, KIND_LABELS, bucketAt, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey as key } from "@/lib/expiring";
+import { useServerClock } from "@/composables/useServerClock";
 import type { Column } from "@/lib/table";
 
 const store = useExpiringStore();
 onMounted(() => void store.fetch());
 
-const items = computed(() => store.report?.items ?? []);
+const now = useServerClock(() => store.report?.now);
+// Each row in its bucket at the ticking `now`, so its pill, highlight and `due` facet move on too.
+const items = computed(() => (store.report?.items ?? []).map((i) => ({ ...i, bucket: bucketAt(i.expires_at, now.value) })));
 const errors = ref<string[]>([]);
 const busy = ref<string | null>(null);
-
-const key = (i: ExpiringItem) => `${i.kind}:${i.id}`;
 
 const { filter, rows } = useListFilter(items, {
   text: (i: ExpiringItem) => [i.name, i.id],
@@ -80,7 +82,7 @@ const columns: Column[] = [
         <div class="flex flex-col gap-1">
           <span class="flex items-center gap-2">
             <StatusPill :label="BUCKET_LABELS[row.bucket]" :tone="itemTone(row)" />
-            <span class="text-ink">{{ relativeExpiry(row.expires_at, store.report!.now) }}</span>
+            <span class="text-ink">{{ relativeExpiry(row.expires_at, now) }}</span>
           </span>
           <span class="text-xs text-ink-faint">{{ formatDateTime(row.expires_at) }}</span>
           <span v-if="row.kind === 'mcp_client'" class="text-xs text-ink-faint">renews when the client signs in again</span>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExpiringItem } from "@/api";
-import { badgeCounts, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight } from "./expiring";
+import { badgeCounts, bucketAt, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey } from "./expiring";
 
 const item = (over: Partial<ExpiringItem>): ExpiringItem => ({
   kind: "service_token",
@@ -20,7 +20,7 @@ describe("expiry badges", () => {
 });
 
 describe("relative expiry", () => {
-  const now = "2026-01-10T12:00:00Z";
+  const now = Date.parse("2026-01-10T12:00:00Z");
   it("says how far ahead, in the largest sensible unit", () => {
     expect(relativeExpiry("2026-01-10T12:00:30Z", now)).toBe("in under a minute");
     expect(relativeExpiry("2026-01-10T12:01:00Z", now)).toBe("in 1 minute");
@@ -30,10 +30,28 @@ describe("relative expiry", () => {
   });
 
   it("says how long ago it expired", () => {
-    expect(relativeExpiry(now, now)).toBe("expired just now");
+    expect(relativeExpiry("2026-01-10T12:00:00Z", now)).toBe("expired just now");
     expect(relativeExpiry("2026-01-10T10:00:00Z", now)).toBe("expired 2 hours ago");
     expect(relativeExpiry("2026-01-08T11:00:00Z", now)).toBe("expired 2 days ago");
     expect(relativeExpiry("nonsense", now)).toBe("");
+  });
+});
+
+describe("expiry rows", () => {
+  it("key an MCP client per grant, every other kind by its id", () => {
+    const a = rowKey(item({ kind: "mcp_client", id: "c1", grant_id: "g1" }));
+    const b = rowKey(item({ kind: "mcp_client", id: "c1", grant_id: "g2" }));
+    expect(a).not.toBe(b);
+    expect(rowKey(item({ kind: "mcp_client", id: "c1" }))).not.toBe(a);
+    expect(rowKey(item({}))).not.toBe(rowKey(item({ kind: "runner" })));
+  });
+
+  it("bucket by the server's rule: at or before now expired, within 7 days week", () => {
+    const now = Date.parse("2026-01-10T12:00:00Z");
+    expect(bucketAt("2026-01-10T12:00:00Z", now)).toBe("expired");
+    expect(bucketAt("2026-01-10T12:00:01Z", now)).toBe("week");
+    expect(bucketAt("2026-01-17T12:00:00Z", now)).toBe("week");
+    expect(bucketAt("2026-01-17T12:00:01Z", now)).toBe("month");
   });
 });
 
