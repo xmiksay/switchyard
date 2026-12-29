@@ -21,7 +21,7 @@ use crate::exec::{Placement, RunnerRef, Stream};
 use crate::model::Scope;
 
 use super::placement::eligible;
-use super::protocol::{ErrorCode, JobResult, ServerFrame, TurnReport};
+use super::protocol::{ErrorCode, JobResult, ServerFrame, SetupReport, TurnReport};
 
 mod lease_io;
 
@@ -45,6 +45,8 @@ pub enum LeaseMsg {
         stream: Stream,
         line: String,
     },
+    /// A setup step ended (protocol v4, issue #51).
+    Setup(SetupReport),
     Finish(JobResult),
     /// A session's turn ended (Fáze 8).
     Turn(TurnReport),

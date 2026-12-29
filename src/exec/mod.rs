@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use crate::command::Captured;
 use crate::model::Scope;
-use crate::runner::protocol::{AgentReport, JobMain, SetupStep, TurnReport};
+use crate::runner::protocol::{AgentReport, JobMain, SetupReport, SetupStep, TurnReport};
 
 pub use config::CommandConfig;
 pub use local::LocalExecutor;
@@ -107,6 +107,8 @@ pub struct Job {
     pub lines: Option<mpsc::Sender<OutputLine>>,
     /// A session agent's messages in and turns out (Fáze 8).
     pub session: Option<SessionIo>,
+    /// How each setup step ended, as it ends (the daemon's `setup` frames, issue #51).
+    pub setup_reports: Option<mpsc::UnboundedSender<SetupReport>>,
 }
 
 /// The two channels of a running session (Fáze 8).

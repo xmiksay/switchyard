@@ -1,0 +1,128 @@
+// The typed param form of an agent's test panel (#51): one field per param, prefilled with its
+// default, checked like `command::render::render_params` checks it on the server (required, and
+// a `pattern` matched in full against the value's text, every item of a list) — so a mistake
+// shows while typing. The server stays the authority: it checks again on every preview and run.
+import type { PackCommandParam } from "@/api";
+
+/** A field's raw state: text for a text or number input and a list (one item per line), a
+ * boolean for a checkbox, the chosen member's index for an enum ("" = none). */
+export type ParamField = string | boolean;
+
+/** The field a param starts with: its default, else empty. */
+export function initialField(p: PackCommandParam): ParamField {
+  const d = p.default;
+  if (p.enum_values?.length) {
+    const i = d === undefined ? -1 : p.enum_values.findIndex((v) => JSON.stringify(v) === JSON.stringify(d));
+    return i < 0 ? "" : String(i);
+  }
+  if (p.type === "boolean") return d === true;
+  if (p.type === "string_array") return Array.isArray(d) ? d.map(String).join("\n") : "";
+  if (d === undefined || d === null) return "";
+  return typeof d === "string" ? d : JSON.stringify(d);
+}
+
+export function initialFields(params: PackCommandParam[]): Record<string, ParamField> {
+  return Object.fromEntries(params.map((p) => [p.name, initialField(p)]));
+}
+
+/** `^(?:pattern)$` as the server builds it; null when JavaScript cannot compile it (Rust's
+ * `regex` syntax differs in places) — then only the server checks it. */
+function fullMatch(pattern: string | undefined): RegExp | null {
+  if (!pattern) return null;
+  try {
+    return new RegExp(`^(?:${pattern})$`, "u");
+  } catch {
+    return null;
+  }
+}
+
+type Converted = { value: unknown } | { omitted: true } | { error: string };
+
+function convert(p: PackCommandParam, field: ParamField): Converted {
+  if (p.enum_values?.length) {
+    const i = typeof field === "string" && field !== "" ? Number(field) : -1;
+    return i >= 0 && i < p.enum_values.length ? { value: p.enum_values[i] } : { omitted: true };
+  }
+  if (p.type === "boolean") return { value: field === true };
+  const text = typeof field === "string" ? field : "";
+  if (p.type === "string_array") {
+    const items = text.split("\n").map((s) => s.trim()).filter((s) => s.length > 0);
+    return items.length === 0 ? { omitted: true } : { value: items };
+  }
+  if (text.trim() === "") return { omitted: true };
+  if (p.type === "integer" || p.type === "number") {
+    const n = Number(text.trim());
+    if (!Number.isFinite(n)) return { error: "not a number" };
+    if (p.type === "integer" && !Number.isInteger(n)) return { error: "not a whole number" };
+    return { value: n };
+  }
+  return { value: text };
+}
+
+function scalarText(v: unknown): string {
+  return typeof v === "string" ? v : JSON.stringify(v);
+}
+
+export interface ParamFormResult {
+  /** The `vars` body: only the params given a value. */
+  values: Record<string, unknown>;
+  /** Param name → why its value would be refused. */
+  errors: Record<string, string>;
+}
+
+/** The params' values for the API, and what the server would refuse. */
+export function paramValues(params: PackCommandParam[], fields: Record<string, ParamField>): ParamFormResult {
+  const values: Record<string, unknown> = {};
+  const errors: Record<string, string> = {};
+  for (const p of params) {
+    const c = convert(p, fields[p.name] ?? initialField(p));
+    if ("error" in c) {
+      errors[p.name] = c.error;
+      continue;
+    }
+    if ("omitted" in c) {
+      if (p.required) errors[p.name] = "required";
+      continue;
+    }
+    const re = fullMatch(p.pattern);
+    const texts = Array.isArray(c.value) ? c.value.map(scalarText) : [scalarText(c.value)];
+    if (re && !p.enum_values?.length && texts.some((t) => !re.test(t))) {
+      errors[p.name] = `does not match ${p.pattern}`;
+      continue;
+    }
+    values[p.name] = c.value;
+  }
+  return { values, errors };
+}
+
+/** `prompt_template` with each `{{param}}` replaced by its value (a string verbatim, anything
+ * else as JSON, a missing one as nothing) — `agent::prompt::render`'s template part. */
+export function renderTemplate(template: string, values: Record<string, unknown>): string {
+  return template.replace(/\{\{([\s\S]*?)\}\}/g, (_, raw: string) => {
+    const v = values[raw.trim()];
+    return v === undefined ? "" : scalarText(v);
+  });
+}
+
+/** The whole prompt a run gets (`agent::prompt::render`): `/skill ` first, then the rendered
+ * template, then the free text as `<input>` data. The server also escapes a closing `</input>`
+ * inside the text; this preview does not, as the run's own record shows what was sent. */
+export function renderPrompt(template: string, values: Record<string, unknown>, input: string, skill: string): string {
+  const head = skill ? `/${skill} ` : "";
+  const tail = input ? `\n\n<input>\n${input}\n</input>` : "";
+  return `${head}${renderTemplate(template, values)}${tail}`;
+}
+
+/** A template cut into text and `{{param}}` placeholders, for highlighting them. */
+export function templateParts(template: string): { text: string; placeholder: boolean }[] {
+  const out: { text: string; placeholder: boolean }[] = [];
+  let last = 0;
+  for (const m of template.matchAll(/\{\{[\s\S]*?\}\}/g)) {
+    const at = m.index ?? 0;
+    if (at > last) out.push({ text: template.slice(last, at), placeholder: false });
+    out.push({ text: m[0], placeholder: true });
+    last = at + m[0].length;
+  }
+  if (last < template.length) out.push({ text: template.slice(last), placeholder: false });
+  return out;
+}

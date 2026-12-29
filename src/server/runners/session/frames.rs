@@ -107,6 +107,7 @@ pub(super) async fn handle(
             line,
             ..
         } => (lease, LeaseMsg::Event { stream, line }),
+        RunnerFrame::Setup { lease, report } => (lease, LeaseMsg::Setup(report)),
         RunnerFrame::Finish { lease, result } => (lease, LeaseMsg::Finish(result)),
         RunnerFrame::Turn { lease, report } => (lease, LeaseMsg::Turn(report)),
     };

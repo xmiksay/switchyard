@@ -1,7 +1,8 @@
 //! The local executor's Fáze 7 half against real processes (no database): setup steps run in
 //! the workspace before the main process and the first failing one ends the job; a `checkout`
 //! fetches over HTTP with the credential only in that process's environment (never in
-//! `.git/config`); `$SY_RESULT` and `$SY_STATE` are read back after the process.
+//! `.git/config`) and reports the commit it checked out (protocol v4); `$SY_RESULT` and
+//! `$SY_STATE` are read back after the process.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -90,8 +91,11 @@ async fn a_checkout_sends_the_token_but_never_stores_it() {
     let server = git::serve(Some(format!("Basic {basic}"))).await;
     let (exec, _) = executor(2);
     let mut j = job(
-        "cat app/README.md; git -C app config --list; grep -r gittok app/.git && echo LEAK || true",
+        "cat app/README.md; git -C app config --list; grep -r gittok app/.git && echo LEAK || true; \
+         echo \"head=$(git -C app rev-parse HEAD)\"",
     );
+    let (reports_tx, mut reports) = tokio::sync::mpsc::unbounded_channel();
+    j.setup_reports = Some(reports_tx);
     if let JobMain::Command { argv, .. } = &mut j.main {
         // `git` lives in PATH for the main process too.
         argv[2] = format!("PATH=/usr/bin:/bin; {}", argv[2]);
@@ -116,6 +120,12 @@ async fn a_checkout_sends_the_token_but_never_stores_it() {
         !out.contains("LEAK") && !out.contains(token) && !out.contains(&basic),
         "{out}"
     );
+    // Protocol v4 (issue #51): the step's end and the commit the checkout left in HEAD.
+    let report = reports.try_recv().expect("a setup report");
+    assert_eq!((report.step, report.exit_code), (0, Some(0)));
+    let commit = report.commit.expect("the checked-out commit");
+    assert!(out.contains(&format!("head={commit}")), "{commit} {out}");
+    assert!(reports.try_recv().is_err(), "one step, one report");
 
     // Without the credential the server refuses: a setup failure.
     let mut j = job("true");
@@ -128,10 +138,17 @@ async fn a_checkout_sends_the_token_but_never_stores_it() {
         token_var: None,
         env: BTreeMap::new(),
     }];
+    let (reports_tx, mut reports) = tokio::sync::mpsc::unbounded_channel();
+    j.setup_reports = Some(reports_tx);
     assert!(matches!(
         run(&exec, j).await,
         ExecOutcome::SetupFailed { step: 0, .. }
     ));
+    let failed = reports.try_recv().expect("the failed step's report");
+    assert!(
+        failed.exit_code != Some(0) && failed.commit.is_none(),
+        "{failed:?}"
+    );
     let _ = output::MASK;
 }
 

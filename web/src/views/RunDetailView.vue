@@ -17,6 +17,7 @@ import StatusPill from "@/components/StatusPill.vue";
 import RunChildren from "@/components/RunChildren.vue";
 import RunOutputPanel from "@/components/RunOutputPanel.vue";
 import RunChatPanel from "@/components/chat/RunChatPanel.vue";
+import RunInputsPanel from "@/components/runs/RunInputsPanel.vue";
 import { runIsLive, runTone } from "@/lib/tone";
 import { formatBytes, formatDateTime, formatMillis } from "@/lib/format";
 import { runnerLine } from "@/lib/runExec";
@@ -151,6 +152,8 @@ const RAW_STREAMS = ["agent", "stderr"];
         <FieldRow v-if="run.timings" label="elapsed">{{ formatMillis(run.timings.elapsed_ms) }}</FieldRow>
       </dl>
     </DetailSection>
+
+    <RunInputsPanel :inputs="run.inputs" :input="run.input_redacted" />
 
     <DetailSection v-if="run.children.length > 0" title="child runs">
       <RunChildren :runs="run.children" />

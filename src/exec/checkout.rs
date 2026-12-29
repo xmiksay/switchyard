@@ -37,6 +37,14 @@ pub fn check_url(url: &str) -> Result<(String, bool), String> {
     Ok((u.origin().ascii_serialization(), http))
 }
 
+/// The commit a finished checkout left in `dir`: `checkout --detach` writes its id into
+/// `.git/HEAD`, so reading the file needs no second `git` process. `None` for anything else.
+pub(super) fn head_commit(dir: &std::path::Path) -> Option<String> {
+    let head = std::fs::read_to_string(dir.join(".git/HEAD")).ok()?;
+    let head = head.trim();
+    crate::runner::protocol::SetupReport::valid_commit(head).then(|| head.to_owned())
+}
+
 pub(super) struct Prepared {
     pub argv: Vec<String>,
     pub env: BTreeMap<String, String>,
@@ -138,6 +146,19 @@ mod tests {
         assert!(check_url("https://u:p@h/r").is_err());
         assert!(check_url("ssh://h/r").is_err());
         assert!(check_url("file:///etc").is_err());
+    }
+
+    #[test]
+    fn the_head_commit_is_read_only_when_detached() {
+        let dir = std::env::temp_dir().join(format!("sy-head-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        assert_eq!(head_commit(&dir), None, "no HEAD");
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::write(dir.join(".git/HEAD"), format!("{sha}\n")).unwrap();
+        assert_eq!(head_commit(&dir).as_deref(), Some(sha));
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(head_commit(&dir), None, "a symbolic HEAD");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

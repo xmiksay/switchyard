@@ -300,7 +300,10 @@ impl Executor {
             },
             lines: Some(lines_tx),
             session: None,
+            setup_reports: None,
         };
+        let reach = super::run_inputs::reach(plan, agent);
+        self.record_inputs(&job, &secrets, Some(&reach)).await;
         let (outcome, events_cut) = match &session {
             Some(s) => {
                 self.dispatch_session(job, lines_rx, link, secrets.clone(), max_duration, s)

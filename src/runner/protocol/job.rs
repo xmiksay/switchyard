@@ -1,6 +1,7 @@
-//! The job half of protocol v2/v3 (roadmap Fáze 7, 8): what a `lease` asks a runner to do — the setup
-//! steps (`checkout`, `run`) and the main process ([`JobMain`]: a command or an agent) — and what
-//! its `finish` reports back. Pure serde; both sides share it. Every map that may hold a
+//! The job half of protocol v2–v4 (roadmap Fáze 7, 8, issue #51): what a `lease` asks a runner to
+//! do — the setup steps (`checkout`, `run`) and the main process ([`JobMain`]: a command or an
+//! agent) — what each setup step's `setup` frame reports (v4: its exit and a checkout's commit)
+//! and what its `finish` reports back. Pure serde; both sides share it. Every map that may hold a
 //! credential is an `env` and the lease's `mask` names its variables (I4).
 
 use std::collections::BTreeMap;
@@ -43,6 +44,30 @@ impl SetupStep {
         match self {
             SetupStep::Checkout { env, .. } | SetupStep::Run { env, .. } => env,
         }
+    }
+}
+
+/// How one setup step ended (protocol v4, issue #51), sent as a `setup` frame as soon as its
+/// process exits — a cancelled job still leaves the commits it checked out on its run. Holds no
+/// text a secret could hide in: numbers and a commit id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupReport {
+    /// The step's index in the lease's `setup`.
+    pub step: u32,
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    /// A `checkout`'s `HEAD` once it succeeded: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+impl SetupReport {
+    /// A commit id as git writes it into a detached `HEAD`.
+    pub fn valid_commit(c: &str) -> bool {
+        matches!(c.len(), 40 | 64) && c.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 }
 
@@ -293,5 +318,36 @@ mod tests {
         };
         let text = serde_json::to_string(&finish).unwrap();
         assert_eq!(serde_json::from_str::<JobResult>(&text).unwrap(), finish);
+    }
+
+    #[test]
+    fn a_setup_report_round_trips_and_commits_are_hex_ids() {
+        let report = SetupReport {
+            step: 0,
+            exit_code: Some(0),
+            timed_out: false,
+            duration_ms: 12,
+            commit: Some("a".repeat(40)),
+        };
+        let text = serde_json::to_string(&report).unwrap();
+        assert_eq!(serde_json::from_str::<SetupReport>(&text).unwrap(), report);
+        assert!(
+            serde_json::from_str::<SetupReport>(
+                r#"{"step":0,"exit_code":0,"duration_ms":1,"x":1}"#
+            )
+            .is_err()
+        );
+        assert!(SetupReport::valid_commit(&"0f".repeat(20)));
+        assert!(SetupReport::valid_commit(&"ab".repeat(32)));
+        for bad in [
+            "",
+            "abc",
+            &"A".repeat(40),
+            &"g".repeat(40),
+            &"a".repeat(41),
+            "ref: refs/heads/main",
+        ] {
+            assert!(!SetupReport::valid_commit(bad), "{bad}");
+        }
     }
 }

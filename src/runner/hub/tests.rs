@@ -210,6 +210,22 @@ fn input_goes_only_to_the_runner_holding_the_lease() {
     );
     assert_eq!(hub.route(b, lease, turn()), Route::Delivered);
     assert!(matches!(assigned.msgs.try_recv(), Ok(LeaseMsg::Turn(_))));
+    // So is a setup step's end (protocol v4).
+    let setup = || {
+        LeaseMsg::Setup(crate::runner::protocol::SetupReport {
+            step: 0,
+            exit_code: Some(0),
+            timed_out: false,
+            duration_ms: 1,
+            commit: None,
+        })
+    };
+    assert_eq!(
+        hub.route(a, lease, setup()),
+        Route::Unknown { foreign: true }
+    );
+    assert_eq!(hub.route(b, lease, setup()), Route::Delivered);
+    assert!(matches!(assigned.msgs.try_recv(), Ok(LeaseMsg::Setup(_))));
 }
 
 #[test]

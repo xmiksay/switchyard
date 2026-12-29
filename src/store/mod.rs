@@ -45,6 +45,7 @@ mod refs;
 mod run;
 mod run_agent;
 mod run_codec;
+mod run_inputs;
 mod run_lease;
 mod run_lifecycle;
 mod run_rows;

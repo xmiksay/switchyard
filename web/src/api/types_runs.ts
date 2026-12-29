@@ -131,10 +131,79 @@ export interface RunDetailView extends RunSummaryView {
   first_write_at: string | null;
   /** What a command's process did (Fáze 4, 6): the runner, exit code, signal, kill reason, byte counts. */
   exec: Record<string, unknown> | null;
+  /** What a command's or agent's run was given (issue #51); `null` for any other run or one
+   * from before m0019. Every secret is `***` (an env value) or a flag (`authenticated`). */
+  inputs: RunInputs | null;
   calls: RunCallView[];
   /** Child runs this caller may read, oldest first. */
   children: RunSummaryView[];
 }
+
+/** How a setup step ended, as the runner reported it (protocol v4). */
+export interface RunSetupResult {
+  exit_code: number | null;
+  timed_out: boolean;
+  duration_ms: number;
+  /** A successful checkout's commit (40 or 64 hex digits). */
+  commit?: string;
+}
+
+export type RunSetupInput =
+  | {
+      kind: "checkout";
+      path: string;
+      url: string;
+      git_ref: string;
+      depth: number | null;
+      username: string | null;
+      /** The checkout sent an instance's credential (never shown). */
+      authenticated: boolean;
+      result?: RunSetupResult;
+    }
+  | {
+      kind: "run";
+      cwd: string;
+      script: string | null;
+      env: Record<string, string>;
+      max_duration_ms: number;
+      result?: RunSetupResult;
+    };
+
+interface RunInputsBase {
+  setup: RunSetupInput[];
+  /** Setup and main process together. */
+  max_duration_ms: number;
+  /** The process environment; a masked variable's value is `***`. */
+  env: Record<string, string>;
+}
+
+export interface CommandRunInputs extends RunInputsBase {
+  kind: "command";
+  /** The rendered `/bin/sh -e -c` script. */
+  script: string | null;
+  state_file: boolean;
+}
+
+export interface AgentRunInputs extends RunInputsBase {
+  kind: "agent";
+  /** The prompt the CLI received (the template rendered with the params, or the override). */
+  prompt: string;
+  system_prompt: string | null;
+  model: string;
+  effort: string | null;
+  /** Decimal text. */
+  max_budget_usd: string;
+  permission_mode: string;
+  allowed_tools: string[];
+  disallowed_tools: string[];
+  /** Workspace-relative paths of the files written (`.claude/settings.json`, skills, subagents). */
+  files: string[];
+  /** Endpoint slug → the tools the agent reaches there. */
+  reach: Record<string, string[]>;
+  session: { session_id: string; resumed: boolean } | null;
+}
+
+export type RunInputs = CommandRunInputs | AgentRunInputs;
 
 export interface RunFilterParams {
   endpoint?: string;

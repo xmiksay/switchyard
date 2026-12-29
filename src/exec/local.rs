@@ -25,7 +25,7 @@ use nix::unistd::Pid;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use super::local_session;
-use super::local_steps::{append, setup_failed, summary};
+use super::local_steps::{append, report_step, setup_failed, summary};
 use super::process::{Live, Spawn, base_env, spawn};
 use super::reader::Tap;
 use super::shim::Limits;
@@ -136,6 +136,7 @@ impl LocalExecutor {
             };
             let keep = keep_for(job.max_output_bytes, &secrets);
             let line_keep = keep_for(MAX_LINE_BYTES, &secrets);
+            let step_start = Instant::now();
             let ran = spawn(
                 Spawn {
                     shim: &self.shim,
@@ -161,6 +162,7 @@ impl LocalExecutor {
             };
             append(&mut out, &ran.stdout, keep);
             append(&mut err, &ran.stderr, keep);
+            report_step(&job, i, &cwd, &ran, step_start.elapsed());
             if ran.timed_out || ran.exit_code != Some(0) {
                 let message = if ran.timed_out {
                     format!("setup step {i} passed its time limit and was killed")

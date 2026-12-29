@@ -47,6 +47,7 @@ pub mod partial;
 pub mod recorder;
 pub mod registry;
 pub mod run;
+mod run_inputs;
 pub(crate) mod script_agent;
 mod script_agent_send;
 pub(crate) mod script_command;

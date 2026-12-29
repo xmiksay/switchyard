@@ -247,6 +247,10 @@ pub(crate) struct RunDetailView {
     first_write_at: Option<String>,
     /// What a command's process did (Fáze 4): argv, exit code, signal, kill reason, byte counts.
     exec: Option<Value>,
+    /// What a command's or agent's run was given (issue #51, `runtime::run_inputs`): the rendered
+    /// prompt or script, the environment (secrets as `***`), the setup steps with their results
+    /// (a checkout's commit) and an agent's reach. `None` for any other run.
+    inputs: Option<Value>,
     calls: Vec<RunCallView>,
     /// The child runs (a nested tool, `endpoint()` calls) this caller may read.
     children: Vec<RunSummaryView>,
@@ -271,6 +275,8 @@ pub(crate) async fn get_visible(
         .children(&visibility, id)
         .await
         .map_err(ApiError::from_store)?;
+    // The run is visible (`get` above): its inputs are too.
+    let inputs = runs.inputs_of(id).await.map_err(ApiError::from_store)?;
     Ok(RunDetailView {
         summary: summary_view(&detail.summary),
         caller_kind: caller_kind_str(detail.caller_kind),
@@ -292,6 +298,7 @@ pub(crate) async fn get_visible(
         trigger_event_id: detail.trigger_event_id,
         first_write_at: detail.first_write_at.map(|t| t.to_rfc3339()),
         exec: detail.exec,
+        inputs,
         calls: calls.iter().map(|c| call_view(c, include_raw)).collect(),
         children: children.iter().map(summary_view).collect(),
     })

@@ -211,3 +211,19 @@ se strop nezvýší na `write`.
 
 Sdílené packy z doby před #52 se stejného důvodu neimportují, dokud jejich skripty pod endpointy
 `read` nedostanou `access: read` (pack formát zůstává 2).
+
+## 10. Upgrade na protokol runneru v4 (#51)
+
+Run commandu a agenta ukazuje své vstupy (`GET /api/runs/{id}` → `inputs`: vyrenderovaný prompt
+nebo skript, prostředí s tajemstvími jako `***`, setup s checkoutovaným commitem, dosah agenta).
+Commit hlásí runner novým rámcem `setup`, proto se protokol runneru zvedl na **v4**
+([`runners.md`](runners.md#protokol-v4)).
+
+1. **Runnery upgradovat spolu se serverem.** Runner v3 (switchyard ≤ 0.2.x) se k serveru v4
+   nepřipojí (`protocol_unsupported` v logu runneru, server ho nevidí jako připojený); jeho
+   commandy a agenti čekají ve frontě, dokud nepřijde runner v4, nebo skončí `expired`. Daemony
+   na PC a VPS aktualizovat na stejnou verzi jako server; k8s pool bere runner z
+   `SY_K8S_RUNNER_IMAGE` (výchozí `ghcr.io/xmiksay/switchyard-runner:<verze serveru>`, tedy sám
+   sedí) — přepsaný pin zvednout taky.
+2. **Migrace m0019** přidá sloupec `runs.inputs` (bez dat). Runy z doby před upgradem mají
+   `inputs: null`; jejich definice zůstává v `definition_snapshot`.

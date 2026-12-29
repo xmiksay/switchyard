@@ -1,11 +1,12 @@
-//! Protocol v3 between the server and a runner daemon (roadmap Fáze 6, 7, 8, `docs/runners.md`):
+//! Protocol v4 between the server and a runner daemon (roadmap Fáze 6, 7, 8, `docs/runners.md`):
 //! JSON text frames over one WebSocket (`GET /runner/connect`, the runner's token in the
 //! `Authorization` header). Pure (serde, no I/O); both sides share it. An unknown frame type or
 //! field is a protocol error. v2 (Fáze 7) moved the process into a `lease`'s `setup` + `main`
 //! ([`job`]), added the `agent` stream and `finish`'s `result`, `state`, `agent` and
 //! `setup_failed`. v3 (Fáze 8) added sessions: a lease's `agent.session`, the `input` frame (one
 //! message for the process's stdin), the `turn` frame (a turn ended) and the `chat` stream; the
-//! `input` stream is the server's own. An older `hello` gets `protocol_unsupported`.
+//! `input` stream is the server's own. v4 (issue #51) added the `setup` frame: how each setup step
+//! ended and the commit a `checkout` left in `HEAD`. An older `hello` gets `protocol_unsupported`.
 
 pub mod job;
 
@@ -17,10 +18,11 @@ use uuid::Uuid;
 
 use crate::exec::Stream;
 
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 pub use job::{
-    AgentJob, AgentReport, JobMain, JobResult, SessionJob, SetupStep, StreamResult, TurnReport,
+    AgentJob, AgentReport, JobMain, JobResult, SessionJob, SetupReport, SetupStep, StreamResult,
+    TurnReport,
 };
 
 /// Runner → server.
@@ -51,6 +53,11 @@ pub enum RunnerFrame {
         seq: u64,
         stream: Stream,
         line: String,
+    },
+    /// One setup step ended (v4): never dropped, like `started` and `finish`.
+    Setup {
+        lease: Uuid,
+        report: SetupReport,
     },
     Finish {
         lease: Uuid,
@@ -151,6 +158,7 @@ impl RunnerFrame {
             RunnerFrame::Heartbeat { .. } => "heartbeat",
             RunnerFrame::Started { .. } => "started",
             RunnerFrame::Event { .. } => "event",
+            RunnerFrame::Setup { .. } => "setup",
             RunnerFrame::Finish { .. } => "finish",
             RunnerFrame::Turn { .. } => "turn",
             RunnerFrame::TokenRefresh {} => "token_refresh",
@@ -163,6 +171,7 @@ impl RunnerFrame {
         match self {
             RunnerFrame::Started { lease }
             | RunnerFrame::Event { lease, .. }
+            | RunnerFrame::Setup { lease, .. }
             | RunnerFrame::Finish { lease, .. }
             | RunnerFrame::Turn { lease, .. } => Some(*lease),
             _ => None,
@@ -200,6 +209,16 @@ mod tests {
                 seq: 3,
                 stream: Stream::Stderr,
                 line: "x".into(),
+            },
+            RunnerFrame::Setup {
+                lease,
+                report: SetupReport {
+                    step: 0,
+                    exit_code: Some(0),
+                    timed_out: false,
+                    duration_ms: 3,
+                    commit: Some("c".repeat(40)),
+                },
             },
             RunnerFrame::Finish {
                 lease,

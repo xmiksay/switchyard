@@ -1,6 +1,6 @@
 //! One lease on the daemon (roadmap Fáze 6): the job runs through the local executor (the
 //! `__exec` shim, its own process group and working directory, TERM → grace → KILL); `started`,
-//! every output line (masked against the lease's `mask` variables, then cut) and `finish` (masked and cut,
+//! each setup step's end (`setup`, protocol v4), every output line (masked against the lease's `mask` variables, then cut) and `finish` (masked and cut,
 //! `command::output::finish`) go back to the server. A `cancel` aborts the task: the dropped
 //! future kills the process group.
 
@@ -16,7 +16,7 @@ use crate::command::{Captured, output};
 use crate::exec::{ExecOutcome, Job, JobExecutor, LocalExecutor, Placement, SessionIo};
 use crate::model::Scope;
 use crate::runner::protocol::{
-    AgentReport, JobMain, JobResult, RunnerFrame, SetupStep, StreamResult, TurnReport,
+    AgentReport, JobMain, JobResult, RunnerFrame, SetupReport, SetupStep, StreamResult, TurnReport,
 };
 
 use super::queue::Queue;
@@ -121,6 +121,7 @@ fn stream_result(o: output::Output) -> StreamResult {
 async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Receiver<String>>) {
     let (lines_tx, mut lines_rx) = mpsc::channel(1024);
     let (turns_tx, mut turns_rx) = mpsc::channel::<TurnReport>(16);
+    let (setup_tx, mut setup_rx) = mpsc::unbounded_channel::<SetupReport>();
     let session = input.map(|input| SessionIo {
         input,
         turns: turns_tx,
@@ -143,6 +144,7 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
         },
         lines: Some(lines_tx),
         session,
+        setup_reports: Some(setup_tx),
     };
     // The lease's own credentials; the executor masks what it adds (a git header, the
     // operator's Claude login) out of live lines itself, and names it in `Finished::masks`.
@@ -174,7 +176,14 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
             });
         }
     };
-    let (outcome, (), (), ()) = tokio::join!(exec.execute(job, started_tx), notify, forward, turns);
+    // Numbers and a commit id only: nothing to mask.
+    let setup = async {
+        while let Some(report) = setup_rx.recv().await {
+            out.push(RunnerFrame::Setup { lease, report });
+        }
+    };
+    let (outcome, (), (), (), ()) =
+        tokio::join!(exec.execute(job, started_tx), notify, forward, turns, setup);
     let max = l.max_output_bytes;
     // The lease's credentials and every secret the executor added (`Finished::masks`).
     let mut secrets = secrets;

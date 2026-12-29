@@ -30,6 +30,7 @@ mod m0015_oauth_consent_per_resource;
 mod m0016_scope_vars;
 mod m0017_vars_replace_env_from;
 mod m0018_declared_access;
+mod m0019_run_inputs;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -57,6 +58,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0016_scope_vars::Migration),
             Box::new(m0017_vars_replace_env_from::Migration),
             Box::new(m0018_declared_access::Migration),
+            Box::new(m0019_run_inputs::Migration),
         ]
     }
 }

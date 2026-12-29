@@ -48,7 +48,7 @@
   a spuštěný jako root jen zaloguje varování. Neschválený kód smí na space runner jen autor
   s rolí approver/admin (O6); jinak běží na vlastním osobním runneru.
 
-## Protokol v3
+## Protokol v4
 
 JSON textové rámce `{"type": …}` přes jeden WebSocket (`GET /runner/connect`, token jen v
 hlavičce `Authorization: Bearer`, nikdy v query). Neznámý typ nebo pole = chyba protokolu
@@ -56,11 +56,12 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 
 | Směr | Rámec | Obsah |
 |---|---|---|
-| R→S | `hello` | `{protocol: 3, runner_version, hostname, capacity, leases}` do 10 s po spojení. Jiný `protocol` (1 z Fáze 6, 2 z Fáze 7) → `error protocol_unsupported` + close: runnery se aktualizují spolu se serverem (jeden image). |
+| R→S | `hello` | `{protocol: 4, runner_version, hostname, capacity, leases}` do 10 s po spojení. Jiný `protocol` (1 z Fáze 6, 2 z Fáze 7, 3 z Fáze 8) → `error protocol_unsupported` + close: runnery se aktualizují spolu se serverem (jeden image). |
 | S→R | `welcome` | `{runner_id, name, scope, labels, heartbeat_ms, lease_ttl_ms, max_message_bytes, token_expires_at, token_ttl_ms}`. Leasy z `hello`, které server nezná, dostanou `cancel`. |
 | R→S | `heartbeat` | `{leases}` každých `heartbeat_ms`. Server prodlouží jen leasy, které drží tento runner; na cizí nebo neznámé pošle `cancel`. |
 | S→R | `lease` | `{lease, run_id, name, setup: [checkout {path, url, git_ref, depth?, username?, token_var?, env} \| run {cwd, argv, env, max_duration_ms}], main: command {argv, env, state_file} \| agent {prompt, model, effort?, max_budget_usd, system_prompt?, output_schema, allowed_tools, disallowed_tools, permission_mode, files, mcp, env, session?}, mask, max_duration_ms, max_output_bytes}`; `session` (F8) = `{session_id, idle_timeout_ms, workspace_ttl_ms, resume?}`. Jediný rámec, ve kterém putuje credential (I4); `mask` jmenuje proměnné (napříč všemi `env`), jejichž hodnoty výstup nesmí ukázat. `max_duration_ms` kryje setup i hlavní proces. Žádný Claude účet (Q2). |
 | R→S | `started` | `{lease}`: proces startuje → run `running`. |
+| R→S | `setup` | `{lease, report: {step, exit_code, timed_out, duration_ms, commit?}}` (v4, issue #51): krok setupu `step` skončil, hned jak skončil (i neúspěšný). `commit` = obsah `.git/HEAD` po úspěšném `checkout` (40 nebo 64 hex znaků; nic jiného server neuloží). Server ho zapíše do `runs.inputs.setup[step].result`, takže i zrušený run ví, co checkoutoval. Nese jen čísla a id commitu, nic k maskování; nezahazuje se. |
 | R→S | `event` | `{lease, seq, stream: stdout \| stderr \| agent \| chat, line}`: jeden řádek, maskovaný runnerem, nejvýš 4 KiB (`agent` = stream-json řádek CLI, `chat` = jeden `ChatItem` společného modelu chatu, vždy celý JSON). Stream `input` zapisuje jen server: od runneru `error bad_frame`. |
 | S→R | `input` | `{lease, seq, text}` (F8): jedna zpráva pro stdin session; jde jen runneru, který lease drží. Nenese credential a neloguje se. |
 | R→S | `turn` | `{lease, report: {turn, subtype?, is_error, text?, cost_usd?, total_cost_usd?, session_id?, num_turns?}}` (F8): konec turnu session; `cost_usd` je přírůstek kumulativního `total_cost_usd` procesu. |
@@ -71,7 +72,7 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 | S→R | `error` | `{code, lease?, message}`: `unknown_lease`, `protocol_unsupported`, `already_connected`, `bad_frame`, `revoked`. |
 
 **Autorizace rámců:** lease je vázaný na **runner**, ne na spojení — po výpadku sítě ho runner
-převezme novým spojením. Rámec `started`/`event`/`finish` projde, jen když lease drží tento
+převezme novým spojením. Rámec `started`/`setup`/`event`/`finish` projde, jen když lease drží tento
 runner (také `turn`); jinak `error unknown_lease` (rámec se zahodí, spojení zůstane, cizí lease se zaloguje).
 Tři odmítnutí za minutu spojení zavřou. Rámce k leasu, který server sám ukončil (cancel, ztracený
 lease, revokace), server po dobu lease TTL tiše zahazuje a nepočítá je: runner je mohl odeslat,
@@ -100,6 +101,14 @@ rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` ag
   pokračuje zprávou jako nový run s `--resume`. Při vypnutí server pošle `cancel` všem leasům.
 - **Session (F8):** pokračování session je přišpendlené k runneru, který drží její workspace
   (`Placement::runner`); jiný runner ho nevezme, ani když je volný.
+- **Vstupy runu (issue #51):** než job odejde runneru, server zapíše do `runs.inputs`, co run
+  dostal, přesně jak to jde v leasu (`runtime::run_inputs`): command `script` a `env`, agent
+  vyrenderovaný `prompt`, `system_prompt`, model, effort, `max_budget_usd`, pravidla nástrojů,
+  jména `files`, `reach` (endpoint → jeho nástroje z plánu) a `env`; obojí `setup` kroky. Každá
+  proměnná z `mask` (proměnné scope, credential setupu, `SY_RUN_TOKEN`) je `***`, credential
+  checkoutu jen `authenticated: true`, a každý řetězec se navíc maskuje proti všem tajným
+  hodnotám runu. Rámec `setup` doplní `result` kroku (s `commit`). Čte se v `GET /api/runs/{id}`
+  (`inputs`) se stejnými právy jako run.
 
 ## Daemon
 
@@ -160,8 +169,9 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   10 min maže expirované session i jejich transkript `projects/<cwd>` v
   `SY_RUNNER_CLAUDE_CONFIG_DIR`; čištění workdiru při startu adresář `sessions/` přeskočí.
   Stream `chat` jde i z oneshot runů.
-- **Upgrade na protokol v3:** server a runnery z jednoho image; runner v1/v2 se nepřipojí
-  (`protocol_unsupported`), aktualizujte runnery spolu se serverem.
+- **Upgrade na protokol v4** (issue #51, rámec `setup`): server a runnery z jednoho image; runner
+  v1–v3 se nepřipojí (`protocol_unsupported`), aktualizujte runnery (daemony i
+  `SY_K8S_RUNNER_IMAGE` k8s poolu) spolu se serverem.
 
 ## k8s Job (Fáze 9)
 
@@ -198,7 +208,7 @@ space, bez labelů) běží **jen** v k8s Jobu toho image; definice bez image je
   `cancel`, ztráta spojení nebo SIGTERM zabijí skupinu procesů a skončí nenulově. Je
   non-dumpable. `http://` pustí i na `*.svc` / `*.svc.cluster.local` (in-cluster opt-in), jinak
   jako daemon jen `https` nebo loopback.
-- **Job session (protokol v3, beze změny verze):** `lease` frame má navíc volitelné `image` (daemon
+- **Job session (od protokolu v3; v4 jen přidal `setup`):** `lease` frame má navíc volitelné `image` (daemon
   lease s image odmítne `spawn_failed`). `/runner/connect` s `sy_job_` tokenem: neutracený,
   neprošlý, pool důvěryhodný, jinak `401`. První `hello` token spotřebuje (druhý `hello`
   `already_connected`), `welcome` má `name` = Job, `token_expires_at: null`, `token_ttl_ms: 0`,

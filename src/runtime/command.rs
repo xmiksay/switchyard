@@ -174,7 +174,9 @@ impl Executor {
             },
             lines: Some(lines_tx),
             session: None,
+            setup_reports: None,
         };
+        self.record_inputs(&job, &secrets, None).await;
         let (outcome, events_cut) = self
             .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration, None)
             .await;

@@ -4,12 +4,13 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::process::Ran;
 use super::{ExecOutcome, Finished, Job, LocalExecutor, Workspace, checkout};
 use crate::command::Captured;
-use crate::runner::protocol::SetupStep;
+use crate::runner::protocol::{SetupReport, SetupStep};
 
 impl LocalExecutor {
     #[allow(clippy::type_complexity)]
@@ -81,6 +82,23 @@ impl LocalExecutor {
             }
         }
     }
+}
+
+/// Tells whoever listens how step `i` ended (a successful checkout with the commit it left in
+/// `cwd`), as soon as it did (protocol v4 `setup`, issue #51).
+pub(super) fn report_step(job: &Job, i: usize, cwd: &Path, ran: &Ran, took: Duration) {
+    let Some(tx) = &job.setup_reports else { return };
+    let ok = !ran.timed_out && ran.exit_code == Some(0);
+    let checkout = matches!(job.setup.get(i), Some(SetupStep::Checkout { .. }));
+    let _ = tx.send(SetupReport {
+        step: i as u32,
+        exit_code: ran.exit_code,
+        timed_out: ran.timed_out,
+        duration_ms: took.as_millis() as u64,
+        commit: (ok && checkout)
+            .then(|| checkout::head_commit(cwd))
+            .flatten(),
+    });
 }
 
 pub(super) fn append(dst: &mut Captured, src: &Captured, keep: usize) {

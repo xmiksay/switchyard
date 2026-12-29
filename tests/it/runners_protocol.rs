@@ -1,7 +1,7 @@
 //! The runner protocol from a hand-driven client (roadmap Fáze 6, "Hotovo"): a frame about
 //! another runner's lease is refused `unknown_lease` and never reaches the run, a second
 //! connection is refused, an unknown or revoked token gets `401` without an upgrade, protocols 1
-//! and 2 are unsupported (v3 is Fáze 8's), a runner may not write the server's `input` stream, a lease no heartbeat renews ends `interrupted` (`runner_lost`), a lease the
+//! to 3 are unsupported (v4 is issue #51's), a runner may not write the server's `input` stream, a lease no heartbeat renews ends `interrupted` (`runner_lost`), a lease the
 //! server does not know (a restart, O2) is cancelled on `hello` and its stale frames never close
 //! the connection, and a renewed token replaces the
 //! old one only once acked (O3).
@@ -194,8 +194,9 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
     w.stores.runner().revoke(id).await?;
     assert_eq!(refused_status(addr, &token).await, Some(401));
     let (_, token) = register(&w, "future", Scope::Space, &[]).await?;
-    // A v1 (before Fáze 7) or v2 (before Fáze 8) runner is refused: v3 is a breaking change.
-    for old in [1, 2] {
+    // A v1 (before Fáze 7), v2 (before Fáze 8) or v3 (before issue #51's `setup` frame)
+    // runner is refused: each was a breaking change.
+    for old in [1, 2, 3] {
         let (_, reply) = Raw::hello(addr, &token, old).await?;
         assert!(
             matches!(

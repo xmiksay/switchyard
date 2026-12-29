@@ -140,6 +140,7 @@ mod route_table;
 mod run_audit_calls;
 mod run_audit_detail;
 mod run_endpoint_grants;
+mod run_inputs;
 mod run_lifecycle;
 mod run_visibility;
 mod runner_job_mode;

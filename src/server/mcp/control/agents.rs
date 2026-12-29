@@ -170,7 +170,8 @@ pub(super) fn descriptors() -> Vec<Value> {
             "description": "Render a run under the definition as shown (a draft if any) \
                 without running anything: the prompt, the workspace files, the setup steps, \
                 the tools, the endpoints, the runner and the environment (every scope variable \
-                and SY_RUN_TOKEN as ***).",
+                and SY_RUN_TOKEN as ***). `vars` holds the agent's param values ({name: value}), \
+                not scope variables.",
             "inputSchema": run_schema(false)
         }),
         json!({
@@ -180,7 +181,8 @@ pub(super) fn descriptors() -> Vec<Value> {
                 did. A session agent starts the session and answers {session_id, run_id} at \
                 once — continue it in the UI chat. Your personal agent: yours to test. A space \
                 agent: approver/admin; its draft only for the draft's author who is an \
-                approver/admin.",
+                approver/admin. `vars` holds the agent's param values ({name: value}), not \
+                scope variables; run.get shows the run's rendered inputs.",
             "inputSchema": run_schema(true)
         }),
     ]

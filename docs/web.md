@@ -34,5 +34,23 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   API always gets JSON; the `yaml` parser loads with the field (or the editor chunk), so a route
   that only shows data never carries it. A replayed delivery's headers keep each scalar's written
   text (`lib/replayHeaders`), since the server takes strings.
+- **A command's or agent's run shows what it was given** (#51): `components/runs/RunInputsPanel`
+  renders the run's `inputs` (`GET /api/runs/{id}`; nothing when it is `null` — scripts, api_calls,
+  endpoints and runs from before m0019) — an agent's rendered prompt, system prompt (collapsed),
+  model, reach (endpoint → tools), tool rules and written files; a command's rendered script; for
+  both the params (an agent's `input_redacted.vars`, a command's whole input), the environment
+  (`NameValueTable`: values exactly as recorded, a masked one stays `***`) and the setup
+  (`RunSetupSteps`: each step's exit code, duration and a checkout's commit, or "not run" without
+  a result). The transcript stays the chat panel over `?stream=chat`.
+- **An agent's detail shows its definition and tests it through a typed form** (#51).
+  `components/agents/AgentDefinition` shows the prompt template and system prompt as written with
+  `{{param}}` placeholders highlighted (`TemplateText`), the tool rules, permission mode,
+  model/effort, subagents and the param table (`AgentParamsTable`). `AgentTestPanel` takes the
+  param values in `components/form/ParamValuesForm` — one typed field per param (enum → select,
+  boolean → checkbox, number → number input, a list one item per line), prefilled with defaults,
+  required and `pattern` (full match, every list item) checked client-side by `lib/paramForm`,
+  which also renders the prompt preview like `agent::prompt::render`. The skill is a select of the
+  agent's own skills plus "none". The UI calls these values **params** — the detail's "scope
+  variables" row is the definition's `vars` (secret names); only the API body keeps `vars`.
 - **A table row that leads somewhere is a link** (`DataTable`'s `rowTo`): `role="link"`, Enter or
   Space opens it, Ctrl/⌘/Shift-click and a middle click open a new tab.

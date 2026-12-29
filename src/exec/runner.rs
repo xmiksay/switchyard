@@ -6,7 +6,8 @@
 //!    `queue_ttl` (then `Expired`; there is no fallback to the server).
 //! 3. The run goes `queued → dispatched` on the lease (`RunStore::lease`), the `lease` frame is
 //!    sent — the only frame a credential travels in (I4).
-//! 4. `started` → `running` (the caller's `started`), `event` → live output, `finish` → the
+//! 4. `started` → `running` (the caller's `started`), `setup` → the step's end on the run's
+//!    inputs (`RunStore::record_setup_step`, issue #51), `event` → live output, `finish` → the
 //!    result, a lost lease → `Interrupted`; a session's messages go out as `input` frames to the
 //!    lease's runner and its `turn` frames come back (Fáze 8).
 //! 5. Dropping the future (Stop, the watchdog, a parent) sends `cancel` and frees the slot
@@ -246,6 +247,11 @@ impl JobExecutor for RunnerExecutor {
                 LeaseMsg::Event { stream, line } => {
                     if let Some(lines) = &job.lines {
                         forward(lines, OutputLine { stream, line }).await;
+                    }
+                }
+                LeaseMsg::Setup(report) => {
+                    if let Err(e) = self.runs.record_setup_step(job.run_id, report).await {
+                        tracing::error!(error = %e, run_id = %job.run_id, "recording a setup step failed");
                     }
                 }
                 LeaseMsg::Turn(report) => {
