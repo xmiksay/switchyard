@@ -92,6 +92,10 @@ mime_guess = "2"
 # Commands on the server (roadmap Fáze 4, `exec`): safe wrappers for setrlimit, prctl
 # (no_new_privs, dumpable), killpg and execve — the crate stays free of `unsafe`.
 nix = { version = "0.29", features = ["signal", "resource", "process", "fs", "user"] }
+# An agent workspace's job files (#60): `openat` with `O_NOFOLLOW` from a directory fd, so a
+# symlink a checkout planted is never followed. Already in the tree (via `tempfile`); unlike
+# nix 0.29 it hands out `OwnedFd`, so this stays free of `unsafe` too.
+rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

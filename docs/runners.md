@@ -174,11 +174,19 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   nesleduje ani nemění), vytvoří skutečný adresář a zaloguje varování. Není to sandbox pro
   obsah repa: checkout do `.` dál dodá CLI své `.claude/agents`, `skills` a `commands`
   (frontmatter může nést hooky) — repa patří do podadresáře ([`agents.md`](agents.md#setup)).
-  Maže se před zápisem `files` i po něm (cesta mimo filtr, např. přes symlinkovaný
-  `.claude/agents`, nic nenechá); settings „soubor“, který je adresář, se smaže i s obsahem,
+  Maže se před zápisem `files` i po něm (cesta mimo filtr nic nenechá); settings „soubor“, který je adresář, se smaže i s obsahem,
   symlink se odlinkuje. Maže se jednou za `prepare`: agent s nástrojem Write si soubor může
   vytvořit během živé session (načte ho až další run, jehož `prepare` ho zase smaže) — to je
-  mimo rozsah, jde o obranu do hloubky. **Upgrade: nejdřív runnery, pak server** — nový server
+  mimo rozsah, jde o obranu do hloubky (vypnout zdroj `project` nejde bez ztráty skills a
+  subagentů — [`agents.md`](agents.md#workspace)). **Soubory jobu nikdy mimo workspace** (#60):
+  `files` i `.mcp.json` jdou přes `Workspace::write_file` (`exec::ws_fs`): každý adresář cesty
+  se otevře `openat(O_DIRECTORY | O_NOFOLLOW)` od deskriptoru `ws/`, soubor vznikne
+  `O_CREAT | O_EXCL | O_NOFOLLOW`. Symlink na cestě (`.claude/agents`, `.claude/skills/<x>`,
+  `.mcp.json`) se odlinkuje a nahradí skutečným adresářem/souborem s varováním — cíl se nikdy
+  nesleduje, ani když ho někdo vymění mezi kontrolou a otevřením (pak otevření selže). Totéž
+  platí pro cílový adresář `checkout` kroku a i při `--resume` session. `.sy/result` a
+  `.sy/state` (`$SY_RESULT`, `$SY_STATE`) leží mimo `ws/` v adresáři runu, který vytváří runner;
+  zapisuje je sám command, runner je jen čte. **Upgrade: nejdřív runnery, pak server** — nový server
   se starým runnerem zasazený soubor nepřepíše ani nesmaže
   ([`operations.md`](operations.md#11-přihlášení-claude-cli-na-runneru-49)).
   Stdout čte po řádcích (stream `agent`),

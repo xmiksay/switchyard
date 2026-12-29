@@ -23,6 +23,7 @@ pub mod runner;
 mod setup_writer;
 pub mod shim;
 mod workspace;
+mod ws_fs;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -40,6 +41,8 @@ pub use local::LocalExecutor;
 pub(crate) use reader::charge;
 pub use reader::{MAX_LINE_BYTES, MAX_RECEIVED_LINE_BYTES};
 pub use runner::RunnerExecutor;
+#[cfg(test)]
+pub(crate) use workspace::TestDir;
 pub use workspace::{SESSION_GONE, Workspace};
 
 /// Where a job may run (a runner backend reads it): the package's scope and its selector.

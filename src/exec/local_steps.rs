@@ -3,7 +3,6 @@
 //! that fold each process's output into the job's.
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -43,12 +42,9 @@ impl LocalExecutor {
                 token_var,
                 env,
             } => {
-                let dir = ws.in_ws(path)?;
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&dir)
-                    .map_err(|e| format!("creating {path:?}: {e}"))?;
+                // Real directories all the way: an earlier checkout's planted symlink must not
+                // send this one outside the workspace (#60).
+                let dir = ws.create_dir(path)?;
                 let token = token_var.as_ref().and_then(|v| env.get(v));
                 let p = checkout::prepare(
                     checkout::Checkout {

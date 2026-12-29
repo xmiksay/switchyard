@@ -152,17 +152,17 @@ impl Workspace {
         Ok(self.ws().join(p))
     }
 
-    /// Writes `ws/<rel>` (creating its directories), for an agent's rendered files.
+    /// Writes `ws/<rel>` as a new file (creating its directories), for an agent's rendered
+    /// files: never through a symlink planted in the workspace (`ws_fs`, #60).
     pub fn write_file(&self, rel: &str, text: &str) -> Result<(), String> {
-        let path = self.in_ws(rel)?;
-        if let Some(dir) = path.parent() {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)
-                .map_err(|e| format!("creating {rel:?}: {e}"))?;
-        }
-        std::fs::write(&path, text).map_err(|e| format!("writing {rel:?}: {e}"))
+        super::ws_fs::write_file(&self.ws(), rel, text.as_bytes())
+    }
+
+    /// `ws/<rel>` as a real directory (made, or a symlink on the way replaced: `ws_fs`, #60),
+    /// for a checkout's target.
+    pub fn create_dir(&self, rel: &str) -> Result<PathBuf, String> {
+        super::ws_fs::create_dirs(&self.ws(), rel)?;
+        self.in_ws(rel)
     }
 
     /// The first `keep` bytes of a file under `.sy/` (`None`: it does not exist).
@@ -194,13 +194,36 @@ impl Drop for Workspace {
     }
 }
 
+/// A test directory under `target/` (never `/tmp`), removed on drop — a failing assertion too.
+#[cfg(test)]
+pub(crate) struct TestDir(pub PathBuf);
+
+#[cfg(test)]
+impl TestDir {
+    pub(crate) fn new(prefix: &str) -> Self {
+        Self(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target")
+                .join(format!("{prefix}-{}", uuid::Uuid::new_v4())),
+        )
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_layout_is_created_and_removed() {
-        let base = std::env::temp_dir().join(format!("sy-ws-{}", uuid::Uuid::new_v4()));
+        let dir = TestDir::new("sy-ws");
+        let base = dir.0.clone();
         let id = uuid::Uuid::new_v4();
         let root;
         {
@@ -217,13 +240,13 @@ mod tests {
             assert!(Workspace::read_capped(&ws.state_file(), 3).is_none());
         }
         assert!(!root.exists());
-        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
     fn a_session_workspace_outlives_its_run() {
         use std::time::{Duration, SystemTime};
-        let base = std::env::temp_dir().join(format!("sy-ws-{}", uuid::Uuid::new_v4()));
+        let dir = TestDir::new("sy-ws");
+        let base = dir.0.clone();
         let id = uuid::Uuid::new_v4();
         let later = SystemTime::now() + Duration::from_secs(3600);
         assert!(
@@ -257,6 +280,5 @@ mod tests {
         let again = Workspace::session(&base, id, true, later, Duration::ZERO).unwrap();
         assert!(again.ws().join("notes.txt").is_file());
         drop(again);
-        let _ = std::fs::remove_dir_all(base);
     }
 }

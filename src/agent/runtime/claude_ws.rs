@@ -7,8 +7,8 @@
 //! source the CLI is not given, as defense in depth should the sources ever change — on every
 //! run, a continuation too. Removed, not replaced by `{}`, so the CLI does not warn about an
 //! untrusted workspace's settings. `ClaudeCode::prepare` removes them before and again after
-//! writing the job's files, so a path its filter does not recognise (a symlinked
-//! `.claude/agents`, say) cannot leave one behind.
+//! writing the job's files, so a path its filter does not recognise cannot leave one behind (a
+//! symlinked `.claude/agents` no longer can: `Workspace::write_file` replaces it, #60).
 //!
 //! The removal runs once per `prepare`, before the CLI starts: an agent allowed to write files
 //! could still create `.claude/settings.json` during a live session, for the next run's CLI —
@@ -40,8 +40,8 @@ pub(super) fn is_settings_file(rel: &str) -> bool {
 
 /// Removes `ws/.claude/settings{,.local}.json`. A `.claude` symlink is unlinked itself and
 /// replaced by a real directory, and a settings entry that is a symlink is unlinked: neither is
-/// followed. (Other paths under `.claude/` are written by `Workspace::write_file`, which does
-/// follow a planted symlink such as `.claude/agents`.) A settings entry that is a directory is
+/// followed. (Other paths under `.claude/` are written by `Workspace::write_file`, which follows
+/// no symlink either: `exec::ws_fs`, #60.) A settings entry that is a directory is
 /// removed with its contents — it sits in the real `.claude`, and `remove_dir_all` does not
 /// follow symlinks inside it.
 pub(super) fn drop_settings(ws: &Workspace) -> Result<(), String> {
@@ -80,31 +80,10 @@ pub(super) fn drop_settings(ws: &Workspace) -> Result<(), String> {
     Ok(())
 }
 
-/// A test directory under `target/` (never `/tmp`), removed on drop — a failing assertion too.
-#[cfg(test)]
-pub(super) struct TestDir(pub std::path::PathBuf);
-
-#[cfg(test)]
-impl TestDir {
-    pub(super) fn new(prefix: &str) -> Self {
-        Self(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("target")
-                .join(format!("{prefix}-{}", uuid::Uuid::new_v4())),
-        )
-    }
-}
-
-#[cfg(test)]
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec::TestDir;
 
     #[test]
     fn settings_paths_are_compared_normalised() {

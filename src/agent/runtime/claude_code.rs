@@ -11,7 +11,8 @@
 //!   `home/.claude` — so the host's `~/.claude` is never read — and an allowlist of the
 //!   daemon's own variables (its operator's login: Rozhodnutí 7/Q2, switchyard holds no Claude
 //!   credential), masked in every output.
-//! - **workspace:** the server-rendered `.claude/**` files and a `.mcp.json` naming each endpoint
+//! - **workspace:** the server-rendered `.claude/**` files and a `.mcp.json` (both written through
+//!   no symlink a checkout planted: `exec::ws_fs`, #60) naming each endpoint
 //!   as `sy-<slug>` at `<server>/mcp/<slug>` with `Authorization: Bearer ${SY_RUN_TOKEN}` — the
 //!   token stays in the process environment, never on disk. No settings file: a planted one is
 //!   removed before and after the job's files are written, and a server-sent one skipped
@@ -204,7 +205,7 @@ impl AgentRuntime for ClaudeCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::runtime::claude_ws::TestDir;
+    use crate::exec::TestDir;
 
     #[test]
     fn debug_never_prints_a_passthrough_value() {

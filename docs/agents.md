@@ -45,6 +45,28 @@ agent s nástrojem Write vytvoří během živé session, smaže až příprava 
 mimo rozsah, jde o obranu do hloubky. Preview i vstupy runu je ukazují jako pole, ne jako
 soubor.
 
+**Soubory jobu nikdy mimo workspace** (#60): `.claude/**` i `.mcp.json` runner zapisuje přes
+`openat` s `O_NOFOLLOW` od deskriptoru `ws/` (`exec::ws_fs`), takže žádný symlink, který tam
+zasadil setup krok, repo v `.` nebo dřívější run session (`.claude/agents -> /abs/…`,
+`.claude/skills/<skill> -> ../../…`, `.mcp.json -> /abs/soubor`), zápis nepřesměruje — třeba do
+`CLAUDE_CONFIG_DIR` provozovatele. Symlink na cestě runner **nahradí** stejně jako `.claude` u
+#49: odlinkuje samotný odkaz (cíl nesleduje ani nemění), vytvoří skutečný adresář (`0700`) či
+soubor a zaloguje varování; run pokračuje. Nahradit, ne odmítnout: repo může mít
+`.claude/skills/<x>` legitimně jako symlink na sdílený adresář a soubory schválené definice mají
+před obsahem repa přednost. Regulérní soubor tam, kde má být adresář (nebo adresář místo
+souboru jobu), je chyba přípravy. Stejně vzniká cílový adresář `checkout` kroku, aby ho
+symlink z dřívějšího checkoutu neposlal ven.
+
+**Zbytkové riziko — `settings.json` během živé session:** agent s nástrojem Write si může
+`.claude/settings.json` vytvořit sám; zda ho běžící CLI znovu načte, ověřené není. Zdroj
+`project` vypnout nejde bez ztráty: `--setting-sources` (`user`, `project`, `local`) je i zdroj,
+ze kterého CLI objevuje `.claude/agents`, `skills` a `CLAUDE.md`. Subagenty by šlo předat přes
+`--agents <json>`, skills ale jen jako plugin (`--plugin-dir`, jmenný prostor `plugin:skill`,
+jiná jména než `/<skill>` v promptu) a `--restricted`/`--bare`/`--safe-mode` mění sadu nástrojů
+či vypínají skills. Volání CLI proto zůstává `--setting-sources project`; obranu proti tomu
+souboru dává jen smazání při každé přípravě runu (pokračování session ho tedy nenačte) a
+`--permission-mode`/`--allowedTools` agenta (bez Write nástroje ho nevytvoří).
+
 Agent startuje v kořeni, takže skills a subagenti platí nad všemi checkouty a do cizího repa
 se nic nezapíše. Session pokračující přes `--resume` použije týž adresář (runner ho drží
 do `workspace_ttl` od konce session).
@@ -72,7 +94,8 @@ setup:
   `skills` a `commands` (frontmatter může nést hooky). Runner smaže jen settings soubory, není
   to sandbox pro obsah repa. U repa v `.` navíc smazaný trackovaný `.claude/settings.json`
   ukáže `git status` jako smazaný a `.claude` jako symlink runner nahradí (odlinkuje, cíl
-  nesleduje) skutečným adresářem — obojí se v podadresáři nestane.
+  nesleduje) skutečným adresářem, stejně jako symlinkované `.claude/agents`,
+  `.claude/skills/<skill>` a `.mcp.json` (#60) — nic z toho se v podadresáři nestane.
 - **Šablona URL (Fáze 10):** `{param}` smí být **jen v cestě** (text před prvním `{` obsahuje
   celý origin a `/`), takže origin je statický a I5 platí už při uložení. Každý placeholder je
   deklarovaný parametr s `pattern` a jeho hodnota musí projít i pravidly refu

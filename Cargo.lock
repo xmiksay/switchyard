@@ -3921,6 +3921,7 @@ dependencies = [
  "reqwest",
  "rune",
  "rust-embed",
+ "rustix",
  "sea-orm",
  "sea-orm-migration",
  "serde",

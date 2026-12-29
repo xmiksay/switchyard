@@ -151,3 +151,67 @@ async fn a_failing_setup_never_starts_the_agent() -> Result<()> {
     assert!(lines.is_empty(), "the CLI ran: {lines:?}");
     w.db.teardown().await
 }
+
+/// #60: a setup step (as a repo checked out at `.` could) plants `.claude/agents`, the agent's
+/// skill directory and `.mcp.json` as symlinks out of the workspace. The runner replaces each
+/// with a real directory or file, the run succeeds, and nothing outside is written.
+#[tokio::test]
+async fn planted_symlinks_never_take_job_files_outside() -> Result<()> {
+    let w = agent_support::world().await?;
+    let outside = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("sy-outside-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(outside.join("agents"))?;
+    std::fs::create_dir_all(outside.join("skill"))?;
+    std::fs::write(outside.join("target"), "operator's")?;
+    let out = outside.display().to_string();
+    let mut spec = agent_support::reviewer();
+    spec.setup = serde_json::from_value(json!([{"run": {"script": [
+        "mkdir -p .claude/skills",
+        format!("ln -s '{out}/agents' .claude/agents"),
+        // A relative link climbing out of the run's directory.
+        format!("ln -s \"$(realpath -m --relative-to=.claude/skills '{out}/skill')\" .claude/skills/review-pr"),
+        format!("ln -s '{out}/target' .mcp.json"),
+    ], "max_duration_ms": 5000}}]))?;
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![versions::agent("reviewer", &spec)],
+    )
+    .await?;
+    let body = run(&w, "success").await;
+    let left: Vec<_> = walk(&outside);
+    let target = std::fs::read_to_string(outside.join("target"));
+    let _ = std::fs::remove_dir_all(&outside);
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    let err = stderr(&body);
+    for needle in [
+        ".claude/agents/reader.md",
+        ".claude/skills/review-pr/SKILL.md",
+        "/mcp/cmds",
+    ] {
+        assert!(err.contains(needle), "{needle:?} not in {err}");
+    }
+    assert_eq!(left, ["agents", "skill", "target"], "written outside");
+    assert_eq!(target?, "operator's");
+    w.db.teardown().await
+}
+
+/// Every path under `dir`, relative, sorted.
+fn walk(dir: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p.clone());
+            }
+            if let Ok(rel) = p.strip_prefix(dir) {
+                out.push(rel.display().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
