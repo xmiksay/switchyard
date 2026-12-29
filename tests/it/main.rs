@@ -67,6 +67,7 @@ mod commands_packs;
 mod commands_result;
 mod credential_path_prefix;
 mod declared_access;
+mod declared_access_repair;
 mod declared_access_rules;
 mod declared_access_upgrade;
 mod delegation;

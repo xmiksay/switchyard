@@ -18,7 +18,7 @@ use switchyard::resolve::{ResolveError, build_plan};
 use switchyard::versioning::problems::space_problems;
 
 /// A script returning `1`, declared `access`.
-fn script(scope: Scope, name: &str, access: Access) -> ScriptDef {
+pub(crate) fn script(scope: Scope, name: &str, access: Access) -> ScriptDef {
     let mut s = trigger_support::script(scope, name, "1", &[], &[]);
     s.access = access;
     s
@@ -26,7 +26,7 @@ fn script(scope: Scope, name: &str, access: Access) -> ScriptDef {
 
 /// What m0018 did to `scripts` (the live row `write`; the approved content with no `access`,
 /// which reads as `write`), behind every check's back.
-async fn upgrade(w: &nested_support::World, scripts: &[&str]) -> Result<()> {
+pub(crate) async fn upgrade(w: &nested_support::World, scripts: &[&str]) -> Result<()> {
     let list = scripts
         .iter()
         .map(|s| format!("'{s}'"))
@@ -42,7 +42,11 @@ async fn upgrade(w: &nested_support::World, scripts: &[&str]) -> Result<()> {
     Ok(())
 }
 
-async fn plans(w: &nested_support::World, scope: Scope, name: &str) -> Result<bool, ResolveError> {
+pub(crate) async fn plans(
+    w: &nested_support::World,
+    scope: Scope,
+    name: &str,
+) -> Result<bool, ResolveError> {
     match build_plan(&w.stores, scope, &slug(name)).await {
         Ok(_) => Ok(true),
         Err(ResolveError::AboveCeiling { .. }) => Ok(false),
@@ -72,7 +76,7 @@ async fn the_space_is_fixed_one_endpoint_at_a_time() -> Result<()> {
     let problems = space_problems(&w.stores).await.expect("readable");
     for key in [r#"endpoint "e1": "#, r#"endpoint "e2": "#] {
         assert!(
-            problems.iter().any(|m| m.starts_with(key)),
+            problems.values().any(|m| m.starts_with(key)),
             "{key} not in {problems:?}"
         );
     }
