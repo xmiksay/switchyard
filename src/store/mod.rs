@@ -119,6 +119,7 @@ pub use state_batch::{BatchOutcome, BatchWrite};
 pub use stores::Stores;
 pub use tag::TagStore;
 pub use user::{NewUser, OidcLogin, UserRecord, UserStore};
+pub use user_password::warm_password_dummy;
 pub use var::VarStore;
 pub use version::VersionStore;
 

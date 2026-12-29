@@ -24,7 +24,7 @@ use crate::entity::{authorizations, endpoints, external_apps, instances, scripts
 use crate::secret::Secret;
 
 use super::meta::MetaStore;
-use super::user_password::{dummy_verify, hash_password, verify_stored};
+use super::user_password::{check_password, hash_password};
 use super::{StoreError, db_err, json_string_array, strings_to_json};
 
 #[derive(Debug, Clone)]
@@ -324,25 +324,20 @@ impl UserStore {
 
     /// `Ok(None)` uniformly for "no such user", "wrong password" and "not a password account",
     /// so a caller cannot tell them apart from the return shape — nor from the time it takes:
-    /// a miss runs [`dummy_verify`], as costly as a real verify (#73).
+    /// a miss runs a dummy argon2 verify, as costly as a real one (#73).
     pub async fn verify_password(
         &self,
         email: &str,
         password: &Secret,
     ) -> Result<Option<UserRecord>, StoreError> {
-        let Some(row) = self.get_password_user(email).await? else {
-            dummy_verify(password);
+        let row = self.get_password_user(email).await?;
+        // Every miss — no such account, or one without a hash — goes through `check_password`'s
+        // dummy verify; only a match returns the account.
+        let stored = row.as_ref().and_then(|r| r.password_hash.as_deref());
+        if !check_password(stored, password)? {
             return Ok(None);
-        };
-        let Some(stored_hash) = &row.password_hash else {
-            dummy_verify(password);
-            return Ok(None);
-        };
-        if verify_stored(stored_hash, password)? {
-            to_model(row).map(Some)
-        } else {
-            Ok(None)
         }
+        row.map(to_model).transpose()
     }
 }
 

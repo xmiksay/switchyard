@@ -46,6 +46,9 @@ pub async fn run() -> Result<()> {
              (production), or SY_PASSWORD_LOGIN=true for local development"
         );
     }
+    if cfg.password_login {
+        crate::store::warm_password_dummy();
+    }
 
     let leader = Arc::new(db::Leader::acquire(cfg.database_url.expose_for_connection()).await?);
     tracing::info!("holding the leader lock");
