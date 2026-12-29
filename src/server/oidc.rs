@@ -166,12 +166,12 @@ pub async fn exchange_code(
     client: &reqwest::Client,
     discovery: &Discovery,
     cfg: &OidcConfig,
-    code: &str,
+    code: &Secret,
     code_verifier: &str,
 ) -> Result<Tokens> {
     let params = [
         ("grant_type", "authorization_code"),
-        ("code", code),
+        ("code", code.expose_for_token_request()),
         ("redirect_uri", cfg.redirect_uri.as_str()),
         ("code_verifier", code_verifier),
         ("client_id", cfg.client_id.as_str()),

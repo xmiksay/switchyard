@@ -49,7 +49,7 @@ pub struct ExternalAppBody {
     pub client_auth: ClientAuthDto,
     /// Write-only. Absent (or empty) keeps the stored secret on update.
     #[serde(default)]
-    pub client_secret: Option<String>,
+    pub client_secret: Option<Secret>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -103,10 +103,7 @@ pub(crate) fn from_body(
             ClientAuthDto::Secret => ClientAuth::Secret,
             ClientAuthDto::Federated => ClientAuth::Federated,
         },
-        client_secret: body
-            .client_secret
-            .filter(|s| !s.is_empty())
-            .map(Secret::from_raw),
+        client_secret: body.client_secret.filter(|s| !s.is_empty()),
     })
 }
 
@@ -194,4 +191,21 @@ async fn remove(
         &slug,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_app_body_debug_never_prints_the_client_secret() {
+        let body: ExternalAppBody = serde_json::from_value(serde_json::json!({
+            "issuer": "https://idp.example.com",
+            "client_id": "app-1",
+            "client_secret": "client-secret-plain",
+        }))
+        .expect("body");
+        assert!(body.client_secret.is_some());
+        assert!(!format!("{body:?}").contains("client-secret-plain"));
+    }
 }

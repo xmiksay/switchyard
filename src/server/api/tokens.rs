@@ -60,7 +60,8 @@ struct TokenCreate {
     control_plane: bool,
 }
 
-#[derive(Debug, Serialize)]
+/// No `Debug`: it carries the plaintext token, which must reach only the response (#61).
+#[derive(Serialize)]
 struct TokenMinted {
     id: Uuid,
     token: String,

@@ -116,7 +116,7 @@ struct ApplyBody {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecretBody {
-    value: String,
+    value: Secret,
     #[serde(default)]
     expires_at: Option<DateTime<Utc>>,
 }
@@ -153,7 +153,7 @@ async fn apply(
         secrets.insert(
             key,
             SecretInput {
-                value: Secret::from_raw(s.value),
+                value: s.value,
                 expires_at: s.expires_at,
             },
         );
@@ -189,4 +189,18 @@ async fn uninstall(
             Err(e) => plugin_error(e),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_body_debug_never_prints_a_secret_value() {
+        let body: ApplyBody = serde_json::from_value(json!({
+            "secrets": {"api": {"value": "plugin-secret-plain"}},
+        }))
+        .expect("body");
+        assert!(!format!("{body:?}").contains("plugin-secret-plain"));
+    }
 }

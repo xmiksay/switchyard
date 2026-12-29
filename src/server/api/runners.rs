@@ -138,7 +138,8 @@ struct RunnerCreate {
     labels: BTreeSet<String>,
 }
 
-#[derive(Debug, Serialize)]
+/// No `Debug`: it carries the runner's plaintext token, which must reach only the response (#61).
+#[derive(Serialize)]
 struct Registered {
     runner: RunnerView,
     /// Shown once; never stored readable.

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::authz::{Perms, Role};
 use crate::config::{Config, OidcConfig};
+use crate::secret::Secret;
 use crate::store::{NewGrant, OidcLogin};
 
 use super::login::{set_cookie_header, validate_next};
@@ -36,8 +37,9 @@ const DEFAULT_EXPIRES_IN_SECS: i64 = 300;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct OidcCallbackQuery {
+    /// The IdP's authorization code: a credential until it is exchanged, so a [`Secret`].
     #[serde(default)]
-    pub code: Option<String>,
+    pub code: Option<Secret>,
     #[serde(default)]
     pub state: Option<String>,
     /// Present when the provider itself denied or errored the request (RFC 6749 §4.1.2.1) —
@@ -46,7 +48,8 @@ pub struct OidcCallbackQuery {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+/// No `Debug`: `verifier` is the PKCE secret of the round (#61).
+#[derive(Serialize, Deserialize)]
 pub(super) struct FlowState {
     pub(super) state: String,
     pub(super) verifier: String,
@@ -159,7 +162,7 @@ pub async fn get_oidc_callback(
 async fn complete_login(
     state: &AppState,
     oidc_cfg: &OidcConfig,
-    code: &str,
+    code: &Secret,
     flow: &FlowState,
 ) -> anyhow::Result<String> {
     use anyhow::{Context, bail};
@@ -302,6 +305,15 @@ mod tests {
         assert_eq!(decoded.verifier, "v1");
         assert_eq!(decoded.nonce, "n1");
         assert_eq!(decoded.next, "/runs");
+    }
+
+    #[test]
+    fn callback_query_debug_never_prints_the_code() {
+        let query: OidcCallbackQuery =
+            serde_json::from_value(serde_json::json!({"code": "idp-code-plain", "state": "s"}))
+                .expect("query");
+        assert!(query.code.is_some());
+        assert!(!format!("{query:?}").contains("idp-code-plain"));
     }
 
     #[test]

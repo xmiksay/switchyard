@@ -418,7 +418,9 @@ deployment manifests live here.
   running are ended with the parent's state (`RunStore::finish_descendants`); their own audit sink
   is dropped with them, so a child's calls are not recorded when its parent stops it. A nested plan is an
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
-- **A `lease` frame carries credentials:** never log a `ServerFrame` (`kind()` is loggable).
+- **A `lease` frame carries credentials:** never log a `ServerFrame`'s parts (`kind()` is loggable;
+  its hand-written `Debug` prints only kind and lease, #61 — but `JobMain`/`SetupStep`/`AgentJob`
+  still derive `Debug` over their `env`).
 
 - **Tests:** `TEST_DATABASE_URL` is **required**; integration tests are one binary (`tests/it`)
   over scratch databases cloned from a migrated template; every route needs a row in

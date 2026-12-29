@@ -77,7 +77,9 @@ pub enum RunnerFrame {
 /// Server → runner.
 // A wire frame lives for one send; boxing its big variant would only add noise to every match.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// `Debug` is hand-written and prints only the frame's kind (and lease): a `lease` frame carries
+/// the job's credentials and a `token` frame the runner's new token (#61).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ServerFrame {
     Welcome {
@@ -148,6 +150,24 @@ impl ServerFrame {
             ServerFrame::Token { .. } => "token",
             ServerFrame::Error { .. } => "error",
         }
+    }
+}
+
+impl std::fmt::Debug for ServerFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lease = match self {
+            ServerFrame::Lease { lease, .. }
+            | ServerFrame::Cancel { lease }
+            | ServerFrame::Input { lease, .. } => Some(*lease),
+            ServerFrame::Error { lease, .. } => *lease,
+            ServerFrame::Welcome { .. } | ServerFrame::Token { .. } => None,
+        };
+        let mut out = f.debug_struct("ServerFrame");
+        out.field("kind", &self.kind());
+        if let Some(lease) = lease {
+            out.field("lease", &lease);
+        }
+        out.finish_non_exhaustive()
     }
 }
 
@@ -250,6 +270,23 @@ mod tests {
         let text = serde_json::to_string(&input).unwrap();
         assert_eq!(serde_json::from_str::<ServerFrame>(&text).unwrap(), input);
         assert_eq!(input.kind(), "input");
+    }
+
+    #[test]
+    fn server_frame_debug_prints_only_kind_and_lease() {
+        let token = ServerFrame::Token {
+            token: "sy_runner_plain".into(),
+            expires_at: None,
+        };
+        assert_eq!(format!("{token:?}"), r#"ServerFrame { kind: "token", .. }"#);
+        let lease = Uuid::nil();
+        let input = ServerFrame::Input {
+            lease,
+            seq: 1,
+            text: "typed-text".into(),
+        };
+        let rendered = format!("{input:?}");
+        assert!(rendered.contains(&lease.to_string()) && !rendered.contains("typed-text"));
     }
 
     #[test]

@@ -170,7 +170,7 @@ pub(super) async fn callback(
         tracing::warn!(provider_error = %err, "mcp grant: the IdP refused the round");
         return finish_denied(state, &req).await;
     }
-    let Some(code) = query.code.as_deref() else {
+    let Some(code) = query.code.as_ref() else {
         return finish_denied(state, &req).await;
     };
     match complete(state, oidc_cfg, code, flow, &round, &req).await {
@@ -217,7 +217,7 @@ pub(super) async fn callback(
 async fn complete(
     state: &AppState,
     oidc_cfg: &OidcConfig,
-    code: &str,
+    code: &crate::secret::Secret,
     flow: &FlowState,
     round: &McpGrantRound,
     req: &ConsentRequest,
@@ -243,7 +243,7 @@ async fn complete(
 pub(super) async fn exchange_for_grant(
     state: &AppState,
     oidc_cfg: &OidcConfig,
-    code: &str,
+    code: &crate::secret::Secret,
     flow: &FlowState,
     user_id: Uuid,
 ) -> anyhow::Result<(crate::secret::Secret, chrono::DateTime<Utc>)> {

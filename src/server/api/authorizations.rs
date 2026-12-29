@@ -50,7 +50,7 @@ pub struct AuthorizationBody {
     pub app: Option<String>,
     /// The `token` value. Write-only; absent (or empty) keeps the stored one on update.
     #[serde(default)]
-    pub credential: Option<String>,
+    pub credential: Option<Secret>,
     #[serde(default = "default_header")]
     pub header_name: String,
     #[serde(default = "default_template")]
@@ -187,10 +187,7 @@ pub(crate) fn from_body(
         slug,
         kind,
         placement,
-        credential: body
-            .credential
-            .filter(|c| !c.is_empty())
-            .map(Secret::from_raw),
+        credential: body.credential.filter(|c| !c.is_empty()),
         header_name: body.header_name,
         value_template: body.value_template,
         expires_at: body.expires_at,
@@ -362,4 +359,20 @@ async fn remove(
         .map_err(ApiError::from_store)?;
     state.tokens.purge_authorization(id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authorization_body_debug_never_prints_the_credential() {
+        let body: AuthorizationBody = serde_json::from_value(serde_json::json!({
+            "kind": "token",
+            "credential": "credential-plain",
+        }))
+        .expect("body");
+        assert!(body.credential.is_some());
+        assert!(!format!("{body:?}").contains("credential-plain"));
+    }
 }
