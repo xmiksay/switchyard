@@ -235,3 +235,33 @@ async fn a_deleted_object_forgets_its_tags() -> Result<()> {
     assert_eq!(one["tags"], json!([]));
     h.db.teardown().await
 }
+
+/// Partial updates of one tag at once never lose each other's field: each merges into the row
+/// it locked (`TagStore::update_with`).
+#[tokio::test]
+async fn concurrent_partial_updates_keep_every_field() -> Result<()> {
+    let h = setup().await?;
+    new_tag(&h, "race").await;
+    for round in 0..5 {
+        let name = format!("n{round}");
+        let color = format!("#00000{round}");
+        let (a, b) = tokio::join!(
+            admin(
+                &h,
+                Method::PUT,
+                "/api/tags/race",
+                Some(json!({"name": name}))
+            ),
+            admin(
+                &h,
+                Method::PUT,
+                "/api/tags/race",
+                Some(json!({"color": color}))
+            ),
+        );
+        assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK), "{a:?} {b:?}");
+        let (_, got) = admin(&h, Method::GET, "/api/tags/race", None).await;
+        assert_eq!((&got["name"], &got["color"]), (&json!(name), &json!(color)));
+    }
+    h.db.teardown().await
+}

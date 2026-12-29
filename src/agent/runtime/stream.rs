@@ -3,6 +3,13 @@
 //! end, whose cost is the growth of the process's cumulative `total_cost_usd` — and each line's
 //! chat items (`stream_chat`). Tolerant by design — an unknown event, a missing field or a broken
 //! line is ignored, so a CLI release that adds events does not break a run (roadmap risk 5).
+//!
+//! Each line comes twice: raw and scrubbed of the run's secrets (`stream_chat::scrub_line`).
+//! What the CLI generates and switchyard needs exact — the session id (`--resume`), the cost,
+//! the turn count, `is_error` and `structured_output` (masked as JSON by the runner and the
+//! server, `command::output::mask_json`) — is read from the raw line; everything shown as text
+//! (the chat, a turn's or the result's text, the subtype, CLI version, model, MCP server names)
+//! from the scrubbed one, so a secret never leaves the runner through them.
 
 use serde_json::Value;
 
@@ -17,7 +24,10 @@ pub struct Observed {
     pub model: Option<String>,
     pub session_id: Option<String>,
     pub mcp_failed: Vec<String>,
+    /// The last `result` event, raw (its numbers, session id and `structured_output`).
     pub result: Option<Value>,
+    /// The same event scrubbed (its text and subtype).
+    pub shown_result: Option<Value>,
     pub not_logged_in: bool,
     /// `result` events seen (turns of this process).
     pub turns: u32,
@@ -48,15 +58,17 @@ pub fn mentions_login(text: &str) -> bool {
     NOT_LOGGED_IN.iter().any(|p| lower.contains(p))
 }
 
-pub fn observe(state: &mut Observed, line: &str) -> Seen {
-    let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
-        if mentions_login(line) {
+/// One line of stdout, `raw` and `shown` (the same line scrubbed of the run's secrets).
+pub fn observe(state: &mut Observed, raw: &str, shown: &str) -> Seen {
+    let Ok(v) = serde_json::from_str::<Value>(raw.trim()) else {
+        if mentions_login(raw) {
             state.not_logged_in = true;
         }
         return Seen::default();
     };
+    let shown = serde_json::from_str::<Value>(shown.trim()).unwrap_or(Value::Null);
     let mut turn = None;
-    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    let s = |k: &str| shown.get(k).and_then(Value::as_str).map(str::to_owned);
     match (
         v.get("type").and_then(Value::as_str),
         v.get("subtype").and_then(Value::as_str),
@@ -64,8 +76,8 @@ pub fn observe(state: &mut Observed, line: &str) -> Seen {
         (Some("system"), Some("init")) => {
             state.cli_version = s("claude_code_version").or(state.cli_version.take());
             state.model = s("model").or(state.model.take());
-            state.session_id = s("session_id").or(state.session_id.take());
-            state.mcp_failed = v
+            state.session_id = str_of(&v, "session_id").or(state.session_id.take());
+            state.mcp_failed = shown
                 .get("mcp_servers")
                 .and_then(Value::as_array)
                 .map(|servers| {
@@ -79,28 +91,32 @@ pub fn observe(state: &mut Observed, line: &str) -> Seen {
         }
         (Some("result"), _) => {
             if v.get("is_error").and_then(Value::as_bool) == Some(true)
-                && s("result").is_some_and(|r| mentions_login(&r))
+                && str_of(&v, "result").is_some_and(|r| mentions_login(&r))
             {
                 state.not_logged_in = true;
             }
-            turn = Some(turn_report(state, &v));
-            state.result = Some(v.clone());
+            turn = Some(turn_report(state, &v, &shown));
+            state.result = Some(v);
+            state.shown_result = Some(shown.clone());
         }
         _ => {}
     }
     let chat = stream_chat::items(
         &mut state.chat,
-        &v,
+        &shown,
         turn.as_ref().map(|t: &TurnReport| (t.turn, t.cost_usd)),
         &state.mcp_failed,
     );
     Seen { turn, chat }
 }
 
+fn str_of(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(Value::as_str).map(str::to_owned)
+}
+
 /// A `result` event as a turn: the cost is what the cumulative total grew by (a total below the
 /// last one — a CLI that reports per turn — counts whole).
-fn turn_report(state: &mut Observed, v: &Value) -> TurnReport {
-    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+fn turn_report(state: &mut Observed, v: &Value, shown: &Value) -> TurnReport {
     state.turns += 1;
     let total = v.get("total_cost_usd").and_then(Value::as_f64);
     let cost_usd = total.map(|t| {
@@ -112,14 +128,14 @@ fn turn_report(state: &mut Observed, v: &Value) -> TurnReport {
         state.last_total = t;
         delta
     });
-    if let Some(id) = s("session_id") {
+    if let Some(id) = str_of(v, "session_id") {
         state.session_id = Some(id);
     }
     TurnReport {
         turn: state.turns,
-        subtype: s("subtype").map(|t| chat::cut(&t, 64)),
+        subtype: str_of(shown, "subtype").map(|t| chat::cut(&t, 64)),
         is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-        text: s("result").map(|t| chat::cut(&t, 4096)),
+        text: str_of(shown, "result").map(|t| chat::cut(&t, 4096)),
         cost_usd,
         total_cost_usd: total,
         session_id: state.session_id.clone(),
@@ -132,21 +148,21 @@ fn turn_report(state: &mut Observed, v: &Value) -> TurnReport {
 
 pub fn report(state: Observed, stderr: &str) -> AgentReport {
     let r = state.result.unwrap_or(Value::Null);
-    let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_owned);
+    let shown = state.shown_result.unwrap_or(Value::Null);
     let not_logged_in = state.not_logged_in || (r.is_null() && mentions_login(stderr));
     AgentReport {
         cli_version: state.cli_version,
         model: state.model,
-        subtype: s("subtype"),
+        subtype: str_of(&shown, "subtype"),
         is_error: r.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-        text: s("result"),
+        text: str_of(&shown, "result"),
         structured_output: r.get("structured_output").filter(|v| !v.is_null()).cloned(),
         total_cost_usd: r.get("total_cost_usd").and_then(Value::as_f64),
         num_turns: r
             .get("num_turns")
             .and_then(Value::as_u64)
             .and_then(|n| u32::try_from(n).ok()),
-        session_id: s("session_id").or(state.session_id),
+        session_id: str_of(&r, "session_id").or(state.session_id),
         mcp_failed: state.mcp_failed,
         not_logged_in,
         idle_closed: false,
@@ -167,7 +183,7 @@ mod tests {
             r#"{"type":"brand_new_event","x":1}"#,
             r#"{"type":"result","subtype":"success","is_error":false,"result":"done","structured_output":{"ok":true},"total_cost_usd":0.0123,"num_turns":3}"#,
         ] {
-            let _ = observe(&mut st, line);
+            let _ = observe(&mut st, line, line);
         }
         let r = report(st, "");
         assert_eq!(r.cli_version.as_deref(), Some("2.1.0"));
@@ -203,7 +219,7 @@ mod tests {
     fn every_result_is_a_turn_costing_what_the_total_grew_by() {
         let mut st = Observed::default();
         let init = include_str!("../../../tests/fixtures/fake_claude/session_init.jsonl");
-        let seen = observe(&mut st, init.trim());
+        let seen = observe(&mut st, init.trim(), init.trim());
         assert!(
             matches!(&seen.chat[..], [ChatItem::System { model: Some(m), .. }] if m == "claude-fake")
         );
@@ -211,7 +227,7 @@ mod tests {
         let mut chat = Vec::new();
         for (n, total) in [(1, "0.01"), (2, "0.03")] {
             for line in turn_lines(n, total) {
-                let seen = observe(&mut st, &line);
+                let seen = observe(&mut st, &line, &line);
                 chat.extend(seen.chat);
                 turns.extend(seen.turn);
             }
@@ -244,11 +260,37 @@ mod tests {
             chat.iter()
                 .any(|c| matches!(c, ChatItem::Turn { turn: 2, .. }))
         );
-        assert!(
-            observe(&mut st, r#"{"type":"stream_event","event":{}}"#)
-                .chat
-                .is_empty()
+        assert!(observe(&mut st, STREAM_EVENT, STREAM_EVENT).chat.is_empty());
+        assert!(observe(&mut st, "{broken", "{broken").chat.is_empty());
+    }
+
+    const STREAM_EVENT: &str = r#"{"type":"stream_event","event":{}}"#;
+
+    #[test]
+    fn exact_values_come_raw_and_text_only_scrubbed() {
+        use crate::command::output::{CONTAINS_SECRET, Scrub};
+        let scrub = Scrub::new(["ab1"]);
+        let mut st = Observed::default();
+        let mut feed = |raw: &str| {
+            let shown = stream_chat::scrub_line(raw, &scrub);
+            observe(&mut st, raw, &shown)
+        };
+        feed(r#"{"type":"system","subtype":"init","model":"m","session_id":"xab1y"}"#);
+        let seen = feed(
+            r#"{"type":"result","subtype":"success","result":"the ab1","session_id":"xab1y","total_cost_usd":0.25,"num_turns":1,"structured_output":{"n":1.5}}"#,
         );
-        assert!(observe(&mut st, "{broken").chat.is_empty());
+        let turn = seen.turn.unwrap();
+        assert_eq!(
+            turn.session_id.as_deref(),
+            Some("xab1y"),
+            "--resume needs it whole"
+        );
+        assert_eq!(turn.text.as_deref(), Some(CONTAINS_SECRET));
+        assert_eq!(turn.total_cost_usd, Some(0.25));
+        assert!(seen.chat.iter().all(|c| !c.to_line().contains("ab1")));
+        let r = report(st, "");
+        assert_eq!(r.session_id.as_deref(), Some("xab1y"));
+        assert_eq!(r.text.as_deref(), Some(CONTAINS_SECRET));
+        assert_eq!(r.structured_output, Some(serde_json::json!({"n": 1.5})));
     }
 }

@@ -245,8 +245,9 @@ Daemon dá CLI `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` a CLI v něm 
 2. **Ověřit:** `sudo -u switchyard-runner -H env CLAUDE_CONFIG_DIR=… claude doctor`; soubor
    `$CLAUDE_CONFIG_DIR/.claude.json` musí existovat (s přihlášením přes proměnnou ho CLI
    vytvoří až první run). Po restartu daemonu nesmí log obsahovat varování `runner: …` o CLI
-   (`agent CLI …`, `SY_RUNNER_CLAUDE … not found`, `SY_RUNNER_CLAUDE_CONFIG_DIR … is not a
-   directory`, `… cannot be read: <druh chyby>`; startovní kontrola jen existence souborů a proměnných `ANTHROPIC_API_KEY` /
+   (`agent CLI …`, `SY_RUNNER_CLAUDE … not found` / `… is not executable` / `… is a directory,
+   not the CLI` / `… cannot be read: <druh chyby>` — vše `… — agent runs will fail`,
+   `SY_RUNNER_CLAUDE_CONFIG_DIR … is not a directory`, `… cannot be read: <druh chyby>`; startovní kontrola jen existence souborů a proměnných `ANTHROPIC_API_KEY` /
    `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN`, `.credentials.json` jen na Linuxu —
    na macOS je login v Keychainu; start neblokuje).
 3. **Chybějící `.claude.json`** (stderr runu: `Claude configuration file not found at:

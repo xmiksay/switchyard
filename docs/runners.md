@@ -163,8 +163,10 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
 - **Agent (F7):** runtime `ClaudeCode` zapíše `files` do `ws/.claude/`, `ws/.mcp.json`
   (`sy-<endpoint>` → `{SY_RUNNER_SERVER}/mcp/<endpoint>`, `Authorization: Bearer
   ${SY_RUN_TOKEN}` — token jen v env procesu) a spustí `claude -p … --output-format stream-json
-  --setting-sources project --strict-mcp-config --permission-mode … [--allowedTools …]
-  [--disallowedTools …]` (každé pravidlo jako samostatný argument, #59). Pravidla nástrojů jsou **jen flagy** (#49): workspace je pro CLI
+  --setting-sources project --strict-mcp-config --permission-mode … [--allowedTools=<pravidlo> …]
+  [--disallowedTools=<pravidlo> …]` (každé pravidlo jako samostatný argument ve tvaru
+  `--flag=pravidlo`, takže ho CLI nikdy nepřečte jako další přepínač; pravidlo začínající `-`
+  odmítne už uložení, #59). Pravidla nástrojů jsou **jen flagy** (#49): workspace je pro CLI
   nedůvěřovaný adresář a `permissions.allow` z `.claude/settings.json` by ignoroval, proto se
   žádný `settings.json` nepíše (pošle-li ho server starší verze, runner ho tiše přeskočí).
   Naopak `ws/.claude/settings.json`, který zasadil setup krok, repo nebo dřívější run session,
@@ -187,8 +189,8 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   symlink se přečte (`readlinkat`) a jeho cíl projde stejně, adresáře se otevírají
   `openat(O_DIRECTORY | O_NOFOLLOW)` a soubor jobu vzniká `O_CREAT | O_EXCL | O_NOFOLLOW`.
   Symlink, jehož cíl zůstává ve `ws/` (`.claude -> config/claude`), se použije; symlink ven
-  (i samotné `.claude`, i přes řetěz odkazů) skončí `setup_failed` se jménem odkazu (`exec.setup.step`
-  = počet setup kroků: příprava workspace) a nic se nezapíše — také při `--resume` session,
+  (i samotné `.claude`, i přes řetěz odkazů) skončí `setup_failed: preparing the workspace: …` se jménem odkazu
+  (`exec.setup.step` = počet setup kroků, tj. o jedna za posledním: příprava workspace) a nic se nezapíše — také při `--resume` session,
   kde odkaz mohl zasadit agent v dřívějším runu (session pak už nepokračuje). Runner žádný
   symlink nenahrazuje ani nemaže (kromě settings souboru, který je sám odkazem) a kontroluje
   jen tyto své cesty, ne zbytek checkoutu. Výměna odkazu mezi kontrolou a otevřením je vyloučená

@@ -4,20 +4,21 @@
 //! `parent_tool_use_id` of the tool call that started it, so the UI folds them under it.
 //! Anything else (`stream_event`, a new event type, thinking blocks) maps to nothing.
 //!
-//! Every line is scrubbed of the run's secrets first ([`scrub_line`]), before it is observed or
-//! handed on: the transcript hides a field holding a short secret whole, as the run's inputs do.
+//! Every line is scrubbed of the run's secrets ([`scrub_line`]) before its chat items are made
+//! or it is handed on: the transcript hides a field holding a short secret whole, as the run's
+//! inputs do. The observer reads exact values (session id, cost) from the raw line (`stream`).
 
 use serde_json::Value;
 
 use crate::agent::chat::{self, ChatItem};
 use crate::command::output::{CONTAINS_SECRET, MASK, Scrub};
 
-/// One stream-json line without the run's secrets, before it is observed, stored or shown: every
-/// long secret masked where it occurs; a short one (`command::output::SHORT_SECRET_BYTES`) hides
-/// whole the free-text field it is in — an assistant `text` block's `text`, a `tool_use` block's
-/// `input`, a `tool_result` block's `content`, a `result` event's `result` —, never `***` inside
-/// text whose rest the reader may know. Anywhere else (a structural value, `structured_output`)
-/// a short secret is masked in place, as before, so the line keeps its shape; a line that is no
+/// One stream-json line without the run's secrets, before it is stored or shown: every long
+/// secret masked where it occurs; a short one (`command::output::SHORT_SECRET_BYTES`) hides
+/// whole the free-text field it is in ([`free_text`]: text, thinking, tool input and output, the
+/// answer), never `***` inside text whose rest the reader may know. Anywhere else (a structural
+/// value, `structured_output`) a short secret is masked in place, so the line keeps its shape
+/// (the observer reads exact values from the raw line instead); a line that is no
 /// JSON is hidden whole.
 pub fn scrub_line(line: &str, scrub: &Scrub) -> String {
     let masked = scrub.mask_long(line);
@@ -41,16 +42,24 @@ pub fn scrub_line(line: &str, scrub: &Scrub) -> String {
     v.to_string()
 }
 
-/// The JSON pointers of a line's free-text fields: each content block's text, tool input or
-/// tool result, and a `result` event's answer.
+/// The JSON pointers of a line's free-text fields: each content block's text, thinking, tool
+/// input or tool result, a message whose `content` is one string, the CLI's top-level copy of a
+/// tool's output (`tool_use_result`) and a `result` event's answer.
 fn free_text(v: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if v.get("type").and_then(Value::as_str) == Some("result") {
         out.push("/result".to_owned());
     }
+    if v.get("tool_use_result").is_some() {
+        out.push("/tool_use_result".to_owned());
+    }
+    if v.pointer("/message/content").is_some_and(Value::is_string) {
+        out.push("/message/content".to_owned());
+    }
     for (i, b) in content_blocks(v).into_iter().flatten().enumerate() {
         let field = match b.get("type").and_then(Value::as_str) {
             Some("text") => "text",
+            Some("thinking") => "thinking",
             Some("tool_use") => "input",
             Some("tool_result") => "content",
             _ => continue,
@@ -274,6 +283,30 @@ mod tests {
             scrub_line(&line, &cost),
             r#"{"total_cost_usd":"***","type":"result"}"#
         );
+    }
+
+    #[test]
+    fn thinking_a_plain_user_message_and_the_tool_output_copy_are_free_text() {
+        let scrub = Scrub::new(["pw42"]);
+        let shown = |line: Value| -> Value {
+            serde_json::from_str(&scrub_line(&line.to_string(), &scrub)).unwrap()
+        };
+        let v = shown(json!({"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": "so pw42 is it", "signature": "s"},
+        ]}}));
+        assert_eq!(
+            v["message"]["content"][0]["thinking"],
+            json!(CONTAINS_SECRET)
+        );
+        assert_eq!(v["message"]["content"][0]["signature"], json!("s"));
+        let v = shown(json!({"type": "user", "message": {"role": "user", "content": "use pw42"}}));
+        assert_eq!(v["message"]["content"], json!(CONTAINS_SECRET));
+        assert_eq!(v["message"]["role"], json!("user"));
+        let v = shown(json!({"type": "user",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]},
+            "tool_use_result": {"stdout": "echo pw42", "stderr": "", "interrupted": false}}));
+        assert_eq!(v["tool_use_result"], json!(CONTAINS_SECRET));
+        assert_eq!(v["message"]["content"][0]["content"], json!("ok"));
     }
 
     #[test]

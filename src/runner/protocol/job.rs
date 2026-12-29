@@ -243,7 +243,8 @@ pub enum JobResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<AgentReport>,
     },
-    /// A setup step failed (index `step`); the main process never started.
+    /// A setup step failed (index `step`; `setup.len()`: preparing the agent's workspace after
+    /// the steps); the main process never started.
     SetupFailed {
         step: u32,
         exit_code: Option<i32>,

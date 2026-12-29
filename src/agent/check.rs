@@ -43,6 +43,11 @@ fn check_tools(what: &str, tools: &[String], endpoints: &BTreeSet<String>) -> Ve
                 "{what}: {t:?} must be 1-256 characters without NUL, newline or ','"
             ));
         }
+        if t.starts_with('-') {
+            errors.push(format!(
+                "{what}: {t:?} must not start with '-' (it would read as a CLI flag)"
+            ));
+        }
         if let Some(rest) = t.strip_prefix("mcp__sy-") {
             let endpoint = rest.split("__").next().unwrap_or_default();
             if !endpoints.contains(endpoint) {

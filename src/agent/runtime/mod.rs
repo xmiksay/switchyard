@@ -52,9 +52,11 @@ pub trait AgentRuntime: Send + Sync {
     /// transcript, as the run's inputs).
     fn scrub(&self, line: &str, scrub: &crate::command::output::Scrub) -> String;
 
-    /// One (scrubbed) line of stdout: the turn it ended, if any, and its chat items. Tolerant: an
-    /// unknown or broken line shows nothing.
-    fn observe(&self, state: &mut Observed, line: &str) -> Seen;
+    /// One line of stdout, `raw` and `shown` (the same line after [`Self::scrub`]): the turn it
+    /// ended, if any, and its chat items. Exact values the server needs whole (session id, cost,
+    /// `structured_output`) come from `raw`, everything shown as text from `shown`. Tolerant:
+    /// an unknown or broken line shows nothing.
+    fn observe(&self, state: &mut Observed, raw: &str, shown: &str) -> Seen;
 
     /// One message for a session process's stdin (one line, without its newline).
     fn input_line(&self, text: &str) -> String;

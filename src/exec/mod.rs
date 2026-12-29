@@ -175,6 +175,8 @@ pub enum ExecOutcome {
     },
     Finished(Finished),
     /// Setup step `step` failed (exit ≠ 0, timeout, spawn); the main process never started.
+    /// `step == setup.len()` (one past the last step) is the agent's workspace preparation
+    /// after the steps, its message starting `preparing the workspace:`.
     SetupFailed {
         step: u32,
         message: String,

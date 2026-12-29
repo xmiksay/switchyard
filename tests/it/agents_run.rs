@@ -49,8 +49,7 @@ async fn the_scenarios_end_as_designed() -> Result<()> {
         ".claude/skills/review-pr/checklist.md",
         "/mcp/cmds",
         // The tool rules are flags only (#49), never a workspace settings.json.
-        "--allowedTools Read mcp__sy-cmds__* --disallowedTools",
-        "--disallowedTools AskUserQuestion",
+        "--allowedTools=Read --allowedTools=mcp__sy-cmds__* --disallowedTools=AskUserQuestion",
         "--permission-mode default",
         "${SY_RUN_TOKEN}",
         "<input>",
@@ -229,7 +228,7 @@ async fn planted_symlinks_out_of_the_workspace_fail_the_run() -> Result<()> {
         let error = body["error"].as_str().unwrap_or_default();
         assert!(
             error.contains(&format!(
-                "{link} is a symlink pointing outside the workspace"
+                "setup_failed: preparing the workspace: workspace path {link} is a symlink pointing outside"
             )),
             "{link}: {error}"
         );

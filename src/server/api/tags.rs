@@ -164,14 +164,12 @@ pub(crate) async fn update_as(
 ) -> Result<TagView, ApiError> {
     manage(caller)?;
     let parsed = parse_slug(slug).map_err(|_| not_found(slug))?;
-    let tags = state.stores().tag();
-    let base = tags
-        .get(&parsed)
+    let def = state
+        .stores()
+        .tag()
+        .update_with(&parsed, |base| to_def(base.slug.clone(), body, Some(&base)))
         .await
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| not_found(slug))?;
-    let def = to_def(parsed, body, Some(&base))?;
-    tags.update(&def).await.map_err(store_err(slug))?;
+        .map_err(store_err(slug))??;
     Ok(view(def))
 }
 

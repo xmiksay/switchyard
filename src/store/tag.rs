@@ -68,21 +68,41 @@ impl<C: Conn> TagStore<C> {
         Ok(())
     }
 
-    /// Changes a tag's name, description and colour; its slug stays.
-    pub async fn update(&self, tag: &TagDef) -> Result<(), StoreError> {
-        let row = self.row(&tag.slug).await?.ok_or(StoreError::NotFound)?;
+    /// Changes a tag's name, description and colour (its slug stays) to what `merge` makes of
+    /// the stored tag, under the row's lock in one transaction: two concurrent partial updates
+    /// never lose each other's fields. `Ok(Err(_))`: `merge` refused, nothing changed.
+    pub async fn update_with<E>(
+        &self,
+        slug: &Slug,
+        merge: impl FnOnce(TagDef) -> Result<TagDef, E>,
+    ) -> Result<Result<TagDef, E>, StoreError> {
+        let ctx = "tag::update";
+        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        let row = tags::Entity::find()
+            .filter(tags::Column::Slug.eq(slug.as_str()))
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .map_err(db_err(ctx))?
+            .ok_or(StoreError::NotFound)?;
+        let id = row.id;
+        let tag = match merge(to_model(row)?) {
+            Ok(tag) => tag,
+            Err(e) => return Ok(Err(e)),
+        };
         tags::ActiveModel {
-            id: Set(row.id),
+            id: Set(id),
             name: Set(tag.name.clone()),
             description: Set(tag.description.clone()),
             color: Set(tag.color.as_ref().map(|c| c.as_str().to_owned())),
             updated_at: Set(chrono::Utc::now().into()),
             ..Default::default()
         }
-        .update(&self.db)
+        .update(&txn)
         .await
-        .map_err(db_err("tag::update"))?;
-        Ok(())
+        .map_err(db_err(ctx))?;
+        txn.commit().await.map_err(db_err(ctx))?;
+        Ok(Ok(tag))
     }
 
     /// Deletes a tag; its assignments go with it (`ON DELETE CASCADE`) — nothing is blocked.

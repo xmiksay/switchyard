@@ -108,3 +108,19 @@ fn a_session_has_an_idle_timeout_and_no_schema_of_its_own() {
         "{all}"
     );
 }
+
+#[test]
+fn a_tool_rule_that_reads_as_a_flag_is_refused() {
+    let mut s = spec();
+    s.allowed_tools = vec!["--max-budget-usd".into(), "1000".into()];
+    s.disallowed_tools = vec!["-x".into()];
+    let all = check_agent(&s, 10.0);
+    assert_eq!(
+        all.iter()
+            .filter(|e| e.contains("must not start with '-'"))
+            .count(),
+        2,
+        "{all:?}"
+    );
+    assert!(all.iter().all(|e| !e.contains("\"1000\"")), "{all:?}");
+}

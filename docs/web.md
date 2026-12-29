@@ -11,9 +11,13 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`lib/freshness::invalidateLists`), and when the tab comes back (`focus` / `visibilitychange`,
   coalesced; a value read less than `MIN_RETURN_AGE_MS` ago, a failed read too, is skipped — that
   bounds the fan-out and a failing backend). **Only a value a mounted view holds refreshes in the
-  background** (#59): a fetch from a component's setup or lifecycle hook (its effect scope) holds
-  the value until that component unmounts — `composables/useToolExposure` runs its plan reads, which
-  follow an `await`, in its view's scope. An invalidation of a value nobody holds only marks it
+  background** (#59): a fetch from a component's setup or the synchronous part of a lifecycle hook
+  (its effect scope) holds the value until that component unmounts. **A fetch after an `await`, in
+  a watch callback or an event handler has no scope** (Vue carries none across async boundaries):
+  call `composables/useHeldReads()` in setup and wrap such a read in what it returns (it runs the
+  read in the view's scope, and skips it once the view unmounted) — `useToolExposure`'s plan reads
+  do. In dev, a fetch that leaves its value held by nobody warns in the console; a retry button's
+  fetch of a value its view already holds is fine. An invalidation of a value nobody holds only marks it
   stale; the next mount's fetch (or `ensure`, the tag chips') reads it, so leaving a page that
   loaded every endpoint plan does not make each later write re-read them all. A background refresh
   shows the cached value meanwhile, never flips a shown error to a spinner, keeps the value on a
@@ -62,9 +66,11 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   the next line never continues it. It is a warning, not a refusal (`cmd \` alone is valid shell);
   a script that already holds a multi-line item is edited as a list instead. A script test's
   failure with a position (`ScriptFailure.line`/`column`, a 1-based character column) offers
-  "show in editor" to the script's author: the edit form opens with the failure in
-  `history.state` (`lib/editor/marks`) and shows it as a CodeMirror diagnostic on that line
-  (`CodeEditor`'s `marks`, `EditorHandle::setMarks`), scrolled into view.
+  "show in editor" to the script's author: the edit form opens with the failure handed over
+  once (`lib/editor/marks::handOverMark`/`takeHandedMark`, a module-level one-shot — not
+  `history.state`, which would show the old failure again on a reload or back/forward after the
+  fix was saved) and shows it as a CodeMirror diagnostic on that line (`CodeEditor`'s `marks`,
+  `EditorHandle::setMarks`), scrolled into view; a successful save clears it.
 - **The CSP allows no inline style but a per-response nonce** (#59). Every response carries
   `default-src 'self'; base-uri 'self'; frame-ancestors 'none'` (`server::router::CSP`), so no
   inline `<style>`/`<script>` runs. Only the SPA shell (`server::embed::serve_index`, `no-store`,
@@ -76,6 +82,12 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   sends no CSP, so only the built server shows it. Nothing else may need an inline `<style>`;
   Vue's `:style` bindings go through the CSSOM, which the CSP does not restrict, while a
   `style="…"` attribute in markup stays blocked (`style-src` nonces do not cover attributes).
+  Checks: `tests/it/spa_csp.rs` (the header's nonce is the meta's) and
+  `lib/editor/codemirror.test.ts`, which applies the CSP's style gate in jsdom by hand (drops
+  every `<style>` without the nonce; no `setAttribute("style")` may happen) and asserts the editor,
+  scroller and gutters still compute `display: flex` — and that they do not once the sheet loses
+  its nonce. jsdom does no layout, so actual geometry needs a real browser; this is the practical
+  limit without one.
 - **A command's or agent's run shows what it was given** (#51): `components/runs/RunInputsPanel`
   renders the run's `inputs` (`GET /api/runs/{id}`; nothing when it is `null` — scripts, api_calls,
   endpoints and runs from before m0019) — an agent's rendered prompt, system prompt (collapsed),

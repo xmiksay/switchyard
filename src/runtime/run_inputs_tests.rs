@@ -351,3 +351,29 @@ fn the_reach_principal_is_the_run_tokens() {
     let space = token_principal(Scope::Space, run, &endpoints, Some(user(&["admin"])));
     assert_eq!(reach(&plan, &endpoints, &space)["cmds"], ["open"]);
 }
+
+/// The caller stands in for the gate only when they are the owner with the snapshot's rights.
+#[test]
+fn the_owner_calling_needs_no_second_gate_lookup() {
+    use crate::credential::Delegation;
+    let me = user(&["member", "endpoint.x.call"]);
+    let Some(owner) = me.user_id() else {
+        panic!("a user")
+    };
+    assert_eq!(
+        caller_as_owner(owner, &me, &Delegation::None),
+        Some(me.clone())
+    );
+    assert_eq!(
+        caller_as_owner(uuid::Uuid::new_v4(), &me, &Delegation::None),
+        None
+    );
+    let idp = Delegation::IdpToken {
+        token: crate::secret::Secret::for_tests("t"),
+        token_hash: [0; 32],
+        subject: "s".into(),
+        user_id: owner,
+        expires_at: chrono::Utc::now(),
+    };
+    assert_eq!(caller_as_owner(owner, &me, &idp), None, "its own claim");
+}

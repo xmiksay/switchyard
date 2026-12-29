@@ -303,7 +303,7 @@ impl Executor {
             setup_reports: None,
         };
         // What the run token will see (`server::run_token`), not what its starter sees.
-        let owner = self.agent_owner(agent.def.scope).await;
+        let owner = self.agent_owner(agent.def.scope, spec).await;
         let who =
             super::run_inputs::token_principal(agent.def.scope, link.run_id, &a.endpoints, owner);
         let reach = super::run_inputs::reach(plan, &a.endpoints, &who);

@@ -227,9 +227,11 @@ impl LocalExecutor {
                         (p.argv, self.cfg.agent_memory_bytes, Some(rt))
                     }
                     // The workspace could not be prepared (a job file through a symlink out
-                    // of it, #60): a setup failure after the last step — a continuation's too.
+                    // of it, #60): a setup failure after the last step — `step` is
+                    // `setup.len()`, the message says so — a continuation's too.
                     Err(e) => {
                         let step = job.setup.len();
+                        let e = format!("preparing the workspace: {e}");
                         return setup_failed(step, e, None, (out, err, &secrets), start, queued);
                     }
                 }
@@ -238,8 +240,8 @@ impl LocalExecutor {
         let max = deadline.saturating_duration_since(Instant::now());
         let keep = keep_for(job.max_output_bytes, &secrets);
         let line_keep = keep_for(MAX_LINE_BYTES, &secrets);
-        // An agent's stdout is stream-json: every line is observed (scrubbed first), whole up to
-        // `max_output_bytes`, and only then handed on live — none may be dropped.
+        // An agent's stdout is stream-json: every line is observed (raw and scrubbed), whole up
+        // to `max_output_bytes`, and only then handed on live, scrubbed — none may be dropped.
         let (obs_tx, mut obs_rx) = mpsc::channel::<OutputLine>(256);
         let stdout_tap = match &agent {
             Some(_) => Some(Tap {
@@ -284,7 +286,7 @@ impl LocalExecutor {
                 let Some(rt) = &agent else { continue };
                 let masked = rt.scrub(&line.line, &scrub);
                 let seen = match observed.lock() {
-                    Ok(mut st) => rt.observe(&mut st, &masked),
+                    Ok(mut st) => rt.observe(&mut st, &line.line, &masked),
                     Err(_) => Default::default(),
                 };
                 if let (Some(turn), Some(tx)) = (seen.turn, &turn_tx) {

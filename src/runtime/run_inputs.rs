@@ -122,13 +122,36 @@ pub(crate) fn token_principal(
     }
 }
 
+/// The owner as the run's own caller already holds them: `who` is the owner and its
+/// permissions are the account's snapshot, loaded by the same gate when the request came in —
+/// not a raw IdP token's (`Delegation::IdpToken`), which carries its own claim.
+pub(crate) fn caller_as_owner(
+    owner: uuid::Uuid,
+    who: &Principal,
+    delegation: &crate::credential::Delegation,
+) -> Option<Principal> {
+    let snapshot = !matches!(delegation, crate::credential::Delegation::IdpToken { .. });
+    (who.subject == crate::authz::Subject::User(owner) && snapshot).then(|| who.clone())
+}
+
 impl super::Executor {
-    /// A personal agent's owner through the account gate, for [`token_principal`]; `None`
-    /// without a gate, for a space agent or when the gate refuses.
-    pub(super) async fn agent_owner(&self, scope: crate::model::Scope) -> Option<Principal> {
-        let (crate::model::Scope::User(owner), Some(gate)) = (scope, &self.account_gate) else {
+    /// A personal agent's owner for [`token_principal`]: the caller when they are the owner
+    /// ([`caller_as_owner`]), else through the account gate; `None` without a gate, for a space
+    /// agent or when the gate refuses.
+    pub(super) async fn agent_owner(
+        &self,
+        scope: crate::model::Scope,
+        spec: &super::RunSpec,
+    ) -> Option<Principal> {
+        let crate::model::Scope::User(owner) = scope else {
             return None;
         };
+        if self.account_gate.is_some()
+            && let Some(p) = caller_as_owner(owner, &spec.who, &spec.delegation)
+        {
+            return Some(p);
+        }
+        let gate = self.account_gate.as_ref()?;
         match gate(owner).await {
             Ok(p) => p,
             Err(e) => {

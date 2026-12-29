@@ -116,7 +116,8 @@ pub fn mask_text(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
     finish(&c, usize::MAX, secrets).text
 }
 
-/// Masks every secret in every string (keys too) of a JSON value.
+/// Masks every secret in every string (keys too) of a JSON value; a number or boolean holding
+/// one becomes the string `***` (as `$SY_RESULT`, masked as text, would no longer parse).
 pub fn mask_json(value: serde_json::Value, secrets: &[impl AsRef<[u8]>]) -> serde_json::Value {
     use serde_json::Value;
     match value {
@@ -129,7 +130,15 @@ pub fn mask_json(value: serde_json::Value, secrets: &[impl AsRef<[u8]>]) -> serd
                 .map(|(k, v)| (mask_text(&k, secrets), mask_json(v, secrets)))
                 .collect(),
         ),
-        other => other,
+        Value::Null => Value::Null,
+        other => {
+            let text = other.to_string();
+            if mask_text(&text, secrets) == text {
+                other
+            } else {
+                Value::String(MASK.to_owned())
+            }
+        }
     }
 }
 
@@ -289,5 +298,14 @@ mod tests {
     fn overlapping_secrets_mask_as_one_run() {
         let out = finish(&cap(b"[abcdef]", 100), 100, &["abcd", "cdef"]);
         assert_eq!(out.text, "[***]");
+    }
+
+    #[test]
+    fn json_masks_strings_keys_and_a_number_holding_a_secret() {
+        let v = serde_json::json!({"k1234": "a1234b", "n": 12345, "m": 7, "b": true, "z": null});
+        assert_eq!(
+            mask_json(v, &["1234"]),
+            serde_json::json!({"k***": "a***b", "n": MASK, "m": 7, "b": true, "z": null})
+        );
     }
 }
