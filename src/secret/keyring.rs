@@ -63,18 +63,24 @@ pub struct Sealed {
     pub ct: String,
 }
 
+/// Names the offending entry by its 0-based position only, never by any text from it: with
+/// kid and key swapped (`<base64key>:k1`) the "key id" is the master key itself, and an
+/// unpadded key can even pass the key-id check — so not even a valid-looking kid is echoed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyringError {
     #[error("SY_SECRET_KEYS is empty")]
     Empty,
     #[error("SY_SECRET_KEYS entry {0} is not `kid:base64key`")]
     Malformed(usize),
-    #[error("SY_SECRET_KEYS key id {0:?} must be non-empty [A-Za-z0-9_-]")]
-    BadKid(String),
-    #[error("SY_SECRET_KEYS key {0:?} is not base64 of exactly 32 bytes")]
-    BadKey(String),
-    #[error("SY_SECRET_KEYS names key id {0:?} twice")]
-    DuplicateKid(String),
+    #[error(
+        "SY_SECRET_KEYS entry {0}: the key id must be non-empty [A-Za-z0-9_-] \
+         (are the key id and the key swapped?)"
+    )]
+    BadKid(usize),
+    #[error("SY_SECRET_KEYS entry {0}: the key is not base64 of exactly 32 bytes")]
+    BadKey(usize),
+    #[error("SY_SECRET_KEYS entry {0} repeats an earlier key id")]
+    DuplicateKid(usize),
 }
 
 /// Never carries plaintext or key material — only what went wrong.
@@ -105,19 +111,19 @@ impl Keyring {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
             if !valid_kid {
-                return Err(KeyringError::BadKid(kid.to_owned()));
+                return Err(KeyringError::BadKid(i));
             }
             if keys.iter().any(|(k, _)| k == kid) {
-                return Err(KeyringError::DuplicateKid(kid.to_owned()));
+                return Err(KeyringError::DuplicateKid(i));
             }
             let raw = Zeroizing::new(
                 B64.decode(b64.trim())
-                    .map_err(|_| KeyringError::BadKey(kid.to_owned()))?,
+                    .map_err(|_| KeyringError::BadKey(i))?,
             );
             let key: [u8; KEY_LEN] = raw
                 .as_slice()
                 .try_into()
-                .map_err(|_| KeyringError::BadKey(kid.to_owned()))?;
+                .map_err(|_| KeyringError::BadKey(i))?;
             keys.push((kid.to_owned(), Zeroizing::new(key)));
         }
         if keys.is_empty() {

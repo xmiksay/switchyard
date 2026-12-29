@@ -111,20 +111,54 @@ fn parse_rejects_bad_specs() {
     );
     assert_eq!(
         Keyring::parse(&format!("bad kid:{}", key_b64(1))).unwrap_err(),
-        KeyringError::BadKid("bad kid".into())
+        KeyringError::BadKid(0)
     );
     assert_eq!(
         Keyring::parse("k:AAAA").unwrap_err(),
-        KeyringError::BadKey("k".into())
+        KeyringError::BadKey(0)
     );
     assert_eq!(
         Keyring::parse("k:!!notbase64").unwrap_err(),
-        KeyringError::BadKey("k".into())
+        KeyringError::BadKey(0)
     );
     assert_eq!(
         Keyring::parse(&format!("k:{},k:{}", key_b64(1), key_b64(2))).unwrap_err(),
-        KeyringError::DuplicateKid("k".into())
+        KeyringError::DuplicateKid(1)
     );
+}
+
+/// Issue #35: a swapped entry must not print the master key (nor the kid) at startup.
+#[test]
+fn parse_errors_never_echo_entry_text() {
+    let key = B64.encode(*b"RECOGNISABLE-MASTER-KEY-32-BYTES");
+    let unpadded = key.trim_end_matches('=').replace(['+', '/'], "A");
+    let cases = [
+        (format!("{key}:k1"), KeyringError::BadKid(0)),
+        (
+            format!("k0:{},{key}:k1", key_b64(1)),
+            KeyringError::BadKid(1),
+        ),
+        // An unpadded key passes the key-id check, so the key error must not echo it either.
+        (format!("{unpadded}:k1"), KeyringError::BadKey(0)),
+        (
+            format!("{unpadded}:{},{unpadded}:{}", key_b64(1), key_b64(2)),
+            KeyringError::DuplicateKid(1),
+        ),
+    ];
+    for (spec, expected) in cases {
+        let err = Keyring::parse(&spec).unwrap_err();
+        assert_eq!(err, expected);
+        for rendered in [err.to_string(), format!("{err:?}")] {
+            for leaked in [
+                key.as_str(),
+                key.trim_end_matches('='),
+                unpadded.as_str(),
+                "k1",
+            ] {
+                assert!(!rendered.contains(leaked), "{rendered:?} leaks {leaked:?}");
+            }
+        }
+    }
 }
 
 #[test]
