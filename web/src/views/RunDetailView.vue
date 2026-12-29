@@ -153,7 +153,12 @@ const RAW_STREAMS = ["agent", "stderr"];
       </dl>
     </DetailSection>
 
-    <RunInputsPanel :inputs="run.inputs" :input="run.input_redacted" />
+    <RunInputsPanel
+      :inputs="run.inputs"
+      :input="run.input_redacted"
+      :status="run.status"
+      :snapshot="run.definition_snapshot"
+    />
 
     <DetailSection v-if="run.children.length > 0" title="child runs">
       <RunChildren :runs="run.children" />

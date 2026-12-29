@@ -275,8 +275,6 @@ pub(crate) async fn get_visible(
         .children(&visibility, id)
         .await
         .map_err(ApiError::from_store)?;
-    // The run is visible (`get` above): its inputs are too.
-    let inputs = runs.inputs_of(id).await.map_err(ApiError::from_store)?;
     Ok(RunDetailView {
         summary: summary_view(&detail.summary),
         caller_kind: caller_kind_str(detail.caller_kind),
@@ -298,7 +296,7 @@ pub(crate) async fn get_visible(
         trigger_event_id: detail.trigger_event_id,
         first_write_at: detail.first_write_at.map(|t| t.to_rfc3339()),
         exec: detail.exec,
-        inputs,
+        inputs: detail.inputs,
         calls: calls.iter().map(|c| call_view(c, include_raw)).collect(),
         children: children.iter().map(summary_view).collect(),
     })

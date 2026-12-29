@@ -15,7 +15,7 @@ describe("paramForm", () => {
       p("color", { enum_values: ["red", "green"], default: "green" }),
     ];
     const fields = initialFields(params);
-    expect(fields).toEqual({ word: "kolecko", n: "3", ratio: "0.5", flag: true, tags: "a\nb", color: "1" });
+    expect(fields).toEqual({ word: "kolecko", n: "3", ratio: "0.5", flag: "true", tags: "a\nb", color: '"green"' });
     expect(paramValues(params, fields)).toEqual({
       values: { word: "kolecko", n: 3, ratio: 0.5, flag: true, tags: ["a", "b"], color: "green" },
       errors: {},
@@ -34,7 +34,39 @@ describe("paramForm", () => {
       values: {},
       errors: { req: "required", pick: "required" },
     });
-    expect(paramValues(params, { opt: "", req: "x", pick: "0" })).toEqual({ values: { req: "x", pick: 1 }, errors: {} });
+    expect(paramValues(params, { opt: "", req: "x", pick: "1" })).toEqual({ values: { req: "x", pick: 1 }, errors: {} });
+  });
+
+  it("keeps an enum's value, not its position, across a reorder", () => {
+    const before = [p("color", { enum_values: ["red", "green"] })];
+    const fields = { color: '"green"' };
+    const after = [p("color", { enum_values: ["green", "blue", "red"] })];
+    expect(paramValues(after, fields).values).toEqual({ color: "green" });
+    expect(paramValues(before, { color: '"blue"' }).errors).toEqual({ color: "not one of the values" });
+    const typed = [p("v", { enum_values: [1, "1", true] })];
+    expect(paramValues(typed, { v: '"1"' }).values).toEqual({ v: "1" });
+    expect(paramValues(typed, { v: "1" }).values).toEqual({ v: 1 });
+  });
+
+  it("sends an optional boolean only when set", () => {
+    const params = [p("flag", { type: "boolean" }), p("must", { type: "boolean", required: true })];
+    expect(initialFields(params)).toEqual({ flag: "", must: "" });
+    expect(paramValues(params, initialFields(params))).toEqual({ values: {}, errors: { must: "required" } });
+    expect(paramValues(params, { flag: "false", must: "true" }).values).toEqual({ flag: false, must: true });
+    expect(initialFields([p("off", { type: "boolean", default: false })])).toEqual({ off: "false" });
+  });
+
+  it("takes only plain decimal numbers and exact integers", () => {
+    const params = [p("n", { type: "integer" }), p("x", { type: "number" })];
+    for (const bad of ["0x10", "1e3", "Infinity", "1.0", "+1", "1 2"]) {
+      expect(paramValues(params, { n: bad, x: "" }).errors, bad).toEqual({ n: "not a whole number" });
+    }
+    for (const bad of ["0x10", "1e3", "Infinity", "-", ".", "1.2.3"]) {
+      expect(paramValues(params, { n: "", x: bad }).errors, bad).toEqual({ x: "not a number" });
+    }
+    expect(paramValues(params, { n: "9007199254740993", x: "" }).errors).toEqual({ n: "too large to send exactly" });
+    expect(paramValues(params, { n: "-9007199254740991", x: "-.5" }).values).toEqual({ n: -9007199254740991, x: -0.5 });
+    expect(paramValues(params, { n: " 42 ", x: "3." }).values).toEqual({ n: 42, x: 3 });
   });
 
   it("matches a pattern in full, every item of a list", () => {

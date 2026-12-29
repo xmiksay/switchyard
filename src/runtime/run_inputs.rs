@@ -2,23 +2,44 @@
 //! the job exactly as it goes to the runner, so the run detail shows the rendered prompt or
 //! script, not a template to fill in by hand.
 //!
-//! Never a secret (I4): a variable the job masks (a scope variable, a setup credential, the run
-//! token) is shown as `***` under its name, a checkout's credential only as `authenticated`, and
-//! every string is masked once more against every secret value of the run — a value that slipped
-//! into a prompt, a script or a URL is `***` too.
+//! Never a secret (I4), and never an oracle for one:
+//! - a variable the job masks (a scope variable, a setup credential, the run token) is `***`
+//!   under its name, a command's script state (`SY_STATE_*`) is [`STATE`] — its value is state,
+//!   not an input, and may hold a token —, a checkout's credential only `authenticated`;
+//! - only free text is masked against the run's secrets: the prompt, the system prompt, a
+//!   script, an env value, a checkout URL. Keys and structural fields (`kind`, paths, refs, tool
+//!   and file names, the reach) are never touched, so a short secret cannot mangle the shape;
+//! - a secret of at least [`SHORT_SECRET_BYTES`] is masked where it occurs (`***`). A shorter
+//!   one is not masked as a substring — the reader knows the template and the params, so a `***`
+//!   in the middle of known text would spell the value out — instead a free-text field that
+//!   contains it is replaced whole by [`CONTAINS_SECRET`]; that tells only that the field holds
+//!   some short secret, never where or which;
+//! - each free-text field is cut at [`MAX_TEXT_BYTES`] (after masking), ending [`TRUNCATED`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
 use crate::command::output;
 use crate::exec::Job;
+use crate::model::Slug;
 use crate::resolve::EndpointPlan;
 use crate::resolve::agent::PlannedAgent;
 use crate::runner::protocol::{JobMain, SetupStep};
 
 /// Endpoint slug → the names of the tools the agent reaches there.
 pub(crate) type Reach = BTreeMap<String, Vec<String>>;
+
+/// A secret shorter than this is never masked as a substring (see the module doc).
+pub(crate) const SHORT_SECRET_BYTES: usize = 8;
+/// A free-text field holding a short secret, in place of its text.
+pub(crate) const CONTAINS_SECRET: &str = "*** (contains a secret)";
+/// A command's script-state variable (`SY_STATE_<NS>_<KEY>`), in place of its value.
+pub(crate) const STATE: &str = "<state>";
+/// The most bytes of one free-text field kept.
+pub(crate) const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// What ends a cut field.
+pub(crate) const TRUNCATED: &str = "… (truncated)";
 
 /// The tools of each endpoint `agent` names, as its plan has them.
 pub(crate) fn reach(plan: &EndpointPlan, agent: &PlannedAgent) -> Reach {
@@ -28,11 +49,11 @@ pub(crate) fn reach(plan: &EndpointPlan, agent: &PlannedAgent) -> Reach {
         .endpoints
         .iter()
         .map(|e| {
-            let tools = plan
-                .nested
-                .iter()
-                .find(|(slug, _)| slug.as_str() == e)
-                .map(|(_, p)| p.tools.iter().map(|t| t.name.clone()).collect())
+            let tools = e
+                .parse::<Slug>()
+                .ok()
+                .and_then(|slug| plan.nested.get(&slug))
+                .map(|p| p.tools.iter().map(|t| t.name.clone()).collect())
                 .unwrap_or_default();
             (e.clone(), tools)
         })
@@ -47,12 +68,55 @@ impl super::Executor {
         job: &Job,
         secrets: &[Vec<u8>],
         reach: Option<&Reach>,
+        state: &BTreeSet<String>,
     ) {
-        let inputs = build(job, secrets, reach);
+        let inputs = build(job, secrets, reach, state);
         if let Err(e) = self.stores.run().set_inputs(job.run_id, inputs).await {
             tracing::error!(error = %e, run_id = %job.run_id, "recording a run's inputs failed");
         }
     }
+}
+
+/// How free text is shown: long secrets masked in place, a short one hiding the whole field.
+struct Scrub {
+    long: Vec<Vec<u8>>,
+    short: Vec<Vec<u8>>,
+}
+
+impl Scrub {
+    fn new(secrets: Vec<Vec<u8>>) -> Self {
+        let (long, short) = secrets
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .partition(|s| s.len() >= SHORT_SECRET_BYTES);
+        Self { long, short }
+    }
+
+    fn text(&self, text: &str) -> String {
+        let masked = output::mask_text(text, &self.long);
+        let bytes = masked.as_bytes();
+        if self
+            .short
+            .iter()
+            .any(|s| bytes.windows(s.len()).any(|w| w == s.as_slice()))
+        {
+            return CONTAINS_SECRET.to_owned();
+        }
+        cap(masked)
+    }
+}
+
+fn cap(mut text: String) -> String {
+    if text.len() <= MAX_TEXT_BYTES {
+        return text;
+    }
+    let mut end = MAX_TEXT_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str(TRUNCATED);
+    text
 }
 
 /// The shell text of a `/bin/sh -e -c <script>` argv.
@@ -60,18 +124,31 @@ fn script_of(argv: &[String]) -> Option<&str> {
     argv.last().map(String::as_str)
 }
 
-/// `job`'s inputs, masked against `secrets` (raw values) and every masked variable of the job.
-pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], reach: Option<&Reach>) -> Value {
+/// `job`'s inputs: free text scrubbed against `secrets` (raw values) and every masked variable
+/// of the job; the variables named in `state` shown as [`STATE`].
+pub(crate) fn build(
+    job: &Job,
+    secrets: &[Vec<u8>],
+    reach: Option<&Reach>,
+    state: &BTreeSet<String>,
+) -> Value {
+    let mut all: Vec<Vec<u8>> = secrets.to_vec();
+    all.extend(job.mask_values().into_iter().map(String::into_bytes));
+    let scrub = Scrub::new(all);
+    let text = |s: &str| json!(scrub.text(s));
+    let opt = |s: Option<&str>| s.map_or(Value::Null, text);
     let env = |e: &BTreeMap<String, String>| -> Value {
         let shown: Map<String, Value> = e
             .iter()
             .map(|(k, v)| {
                 let v = if job.mask.contains(k) {
-                    output::MASK
+                    json!(output::MASK)
+                } else if state.contains(k) {
+                    json!(STATE)
                 } else {
-                    v
+                    text(v)
                 };
-                (k.clone(), json!(v))
+                (k.clone(), v)
             })
             .collect();
         Value::Object(shown)
@@ -91,7 +168,7 @@ pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], reach: Option<&Reach>) -> Va
             } => json!({
                 "kind": "checkout",
                 "path": path,
-                "url": url,
+                "url": text(url),
                 "git_ref": git_ref,
                 "depth": depth,
                 "username": username,
@@ -105,7 +182,7 @@ pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], reach: Option<&Reach>) -> Va
             } => json!({
                 "kind": "run",
                 "cwd": cwd,
-                "script": script_of(argv),
+                "script": opt(script_of(argv)),
                 "env": env(e),
                 "max_duration_ms": max_duration_ms,
             }),
@@ -118,14 +195,14 @@ pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], reach: Option<&Reach>) -> Va
             state_file,
         } => json!({
             "kind": "command",
-            "script": script_of(argv),
+            "script": opt(script_of(argv)),
             "env": env(e),
             "state_file": state_file,
         }),
         JobMain::Agent(a) => json!({
             "kind": "agent",
-            "prompt": a.prompt,
-            "system_prompt": a.system_prompt,
+            "prompt": text(&a.prompt),
+            "system_prompt": opt(a.system_prompt.as_deref()),
             "model": a.model,
             "effort": a.effort,
             "max_budget_usd": a.max_budget_usd,
@@ -133,9 +210,7 @@ pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], reach: Option<&Reach>) -> Va
             "allowed_tools": a.allowed_tools,
             "disallowed_tools": a.disallowed_tools,
             "files": a.files.keys().collect::<Vec<_>>(),
-            "reach": reach.cloned().unwrap_or_else(|| {
-                a.mcp.iter().map(|e| (e.clone(), Vec::new())).collect()
-            }),
+            "reach": reach,
             "env": env(&a.env),
             "session": a.session.as_ref().map(|s| json!({
                 "session_id": s.session_id,
@@ -145,130 +220,9 @@ pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], reach: Option<&Reach>) -> Va
     };
     inputs["setup"] = Value::Array(setup);
     inputs["max_duration_ms"] = json!(job.max_duration.as_millis() as u64);
-    let mut all: Vec<Vec<u8>> = secrets.to_vec();
-    all.extend(job.mask_values().into_iter().map(String::into_bytes));
-    all.retain(|s| !s.is_empty());
-    output::mask_json(inputs, &all)
+    inputs
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-    use std::time::Duration;
-
-    use super::*;
-    use crate::exec::Placement;
-    use crate::model::Scope;
-    use crate::runner::protocol::AgentJob;
-
-    const VAR: &str = "scope-var-value-9931";
-    const TOKEN: &str = "instance-token-4410";
-    const RUN_TOKEN: &str = "sy_run_abcdef";
-
-    fn job(main: JobMain) -> Job {
-        Job {
-            run_id: uuid::Uuid::nil(),
-            name: "x".into(),
-            setup: vec![
-                SetupStep::Checkout {
-                    path: "app".into(),
-                    url: "https://git.example/r.git".into(),
-                    git_ref: "main".into(),
-                    depth: Some(1),
-                    username: None,
-                    token_var: Some("SY_SETUP_TOKEN_0".into()),
-                    env: BTreeMap::from([("SY_SETUP_TOKEN_0".into(), TOKEN.into())]),
-                },
-                SetupStep::Run {
-                    cwd: "app".into(),
-                    argv: vec!["/bin/sh".into(), "-e".into(), "-c".into(), "make".into()],
-                    env: BTreeMap::from([("MY_VAR".into(), VAR.into())]),
-                    max_duration_ms: 1000,
-                },
-            ],
-            main,
-            max_duration: Duration::from_secs(60),
-            queue_ttl: Duration::from_secs(1),
-            max_output_bytes: 1024,
-            mask: BTreeSet::from([
-                "SY_SETUP_TOKEN_0".to_owned(),
-                "MY_VAR".to_owned(),
-                "SY_RUN_TOKEN".to_owned(),
-            ]),
-            placement: Placement {
-                scope: Scope::Space,
-                labels: BTreeSet::new(),
-                runner: None,
-                image: None,
-            },
-            lines: None,
-            session: None,
-            setup_reports: None,
-        }
-    }
-
-    fn agent() -> JobMain {
-        JobMain::Agent(AgentJob {
-            runtime: "claude_code".into(),
-            // A secret value that slipped into the prompt is masked too.
-            prompt: format!("review word=kolecko {VAR}"),
-            model: "m".into(),
-            effort: Some("high".into()),
-            max_budget_usd: "1.5".into(),
-            system_prompt: Some("be brief".into()),
-            output_schema: json!({}),
-            allowed_tools: vec!["Read".into()],
-            disallowed_tools: vec!["Bash".into()],
-            permission_mode: "default".into(),
-            files: BTreeMap::from([(".claude/settings.json".into(), "{}".into())]),
-            mcp: vec!["cmds".into()],
-            env: BTreeMap::from([
-                ("SY_RUN_TOKEN".into(), RUN_TOKEN.into()),
-                ("MY_VAR".into(), VAR.into()),
-                ("SY_AGENT".into(), "x".into()),
-            ]),
-            session: None,
-        })
-    }
-
-    #[test]
-    fn an_agents_inputs_show_everything_but_a_secret() {
-        let reach = Reach::from([("cmds".into(), vec!["echo-tok".into()])]);
-        let v = build(&job(agent()), &[TOKEN.as_bytes().to_vec()], Some(&reach));
-        let text = v.to_string();
-        for secret in [VAR, TOKEN, RUN_TOKEN] {
-            assert!(!text.contains(secret), "{secret} in {text}");
-        }
-        assert_eq!(v["kind"], json!("agent"));
-        assert_eq!(v["prompt"], json!("review word=kolecko ***"));
-        assert_eq!(v["env"]["SY_RUN_TOKEN"], json!("***"));
-        assert_eq!(v["env"]["SY_AGENT"], json!("x"));
-        assert_eq!(v["reach"], json!({"cmds": ["echo-tok"]}));
-        assert_eq!(v["files"], json!([".claude/settings.json"]));
-        assert_eq!(v["setup"][0]["authenticated"], json!(true));
-        assert!(v["setup"][0].get("env").is_none());
-        assert_eq!(v["setup"][1]["script"], json!("make"));
-        assert_eq!(v["setup"][1]["env"]["MY_VAR"], json!("***"));
-    }
-
-    #[test]
-    fn a_commands_inputs_mask_its_variables() {
-        let main = JobMain::Command {
-            argv: vec![
-                "/bin/sh".into(),
-                "-e".into(),
-                "-c".into(),
-                format!("echo {TOKEN}"),
-            ],
-            env: BTreeMap::from([
-                ("MY_VAR".into(), VAR.into()),
-                ("SY_PARAM_N".into(), "3".into()),
-            ]),
-            state_file: false,
-        };
-        let v = build(&job(main), &[TOKEN.as_bytes().to_vec()], None);
-        assert!(!v.to_string().contains(VAR) && !v.to_string().contains(TOKEN));
-        assert_eq!(v["script"], json!("echo ***"));
-        assert_eq!(v["env"], json!({"MY_VAR": "***", "SY_PARAM_N": "3"}));
-    }
-}
+#[path = "run_inputs_tests.rs"]
+mod tests;

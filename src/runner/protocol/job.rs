@@ -48,7 +48,8 @@ impl SetupStep {
 }
 
 /// How one setup step ended (protocol v4, issue #51), sent as a `setup` frame as soon as its
-/// process exits — a cancelled job still leaves the commits it checked out on its run. Holds no
+/// process exits (or failed to start: no exit code) — a cancelled job still leaves the commits
+/// it checked out on its run. Holds no
 /// text a secret could hide in: numbers and a commit id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

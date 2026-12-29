@@ -1,11 +1,12 @@
 <script setup lang="ts">
-// One typed field per param of an agent (#51): an enum is a select, a boolean a checkbox, a
-// number a number input, a list one item per line, anything else text. The fields are the
+// One typed field per param of an agent (#51): an enum is a select, a boolean a select of
+// unset / true / false (an unset one is not sent), a number a number input, a list one item per line, anything else text. The fields are the
 // parent's (`lib/paramForm`: `initialFields` prefills defaults, `paramValues` converts and checks);
 // this only draws them and the problem each has.
 import type { PackCommandParam } from "@/api";
+import { enumKey } from "@/lib/paramForm";
 import type { ParamField } from "@/lib/paramForm";
-import { checkboxClass, fieldClass, textareaClass } from "@/lib/formStyle";
+import { fieldClass, textareaClass } from "@/lib/formStyle";
 
 const props = defineProps<{ params: PackCommandParam[]; fields: Record<string, ParamField>; errors: Record<string, string> }>();
 const emit = defineEmits<{ "update:fields": [Record<string, ParamField>] }>();
@@ -14,8 +15,7 @@ function set(name: string, value: ParamField): void {
   emit("update:fields", { ...props.fields, [name]: value });
 }
 function text(name: string): string {
-  const v = props.fields[name];
-  return typeof v === "string" ? v : "";
+  return props.fields[name] ?? "";
 }
 </script>
 
@@ -36,19 +36,22 @@ function text(name: string): string {
           @change="set(p.name, ($event.target as HTMLSelectElement).value)"
         >
           <option value="">{{ p.required ? "— choose —" : "— none —" }}</option>
-          <option v-for="(v, i) in p.enum_values" :key="i" :value="String(i)">
+          <option v-for="(v, i) in p.enum_values" :key="i" :value="enumKey(v)">
             {{ typeof v === "string" ? v : JSON.stringify(v) }}
           </option>
         </select>
-        <input
+        <select
           v-else-if="p.type === 'boolean'"
           :id="`param-${p.name}`"
-          type="checkbox"
-          :class="checkboxClass"
-          class="mt-1.5"
-          :checked="fields[p.name] === true"
-          @change="set(p.name, ($event.target as HTMLInputElement).checked)"
-        />
+          :value="text(p.name)"
+          class="max-w-40"
+          :class="fieldClass"
+          @change="set(p.name, ($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">{{ p.required ? "— choose —" : "— not set —" }}</option>
+          <option value="true">true</option>
+          <option value="false">false</option>
+        </select>
         <textarea
           v-else-if="p.type === 'string_array'"
           :id="`param-${p.name}`"

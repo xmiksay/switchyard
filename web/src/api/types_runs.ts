@@ -132,14 +132,24 @@ export interface RunDetailView extends RunSummaryView {
   /** What a command's process did (Fáze 4, 6): the runner, exit code, signal, kill reason, byte counts. */
   exec: Record<string, unknown> | null;
   /** What a command's or agent's run was given (issue #51); `null` for any other run or one
-   * from before m0019. Every secret is `***` (an env value) or a flag (`authenticated`). */
+   * from before m0019. Every secret is `***` (an env value) or a flag (`authenticated`); free
+   * text may be {@link INPUT_CONTAINS_SECRET} or end {@link INPUT_TRUNCATED}. */
   inputs: RunInputs | null;
   calls: RunCallView[];
   /** Child runs this caller may read, oldest first. */
   children: RunSummaryView[];
 }
 
-/** How a setup step ended, as the runner reported it (protocol v4). */
+/** `runtime::run_inputs::CONTAINS_SECRET`: a free-text field (prompt, system prompt, script, env
+ * value, checkout URL) that held a secret under 8 bytes, replaced whole. */
+export const INPUT_CONTAINS_SECRET = "*** (contains a secret)";
+/** `runtime::run_inputs::STATE`: a command's script-state variable (`SY_STATE_*`), value hidden. */
+export const INPUT_STATE = "<state>";
+/** `runtime::run_inputs::TRUNCATED`: ends a free-text field cut at 64 KiB. */
+export const INPUT_TRUNCATED = "… (truncated)";
+
+/** How a setup step ended, as the runner reported it (protocol v4); `exit_code: null` and not
+ * `timed_out`: killed by a signal, or never started (a bad path or ref, a failed spawn). */
 export interface RunSetupResult {
   exit_code: number | null;
   timed_out: boolean;
@@ -173,7 +183,8 @@ interface RunInputsBase {
   setup: RunSetupInput[];
   /** Setup and main process together. */
   max_duration_ms: number;
-  /** The process environment; a masked variable's value is `***`. */
+  /** The process environment; a masked variable's value is `***`, a script-state variable's
+   * {@link INPUT_STATE}. */
   env: Record<string, string>;
 }
 

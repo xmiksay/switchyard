@@ -40,15 +40,24 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   model, reach (endpoint → tools), tool rules and written files; a command's rendered script; for
   both the params (an agent's `input_redacted.vars`, a command's whole input), the environment
   (`NameValueTable`: values exactly as recorded, a masked one stays `***`) and the setup
-  (`RunSetupSteps`: each step's exit code, duration and a checkout's commit, or "not run" without
-  a result). The transcript stays the chat panel over `?stream=chat`.
+  (`RunSetupSteps`: each step's exit code, duration and a checkout's commit; "failed to start" for
+  `exit_code: null` without a timeout; without a result "pending" — the first one "running…" —
+  while the run is live, "not run" once it ended). The server's markers (`lib/runInputs`) show as
+  muted badges (`InputMarker`): "hidden: contains a secret", "truncated" (the kept part shown) and,
+  for an environment value, "script state". The prompt highlights each param where it was
+  substituted — only when the run's own template (`definition_snapshot.agent.spec`) re-rendered
+  with its recorded `vars` and skill reproduces the prompt's start exactly; an override, a
+  continued session, a masked value or a truncation shows it plain. The transcript stays the chat
+  panel over `?stream=chat`.
 - **An agent's detail shows its definition and tests it through a typed form** (#51).
   `components/agents/AgentDefinition` shows the prompt template and system prompt as written with
   `{{param}}` placeholders highlighted (`TemplateText`), the tool rules, permission mode,
   model/effort, subagents and the param table (`AgentParamsTable`). `AgentTestPanel` takes the
-  param values in `components/form/ParamValuesForm` — one typed field per param (enum → select,
-  boolean → checkbox, number → number input, a list one item per line), prefilled with defaults,
-  required and `pattern` (full match, every list item) checked client-side by `lib/paramForm`,
+  param values in `components/form/ParamValuesForm` — one typed field per param (enum → select
+  holding the member's JSON, not its index, so a reordered `enum_values` keeps the value; boolean
+  → select of not set / true / false, an unset optional one not sent; number → number input taking
+  plain decimals only, an integer only within ±2^53; a list one item per line), prefilled with
+  defaults, required and `pattern` (full match, every list item) checked client-side by `lib/paramForm`,
   which also renders the prompt preview like `agent::prompt::render`. The skill is a select of the
   agent's own skills plus "none". The UI calls these values **params** — the detail's "scope
   variables" row is the definition's `vars` (secret names); only the API body keeps `vars`.

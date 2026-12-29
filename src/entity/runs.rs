@@ -80,6 +80,10 @@ pub struct Model {
     /// Never a secret — credentials reach the process only through its environment.
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub exec: Option<Json>,
+    /// What a command's or agent's run was given (issue #51, m0019, `runtime::run_inputs`):
+    /// already masked; written by `store::run_inputs`.
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub inputs: Option<Json>,
     pub created_at: DateTimeWithTimeZone,
 }
 

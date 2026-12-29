@@ -21,7 +21,7 @@ use tokio::sync::oneshot;
 use crate::command::Captured;
 use crate::runner::Hub;
 use crate::runner::hub::LeaseMsg;
-use crate::runner::protocol::{JobResult, ServerFrame, StreamResult};
+use crate::runner::protocol::{JobResult, ServerFrame, SetupReport, StreamResult};
 use crate::store::RunStore;
 
 use super::{ExecOutcome, Finished, Job, JobExecutor, OutputLine};
@@ -214,7 +214,8 @@ impl JobExecutor for RunnerExecutor {
             None => (None, None),
         };
         let mut input_seq = 0;
-        loop {
+        let setup = SetupWriter::spawn(self.runs.clone(), job.run_id);
+        let ended = loop {
             let next = async {
                 match input.as_mut() {
                     Some(rx) => rx.recv().await,
@@ -237,7 +238,12 @@ impl JobExecutor for RunnerExecutor {
                     continue;
                 }
             };
-            let Some(msg) = msg else { break };
+            let Some(msg) = msg else {
+                break ExecOutcome::Interrupted {
+                    kind: "runner_lost",
+                    runner: Some(runner),
+                };
+            };
             match msg {
                 LeaseMsg::Started => {
                     if let Some(tx) = started.take() {
@@ -249,11 +255,7 @@ impl JobExecutor for RunnerExecutor {
                         forward(lines, OutputLine { stream, line }).await;
                     }
                 }
-                LeaseMsg::Setup(report) => {
-                    if let Err(e) = self.runs.record_setup_step(job.run_id, report).await {
-                        tracing::error!(error = %e, run_id = %job.run_id, "recording a setup step failed");
-                    }
-                }
+                LeaseMsg::Setup(report) => setup.send(report),
                 LeaseMsg::Turn(report) => {
                     if let Some(tx) = &turns {
                         let _ = tx.send(report).await;
@@ -261,25 +263,55 @@ impl JobExecutor for RunnerExecutor {
                 }
                 LeaseMsg::Finish(result) => {
                     guard.done = true;
-                    return outcome(result, queued, runner);
+                    break outcome(result, queued, runner);
                 }
                 LeaseMsg::Lost(kind) => {
                     guard.done = true;
-                    return ExecOutcome::Interrupted {
+                    break ExecOutcome::Interrupted {
                         kind,
                         runner: Some(runner),
                     };
                 }
             }
-        }
-        ExecOutcome::Interrupted {
-            kind: "runner_lost",
-            runner: Some(runner),
-        }
+        };
+        // Every step's result is on the run before its outcome is.
+        setup.flush().await;
+        ended
     }
 
     async fn shutdown(&self) {
         self.hub.cancel_all();
+    }
+}
+
+/// Records the lease's `setup` reports on the run's inputs in arrival order, off the lease's
+/// message loop so a slow write never holds back its output, turns or input.
+struct SetupWriter {
+    tx: tokio::sync::mpsc::UnboundedSender<SetupReport>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl SetupWriter {
+    fn spawn(runs: RunStore, run_id: uuid::Uuid) -> Self {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SetupReport>();
+        let task = tokio::spawn(async move {
+            while let Some(report) = rx.recv().await {
+                if let Err(e) = runs.record_setup_step(run_id, report).await {
+                    tracing::error!(error = %e, %run_id, "recording a setup step failed");
+                }
+            }
+        });
+        Self { tx, task }
+    }
+
+    fn send(&self, report: SetupReport) {
+        let _ = self.tx.send(report);
+    }
+
+    /// Waits for the reports already sent to be written.
+    async fn flush(self) {
+        drop(self.tx);
+        let _ = self.task.await;
     }
 }
 

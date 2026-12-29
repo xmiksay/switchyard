@@ -105,10 +105,18 @@ rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` ag
   dostal, přesně jak to jde v leasu (`runtime::run_inputs`): command `script` a `env`, agent
   vyrenderovaný `prompt`, `system_prompt`, model, effort, `max_budget_usd`, pravidla nástrojů,
   jména `files`, `reach` (endpoint → jeho nástroje z plánu) a `env`; obojí `setup` kroky. Každá
-  proměnná z `mask` (proměnné scope, credential setupu, `SY_RUN_TOKEN`) je `***`, credential
-  checkoutu jen `authenticated: true`, a každý řetězec se navíc maskuje proti všem tajným
-  hodnotám runu. Rámec `setup` doplní `result` kroku (s `commit`). Čte se v `GET /api/runs/{id}`
-  (`inputs`) se stejnými právy jako run.
+  proměnná z `mask` (proměnné scope, credential setupu, `SY_RUN_TOKEN`) je `***`, stav skriptu
+  commandu (`SY_STATE_*`) jen jménem s hodnotou `<state>`, credential checkoutu jen
+  `authenticated: true`. Proti tajným hodnotám runu se maskuje **jen volný text** — `prompt`,
+  `system_prompt`, `script`, hodnoty `env`, URL checkoutu —, nikdy klíče ani strukturní pole
+  (`kind`, cesty, `git_ref`, jména nástrojů a souborů, `reach`). Tajemství o aspoň 8 bajtech se
+  nahradí `***` tam, kde je; kratší se jako podřetězec nemaskuje (`***` uprostřed textu, který
+  čtenář zná ze šablony a parametrů, by hodnotu vyzradilo) — pole, které ho obsahuje, se celé
+  nahradí `*** (contains a secret)`. Každé textové pole se po maskování zkrátí na 64 KiB
+  (konec `… (truncated)`). Rámec `setup` doplní `result` kroku (s `commit`; krok, který se ani
+  nespustil — špatná cesta, ref, spawn —, má `exit_code: null`); server ho zapisuje mimo smyčku
+  leasu, v pořadí, a před výsledkem runu. Čte se v `GET /api/runs/{id}` i v `run.get` control
+  plane (`inputs`) se stejnými právy jako run.
 
 ## Daemon
 

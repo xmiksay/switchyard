@@ -4,21 +4,24 @@
 // shows while typing. The server stays the authority: it checks again on every preview and run.
 import type { PackCommandParam } from "@/api";
 
-/** A field's raw state: text for a text or number input and a list (one item per line), a
- * boolean for a checkbox, the chosen member's index for an enum ("" = none). */
-export type ParamField = string | boolean;
+/** A field's raw state, always text: a text or number input's, a list's (one item per line), a
+ * boolean's `"true"` / `"false"` / `""` (unset), an enum member's JSON (`""` = none) — the value
+ * itself, not its position, so a reordered `enum_values` never turns it into another member. */
+export type ParamField = string;
 
 /** The field a param starts with: its default, else empty. */
 export function initialField(p: PackCommandParam): ParamField {
   const d = p.default;
-  if (p.enum_values?.length) {
-    const i = d === undefined ? -1 : p.enum_values.findIndex((v) => JSON.stringify(v) === JSON.stringify(d));
-    return i < 0 ? "" : String(i);
-  }
-  if (p.type === "boolean") return d === true;
-  if (p.type === "string_array") return Array.isArray(d) ? d.map(String).join("\n") : "";
   if (d === undefined || d === null) return "";
+  if (p.enum_values?.length) return enumKey(d);
+  if (p.type === "boolean") return d === true ? "true" : d === false ? "false" : "";
+  if (p.type === "string_array") return Array.isArray(d) ? d.map(String).join("\n") : "";
   return typeof d === "string" ? d : JSON.stringify(d);
+}
+
+/** An enum member's field text. */
+export function enumKey(v: unknown): string {
+  return JSON.stringify(v);
 }
 
 export function initialFields(params: PackCommandParam[]): Record<string, ParamField> {
@@ -38,25 +41,33 @@ function fullMatch(pattern: string | undefined): RegExp | null {
 
 type Converted = { value: unknown } | { omitted: true } | { error: string };
 
+const INTEGER = /^-?\d+$/;
+/** Plain decimal notation: no hex, exponent, `Infinity` or blanks, which `Number()` takes. */
+const DECIMAL = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+
 function convert(p: PackCommandParam, field: ParamField): Converted {
   if (p.enum_values?.length) {
-    const i = typeof field === "string" && field !== "" ? Number(field) : -1;
-    return i >= 0 && i < p.enum_values.length ? { value: p.enum_values[i] } : { omitted: true };
+    if (field === "") return { omitted: true };
+    const member = p.enum_values.find((v) => enumKey(v) === field);
+    return member === undefined ? { error: "not one of the values" } : { value: member };
   }
-  if (p.type === "boolean") return { value: field === true };
-  const text = typeof field === "string" ? field : "";
+  if (p.type === "boolean") {
+    if (field === "") return { omitted: true };
+    return field === "true" || field === "false" ? { value: field === "true" } : { error: "not true or false" };
+  }
   if (p.type === "string_array") {
-    const items = text.split("\n").map((s) => s.trim()).filter((s) => s.length > 0);
+    const items = field.split("\n").map((s) => s.trim()).filter((s) => s.length > 0);
     return items.length === 0 ? { omitted: true } : { value: items };
   }
-  if (text.trim() === "") return { omitted: true };
-  if (p.type === "integer" || p.type === "number") {
-    const n = Number(text.trim());
-    if (!Number.isFinite(n)) return { error: "not a number" };
-    if (p.type === "integer" && !Number.isInteger(n)) return { error: "not a whole number" };
-    return { value: n };
+  const text = field.trim();
+  if (text === "") return { omitted: true };
+  if (p.type === "integer") {
+    if (!INTEGER.test(text)) return { error: "not a whole number" };
+    const n = Number(text);
+    return Number.isSafeInteger(n) ? { value: n } : { error: "too large to send exactly" };
   }
-  return { value: text };
+  if (p.type === "number") return DECIMAL.test(text) ? { value: Number(text) } : { error: "not a number" };
+  return { value: field };
 }
 
 function scalarText(v: unknown): string {

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { mount, RouterLinkStub } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
-import type { AgentRunInputs, CommandRunInputs } from "@/api";
+import { INPUT_CONTAINS_SECRET, INPUT_STATE, INPUT_TRUNCATED } from "@/api";
+import type { AgentRunInputs, CommandRunInputs, RunStatus } from "@/api";
 import RunInputsPanel from "./RunInputsPanel.vue";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -27,8 +28,8 @@ const agent: AgentRunInputs = {
   ],
 };
 
-const mountPanel = (inputs: AgentRunInputs | CommandRunInputs | null, input: unknown) =>
-  mount(RunInputsPanel, { props: { inputs, input }, global: { stubs: { RouterLink: RouterLinkStub } } });
+const mountPanel = (inputs: AgentRunInputs | CommandRunInputs | null, input: unknown, status: RunStatus = "succeeded", snapshot: unknown = null) =>
+  mount(RunInputsPanel, { props: { inputs, input, status, snapshot }, global: { stubs: { RouterLink: RouterLinkStub } } });
 
 describe("RunInputsPanel", () => {
   it("renders nothing without recorded inputs", () => {
@@ -57,5 +58,38 @@ describe("RunInputsPanel", () => {
     expect(w.text()).toContain('echo "$NAME"');
     expect(w.text()).toContain("no setup");
     expect(w.findAll("[data-value]").map((v) => v.text())).toEqual(["x", "x"]);
+  });
+
+  it("shows a setup step without a result as pending while the run is live", () => {
+    const results = (status: RunStatus) => mountPanel(agent, { vars: {} }, status).findAll("[data-result]").map((r) => r.text());
+    expect(results("queued")[1]).toBe("pending");
+    expect(results("running")[1]).toBe("running…");
+    expect(results("cancelled")[1]).toBe("not run");
+  });
+
+  it("shows the server's markers as badges", () => {
+    const command: CommandRunInputs = {
+      kind: "command",
+      script: `echo long${INPUT_TRUNCATED}`,
+      env: { SY_STATE_COUNT: INPUT_STATE, URL: INPUT_CONTAINS_SECRET },
+      state_file: true,
+      max_duration_ms: 1000,
+      setup: [{ kind: "checkout", path: "r", url: INPUT_CONTAINS_SECRET, git_ref: "main", depth: null, username: null, authenticated: false, result: { exit_code: null, timed_out: false, duration_ms: 3 } }],
+    };
+    const w = mountPanel(command, {});
+    expect(w.findAll("[data-marker]").map((m) => m.attributes("data-marker"))).toEqual(["truncated", "state", "secret", "secret"]);
+    expect(w.text()).toContain("echo long");
+    expect(w.text()).not.toContain(INPUT_TRUNCATED);
+    expect(w.text()).not.toContain(INPUT_CONTAINS_SECRET);
+    expect(w.find("[data-result]").text()).toContain("failed to start");
+  });
+
+  it("highlights the params where the run's template substituted them", () => {
+    const snapshot = { kind: "agent", agent: { spec: { prompt_template: "Say {{word}}." } } };
+    const w = mountPanel(agent, { vars: { word: "kolecko" } }, "succeeded", snapshot);
+    const marks = w.findAll("[data-prompt] [data-param]");
+    expect(marks.map((m) => [m.attributes("data-param"), m.text()])).toEqual([["word", "kolecko"]]);
+    expect(w.find("[data-prompt]").text()).toBe("Say kolecko.");
+    expect(mountPanel(agent, { vars: { word: "other" } }, "succeeded", snapshot).find("[data-prompt]").exists()).toBe(false);
   });
 });

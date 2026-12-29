@@ -246,6 +246,8 @@ pub struct RunDetail {
     pub first_write_at: Option<DateTime<Utc>>,
     /// What a command's process did (Fáze 4); `None` for every other run.
     pub exec: Option<Value>,
+    /// What a command's or agent's run was given (issue #51, `runtime::run_inputs`).
+    pub inputs: Option<Value>,
 }
 
 #[derive(Debug, Clone)]

@@ -219,7 +219,7 @@ nebo skript, prostředí s tajemstvími jako `***`, setup s checkoutovaným comm
 Commit hlásí runner novým rámcem `setup`, proto se protokol runneru zvedl na **v4**
 ([`runners.md`](runners.md#protokol-v4)).
 
-1. **Runnery upgradovat spolu se serverem.** Runner v3 (switchyard ≤ 0.2.x) se k serveru v4
+1. **Runnery upgradovat spolu se serverem.** Runner postavený před touto změnou (protokol v3) se k serveru v4
    nepřipojí (`protocol_unsupported` v logu runneru, server ho nevidí jako připojený); jeho
    commandy a agenti čekají ve frontě, dokud nepřijde runner v4, nebo skončí `expired`. Daemony
    na PC a VPS aktualizovat na stejnou verzi jako server; k8s pool bere runner z

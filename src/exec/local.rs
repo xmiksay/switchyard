@@ -25,7 +25,7 @@ use nix::unistd::Pid;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use super::local_session;
-use super::local_steps::{append, report_step, setup_failed, summary};
+use super::local_steps::{append, report_step, report_unstarted, setup_failed, summary};
 use super::process::{Live, Spawn, base_env, spawn};
 use super::reader::Tap;
 use super::shim::Limits;
@@ -124,6 +124,7 @@ impl LocalExecutor {
         let mut err = Captured::default();
         for (i, step) in job.setup.iter().enumerate().filter(|_| !resumed) {
             let remaining = deadline.saturating_duration_since(Instant::now());
+            let step_start = Instant::now();
             let prepared = self.prepare_step(&ws, step, &base, &job);
             let (argv, env, cwd, max) = match prepared {
                 Ok((argv, env, cwd, step_max, extra)) => {
@@ -131,12 +132,12 @@ impl LocalExecutor {
                     (argv, env, cwd, step_max.min(remaining))
                 }
                 Err(message) => {
+                    report_unstarted(&job, i, step_start.elapsed());
                     return setup_failed(i, message, None, (out, err, &secrets), start, queued);
                 }
             };
             let keep = keep_for(job.max_output_bytes, &secrets);
             let line_keep = keep_for(MAX_LINE_BYTES, &secrets);
-            let step_start = Instant::now();
             let ran = spawn(
                 Spawn {
                     shim: &self.shim,
@@ -157,6 +158,7 @@ impl LocalExecutor {
             let ran = match ran {
                 Ok(r) => r,
                 Err(message) => {
+                    report_unstarted(&job, i, step_start.elapsed());
                     return setup_failed(i, message, None, (out, err, &secrets), start, queued);
                 }
             };

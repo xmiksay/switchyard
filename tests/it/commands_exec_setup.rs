@@ -51,6 +51,34 @@ async fn setup_runs_first_and_a_failing_step_stops_the_job() {
     }
 }
 
+/// A step that never gets a process (here a path out of the workspace) is still reported, with
+/// no exit code: the step that ended the job does not read as "not run" (issue #51).
+#[tokio::test]
+async fn a_step_that_cannot_start_is_reported() {
+    let (exec, _) = executor(2);
+    let mut j = job("true");
+    let mut outside = run_step("true");
+    if let SetupStep::Run { cwd, .. } = &mut outside {
+        *cwd = "../outside".into();
+    }
+    j.setup = vec![run_step("true"), outside];
+    let (reports_tx, mut reports) = tokio::sync::mpsc::unbounded_channel();
+    j.setup_reports = Some(reports_tx);
+    match run(&exec, j).await {
+        ExecOutcome::SetupFailed { step, message, .. } => {
+            assert_eq!(step, 1);
+            assert!(message.contains("workspace"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let first = reports.try_recv().expect("the first step's report");
+    assert_eq!((first.step, first.exit_code), (0, Some(0)));
+    let failed = reports.try_recv().expect("the unstarted step's report");
+    assert_eq!((failed.step, failed.exit_code), (1, None));
+    assert!(!failed.timed_out && failed.commit.is_none(), "{failed:?}");
+    assert!(reports.try_recv().is_err());
+}
+
 #[tokio::test]
 async fn a_slow_step_times_out_as_a_setup_failure() {
     let (exec, _) = executor(2);

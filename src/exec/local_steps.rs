@@ -101,6 +101,19 @@ pub(super) fn report_step(job: &Job, i: usize, cwd: &Path, ran: &Ran, took: Dura
     });
 }
 
+/// Step `i` never got a process (a bad path or ref, a failed `mkdir` or spawn): reported with
+/// no exit code, so the step that ended the job does not read as "not run".
+pub(super) fn report_unstarted(job: &Job, i: usize, took: Duration) {
+    let Some(tx) = &job.setup_reports else { return };
+    let _ = tx.send(SetupReport {
+        step: i as u32,
+        exit_code: None,
+        timed_out: false,
+        duration_ms: took.as_millis() as u64,
+        commit: None,
+    });
+}
+
 pub(super) fn append(dst: &mut Captured, src: &Captured, keep: usize) {
     dst.push(&src.kept, keep);
     dst.total += src.total.saturating_sub(src.kept.len() as u64);

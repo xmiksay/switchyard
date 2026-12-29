@@ -24,7 +24,8 @@ const router = useRouter();
 const prompt = ref("");
 const skill = ref("");
 const fields = ref<Record<string, ParamField>>(initialFields(props.agent.params));
-// A refreshed definition may bring other params: keep what was typed for the ones still there.
+// A refreshed definition may bring other params: keep what was typed for the ones still there
+// (an enum field holds its member's value, so a reordered `enum_values` cannot change what is sent).
 watch(
   () => props.agent.params,
   (params) => (fields.value = { ...initialFields(params), ...pick(fields.value, params.map((p) => p.name)) }),

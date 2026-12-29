@@ -1,19 +1,16 @@
 //! A run's inputs (issue #51, m0019): raw SQL over `runs.inputs`. Written once when the job goes
 //! to a runner, then each setup step's end lands in `inputs.setup[step].result` as the runner
 //! reports it (protocol v4). What is written is already masked (`runtime::run_inputs`); this
-//! layer only stores and reads it.
+//! layer only stores it (`RunStore::get` reads it with the run's detail).
 
-use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::run::RunStore;
+use super::state_sql::stmt;
 use super::{StoreError, db_err};
 use crate::runner::protocol::SetupReport;
-
-fn stmt(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
-    Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values)
-}
 
 /// A step's end as `inputs.setup[step].result` holds it: a commit only when it is a commit id.
 fn result_of(r: &SetupReport) -> Value {
@@ -41,13 +38,15 @@ impl RunStore {
     }
 
     /// Records how setup step `report.step` ended; a step the inputs do not list is ignored.
+    /// The `CASE` guards `jsonb_array_length` (an error on a non-array): Postgres does not
+    /// promise to evaluate `AND` left to right.
     pub async fn record_setup_step(&self, id: Uuid, report: SetupReport) -> Result<(), StoreError> {
         self.db
             .execute(stmt(
                 "UPDATE runs SET inputs = jsonb_set(inputs, \
                    ARRAY['setup', $2::text, 'result'], $3::jsonb) \
-                 WHERE id = $1 AND jsonb_typeof(inputs->'setup') = 'array' \
-                   AND jsonb_array_length(inputs->'setup') > $4",
+                 WHERE id = $1 AND CASE WHEN jsonb_typeof(inputs->'setup') = 'array' \
+                   THEN jsonb_array_length(inputs->'setup') ELSE 0 END > $4",
                 vec![
                     id.into(),
                     report.step.to_string().into(),
@@ -58,23 +57,6 @@ impl RunStore {
             .await
             .map_err(db_err("run::record_setup_step"))?;
         Ok(())
-    }
-
-    /// The run's inputs. The caller checked the run is visible (`RunStore::get`).
-    pub async fn inputs_of(&self, id: Uuid) -> Result<Option<Value>, StoreError> {
-        let ctx = "run::inputs_of";
-        let row = self
-            .db
-            .query_one(stmt(
-                "SELECT inputs FROM runs WHERE id = $1",
-                vec![id.into()],
-            ))
-            .await
-            .map_err(db_err(ctx))?;
-        match row {
-            Some(r) => r.try_get("", "inputs").map_err(db_err(ctx)),
-            None => Ok(None),
-        }
     }
 }
 

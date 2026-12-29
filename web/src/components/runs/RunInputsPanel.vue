@@ -3,22 +3,29 @@
 // to a runner: an agent's rendered prompt, its params, reach, files and environment; a command's
 // rendered script; the setup of both with each step's result (a checkout's commit). Every secret
 // was masked by the server (`***`, a checkout's credential only as a flag) — this shows the
-// record as it is. Nothing at all when the run has no recorded inputs.
+// record as it is, its markers (a hidden secret, a truncation, script state) as badges. Nothing
+// at all when the run has no recorded inputs.
 import { computed } from "vue";
-import type { RunInputs } from "@/api";
+import type { RunInputs, RunStatus } from "@/api";
 import { formatMillis } from "@/lib/format";
+import { snapshotTemplate } from "@/lib/runInputs";
 import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
-import CodeBlock from "@/components/code/CodeBlock.vue";
 import NameValueTable from "./NameValueTable.vue";
 import RunSetupSteps from "./RunSetupSteps.vue";
+import MarkedCode from "./MarkedCode.vue";
+import RunPrompt from "./RunPrompt.vue";
 
-const props = defineProps<{ inputs: RunInputs | null; input: unknown }>();
+const props = defineProps<{ inputs: RunInputs | null; input: unknown; status: RunStatus; snapshot: unknown }>();
 
 /** The run's param values: an agent's `vars`, a command's whole (redacted) input. */
 const params = computed<Record<string, unknown>>(() => {
   const input = props.inputs?.kind === "agent" ? (props.input as { vars?: unknown } | null)?.vars : props.input;
   return input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+});
+const skill = computed(() => {
+  const s = (props.input as { skill?: unknown } | null)?.skill;
+  return typeof s === "string" && s ? s : null;
 });
 const reach = computed(() => (props.inputs?.kind === "agent" ? Object.entries(props.inputs.reach) : []));
 </script>
@@ -27,16 +34,18 @@ const reach = computed(() => (props.inputs?.kind === "agent" ? Object.entries(pr
   <DetailSection v-if="inputs" title="inputs">
     <dl>
       <template v-if="inputs.kind === 'agent'">
-        <FieldRow label="prompt"><CodeBlock :code="inputs.prompt" lang="markdown" /></FieldRow>
+        <FieldRow label="prompt">
+          <RunPrompt :prompt="inputs.prompt" :template="snapshotTemplate(snapshot)" :vars="params" :skill="skill" />
+        </FieldRow>
         <FieldRow v-if="inputs.system_prompt" label="system prompt">
           <details>
             <summary class="cursor-pointer text-xs text-ink-dim hover:text-read">show</summary>
-            <CodeBlock class="mt-1" :code="inputs.system_prompt" lang="markdown" />
+            <MarkedCode class="mt-1" :code="inputs.system_prompt" lang="markdown" />
           </details>
         </FieldRow>
       </template>
       <FieldRow v-else label="script">
-        <CodeBlock v-if="inputs.script" :code="inputs.script" lang="shell" />
+        <MarkedCode v-if="inputs.script" :code="inputs.script" lang="shell" />
         <span v-else class="text-xs text-ink-faint italic">none</span>
       </FieldRow>
       <FieldRow label="params"><NameValueTable :entries="params" empty="no params" /></FieldRow>
@@ -68,8 +77,8 @@ const reach = computed(() => (props.inputs?.kind === "agent" ? Object.entries(pr
         </FieldRow>
       </template>
       <FieldRow v-else label="state">{{ inputs.state_file ? "reads and writes script state ($SY_STATE)" : "none" }}</FieldRow>
-      <FieldRow label="environment"><NameValueTable :entries="inputs.env" empty="none" /></FieldRow>
-      <FieldRow label="setup"><RunSetupSteps :steps="inputs.setup" /></FieldRow>
+      <FieldRow label="environment"><NameValueTable :entries="inputs.env" empty="none" env /></FieldRow>
+      <FieldRow label="setup"><RunSetupSteps :steps="inputs.setup" :status="status" /></FieldRow>
       <FieldRow label="max duration">{{ formatMillis(inputs.max_duration_ms) }}</FieldRow>
     </dl>
   </DetailSection>

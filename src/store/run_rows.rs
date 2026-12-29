@@ -95,6 +95,7 @@ pub(super) fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError>
     let trigger_event_id = row.trigger_event_id;
     let first_write_at = row.first_write_at.map(|t| t.with_timezone(&Utc));
     let exec = row.exec.clone();
+    let inputs = row.inputs.clone();
     Ok(RunDetail {
         summary: summary_to_model(row)?,
         caller_kind,
@@ -118,6 +119,7 @@ pub(super) fn detail_to_model(row: runs::Model) -> Result<RunDetail, StoreError>
         trigger_event_id,
         first_write_at,
         exec,
+        inputs,
     })
 }
 

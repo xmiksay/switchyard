@@ -141,6 +141,8 @@ impl Executor {
                 Ok(r) => r,
                 Err(message) => return refused("state", RunOutcome::Error, &message),
             };
+        // Recorded by name only (`runtime::run_inputs::STATE`): state may hold a token.
+        let state_vars: BTreeSet<String> = state_read.env.keys().cloned().collect();
         env.extend(state_read.env.clone());
         // Fail closed: an unmarked write would let a hook delivery repeat the side effect (R3/T7).
         if link.mark_write().await.is_err() {
@@ -176,7 +178,7 @@ impl Executor {
             session: None,
             setup_reports: None,
         };
-        self.record_inputs(&job, &secrets, None).await;
+        self.record_inputs(&job, &secrets, None, &state_vars).await;
         let (outcome, events_cut) = self
             .dispatch_job(job, lines_rx, link, secrets.clone(), max_duration, None)
             .await;
