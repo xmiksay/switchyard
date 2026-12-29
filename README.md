@@ -183,7 +183,7 @@ claude mcp add --transport http switchyard http://localhost:8080/mcp/demo
 | `make check` | fast typecheck, no SPA build |
 | `make verify` | lint + all tests — the pre-"done" gate |
 | `make test-int [TEST=<module>]` | integration tests (one binary, `tests/it`; `TEST=hooks_intake` runs one module); **`TEST_DATABASE_URL` is required** (a Postgres role with `CREATEDB`) — it fails without it |
-| `make test-db-clean` | drop the migrated test templates and leftover scratch databases (see [`docs/testing.md`](docs/testing.md)) |
+| `make test-db-clean` | drop every test template and scratch database, a live run's too — use it only when no test run is active; test runs clean up after themselves and sweep dead runs' leftovers (advisory locks: `TEST_DATABASE_URL` must be a direct Postgres session, no transaction-mode pooler; [`docs/testing.md`](docs/testing.md)) |
 | `make run` / `make dev` / `make runner` | server on :8080 / vite on :5173 proxying to it / a runner daemon against it (`SY_RUNNER_TOKEN_FILE`) |
 | `make db-create` / `make migrate` / `make db-reset` | create the DB / apply the schema / recreate and migrate |
 | `make image` / `make image-runner` | build the container image `switchyard:dev` / the static runner image `switchyard-runner:dev` |

@@ -1,8 +1,9 @@
 //! The migrated template every scratch database is cloned from: migrating once per schema
 //! instead of once per test. Its name carries a fingerprint of `src/migration/*.rs`, so editing
 //! the baseline yields a fresh template. A process holds a shared advisory lock on the template
-//! it clones from for its whole life (on the owner session, `scratch::on_owner_session`), and
-//! drops a stale template only when it can take that lock exclusively: nobody uses it any more.
+//! it clones from for its whole life (on the owner session, `scratch_owner::on_owner_session`),
+//! and drops a stale template only when it can take that lock exclusively: nobody uses it any
+//! more. That includes another checkout's template, on purpose — it is cheap to rebuild.
 
 use anyhow::{Context, Result};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
@@ -10,7 +11,7 @@ use sha2::{Digest, Sha256};
 use switchyard::db;
 use tokio::sync::OnceCell;
 
-use super::scratch;
+use super::{scratch, scratch_owner};
 
 /// Serializes template creation across test processes (one per test binary).
 const TEMPLATE_LOCK_KEY: i64 = 0x0A2C_0DE0_7E57;
@@ -115,7 +116,7 @@ async fn ensure(base_url: &str) -> Result<String> {
     let admin_url = super::with_db_name(base_url, "postgres")?;
     let key = template_key(&name).context("the template name is malformed")?;
     // Before the build lock: a sweeper holding the global lock never waits for this one.
-    scratch::on_owner_session(
+    scratch_owner::on_owner_session(
         &admin_url,
         format!("SELECT pg_advisory_lock_shared({TEMPLATE_USE_CLASS}, {key})"),
     )

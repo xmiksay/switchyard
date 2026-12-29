@@ -11,9 +11,8 @@ pub struct ScratchDb {
     pub conn: DatabaseConnection,
     /// The scratch database's own URL, for a test that needs a connection of its own.
     pub url: String,
-    admin_url: String,
-    /// `None` once dropped.
-    name: Option<String>,
+    /// Drops the database however the test ends.
+    guard: scratch::Guard,
 }
 
 impl ScratchDb {
@@ -27,7 +26,7 @@ impl ScratchDb {
             .context("TEST_DATABASE_URL is required for the integration tests")?;
 
         let admin_url = with_db_name(&base_url, "postgres")?;
-        let owner = scratch::owner(&admin_url).await?;
+        let owner = scratch_owner::owner(&admin_url).await?;
         let name = scratch::name(scratch::IT_PREFIX, owner);
         let template = template::name(&base_url).await?;
 
@@ -41,6 +40,8 @@ impl ScratchDb {
             ))
             .await
             .with_context(|| format!("creating scratch database {name}"))?;
+        // From here on, any `?` drops the database again.
+        let mut guard = scratch::Guard::new(admin_url, name.clone());
         admin
             .close()
             .await
@@ -50,18 +51,18 @@ impl ScratchDb {
         let conn = db::connect(&scratch_url)
             .await
             .with_context(|| format!("connecting to scratch database {name}"))?;
+        guard.attach(&conn);
 
         Ok(Self {
             conn,
             url: scratch_url,
-            admin_url,
-            name: Some(name),
+            guard,
         })
     }
 
-    /// The scratch database's name (empty once dropped).
+    /// The scratch database's name.
     pub fn name(&self) -> &str {
-        self.name.as_deref().unwrap_or_default()
+        self.guard.name()
     }
 
     /// Runs every migration, exactly the path the server takes at startup — a no-op on a copy
@@ -130,28 +131,13 @@ impl ScratchDb {
         .expect("building the app state")
     }
 
-    /// Closes the scratch connection and drops the database — what `Drop` does too, without
-    /// blocking the test's runtime. A failure is a warning (`scratch::drop_scratch`).
-    pub async fn teardown(mut self) -> Result<()> {
-        std::mem::take(&mut self.conn)
-            .close()
-            .await
-            .context("closing the scratch connection")?;
-        if let Some(name) = self.name.take() {
-            scratch::drop_scratch(&self.admin_url, &name).await;
-        }
-        Ok(())
-    }
-}
-
-/// A test that never reaches `teardown` — a failed assertion, a panic, a forgotten call — still
-/// drops its database here.
-impl Drop for ScratchDb {
-    fn drop(&mut self) {
-        if let Some(name) = self.name.take() {
-            drop(std::mem::take(&mut self.conn));
-            scratch::drop_blocking(self.admin_url.clone(), name);
-        }
+    /// Closes the scratch connection and drops the database — what dropping it does too (a
+    /// failed assertion, a panic, a forgotten call), without blocking the test's runtime
+    /// (`scratch::Guard`). A failed drop is a warning.
+    pub async fn teardown(self) -> Result<()> {
+        let Self { conn, guard, .. } = self;
+        drop(conn);
+        guard.release().await
     }
 }
 
@@ -217,5 +203,7 @@ mod tests {
 // Shared with the crate's own unit tests (`store::test_support`).
 #[path = "../../../src/store/test_support/scratch.rs"]
 pub mod scratch;
+#[path = "../../../src/store/test_support/scratch_owner.rs"]
+pub mod scratch_owner;
 pub mod template;
 pub mod versions;
