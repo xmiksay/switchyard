@@ -253,7 +253,11 @@ export type TagKind =
   | "hook"
   | "schedule"
   | "runner"
-  | "token";
+  | "token"
+  // An installed plugin's name.
+  | "plugin"
+  // Path key `space:NAME` or `personal:NAME` (the caller's own).
+  | "var";
 
 // --- GET /api/endpoints/{slug}/plan -----------------------------------------------------------
 

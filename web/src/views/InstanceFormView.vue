@@ -21,6 +21,7 @@ import StringListEditor from "@/components/form/StringListEditor.vue";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import { dangerButtonClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
+import { toInstanceBody } from "@/lib/instances";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
@@ -45,9 +46,8 @@ onMounted(async () => {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
       loadTags(existing);
-      const { broken: isBroken, ...def } = existing;
-      form.value = def;
-      broken.value = isBroken;
+      form.value = toInstanceBody(existing);
+      broken.value = existing.broken;
       scope.value = existing.scope;
     }
     loading.value = false;
@@ -76,7 +76,7 @@ async function submit(apply = false): Promise<void> {
   if (slugProblem.value) return;
   submitting.value = true;
   errors.value = [];
-  const payload: InstanceDef = { ...form.value, bound_origin: form.value.bound_origin || undefined };
+  const payload = toInstanceBody(form.value);
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...payload, scope: scope.value }, { apply });

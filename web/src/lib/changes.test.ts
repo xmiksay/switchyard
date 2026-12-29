@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ChangeEntry } from "@/api";
-import { accessChange, objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
+import type { ChangeEntry, ChangeSetView } from "@/api";
+import { accessChange, changeSetFacets, changeSetText, objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
+import { applyFilter } from "./listFilter";
 
 function entry(slug: string, change: ChangeEntry["change"]): ChangeEntry {
   return {
@@ -79,5 +80,36 @@ describe("accessChange", () => {
     expect(accessChange(script({ access: "read" }, null))).toBeNull();
     expect(accessChange({ kind: "endpoint", approved: {}, pending: { access: "read" } })).toBeNull();
     expect(accessChange({ kind: "agent", approved: {}, pending: { access: "read" } })).toBeNull();
+  });
+});
+
+describe("changeSetFacets", () => {
+  const sets: ChangeSetView[] = [
+    {
+      set_hash: "1",
+      entries: [
+        { ...entry("crm", "modified"), kind: "service", author: "u1" },
+        { ...entry("crm-obo", "repinned"), kind: "instance", author: "u1" },
+      ],
+    },
+    { set_hash: "2", entries: [{ ...entry("gh", "created"), author: null, plugin: { slug: "github", version: "1.2.0" } }] },
+  ];
+  const facets = changeSetFacets((id) => `user ${id}`);
+  const pick = (selected: Record<string, string[]>, q = "") =>
+    applyFilter(sets, changeSetText, facets, { q, selected }).map((s) => s.set_hash);
+
+  it("matches a set when any entry carries the value", () => {
+    expect(pick({ kind: ["service"] })).toEqual(["1"]);
+    expect(pick({ change: ["created"] })).toEqual(["2"]);
+    expect(pick({ author: ["none"] })).toEqual(["2"]);
+    expect(pick({ plugin: ["github"] })).toEqual(["2"]);
+    expect(pick({}, "obo")).toEqual(["1"]);
+  });
+
+  it("leaves re-pinned dependents out of the kind facet and labels authors", () => {
+    expect(pick({ kind: ["instance"] })).toEqual([]);
+    const author = facets.find((f) => f.key === "author")!;
+    expect(author.valueLabel!("u1")).toBe("user u1");
+    expect(author.valueLabel!("none")).toBe("none");
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MeView } from "@/api";
 import { varPath } from "@/api/vars";
-import { mayWriteVar, updatedByLabel } from "./vars";
+import { mayWriteVar, updatedByLabel, varTagKey } from "./vars";
 
 function me(roles: MeView["roles"], id = "11111111-2222-3333-4444-555555555555"): MeView {
   return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false, k8s: false };
@@ -34,5 +34,12 @@ describe("updatedByLabel", () => {
     expect(updatedByLabel(m, { updated_by: "abcdef01-0000-0000-0000-000000000000" })).toBe("abcdef01");
     expect(updatedByLabel(m, {})).toBe("—");
     expect(updatedByLabel(null, { updated_by: m.id })).toBe("11111111");
+  });
+});
+
+describe("varTagKey", () => {
+  it("prefixes the name with its scope", () => {
+    expect(varTagKey({ scope: "space", name: "GITHUB_TOKEN" })).toBe("space:GITHUB_TOKEN");
+    expect(varTagKey({ scope: "personal", name: "X" })).toBe("personal:X");
   });
 });

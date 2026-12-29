@@ -1,6 +1,7 @@
 // Presentation helpers for the approval screen.
-import type { Access, ChangeEntry } from "@/api";
+import type { Access, ChangeEntry, ChangeSetView } from "@/api";
 import { declaredAccess } from "@/lib/tone";
+import type { FacetDef } from "@/lib/listFilter";
 
 /** The entries with a change of their own, and the ones only re-pinned by the cascade (T14). */
 export function splitEntries(entries: ChangeEntry[]): { changed: ChangeEntry[]; repinned: ChangeEntry[] } {
@@ -81,4 +82,29 @@ export function accessChange(
 
 function isObject(v: unknown): v is { access?: Access } {
   return typeof v === "object" && v !== null;
+}
+
+const uniq = (xs: readonly string[]): string[] => [...new Set(xs)];
+
+/** What the Changes list's search box matches: every entry's slug and kind. */
+export function changeSetText(set: ChangeSetView): string[] {
+  return set.entries.flatMap((e) => [e.slug, e.kind]);
+}
+
+/**
+ * The Changes list's facets (#53), over whole sets: a set matches a value when any of its entries
+ * carries it. `author` is a user id; `authorLabel` reads it ("you", a short id).
+ */
+export function changeSetFacets(authorLabel: (id: string) => string): FacetDef<ChangeSetView>[] {
+  return [
+    { key: "kind", label: "kind", values: (s) => uniq(splitEntries(s.entries).changed.map((e) => e.kind)) },
+    { key: "change", label: "change", values: (s) => uniq(s.entries.map((e) => e.change)) },
+    {
+      key: "author",
+      label: "author",
+      values: (s) => uniq(s.entries.map((e) => e.author ?? "none")),
+      valueLabel: (a) => (a === "none" ? a : authorLabel(a)),
+    },
+    { key: "plugin", label: "plugin", values: (s) => uniq(s.entries.map((e) => e.plugin?.slug ?? "none")) },
+  ];
 }

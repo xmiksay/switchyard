@@ -5,13 +5,14 @@ import { reactive, ref } from "vue";
 import { defineStore } from "pinia";
 import { errorMessage, runsApi } from "@/api";
 import { useLatestLoad } from "@/composables/useLatestLoad";
-import type { RunDetailView, RunFilterParams, RunStatus, RunSummaryView } from "@/api";
+import type { RunDetailView, RunFilterParams, RunSummaryView } from "@/api";
+import type { RunsFilter } from "@/lib/runsQuery";
 
-const PAGE_SIZE = 50;
+export const PAGE_SIZE = 50;
 
 export const useRunsStore = defineStore("runs", () => {
   const items = ref<RunSummaryView[]>([]);
-  const filter = reactive<{ endpoint: string; status: RunStatus | ""; offset: number }>({
+  const filter = reactive<RunsFilter>({
     endpoint: "",
     status: "",
     offset: 0,
@@ -43,13 +44,9 @@ export const useRunsStore = defineStore("runs", () => {
     return fetchList();
   }
 
-  function nextPage(): Promise<void> {
-    filter.offset += PAGE_SIZE;
-    return fetchList();
-  }
-
-  function prevPage(): Promise<void> {
-    filter.offset = Math.max(0, filter.offset - PAGE_SIZE);
+  /** Applies a filter read from the route query (`lib/runsQuery`) and reads that page. */
+  function applyFilter(next: RunsFilter): Promise<void> {
+    Object.assign(filter, next);
     return fetchList();
   }
 
@@ -105,8 +102,7 @@ export const useRunsStore = defineStore("runs", () => {
     pageSize: PAGE_SIZE,
     fetchList,
     resetAndFetch,
-    nextPage,
-    prevPage,
+    applyFilter,
     detail,
     detailLoading,
     detailError,

@@ -2,6 +2,7 @@
 // One plugin (roadmap Fáze 5): its setup steps, the configuration and install/update with a
 // preview (admin), the objects it brought with their state, its hooks, and uninstall. Everything
 // it changes in the space is a draft approved in Changes; hooks change at once.
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages, errorMessage, pluginsApi, type PluginApplyReport, type PluginDetail } from "@/api";
@@ -89,6 +90,7 @@ async function uninstall(): Promise<void> {
     </PageHeader>
     <div class="mb-4 flex flex-wrap gap-2">
       <StatusPill v-for="b in pluginBadges(plugin)" :key="b.label" :label="b.label" :tone="b.tone" />
+      <TagEditor v-if="plugin.installed" kind="plugin" :object-key="plugin.slug" :tags="plugin.tags" :item="{}" @saved="load" />
     </div>
     <p v-if="notice" class="mb-3 text-sm text-ok">
       {{ notice }} <RouterLink to="/changes" class="text-read hover:underline">changes</RouterLink>

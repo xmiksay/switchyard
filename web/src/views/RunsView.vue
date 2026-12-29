@@ -1,8 +1,11 @@
 <script setup lang="ts">
 // The run log. `RunsView`/`RunDetailView` are — together with `EndpointPlanView` — the only
 // screens showing something a pack.yaml can't: what actually happened, not what was declared.
-import { onMounted } from "vue";
-import { useRunsStore } from "@/stores/runs";
+// The filter lives in the route query (`lib/runsQuery`): the view reads it on load and on every
+// query change (back/forward included) and refetches; the controls only navigate.
+import { onMounted, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { PAGE_SIZE, useRunsStore } from "@/stores/runs";
 import { useEndpointsStore } from "@/stores/endpoints";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -14,28 +17,36 @@ import { runTone } from "@/lib/tone";
 import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import type { Column } from "@/lib/table";
-import type { RunStatus, RunSummaryView } from "@/api";
+import type { RunSummaryView } from "@/api";
+import type { Query } from "@/lib/listFilter";
+import { RUN_STATUSES, runsFilterFromQuery, runsQuery, type RunsFilter } from "@/lib/runsQuery";
 
 const store = useRunsStore();
 const endpoints = useEndpointsStore();
 
-onMounted(() => {
-  endpoints.fetchList();
-  store.resetAndFetch();
-});
+const route = useRoute();
+const router = useRouter();
+
+onMounted(() => endpoints.fetchList());
+watch(
+  () => route.query,
+  (q) => {
+    // A navigation away (to a run) changes the query too; only this list's own route applies.
+    if (route.name === "runs") void store.applyFilter(runsFilterFromQuery(q as Query));
+  },
+  { immediate: true },
+);
 useRefreshOnReturn(() => store.fetchList(true));
 
-const STATUSES: RunStatus[] = [
-  "queued",
-  "dispatched",
-  "running",
-  "succeeded",
-  "failed",
-  "timed_out",
-  "cancelled",
-  "interrupted",
-  "expired",
-];
+/** A discrete choice: one history entry, so back undoes it. A filter change starts at page one. */
+function go(change: Partial<RunsFilter>): void {
+  const next = { ...runsFilterFromQuery(route.query as Query), offset: 0, ...change };
+  void router.push({ query: runsQuery(route.query as Query, next) });
+}
+
+function selected(e: Event): string {
+  return (e.target as HTMLSelectElement).value;
+}
 
 const columns: Column[] = [
   { key: "created_at", label: "when" },
@@ -56,20 +67,20 @@ function rowTo(row: RunSummaryView): string {
   <PageHeader title="Runs" subtitle="Every tool invocation, most recent first.">
     <template #actions>
       <select
-        v-model="store.filter.endpoint"
+        :value="store.filter.endpoint"
         class="border border-border-strong bg-surface px-2 py-1.5 text-xs text-ink"
-        @change="store.resetAndFetch"
+        @change="go({ endpoint: selected($event) })"
       >
         <option value="">all endpoints</option>
         <option v-for="ep in endpoints.items" :key="ep.slug" :value="ep.slug">{{ ep.slug }}</option>
       </select>
       <select
-        v-model="store.filter.status"
+        :value="store.filter.status"
         class="border border-border-strong bg-surface px-2 py-1.5 text-xs text-ink"
-        @change="store.resetAndFetch"
+        @change="go({ status: runsFilterFromQuery({ status: selected($event) }).status })"
       >
         <option value="">any status</option>
-        <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+        <option v-for="s in RUN_STATUSES" :key="s" :value="s">{{ s }}</option>
       </select>
     </template>
   </PageHeader>
@@ -119,7 +130,7 @@ function rowTo(row: RunSummaryView): string {
           type="button"
           class="border border-border-strong px-2 py-1 uppercase disabled:opacity-40"
           :disabled="store.filter.offset === 0"
-          @click="store.prevPage"
+          @click="go({ offset: Math.max(0, store.filter.offset - PAGE_SIZE) })"
         >
           prev
         </button>
@@ -127,7 +138,7 @@ function rowTo(row: RunSummaryView): string {
           type="button"
           class="border border-border-strong px-2 py-1 uppercase disabled:opacity-40"
           :disabled="!store.hasMore"
-          @click="store.nextPage"
+          @click="go({ offset: store.filter.offset + PAGE_SIZE })"
         >
           next
         </button>

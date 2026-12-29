@@ -10,6 +10,8 @@ export interface VarView {
   created_at: string;
   updated_at: string;
   updated_by?: string;
+  /** Tag slugs (#53); tagged by `varTagKey` (`space:NAME` / `personal:NAME`). */
+  tags: string[];
 }
 
 /** `/api/vars/{name}?scope=` — the name is encoded, the scope always explicit. */

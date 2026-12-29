@@ -23,17 +23,29 @@ export function canWriteCredentials(me: MeView | null, item: ScopeFields): boole
   return item.owner_id === me.id;
 }
 
-/** Kinds whose space objects only an `admin` changes — and so only an admin tags (#53). */
-const ADMIN_TAGGED: ReadonlySet<TagKind> = new Set(["external_app", "authorization", "hook", "schedule", "token", "runner"]);
+/** Kinds whose space objects only an `admin` changes — and so only an admin tags (#53). Plugins
+ * (installed ones only) and space variables are an admin's too. */
+const ADMIN_TAGGED: ReadonlySet<TagKind> = new Set([
+  "external_app",
+  "authorization",
+  "hook",
+  "schedule",
+  "token",
+  "runner",
+  "plugin",
+  "var",
+]);
 
 /**
  * May `me` retag this object (#53)? The kind's own write rule: a space object takes `editor` or
  * `admin` (`admin` alone for the admin-managed kinds); a personal one only its owner. An object
- * without a scope (hooks, schedules) is a space one.
+ * without a scope (hooks, schedules, plugins) is a space one. A personal variable carries no
+ * owner: the list holds only the caller's own, so its owner is always `me`.
  */
 export function canTag(me: MeView | null, kind: TagKind, item: { scope?: ScopeKind; owner_id?: string | null }): boolean {
   if (!me) return false;
   if ((item.scope ?? "space") === "space") return hasAny(me, ADMIN_TAGGED.has(kind) ? ["admin"] : ["editor", "admin"]);
+  if (kind === "var") return true;
   return item.owner_id === me.id;
 }
 

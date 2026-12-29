@@ -15,6 +15,8 @@ export interface PluginSummary {
   installed: { version: string; status: PluginStatus; updated_at: string } | null;
   pending_changes: number;
   missing_config: string[];
+  /** Tag slugs (#53), keyed by the plugin's name; `[]` unless installed. */
+  tags: string[];
 }
 
 export interface PluginConfigView {

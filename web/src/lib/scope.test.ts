@@ -64,4 +64,13 @@ describe("canTag", () => {
     expect(canTag(me(["member", "admin"], "u2"), "script", { scope: "personal", owner_id: "u1" })).toBe(false);
     expect(canTag(null, "script", { scope: "personal", owner_id: "u1" })).toBe(false);
   });
+
+  it("keeps plugins and space variables admin's, personal variables the caller's", () => {
+    expect(canTag(me(["member", "editor"]), "plugin", {})).toBe(false);
+    expect(canTag(me(["member", "admin"]), "plugin", {})).toBe(true);
+    expect(canTag(me(["member", "editor"]), "var", { scope: "space" })).toBe(false);
+    expect(canTag(me(["member", "admin"]), "var", { scope: "space" })).toBe(true);
+    expect(canTag(me(["member"]), "var", { scope: "personal" })).toBe(true);
+    expect(canTag(null, "var", { scope: "personal" })).toBe(false);
+  });
 });

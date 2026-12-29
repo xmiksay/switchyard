@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // Plugins (roadmap Fáze 5): the built-in catalog joined with what is installed. Every member
-// reads; installing, updating and uninstalling are an admin's (on the plugin's page).
+// reads; installing, updating and uninstalling are an admin's (on the plugin's page), and so is
+// tagging an installed plugin (#53; `TagEditor` only offers the edit to an admin).
 import { computed, onMounted, ref } from "vue";
 import { pluginsApi, type PluginSummary } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
-import { useListFilter } from "@/composables/useListFilter";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
 import { fieldFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import StatusPill from "@/components/StatusPill.vue";
@@ -23,6 +25,7 @@ onMounted(() => load());
 const { filter, rows } = useListFilter(computed(() => plugins.value), {
   text: (p: PluginSummary) => [p.slug, p.description],
   facets: [
+    useTagFacet<PluginSummary>(),
     fieldFacet<PluginSummary>("installed", "installed", (p) => (p.installed ? "installed" : "not installed")),
     fieldFacet<PluginSummary>("pending", "pending approval", (p) => (p.pending_changes > 0 ? "pending" : "none")),
   ],
@@ -39,18 +42,17 @@ const { filter, rows } = useListFilter(computed(() => plugins.value), {
   <EmptyState v-else-if="plugins.length === 0" title="no plugins" hint="This build carries no plugins." />
   <ListFilters v-else :filter="filter" placeholder="filter plugins…">
   <div class="grid gap-4 md:grid-cols-2">
-    <RouterLink
-      v-for="p in rows"
-      :key="p.slug"
-      :to="`/plugins/${p.slug}`"
-      class="flex flex-col gap-2 border border-border bg-surface p-4 hover:border-read"
-    >
-      <span class="font-medium text-ink">{{ p.slug }}</span>
-      <span class="text-xs text-ink-dim">{{ p.description }}</span>
-      <span class="flex flex-wrap gap-2">
-        <StatusPill v-for="b in pluginBadges(p)" :key="b.label" :label="b.label" :tone="b.tone" />
-      </span>
-    </RouterLink>
+    <!-- The tag editor sits beside the link, never inside it: a button in an <a> navigates. -->
+    <div v-for="p in rows" :key="p.slug" class="flex flex-col gap-2 border border-border bg-surface p-4 hover:border-read">
+      <RouterLink :to="`/plugins/${p.slug}`" class="flex flex-col gap-2">
+        <span class="font-medium text-ink">{{ p.slug }}</span>
+        <span class="text-xs text-ink-dim">{{ p.description }}</span>
+        <span class="flex flex-wrap gap-2">
+          <StatusPill v-for="b in pluginBadges(p)" :key="b.label" :label="b.label" :tone="b.tone" />
+        </span>
+      </RouterLink>
+      <TagEditor v-if="p.installed" kind="plugin" :object-key="p.slug" :tags="p.tags" :item="{}" @saved="load(true)" />
+    </div>
   </div>
   </ListFilters>
 </template>

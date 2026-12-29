@@ -14,3 +14,8 @@ export function updatedByLabel(me: MeView | null, v: Pick<VarView, "updated_by">
   if (me && v.updated_by === me.id) return "you";
   return v.updated_by.slice(0, 8);
 }
+
+/** The tag key of a variable (#53): `space:NAME` or `personal:NAME` (the caller's own). */
+export function varTagKey(v: Pick<VarView, "scope" | "name">): string {
+  return `${v.scope}:${v.name}`;
+}

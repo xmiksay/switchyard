@@ -2,12 +2,14 @@
 // Variables (Fáze 12): a scope's secrets, like CI/CD variables. A command or agent names the ones
 // its process receives in `vars`. The value is write-only: once saved it is never shown again —
 // replace or delete it. The space's are admin's; your personal ones are yours. Not versioned.
+// Tags (#53) go by `varTagKey` (`space:NAME` / `personal:NAME`), with the same rights.
 import { computed, onMounted, ref } from "vue";
 import { errorMessages, varsApi } from "@/api";
 import type { ScopeKind, VarView } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import ListFilters from "@/components/filters/ListFilters.vue";
-import { useListFilter } from "@/composables/useListFilter";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
 import { scopeFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -17,7 +19,7 @@ import FormField from "@/components/form/FormField.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
-import { mayWriteVar, updatedByLabel } from "@/lib/vars";
+import { mayWriteVar, updatedByLabel, varTagKey } from "@/lib/vars";
 import { useLatestLoad } from "@/composables/useLatestLoad";
 import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
@@ -40,7 +42,7 @@ useRefreshOnReturn(() => load(true));
 
 const { filter, rows } = useListFilter(computed(() => vars.value), {
   text: (v: VarView) => [v.name],
-  facets: [scopeFacet<VarView>()],
+  facets: [useTagFacet<VarView>(), scopeFacet<VarView>()],
 });
 
 function mayWrite(v: VarView): boolean {
@@ -123,6 +125,7 @@ async function remove(v: VarView): Promise<void> {
         <th>value</th>
         <th>updated</th>
         <th>updated by</th>
+        <th>tags</th>
         <th />
       </tr>
     </thead>
@@ -133,6 +136,7 @@ async function remove(v: VarView): Promise<void> {
         <td class="font-mono text-ink-dim">***</td>
         <td class="text-ink-dim">{{ v.updated_at.slice(0, 16).replace("T", " ") }}</td>
         <td class="font-mono text-ink-dim" :title="v.updated_by">{{ updatedByLabel(session.me, v) }}</td>
+        <td><TagEditor kind="var" :object-key="varTagKey(v)" :tags="v.tags" :item="v" @saved="load(true)" /></td>
         <td class="flex gap-2 py-1">
           <template v-if="mayWrite(v)">
             <button type="button" :class="ghostButtonClass" @click="openForm(v)">replace</button>

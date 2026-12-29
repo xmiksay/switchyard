@@ -27,6 +27,7 @@ function summary(over: Partial<PluginSummary> = {}): PluginSummary {
     installed: null,
     pending_changes: 0,
     missing_config: [],
+    tags: [],
     ...over,
   };
 }
