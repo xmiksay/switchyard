@@ -38,6 +38,7 @@ mod instance;
 mod meta;
 mod metrics;
 mod oauth;
+mod oauth_connections;
 mod oauth_redeem;
 mod oauth_tokens;
 mod pending_slug;
@@ -96,6 +97,7 @@ pub use oauth::{
     ConsentRequest, NewConsentRequest, NewOauthClient, NewOauthCode, OauthClient, OauthCode,
     OauthStore,
 };
+pub use oauth_connections::OauthConnection;
 pub use oauth_redeem::CodeRedemption;
 pub use oauth_tokens::{IssuedOauthToken, OauthToken, TokenGrant};
 pub use plugin::{PluginStore, PluginWrite};

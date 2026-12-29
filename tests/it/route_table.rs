@@ -77,6 +77,7 @@ pub const ROUTES: &[Route] = &[
     r("PUT", "/api/endpoints/{slug}"),
     r("GET", "/api/endpoints/{slug}/pack"),
     r("GET", "/api/endpoints/{slug}/plan"),
+    r("GET", "/api/expiring"),
     r("GET", "/api/external_apps"),
     r("POST", "/api/external_apps"),
     r("DELETE", "/api/external_apps/{slug}"),
