@@ -161,7 +161,7 @@ async fn known_values_are_recorded_as_they_are() -> Result<()> {
         vec![param("target", true)],
     );
     probe.vars.insert("SHORT".into());
-    probe.env.insert("DEF".into(), "a-b".into());
+    probe.env.insert("DEF".into(), "q-z".into());
     versions::put(&w.stores, w.admin_id, vec![versions::command(&probe)]).await?;
     let (_, body) = test_run(
         &w,
@@ -185,7 +185,7 @@ async fn known_values_are_recorded_as_they_are() -> Result<()> {
     for known in ["/env/SY_RUN_ID", "/env/SY_COMMAND", "/env/target"] {
         assert!(marks.get(known).is_none(), "{known}: {marks:?}");
     }
-    assert!(!inputs.to_string().contains("a-b"), "{inputs}");
+    assert!(!inputs.to_string().contains("q-z"), "{inputs}");
     w.db.teardown().await
 }
 

@@ -140,7 +140,7 @@ pub(crate) fn parse_result(
     let value = match raw {
         None => Value::Null,
         Some(c) => {
-            let text = output::finish(c, max, secrets);
+            let text = output::finish_json(c, max, secrets);
             if text.truncated {
                 return Err((
                     format!("$SY_RESULT is larger than {max} bytes"),

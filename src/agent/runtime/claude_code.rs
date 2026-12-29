@@ -181,7 +181,7 @@ impl AgentRuntime for ClaudeCode {
     }
 
     fn scrub(&self, line: &str, scrub: &crate::command::output::Scrub) -> String {
-        super::stream_chat::scrub_line(line, scrub)
+        super::stream_scrub::scrub_line(line, scrub)
     }
 
     fn observe(&self, state: &mut Observed, raw: &str, shown: &str) -> Seen {

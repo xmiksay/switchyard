@@ -49,7 +49,9 @@ commands:
   draft 2020-12): that value is what every caller gets — the MCP tool result (`outputSchema` +
   `structuredContent` for an object schema), `/api/v1` and `command()`. No file is `null`
   (fine for `{}`); invalid JSON, a file over `max_output_bytes` or a value the schema refuses
-  is `output_schema_violation`.
+  is `output_schema_violation`. Secrets are masked in the parsed value, not its text
+  (`command::output::finish_json`): in strings and keys, and a number or boolean only when its
+  whole text is a secret (it becomes `"***"`), so `1423` stays a number beside a secret `42`.
 - **State (Fáze 7).** `state: {read: [ns/key…], write: [ns/key…]}` declares the script-state keys
   it uses (in the hash, shown at approval). A read key arrives as the variable
   `SY_STATE_<NS>_<KEY>` (upper-cased, other characters `_`; its JSON; unset when absent; a

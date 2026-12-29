@@ -200,7 +200,10 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
             queued_ms: f.queued.as_millis() as u64,
             stdout: stream(&f.stdout),
             stderr: stream(&f.stderr),
-            result: f.result.as_ref().map(stream),
+            result: f
+                .result
+                .as_ref()
+                .map(|c| stream_result(output::finish_json(c, max, &secrets))),
             state: f.state.as_ref().map(stream),
             agent: f.agent.map(|a| mask_report(a, &secrets)),
         },

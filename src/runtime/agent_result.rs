@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::command::output;
 use crate::exec::Finished;
+use crate::runner::protocol::AgentReport;
 use crate::store::RunOutcome;
 
 use super::body::Body;
@@ -21,6 +22,24 @@ pub(crate) const NOT_LOGGED_IN: &str = "runner_not_logged_in: the runner's Claud
      logged in — its operator logs it in (`claude login` for the daemon's user with \
      SY_RUNNER_CLAUDE_CONFIG_DIR, or ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN in the daemon's \
      environment); switchyard holds no Claude credential";
+
+/// The report's CLI-generated names (`subtype`, `mcp_failed`) arrive raw, so that they compare
+/// exactly; as stored or quoted, a long secret in one is masked and one holding a short secret
+/// is hidden whole (`***` inside a known word would spell the secret out).
+fn shown(scrub: &output::Scrub, name: &str) -> String {
+    scrub
+        .field(name)
+        .unwrap_or_else(|| output::CONTAINS_SECRET.to_owned())
+}
+
+/// `exec.agent`'s `subtype` and `mcp_failed` as stored.
+fn shown_names(r: &AgentReport, secrets: &[Vec<u8>]) -> (Option<String>, Vec<String>) {
+    let scrub = output::Scrub::new(secrets);
+    (
+        r.subtype.as_deref().map(|t| shown(&scrub, t)),
+        r.mcp_failed.iter().map(|m| shown(&scrub, m)).collect(),
+    )
+}
 
 fn failed(mut exec: Value, outcome: RunOutcome, kind: &str, message: String) -> Body {
     exec["error_kind"] = json!(kind);
@@ -53,14 +72,15 @@ pub(crate) fn finished(
         return (body, None);
     };
     let cost = r.total_cost_usd;
+    let (subtype, mcp_failed) = shown_names(r, secrets);
     exec["agent"] = json!({
         "cli_version": r.cli_version,
         "model": r.model,
         "session_id": r.session_id,
         "num_turns": r.num_turns,
-        "subtype": r.subtype,
+        "subtype": subtype,
         "is_error": r.is_error,
-        "mcp_failed": r.mcp_failed,
+        "mcp_failed": mcp_failed,
         "text": r.text.as_deref().map(|t| output::mask_text(t, secrets)),
     });
     exec["cost_usd"] = json!(cost);
@@ -108,17 +128,14 @@ pub(crate) fn finished(
             exec,
             RunOutcome::Error,
             "agent_failed",
-            format!("agent_failed: the CLI reported {:?}", r.subtype),
+            format!("agent_failed: the CLI reported {subtype:?}"),
         )
     } else if r.mcp_failed.iter().any(|m| m.starts_with("sy-")) {
         failed(
             exec,
             RunOutcome::Error,
             "mcp_unavailable",
-            format!(
-                "mcp_unavailable: switchyard endpoint(s) {:?} did not connect",
-                r.mcp_failed
-            ),
+            format!("mcp_unavailable: switchyard endpoint(s) {mcp_failed:?} did not connect"),
         )
     } else {
         match &r.structured_output {
@@ -169,14 +186,15 @@ pub(crate) fn session_finished(
         );
         return (body, "crash");
     };
+    let (subtype, mcp_failed) = shown_names(r, secrets);
     exec["agent"] = json!({
         "cli_version": r.cli_version,
         "model": r.model,
         "session_id": r.session_id,
         "num_turns": r.num_turns,
-        "subtype": r.subtype,
+        "subtype": subtype,
         "is_error": r.is_error,
-        "mcp_failed": r.mcp_failed,
+        "mcp_failed": mcp_failed,
         "idle_closed": r.idle_closed,
     });
     if f.timed_out {
@@ -223,7 +241,6 @@ pub(crate) fn session_finished(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::protocol::AgentReport;
 
     fn done(report: AgentReport) -> Finished {
         Finished {
@@ -317,5 +334,35 @@ mod tests {
         };
         assert_eq!(end(done(budget)), (RunOutcome::BudgetExceeded, "budget"));
         assert_eq!(end(Finished::default()).1, "crash");
+    }
+
+    #[test]
+    fn a_short_secret_never_turns_a_success_into_a_failure_and_names_are_stored_masked() {
+        let schema = json!({});
+        let secrets = [b"ess".to_vec(), b"y-".to_vec(), b"LONG-SECRET".to_vec()];
+        let (b, _) = finished(&done(ok()), &schema, &secrets, 1000);
+        assert_eq!(b.outcome, RunOutcome::Ok, "{:?}", b.error);
+        let exec = b.exec.unwrap();
+        assert_eq!(exec["agent"]["subtype"], json!(output::CONTAINS_SECRET));
+        let mut r = ok();
+        r.mcp_failed = vec!["sy-cmds".into()];
+        let (b, _) = finished(&done(r), &schema, &secrets, 1000);
+        let exec = b.exec.unwrap();
+        assert_eq!(exec["error_kind"], json!("mcp_unavailable"));
+        assert_eq!(
+            exec["agent"]["mcp_failed"],
+            json!([output::CONTAINS_SECRET])
+        );
+        assert!(!b.error.unwrap().contains("y-"));
+        let mut r = ok();
+        r.subtype = Some("error_LONG-SECRET".into());
+        let (b, _) = finished(&done(r.clone()), &schema, &secrets, 1000);
+        assert_eq!(
+            b.error.as_deref(),
+            Some(r#"agent_failed: the CLI reported Some("error_***")"#)
+        );
+        let (b, by) = session_finished(&done(r), &secrets, 1000);
+        assert_eq!(by, "exited");
+        assert_eq!(b.exec.unwrap()["agent"]["subtype"], json!("error_***"));
     }
 }

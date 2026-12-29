@@ -65,7 +65,7 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 | R→S | `event` | `{lease, seq, stream: stdout \| stderr \| agent \| chat, line}`: jeden řádek, maskovaný runnerem, nejvýš 4 KiB (`agent` = stream-json řádek CLI, `chat` = jeden `ChatItem` společného modelu chatu, vždy celý JSON). Stream `input` zapisuje jen server: od runneru `error bad_frame`. |
 | S→R | `input` | `{lease, seq, text}` (F8): jedna zpráva pro stdin session; jde jen runneru, který lease drží. Nenese credential a neloguje se. |
 | R→S | `turn` | `{lease, report: {turn, subtype?, is_error, text?, cost_usd?, total_cost_usd?, session_id?, num_turns?}}` (F8): konec turnu session; `cost_usd` je přírůstek kumulativního `total_cost_usd` procesu. |
-| R→S | `finish` | `{lease, result}`: `exited {exit_code, signal, timed_out, duration_ms, queued_ms, stdout, stderr, result?, state?, agent?}` (maskované a oříznuté; `result` = `$SY_RESULT`, `state` = `$SY_STATE`, `agent` = co runtime viděl: verze CLI, model, `subtype`, `structured_output`, `total_cost_usd`, …), `setup_failed {step, exit_code, timed_out, message, …}` nebo `spawn_failed {message}`. |
+| R→S | `finish` | `{lease, result}`: `exited {exit_code, signal, timed_out, duration_ms, queued_ms, stdout, stderr, result?, state?, agent?}` (maskované a oříznuté; `result` = `$SY_RESULT`, platný JSON maskovaný jako JSON — číslo jen celé rovné tajemství, `command::output::finish_json`, `state` = `$SY_STATE`, `agent` = co runtime viděl: verze CLI, model, `subtype`, `structured_output`, `total_cost_usd`, …), `setup_failed {step, exit_code, timed_out, message, …}` nebo `spawn_failed {message}`. |
 | S→R | `cancel` | `{lease}`: Stop, watchdog serveru, revokace, restart, neznámý lease. Runner zahodí job (zabije skupinu procesů). |
 | R→S | `token_refresh`, `token_ack` | obnova tokenu (viz výše). |
 | S→R | `token` | `{token, expires_at}`. |
@@ -193,7 +193,10 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   (`exec.setup.step` = počet setup kroků, tj. o jedna za posledním: příprava workspace) a nic se nezapíše — také při `--resume` session,
   kde odkaz mohl zasadit agent v dřívějším runu (session pak už nepokračuje). Runner žádný
   symlink nenahrazuje ani nemaže (kromě settings souboru, který je sám odkazem) a kontroluje
-  jen tyto své cesty, ne zbytek checkoutu. Výměna odkazu mezi kontrolou a otevřením je vyloučená
+  jen tyto své cesty, ne zbytek checkoutu. Odkaz přímo na cestě souboru jobu, jehož cíl zůstává
+  ve `ws/`, se tedy také následuje a zapíše se skrz něj: `.mcp.json -> .claude/settings.json`
+  zapíše konfiguraci MCP do settings souboru, který runner hned zase odstraní, takže `.mcp.json`
+  zůstane viset a run selže; odkaz `SKILL.md` na soubor repozitáře ten soubor přepíše. Výměna odkazu mezi kontrolou a otevřením je vyloučená
   **jen u souborů jobu a odstranění settings** (zapisuje runner sám přes deskriptory: otevření
   pak selže). Git (`checkout`) a proces `run` kroku dostanou rozřešenou cestu jako obyčejný
   řetězec; platí pro ni kontrola těsně před startem procesu, kdy ve `ws/` nic jiného neběží —
@@ -242,10 +245,14 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
 - Výstup posílá po řádcích (`event`), maskovaný proti hodnotám z `mask`; server maskuje znovu
   (obrana do hloubky) a ukládá `run_events`. Stdout agenta (stream `agent`, z něj `chat`) je
   přepis: krátké tajemství (pod 8 bajtů) se v něm jako ve vstupech runu nemaskuje uprostřed textu,
-  ale skryje celé volné pole, ve kterém je — `text` bloku, `input` volání nástroje, `content`
-  výsledku nástroje, `result` výsledku — jako `*** (contains a secret)`
-  (`agent::runtime::stream_chat::scrub_line`, #59); ve strukturních polích se dál maskuje na místě
-  a ne-JSON řádek s ním se skryje celý. Výskyt tajemství celý uvnitř té značky se nemaskuje (jinak
+  ale skryje celé volné pole, ve kterém je — `text` a `thinking` bloku, `input` kteréhokoli bloku
+  (`tool_use`, `server_tool_use`, `mcp_tool_use`, …), `content` bloku `*_result`, `result`
+  výsledku a `tool_input` jeho `permission_denials` — jako `*** (contains a secret)`
+  (`agent::runtime::stream_scrub::scrub_line`, #59; pole se skryjí dřív, než se maskují klíče);
+  ve strukturních polích a klíčích se dál maskuje na místě a ne-JSON řádek s ním se skryje celý.
+  Co CLI generuje a porovnává se přesně (typy událostí a bloků, `is_error`, `subtype` výsledku,
+  stav a jména MCP serverů), čte runner ze surového řádku; `subtype` a `mcp_failed` jdou
+  v reportu `agent` surové a maskuje je server, kde je ukládá nebo cituje. Výskyt tajemství celý uvnitř té značky se nemaskuje (jinak
   by ho `***` ve známém textu prozradilo). Řádek se nejdřív maskuje a teprve pak řeže na
   4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý
   výsledek `finish` se maskuje vcelku).

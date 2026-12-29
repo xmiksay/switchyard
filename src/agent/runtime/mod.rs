@@ -8,6 +8,7 @@ mod claude_ws;
 mod passthrough;
 pub mod stream;
 mod stream_chat;
+mod stream_scrub;
 
 use std::collections::BTreeMap;
 

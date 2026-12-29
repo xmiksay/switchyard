@@ -219,3 +219,40 @@ async fn a_checkout_uses_its_instance_and_stays_on_its_origin() -> Result<()> {
     assert!(message.contains("path"), "{message}");
     w.db.teardown().await
 }
+
+/// A scope variable `42` (#59): a number holding its digits stays a number, one that *is* it
+/// becomes `"***"` — never a `$SY_RESULT` that no longer parses or fails its schema.
+#[tokio::test]
+async fn a_number_is_masked_only_when_it_is_the_secret() -> Result<()> {
+    let w = world().await?;
+    w.stores
+        .var()
+        .set(
+            Scope::Space,
+            "NUM",
+            &switchyard::secret::Secret::for_tests("42"),
+            Some(w.admin_id),
+        )
+        .await?;
+    let mut c = command(
+        "counts",
+        &[
+            "printf '{\"count\": 1423, \"id\": %s, \"s\": \"x%s\"}' \"$NUM\" \"$NUM\" > \"$SY_RESULT\"",
+        ],
+        Vec::new(),
+    );
+    c.vars = BTreeSet::from(["NUM".to_owned()]);
+    c.output_schema = json!({
+        "type": "object",
+        "required": ["count"],
+        "properties": {"count": {"type": "integer"}},
+    });
+    versions::put(&w.stores, w.admin_id, vec![versions::command(&c)]).await?;
+    let (_, body) = test_run(&w, &w.admin_cookie, "counts", json!({})).await;
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert_eq!(
+        body["value"],
+        json!({"count": 1423, "id": "***", "s": "x***"})
+    );
+    w.db.teardown().await
+}

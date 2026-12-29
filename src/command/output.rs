@@ -116,8 +116,10 @@ pub fn mask_text(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
     finish(&c, usize::MAX, secrets).text
 }
 
-/// Masks every secret in every string (keys too) of a JSON value; a number or boolean holding
-/// one becomes the string `***` (as `$SY_RESULT`, masked as text, would no longer parse).
+/// Masks every secret in every string (keys too) of a JSON value; a number or boolean whose
+/// whole text *is* a secret becomes the string `***`. One that merely contains a secret's digits
+/// stays a number (`1423` with a secret `42`): it reveals nothing of a secret that is not
+/// itself a number, and masking it would break every value schema with a number in it.
 pub fn mask_json(value: serde_json::Value, secrets: &[impl AsRef<[u8]>]) -> serde_json::Value {
     use serde_json::Value;
     match value {
@@ -133,20 +135,36 @@ pub fn mask_json(value: serde_json::Value, secrets: &[impl AsRef<[u8]>]) -> serd
         Value::Null => Value::Null,
         other => {
             let text = other.to_string();
-            if mask_text(&text, secrets) == text {
-                other
-            } else {
+            if secrets.iter().any(|s| s.as_ref() == text.as_bytes()) {
                 Value::String(MASK.to_owned())
+            } else {
+                other
             }
         }
     }
+}
+
+/// A JSON result (`$SY_RESULT`) ready to record: when it was read whole and parses, masked as
+/// JSON ([`mask_json`]) and written back, so a number holding a secret's digits still parses;
+/// otherwise masked and cut as text ([`finish`]), for the error that quotes it.
+pub fn finish_json(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> Output {
+    if captured.total <= max as u64
+        && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&captured.kept)
+    {
+        return Output {
+            text: mask_json(v, secrets).to_string(),
+            bytes: captured.total,
+            truncated: false,
+        };
+    }
+    finish(captured, max, secrets)
 }
 
 /// A secret shorter than this is never masked as a substring: `***` in the middle of text whose
 /// rest the reader knows (a template, a param they chose, a file the agent read back) would spell
 /// it out. A free-text field holding one is replaced whole by [`CONTAINS_SECRET`] instead —
 /// the run's inputs (`runtime::run_inputs`) and the agent's transcript
-/// (`agent::runtime::stream_chat::scrub_line`).
+/// (`agent::runtime::stream_scrub::scrub_line`).
 pub const SHORT_SECRET_BYTES: usize = 8;
 /// A free-text field holding a short secret, in place of its text.
 pub const CONTAINS_SECRET: &str = "*** (contains a secret)";
@@ -295,17 +313,39 @@ mod tests {
     }
 
     #[test]
+    fn a_json_result_is_masked_as_json_and_anything_else_as_text() {
+        let out = finish_json(
+            &cap(br#" {"count": 1423, "id": 42, "s": "x42"} "#, 100),
+            100,
+            &["42"],
+        );
+        assert_eq!(out.text, r#"{"count":1423,"id":"***","s":"x***"}"#);
+        assert!(!out.truncated);
+        let out = finish_json(&cap(b"not json 42", 100), 100, &["42"]);
+        assert_eq!(out.text, "not json ***");
+        let big = format!(r#"{{"a":"{}"}}"#, "x".repeat(50));
+        let out = finish_json(&cap(big.as_bytes(), 100), 10, &["42"]);
+        assert!(out.truncated);
+        assert_eq!(out.text.len(), 10);
+    }
+
+    #[test]
     fn overlapping_secrets_mask_as_one_run() {
         let out = finish(&cap(b"[abcdef]", 100), 100, &["abcd", "cdef"]);
         assert_eq!(out.text, "[***]");
     }
 
     #[test]
-    fn json_masks_strings_keys_and_a_number_holding_a_secret() {
-        let v = serde_json::json!({"k1234": "a1234b", "n": 12345, "m": 7, "b": true, "z": null});
+    fn json_masks_strings_keys_and_a_number_that_is_a_secret() {
+        let v = serde_json::json!({"k1234": "a1234b", "n": 1234, "c": 12345, "m": 7, "z": null});
         assert_eq!(
             mask_json(v, &["1234"]),
-            serde_json::json!({"k***": "a***b", "n": MASK, "m": 7, "b": true, "z": null})
+            serde_json::json!({"k***": "a***b", "n": MASK, "c": 12345, "m": 7, "z": null})
+        );
+        let v = serde_json::json!({"b": true, "f": false, "x": 1.5, "y": 21.53});
+        assert_eq!(
+            mask_json(v, &["true", "1.5"]),
+            serde_json::json!({"b": MASK, "f": false, "x": MASK, "y": 21.53})
         );
     }
 }

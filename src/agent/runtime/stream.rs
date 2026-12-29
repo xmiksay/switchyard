@@ -4,17 +4,20 @@
 //! chat items (`stream_chat`). Tolerant by design — an unknown event, a missing field or a broken
 //! line is ignored, so a CLI release that adds events does not break a run (roadmap risk 5).
 //!
-//! Each line comes twice: raw and scrubbed of the run's secrets (`stream_chat::scrub_line`).
-//! What the CLI generates and switchyard needs exact — the session id (`--resume`), the cost,
-//! the turn count, `is_error` and `structured_output` (masked as JSON by the runner and the
+//! Each line comes twice: raw and scrubbed of the run's secrets (`stream_scrub::scrub_line`).
+//! What the CLI generates and switchyard needs exact — event types, the session id
+//! (`--resume`), the cost, the turn count, `is_error`, the result's `subtype` and the MCP
+//! servers' status and names (compared exactly by `runtime::agent_result`, which masks them where
+//! it stores or quotes them) and `structured_output` (masked as JSON by the runner and the
 //! server, `command::output::mask_json`) — is read from the raw line; everything shown as text
-//! (the chat, a turn's or the result's text, the subtype, CLI version, model, MCP server names)
-//! from the scrubbed one, so a secret never leaves the runner through them.
+//! (the chat, a turn's or the result's text, a turn's subtype, CLI version, model) from the
+//! scrubbed one, so a secret never leaves the runner through them.
 
 use serde_json::Value;
 
 use super::stream_chat::{self, ChatState};
 use crate::agent::chat::{self, ChatItem};
+use crate::command::output::CONTAINS_SECRET;
 use crate::runner::protocol::{AgentReport, TurnReport};
 
 /// What has been seen so far.
@@ -23,10 +26,13 @@ pub struct Observed {
     pub cli_version: Option<String>,
     pub model: Option<String>,
     pub session_id: Option<String>,
+    /// MCP servers not connected, raw names (the report's, compared exactly).
     pub mcp_failed: Vec<String>,
-    /// The last `result` event, raw (its numbers, session id and `structured_output`).
+    /// The same servers' names scrubbed (the chat's).
+    pub mcp_failed_shown: Vec<String>,
+    /// The last `result` event, raw (its numbers, subtype, session id and `structured_output`).
     pub result: Option<Value>,
-    /// The same event scrubbed (its text and subtype).
+    /// The same event scrubbed (its text).
     pub shown_result: Option<Value>,
     pub not_logged_in: bool,
     /// `result` events seen (turns of this process).
@@ -77,17 +83,26 @@ pub fn observe(state: &mut Observed, raw: &str, shown: &str) -> Seen {
             state.cli_version = s("claude_code_version").or(state.cli_version.take());
             state.model = s("model").or(state.model.take());
             state.session_id = str_of(&v, "session_id").or(state.session_id.take());
-            state.mcp_failed = shown
-                .get("mcp_servers")
-                .and_then(Value::as_array)
-                .map(|servers| {
-                    servers
-                        .iter()
-                        .filter(|m| m.get("status").and_then(Value::as_str) != Some("connected"))
-                        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_owned))
-                        .collect()
+            let servers = v.get("mcp_servers").and_then(Value::as_array);
+            let failed: Vec<(usize, String)> = servers
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, m)| m.get("status").and_then(Value::as_str) != Some("connected"))
+                .filter_map(|(i, m)| Some((i, m.get("name")?.as_str()?.to_owned())))
+                .collect();
+            // A name the scrubbed line lost (a short secret in a key on its path) is hidden.
+            state.mcp_failed_shown = failed
+                .iter()
+                .map(|(i, _)| {
+                    shown
+                        .pointer(&format!("/mcp_servers/{i}/name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(CONTAINS_SECRET)
+                        .to_owned()
                 })
-                .unwrap_or_default();
+                .collect();
+            state.mcp_failed = failed.into_iter().map(|(_, n)| n).collect();
         }
         (Some("result"), _) => {
             if v.get("is_error").and_then(Value::as_bool) == Some(true)
@@ -96,16 +111,17 @@ pub fn observe(state: &mut Observed, raw: &str, shown: &str) -> Seen {
                 state.not_logged_in = true;
             }
             turn = Some(turn_report(state, &v, &shown));
-            state.result = Some(v);
+            state.result = Some(v.clone());
             state.shown_result = Some(shown.clone());
         }
         _ => {}
     }
     let chat = stream_chat::items(
         &mut state.chat,
+        &v,
         &shown,
         turn.as_ref().map(|t: &TurnReport| (t.turn, t.cost_usd)),
-        &state.mcp_failed,
+        &state.mcp_failed_shown,
     );
     Seen { turn, chat }
 }
@@ -153,7 +169,7 @@ pub fn report(state: Observed, stderr: &str) -> AgentReport {
     AgentReport {
         cli_version: state.cli_version,
         model: state.model,
-        subtype: str_of(&shown, "subtype"),
+        subtype: str_of(&r, "subtype"),
         is_error: r.get("is_error").and_then(Value::as_bool).unwrap_or(false),
         text: str_of(&shown, "result"),
         structured_output: r.get("structured_output").filter(|v| !v.is_null()).cloned(),
@@ -272,7 +288,7 @@ mod tests {
         let scrub = Scrub::new(["ab1"]);
         let mut st = Observed::default();
         let mut feed = |raw: &str| {
-            let shown = stream_chat::scrub_line(raw, &scrub);
+            let shown = super::super::stream_scrub::scrub_line(raw, &scrub);
             observe(&mut st, raw, &shown)
         };
         feed(r#"{"type":"system","subtype":"init","model":"m","session_id":"xab1y"}"#);
@@ -292,5 +308,32 @@ mod tests {
         assert_eq!(r.session_id.as_deref(), Some("xab1y"));
         assert_eq!(r.text.as_deref(), Some(CONTAINS_SECRET));
         assert_eq!(r.structured_output, Some(serde_json::json!({"n": 1.5})));
+    }
+
+    #[test]
+    fn the_subtype_and_mcp_status_come_raw_and_the_chat_shows_them_scrubbed() {
+        use crate::command::output::Scrub;
+        // `ess` garbles `success`, `nec` `connected` and `sy-` every switchyard server's name.
+        let scrub = Scrub::new(["ess", "nec", "sy-"]);
+        let mut st = Observed::default();
+        let mut feed = |raw: &str| {
+            let shown = super::super::stream_scrub::scrub_line(raw, &scrub);
+            observe(&mut st, raw, &shown)
+        };
+        let seen = feed(
+            r#"{"type":"system","subtype":"init","model":"m","mcp_servers":[{"name":"sy-a","status":"connected"},{"name":"sy-b","status":"failed"}]}"#,
+        );
+        assert!(
+            matches!(&seen.chat[..], [ChatItem::System { mcp_failed, .. }] if mcp_failed == &["***b"]),
+            "{:?}",
+            seen.chat
+        );
+        let seen = feed(r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#);
+        assert!(
+            matches!(&seen.chat[..], [ChatItem::Turn { subtype: Some(t), .. }] if t == "succ***")
+        );
+        let r = report(st, "");
+        assert_eq!(r.subtype.as_deref(), Some("success"));
+        assert_eq!(r.mcp_failed, vec!["sy-b".to_owned()]);
     }
 }

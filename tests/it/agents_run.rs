@@ -239,3 +239,44 @@ async fn planted_symlinks_out_of_the_workspace_fail_the_run() -> Result<()> {
     }
     w.db.teardown().await
 }
+
+/// Short scope variables in what the CLI generates (#59): `ess` in `success`, `nec` in the MCP
+/// server's `connected` status, `42` as a number of the result. The run still succeeds (the
+/// subtype and status are compared raw), the stored subtype is hidden, and a number is masked
+/// only when it is the secret.
+#[tokio::test]
+async fn short_secrets_in_cli_names_and_numbers_keep_a_success() -> Result<()> {
+    use switchyard::{model::Scope, secret::Secret};
+    let w = agent_support::world().await?;
+    for (name, value) in [("SUB", "ess"), ("STAT", "nec"), ("NUM", "42")] {
+        w.stores
+            .var()
+            .set(
+                Scope::Space,
+                name,
+                &Secret::for_tests(value),
+                Some(w.admin_id),
+            )
+            .await?;
+    }
+    let mut reviewer = agent_support::reviewer();
+    reviewer.vars = ["SUB", "STAT", "NUM"].map(str::to_owned).into();
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![versions::agent("reviewer", &reviewer)],
+    )
+    .await?;
+    let body = run(&w, "numbers").await;
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert_eq!(
+        body["value"],
+        json!({"verdict": "approve", "count": 1423, "id": "***"})
+    );
+    assert_eq!(
+        body["exec"]["agent"]["subtype"],
+        json!("*** (contains a secret)")
+    );
+    assert_eq!(body["exec"]["agent"]["mcp_failed"], json!([]));
+    w.db.teardown().await
+}
