@@ -49,7 +49,7 @@ async fn add_then_perms_then_authenticate() {
     .unwrap();
     let user = stores
         .user()
-        .verify_password("dev@example.com", "correct horse")
+        .verify_password("dev@example.com", &Secret::for_tests("correct horse"))
         .await
         .unwrap()
         .expect("authenticates");

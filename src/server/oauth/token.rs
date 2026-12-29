@@ -8,6 +8,7 @@ use axum::response::Response;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::secret::Secret;
 use crate::server::identity::SCOPE_MCP;
 use crate::server::state::AppState;
 use crate::store::TokenGrant;
@@ -24,16 +25,18 @@ pub const ACCESS_TOKEN_TTL_SECS: u64 = 3600;
 /// `refresh::ABSOLUTE_FAMILY_TTL`, which does *not* slide.
 const REFRESH_TOKEN_TTL_DAYS: u64 = 30;
 
+/// The code, its PKCE verifier and the refresh token are credentials: [`Secret`]s from the moment
+/// the form is parsed, so this struct's `Debug` cannot print them (#61).
 #[derive(Debug, Deserialize)]
 pub struct TokenRequest {
     pub grant_type: String,
     // authorization_code
-    pub code: Option<String>,
+    pub code: Option<Secret>,
     pub redirect_uri: Option<String>,
-    pub code_verifier: Option<String>,
+    pub code_verifier: Option<Secret>,
     pub client_id: Option<String>,
     // refresh_token
-    pub refresh_token: Option<String>,
+    pub refresh_token: Option<Secret>,
 }
 
 pub async fn token(
@@ -53,11 +56,11 @@ pub async fn token(
 async fn exchange_code(state: &AppState, req: TokenRequest) -> Result<Response, OAuthError> {
     let code = req
         .code
-        .as_deref()
+        .as_ref()
         .ok_or_else(|| OAuthError::bad("invalid_request", "code is required"))?;
     let verifier = req
         .code_verifier
-        .as_deref()
+        .as_ref()
         .ok_or_else(|| OAuthError::bad("invalid_request", "code_verifier is required (PKCE)"))?;
 
     let store = state.stores().oauth();
@@ -124,6 +127,21 @@ async fn exchange_code(state: &AppState, req: TokenRequest) -> Result<Response, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_request_debug_never_prints_its_credentials() {
+        let req: TokenRequest = serde_json::from_value(serde_json::json!({
+            "grant_type": "authorization_code",
+            "code": "code-plain",
+            "code_verifier": "verifier-plain",
+            "refresh_token": "refresh-plain",
+        }))
+        .expect("request");
+        let rendered = format!("{req:?}");
+        for plain in ["code-plain", "verifier-plain", "refresh-plain"] {
+            assert!(!rendered.contains(plain), "{plain} leaked");
+        }
+    }
 
     #[test]
     fn unsupported_grant_type_is_rejected_before_touching_the_database() {

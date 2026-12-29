@@ -15,18 +15,33 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrde
 use uuid::Uuid;
 
 use crate::entity::oauth_tokens;
+use crate::secret::Secret;
 
 use super::oauth::OauthStore;
 use super::service_token::generate_plaintext;
 use super::{StoreError, db_err, sha256_hex};
 
 /// A freshly issued (or rotated) pair. Both token strings exist only here — they are never
-/// stored, only their sha256 hashes are.
-#[derive(Debug, Clone)]
+/// stored, only their sha256 hashes are. Plain `String`s because the token response (and the
+/// tests that call with them) must read them; its `Debug` is hand-written to redact both (#61).
+#[derive(Clone)]
 pub struct IssuedOauthToken {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub family_id: Uuid,
+}
+
+impl std::fmt::Debug for IssuedOauthToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedOauthToken")
+            .field("access_token", &"<redacted>")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("family_id", &self.family_id)
+            .finish()
+    }
 }
 
 /// Bundles a token's identity fields — kept separate from the TTLs and the `family_id` that
@@ -74,9 +89,9 @@ impl OauthStore {
     /// returning `Ok(None)`.
     pub async fn rotate_refresh_token(
         &self,
-        refresh_token: &str,
+        refresh_token: &Secret,
     ) -> Result<Option<IssuedOauthToken>, StoreError> {
-        let hash = sha256_hex(refresh_token.as_bytes());
+        let hash = sha256_hex(refresh_token.expose_for_hashing());
         let Some(row) = self.find_by_refresh_hash(&hash).await? else {
             return Ok(None);
         };
@@ -269,5 +284,22 @@ fn to_model(row: oauth_tokens::Model) -> OauthToken {
         access_expires_at: row.access_expires_at.with_timezone(&Utc),
         refresh_expires_at: row.refresh_expires_at.map(|d| d.with_timezone(&Utc)),
         created_at: row.created_at.with_timezone(&Utc),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issued_token_debug_never_prints_either_token() {
+        let issued = IssuedOauthToken {
+            access_token: "access-plain".into(),
+            refresh_token: Some("refresh-plain".into()),
+            family_id: Uuid::nil(),
+        };
+        let rendered = format!("{issued:?}");
+        assert!(!rendered.contains("access-plain"));
+        assert!(!rendered.contains("refresh-plain"));
     }
 }

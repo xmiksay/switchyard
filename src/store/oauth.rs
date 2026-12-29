@@ -14,6 +14,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 use uuid::Uuid;
 
 use crate::entity::{oauth_clients, oauth_codes, oauth_consent_requests, oauth_consents};
+use crate::secret::Secret;
 
 use super::service_token::generate_plaintext;
 use super::{StoreError, db_err, json_string_array, sha256_hex, strings_to_json};
@@ -182,8 +183,8 @@ impl OauthStore {
     /// Redeems a code: `Ok(None)` for "no such code", "already used" and "expired" alike —
     /// same reasoning as `service_token::resolve`. Marks the code used on a successful
     /// redemption; a code is single-use even on the happy path.
-    pub async fn consume_code(&self, code: &str) -> Result<Option<OauthCode>, StoreError> {
-        let hash = sha256_hex(code.as_bytes());
+    pub async fn consume_code(&self, code: &Secret) -> Result<Option<OauthCode>, StoreError> {
+        let hash = sha256_hex(code.expose_for_hashing());
         let Some(row) = oauth_codes::Entity::find_by_id(hash)
             .one(&self.db)
             .await

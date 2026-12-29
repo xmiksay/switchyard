@@ -329,7 +329,7 @@ impl UserStore {
     pub async fn verify_password(
         &self,
         email: &str,
-        password: &str,
+        password: &Secret,
     ) -> Result<Option<UserRecord>, StoreError> {
         let Some(row) = self.get_password_user(email).await? else {
             return Ok(None);
@@ -341,7 +341,7 @@ impl UserStore {
             StoreError::Internal(format!("stored password hash is unparsable: {e}"))
         })?;
         if Argon2::default()
-            .verify_password(password.as_bytes(), &parsed)
+            .verify_password(password.expose_for_hashing(), &parsed)
             .is_ok()
         {
             to_model(row).map(Some)

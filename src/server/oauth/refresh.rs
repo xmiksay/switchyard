@@ -27,7 +27,7 @@ pub const ABSOLUTE_FAMILY_TTL_DAYS: i64 = 30;
 pub async fn grant(state: &AppState, req: TokenRequest) -> Result<Response, OAuthError> {
     let refresh_token = req
         .refresh_token
-        .as_deref()
+        .as_ref()
         .ok_or_else(|| OAuthError::bad("invalid_request", "refresh_token is required"))?;
 
     let store = state.stores().oauth();

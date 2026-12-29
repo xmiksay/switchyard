@@ -14,10 +14,15 @@
 //! single consumer: [`Secret::expose_for_token_request`] (a refresh token, an OBO assertion or an
 //! RFC 8693 subject token going into a token-endpoint form body), [`Secret::expose_for_process`]
 //! (a command's or agent's environment and the output mask), [`Secret::expose_for_connection`]
-//! (`DATABASE_URL` to the driver), [`Secret::expose_for_hashing`] (a local password into its KDF)
-//! and [`Secret::expose_for_signature`] (an HMAC key or the token a presented one is compared against);
-//! [`Secret::is_empty`] and [`Secret::len`] reveal only the value's shape. Persistence has no exit at all:
+//! (`DATABASE_URL` to the driver), [`Secret::expose_for_hashing`] (a local password into its KDF,
+//! a presented token, code or PKCE verifier into its digest) and [`Secret::expose_for_signature`]
+//! (an HMAC key or the token a presented one is compared against); [`Secret::is_empty`] and
+//! [`Secret::len`] reveal only the value's shape. Persistence has no exit at all:
 //! [`SecretBackend::seal`] encrypts inside this module, so a stored secret never becomes a `String`.
+//!
+//! A `Secret` *is* `Deserialize` (from a plain string): a request body or form that carries a
+//! credential holds it as a `Secret` from the moment it is parsed, so the body's derived `Debug`
+//! cannot print it (#61). Reading one in is no exit — nothing here reads it back out.
 //!
 //! `tests/ui/` holds the `trybuild` compile-fail cases that pin this down:
 //! `format!("{}", secret)` and `serde_json::to_string(&secret)` must not compile.
@@ -43,7 +48,7 @@ const BASIC_AUTH_ENCODE: &percent_encoding::AsciiSet = &percent_encoding::NON_AL
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use zeroize::Zeroizing;
 
 /// A credential value, read either from the environment or from the row that stores it. See the
@@ -61,6 +66,12 @@ pub struct Secret(Zeroizing<String>);
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Secret(<redacted>)")
+    }
+}
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Secret::from_raw)
     }
 }
 
@@ -90,9 +101,9 @@ pub fn ct_eq_hashed(presented: &[u8], expected: &[u8]) -> bool {
 impl Secret {
     /// Wraps an already-obtained value — one a caller resolved through its own testable
     /// env-lookup indirection (like `config::Config::from_lookup`), one opened out of a sealed
-    /// column by [`crate::store`], or a token a token endpoint just issued. `pub(crate)`: the point is that
-    /// everything *above* the store boundary still has no way to mint a `Secret` from arbitrary
-    /// application data, and no way to read one back out again.
+    /// column by [`crate::store`], or a token a token endpoint just issued. `pub(crate)`: outside
+    /// the crate a `Secret` comes only from deserializing an input (a request body) or
+    /// [`Secret::for_tests`], and nothing anywhere reads one back out again.
     pub(crate) fn from_raw(value: String) -> Secret {
         Secret(Zeroizing::new(value))
     }
@@ -125,7 +136,9 @@ impl Secret {
         self.0.as_str()
     }
 
-    /// A local password going into its KDF (`store::user`) — only the hash is kept.
+    /// A local password going into its KDF (`store::user`), or a presented OAuth code, refresh
+    /// token or PKCE verifier going into the sha256 it is looked up or checked by
+    /// (`store::oauth`, `server::oauth`) — only the digest is kept or compared.
     pub(crate) fn expose_for_hashing(&self) -> &[u8] {
         self.0.as_bytes()
     }
@@ -219,6 +232,13 @@ mod tests {
         let rendered = format!("{secret:?}");
         assert_eq!(rendered, "Secret(<redacted>)");
         assert!(!rendered.contains("should-never-appear"));
+    }
+
+    #[test]
+    fn deserializes_from_a_plain_string_and_stays_redacted() {
+        let secret: Secret = serde_json::from_str("\"from-a-body\"").expect("a string");
+        assert_eq!(secret, Secret::for_tests("from-a-body"));
+        assert!(!format!("{secret:?}").contains("from-a-body"));
     }
 
     #[test]

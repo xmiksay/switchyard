@@ -6,6 +6,7 @@ use crate::common;
 
 use anyhow::Result;
 use common::ScratchDb;
+use switchyard::secret::Secret;
 use switchyard::store::{NewUser, OidcLogin, Stores};
 
 fn login<'a>(
@@ -91,7 +92,10 @@ async fn an_email_never_claims_another_account() -> Result<()> {
     // A password login never reaches the OIDC account.
     assert_eq!(
         users
-            .verify_password("shared@example.com", "correct horse battery")
+            .verify_password(
+                "shared@example.com",
+                &Secret::for_tests("correct horse battery"),
+            )
             .await?
             .map(|u| u.id),
         Some(local.id)

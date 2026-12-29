@@ -13,6 +13,7 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::secret::Secret;
 use crate::server::auth;
 use crate::server::identity::Caller;
 use crate::server::state::AppState;
@@ -66,8 +67,8 @@ impl From<crate::store::StoreError> for OAuthError {
 /// PKCE S256 check: `base64url(SHA-256(verifier)) == code_challenge` (no padding). There is
 /// no `plain` counterpart in this module — `plain` is refused simply by this being the only
 /// verification function that exists.
-pub fn verify_pkce_s256(verifier: &str, challenge: &str) -> bool {
-    let digest = Sha256::digest(verifier.as_bytes());
+pub fn verify_pkce_s256(verifier: &Secret, challenge: &str) -> bool {
+    let digest = Sha256::digest(verifier.expose_for_hashing());
     URL_SAFE_NO_PAD.encode(digest) == challenge
 }
 
@@ -119,10 +120,10 @@ mod tests {
     #[test]
     fn pkce_verifies_a_known_s256_pair() {
         // RFC 7636 appendix B test vector.
-        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let verifier = Secret::for_tests("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
         let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-        assert!(verify_pkce_s256(verifier, challenge));
-        assert!(!verify_pkce_s256("wrong", challenge));
+        assert!(verify_pkce_s256(&verifier, challenge));
+        assert!(!verify_pkce_s256(&Secret::for_tests("wrong"), challenge));
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub struct HookBody {
     enabled: bool,
     /// Write-only.
     #[serde(default)]
-    secret: Option<String>,
+    secret: Option<Secret>,
 }
 
 #[derive(Debug, Serialize)]
@@ -165,10 +165,9 @@ fn validated(body: &HookBody) -> Result<(Verify, HookLimits), ApiError> {
 }
 
 fn secret_of(body: &HookBody) -> Result<Option<Secret>, ApiError> {
-    match body.secret.as_deref() {
-        None => Ok(None),
-        Some("") => Err(ApiError::BadRequest("the secret may not be empty".into())),
-        Some(s) => Ok(Some(Secret::from_raw(s.to_owned()))),
+    match &body.secret {
+        Some(s) if s.is_empty() => Err(ApiError::BadRequest("the secret may not be empty".into())),
+        other => Ok(other.clone()),
     }
 }
 
@@ -258,7 +257,7 @@ async fn update(
 
 #[derive(Debug, Deserialize)]
 pub struct SecretBody {
-    secret: String,
+    secret: Secret,
 }
 
 async fn set_secret(
@@ -274,7 +273,7 @@ async fn set_secret(
     state
         .stores()
         .hook()
-        .set_secret(hook.id, &Secret::from_raw(body.secret))
+        .set_secret(hook.id, &body.secret)
         .await
         .map_err(ApiError::from_store)?;
     Ok(StatusCode::NO_CONTENT)
@@ -293,4 +292,28 @@ async fn remove(
         .await
         .map_err(ApiError::from_store)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hook_body_debug_never_prints_the_secret() {
+        let body: HookBody = serde_json::from_value(json!({
+            "verify": {"preset": "token", "header": "x-token"},
+            "secret": "hook-secret-plain",
+        }))
+        .expect("body");
+        assert!(secret_of(&body).expect("non-empty").is_some());
+        assert!(!format!("{body:?}").contains("hook-secret-plain"));
+    }
+
+    #[test]
+    fn secret_body_debug_never_prints_the_secret() {
+        let body: SecretBody =
+            serde_json::from_value(json!({"secret": "hook-secret-plain"})).expect("body");
+        assert!(!format!("{body:?}").contains("hook-secret-plain"));
+    }
 }

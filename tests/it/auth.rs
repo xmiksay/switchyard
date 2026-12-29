@@ -11,6 +11,7 @@ use sea_orm::EntityTrait;
 
 use switchyard::config::{Config, LoggedUrl};
 use switchyard::entity::{service_tokens, users};
+use switchyard::secret::Secret;
 use switchyard::server::{AppState, auth, login};
 use switchyard::store::Stores;
 
@@ -189,14 +190,14 @@ async fn password_verification_and_the_stored_hash() -> Result<()> {
     assert!(
         stores
             .user()
-            .verify_password(&email, password)
+            .verify_password(&email, &Secret::for_tests(password))
             .await?
             .is_some()
     );
     assert!(
         stores
             .user()
-            .verify_password(&email, "wrong")
+            .verify_password(&email, &Secret::for_tests("wrong"))
             .await?
             .is_none()
     );
