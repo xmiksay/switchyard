@@ -19,6 +19,8 @@ pub fn scrub_line(line: &str, scrub: &Scrub) -> String {
     if !scrub.has_short(&masked) {
         return masked;
     }
+    // Parsed as they are, `1.50` would come back `1.5` and keep a secret from being found.
+    let masked = scrub.quote_short(&masked);
     let Ok(mut v) = serde_json::from_str::<Value>(&masked) else {
         return CONTAINS_SECRET.to_owned();
     };
@@ -219,6 +221,17 @@ mod tests {
         let answer = json!({"type": "result", "result": "the ab1", "subtype": "success"});
         let v: Value = serde_json::from_str(&scrub_line(&answer.to_string(), &scrub)).unwrap();
         assert_eq!(v["result"], json!(CONTAINS_SECRET));
+        // A number whose text holds a short secret that its parsed value would not.
+        let cost = Scrub::new(["0.10", "1E2"]);
+        let line = json!({"type": "result"}).to_string();
+        let line = line.replace(
+            '}',
+            r#","total_cost_usd":0.10,"n":1E2,"tool_use_result":[0.100]}"#,
+        );
+        let v: Value = serde_json::from_str(&scrub_line(&line, &cost)).unwrap();
+        assert_eq!(v["total_cost_usd"], json!(MASK));
+        assert_eq!(v["n"], json!(MASK));
+        assert_eq!(v["tool_use_result"], json!(CONTAINS_SECRET));
         let cost = Scrub::new(["0.25"]);
         let line = json!({"type": "result", "total_cost_usd": 0.25}).to_string();
         assert_eq!(

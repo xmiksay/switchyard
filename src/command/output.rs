@@ -151,7 +151,7 @@ pub fn mask_text(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
     finish(&c, usize::MAX, secrets).text
 }
 
-pub use super::output_json::{finish_json, mask_json};
+pub use super::output_json::{finish_json, mask_json, masked_json, masked_value, quote_scalars};
 
 /// A secret shorter than this is never masked as a substring: `***` in the middle of text whose
 /// rest the reader knows (a template, a param they chose, a file the agent read back) would spell
@@ -191,6 +191,12 @@ impl Scrub {
     /// (a structural value of a line, where hiding a field would break its shape).
     pub fn mask_short(&self, text: &str) -> String {
         mask_text(text, &self.short)
+    }
+
+    /// `text` with each number or literal a short secret touches made a string of its own text
+    /// ([`quote_scalars`]), so that parsing it keeps that secret where masking finds it.
+    pub fn quote_short(&self, text: &str) -> String {
+        quote_scalars(text, &self.short)
     }
 
     /// Whether `text` holds a short secret.

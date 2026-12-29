@@ -42,19 +42,98 @@ pub fn mask_json(value: Value, secrets: &[impl AsRef<[u8]>]) -> Value {
 /// as text ([`finish`]) — the error that quotes it then says it is no valid JSON.
 pub fn finish_json(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> Output {
     if captured.total <= max as u64
-        && only_in_strings(&captured.kept, secrets)
-        && let Ok(v) = serde_json::from_slice::<Value>(&captured.kept)
+        && let Some(v) = masked_json(&captured.kept, secrets)
     {
-        let text = mask_json(v, secrets).to_string();
-        if mask_text(&text, secrets) == text {
-            return Output {
-                text,
-                bytes: captured.total,
-                truncated: false,
-            };
-        }
+        return Output {
+            text: v.to_string(),
+            bytes: captured.total,
+            truncated: false,
+        };
     }
     finish(captured, max, secrets)
+}
+
+/// JSON text as a value masked as JSON ([`mask_json`]) — or `None` when that is not safe: the
+/// text is no JSON, a secret touches anything but a string's content (a number, a literal, a
+/// string's edge), or what masking writes back still holds one. [`finish_json`]'s rule, and an
+/// agent's `structured_output` as the runner read it from the CLI's raw line (#59).
+pub fn masked_json(data: &[u8], secrets: &[impl AsRef<[u8]>]) -> Option<Value> {
+    if !only_in_strings(data, secrets) {
+        return None;
+    }
+    let v = mask_json(serde_json::from_slice::<Value>(data).ok()?, secrets);
+    let text = v.to_string();
+    (mask_text(&text, secrets) == text).then_some(v)
+}
+
+/// [`masked_json`] for a value parsed already (an agent report as a runner sends it and the
+/// server receives it), whose numbers' text the parse may have rewritten: also `None` when a
+/// number equals a secret that is itself a number (`1.5` for `1.50`, the `f64` of twenty digits).
+pub fn masked_value(v: &Value, secrets: &[impl AsRef<[u8]>]) -> Option<Value> {
+    let numeric: Vec<f64> = secrets
+        .iter()
+        .filter_map(|s| serde_json::from_slice::<Value>(s.as_ref()).ok()?.as_f64())
+        .collect();
+    if has_number(v, &|n| numeric.contains(&n)) {
+        return None;
+    }
+    masked_json(v.to_string().as_bytes(), secrets)
+}
+
+fn has_number(v: &Value, hit: &impl Fn(f64) -> bool) -> bool {
+    match v {
+        Value::Number(n) => n.as_f64().is_some_and(hit),
+        Value::Array(items) => items.iter().any(|i| has_number(i, hit)),
+        Value::Object(map) => map.values().any(|i| has_number(i, hit)),
+        _ => false,
+    }
+}
+
+/// `text` (JSON or not) with every token outside a string — a number or literal — that a secret
+/// touches turned into a string of its own text: parsed after, it keeps that text exactly
+/// (serde would write `1.50` back as `1.5`, a long integer as an `f64`) and string masking sees
+/// the secret in it.
+pub fn quote_scalars(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
+    let data = text.as_bytes();
+    let hits: Vec<(usize, usize)> = secrets
+        .iter()
+        .flat_map(|s| forms(s.as_ref()))
+        .flat_map(|f| {
+            occurrences(data, &f)
+                .map(|at| (at, at + f.len()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let scalar = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'+' | b'-');
+    let mut out = Vec::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        let start = i;
+        if data[i] == b'"' {
+            i += 1;
+            while i < data.len() && data[i] != b'"' {
+                i += if data[i] == b'\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(data.len());
+            out.extend_from_slice(&data[start..i]);
+        } else if scalar(data[i]) {
+            while i < data.len() && scalar(data[i]) {
+                i += 1;
+            }
+            let touched = hits.iter().any(|&(a, b)| a < i && start < b);
+            if touched {
+                out.push(b'"');
+            }
+            out.extend_from_slice(&data[start..i]);
+            if touched {
+                out.push(b'"');
+            }
+        } else {
+            out.push(data[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Whether every occurrence of every secret (in each of its [`forms`]) in `data` lies wholly
@@ -149,6 +228,47 @@ mod tests {
         assert!(out.truncated);
         assert_eq!(out.text.len(), 10);
         assert_eq!(result(r#"{"a": 1}"#, &[] as &[&str]).text, r#"{"a":1}"#);
+    }
+
+    /// The three ways a number hides a secret from masking a parsed value (#59).
+    const NUMBER_CASES: [(&str, &str); 3] = [
+        (r#"{"x": 912345678, "s": "ok"}"#, "12345678"),
+        (
+            r#"{"n": 12345678901234567890123}"#,
+            "12345678901234567890123",
+        ),
+        (r#"{"x": 1.50}"#, "1.50"),
+    ];
+
+    #[test]
+    fn a_secret_in_a_numbers_text_withholds_the_value() {
+        for (text, secret) in NUMBER_CASES {
+            assert_eq!(masked_json(text.as_bytes(), &[secret]), None, "{text}");
+            // Parsed already (what the server receives): still caught.
+            let parsed: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(masked_value(&parsed, &[secret]), None, "{text}");
+        }
+        assert_eq!(masked_json(b"[true]", &["true"]), None);
+        assert_eq!(
+            masked_json(br#"{"s": "pw hunter2-long", "n": 1423}"#, &["hunter2-long"]),
+            Some(json!({"s": "pw ***", "n": 1423}))
+        );
+        let v = json!({"s": "pw hunter2-long", "n": 1.5});
+        assert_eq!(
+            masked_value(&v, &["hunter2-long", "2.5"]),
+            Some(json!({"s": "pw ***", "n": 1.5}))
+        );
+    }
+
+    #[test]
+    fn a_scalar_a_secret_touches_becomes_a_string_of_its_own_text() {
+        let out = quote_scalars(r#"{"a": 1.50, "b": 2, "c": "1.50", "d": true}"#, &["1.50"]);
+        assert_eq!(out, r#"{"a": "1.50", "b": 2, "c": "1.50", "d": true}"#);
+        let out = quote_scalars(r#"[912345678,true,null]"#, &["12345678", "ru"]);
+        assert_eq!(out, r#"["912345678","true",null]"#);
+        assert_eq!(quote_scalars("not json 42", &["42"]), r#"not json "42""#);
+        let v: Value = serde_json::from_str(&quote_scalars(r#"{"n":-1E5}"#, &["1E5"])).unwrap();
+        assert_eq!(v, json!({"n": "-1E5"}));
     }
 
     #[test]

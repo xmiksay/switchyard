@@ -152,9 +152,10 @@ pub struct SessionJob {
     pub resume: Option<String>,
 }
 
-/// What the runner saw of an agent's run (from its stream-json), masked — but for `subtype` and
-/// `mcp_failed`: CLI-generated names compared exactly, sent raw and masked by the server where it
-/// stores or quotes them (`runtime::agent_result`).
+/// What the runner saw of an agent's run (from its stream-json), masked: a server that does not
+/// mask it again (0.3.0) stores it as it is. `subtype` and `mcp_failed` keep the constants the
+/// server compares whole (`agent::runtime::stream`); `structured_output` is left out when a
+/// secret touches a number or literal in it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentReport {
@@ -162,7 +163,7 @@ pub struct AgentReport {
     pub cli_version: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    /// The `result` event's `subtype` (raw); `None` when it never came.
+    /// The `result` event's `subtype`; `None` when it never came.
     #[serde(default)]
     pub subtype: Option<String>,
     #[serde(default)]
@@ -177,7 +178,7 @@ pub struct AgentReport {
     pub num_turns: Option<u32>,
     #[serde(default)]
     pub session_id: Option<String>,
-    /// MCP servers `system/init` reported as not connected (raw names).
+    /// MCP servers `system/init` reported as not connected.
     #[serde(default)]
     pub mcp_failed: Vec<String>,
     /// The CLI said it is not logged in (Rozhodnutí 7/Q2: the operator's job).

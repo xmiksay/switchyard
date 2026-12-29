@@ -348,7 +348,7 @@ impl LocalExecutor {
         if let Some(rt) = agent {
             let stderr = output::finish(&finished.stderr, job.max_output_bytes, &secrets).text;
             let st = observed.into_inner().unwrap_or_else(|p| p.into_inner());
-            let mut report = rt.report(st, &stderr);
+            let mut report = rt.report(st, &stderr, &secrets);
             report.idle_closed = idle_closed;
             finished.agent = Some(report);
         }

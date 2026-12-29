@@ -241,11 +241,12 @@ async fn planted_symlinks_out_of_the_workspace_fail_the_run() -> Result<()> {
 }
 
 /// Short scope variables in what the CLI generates (#59): `ess` in `success`, `nec` in the MCP
-/// server's `connected` status, `42` as a number of the result. The run still succeeds (the
-/// subtype and status are compared raw), the stored subtype is hidden, and a number is masked
-/// only when it is the secret.
+/// server's `connected` status, `42` in numbers of the result. The CLI's subtype and status
+/// still compare (the stored subtype is hidden), but a result with the secret in a number's
+/// text (`1423`, `42`) is withheld by the runner: an `output_schema_violation`, no value.
 #[tokio::test]
-async fn short_secrets_in_cli_names_and_numbers_keep_a_success() -> Result<()> {
+async fn short_secrets_in_cli_names_keep_their_meaning_and_in_numbers_withhold_the_value()
+-> Result<()> {
     use switchyard::{model::Scope, secret::Secret};
     let w = agent_support::world().await?;
     for (name, value) in [("SUB", "ess"), ("STAT", "nec"), ("NUM", "42")] {
@@ -268,11 +269,14 @@ async fn short_secrets_in_cli_names_and_numbers_keep_a_success() -> Result<()> {
     )
     .await?;
     let body = run(&w, "numbers").await;
-    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert_eq!(body["status"], json!("failed"), "{body:?}");
+    assert_eq!(body["value"], json!(null));
     assert_eq!(
-        body["value"],
-        json!({"verdict": "approve", "count": 1423, "id": "***"})
+        body["exec"]["error_kind"],
+        json!("output_schema_violation"),
+        "not agent_failed: the subtype compared as `success`"
     );
+    assert!(!body.to_string().contains("1423"), "{body:?}");
     assert_eq!(
         body["exec"]["agent"]["subtype"],
         json!("*** (contains a secret)")

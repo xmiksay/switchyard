@@ -55,13 +55,14 @@ pub trait AgentRuntime: Send + Sync {
 
     /// One line of stdout, `raw` and `shown` (the same line after [`Self::scrub`]): the turn it
     /// ended, if any, and its chat items. Exact values the server needs whole (session id, cost,
-    /// `structured_output`) come from `raw`, everything shown as text from `shown`. Tolerant:
-    /// an unknown or broken line shows nothing.
+    /// the raw text of `structured_output`) come from `raw`, everything shown as text from
+    /// `shown`. Tolerant: an unknown or broken line shows nothing.
     fn observe(&self, state: &mut Observed, raw: &str, shown: &str) -> Seen;
 
     /// One message for a session process's stdin (one line, without its newline).
     fn input_line(&self, text: &str) -> String;
 
-    /// The report once the process ended, from what was observed and its (masked) stderr.
-    fn report(&self, state: Observed, stderr: &str) -> AgentReport;
+    /// The report once the process ended, from what was observed and its (masked) stderr, with
+    /// `secrets` out of what it takes from the raw lines (`structured_output`).
+    fn report(&self, state: Observed, stderr: &str, secrets: &[String]) -> AgentReport;
 }

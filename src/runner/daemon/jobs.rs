@@ -238,11 +238,44 @@ fn mask_turn(mut r: TurnReport, secrets: &[String]) -> TurnReport {
 }
 
 /// The lease's credentials out of the report's free text (the runtime already saw masked lines;
-/// this covers what it built from them).
+/// this covers what it built from them) and its `structured_output` once more — withheld when a
+/// secret touches a number or literal in it.
 fn mask_report(mut r: AgentReport, secrets: &[String]) -> AgentReport {
     r.text = r.text.map(|t| output::mask_text(&t, secrets));
     r.structured_output = r
         .structured_output
-        .map(|v| crate::command::output::mask_json(v, secrets));
+        .and_then(|v| output::masked_value(&v, secrets));
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_reports_structured_output_holding_a_secret_in_a_number_is_withheld() {
+        let report = |so: serde_json::Value| AgentReport {
+            structured_output: Some(so),
+            ..AgentReport::default()
+        };
+        for (so, secret) in [
+            (json!({"x": 912345678}), "12345678"),
+            // As the runner's parse leaves it: an `f64` of seventeen digits.
+            (
+                serde_json::from_str(r#"{"n": 12345678901234567890123}"#).unwrap(),
+                "12345678901234567890123",
+            ),
+            (json!({"x": 1.5}), "1.50"),
+        ] {
+            let r = mask_report(report(so.clone()), &[secret.to_owned()]);
+            assert_eq!(r.structured_output, None, "{so}");
+        }
+        let r = mask_report(
+            report(json!({"t": "a LONG-SECRET-1", "n": 7})),
+            &["LONG-SECRET-1".into()],
+        );
+        assert_eq!(r.structured_output, Some(json!({"t": "a ***", "n": 7})));
+    }
 }

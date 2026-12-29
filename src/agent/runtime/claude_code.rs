@@ -197,8 +197,8 @@ impl AgentRuntime for ClaudeCode {
         .to_string()
     }
 
-    fn report(&self, state: Observed, stderr: &str) -> AgentReport {
-        stream::report(state, stderr)
+    fn report(&self, state: Observed, stderr: &str, secrets: &[String]) -> AgentReport {
+        stream::report(state, stderr, secrets)
     }
 }
 
