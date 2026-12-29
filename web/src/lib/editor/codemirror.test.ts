@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { history, undo, undoDepth } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
@@ -56,6 +56,47 @@ describe("cspNonce", () => {
     // style-mod's one <style> for the document, holding the base theme and ours.
     const style = [...document.head.querySelectorAll("style")].find((s) => s.textContent?.includes(".cm-gutters"));
     expect(style?.getAttribute("nonce")).toBe("n0nce-from-server");
+    editor.destroy();
+    parent.remove();
+    meta.remove();
+  });
+
+  // jsdom does no layout, but it does cascade stylesheets into `getComputedStyle`. Applying the
+  // production CSP's style gate by hand — drop every `<style>` without the page's nonce, refuse
+  // style attributes — and then reading the computed `display` of the editor's parts is the
+  // closest cheap stand-in for "the gutter sits beside the text": that is CodeMirror's flex layout.
+  it("keeps the editor's flex layout under the production CSP's style gate", async () => {
+    const nonce = "n0nce-gate";
+    const meta = Object.assign(document.createElement("meta"), { name: "csp-nonce", content: nonce });
+    document.head.appendChild(meta);
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const setAttribute = vi.spyOn(Element.prototype, "setAttribute");
+    const editor = await mountEditor(parent, { doc: "let a = 1;\nboom();", lang: "rune", minLines: 2, onChange: () => {} });
+    // The CSP refuses a style attribute set as markup or by `setAttribute`; CSSOM writes
+    // (`el.style…`, how CodeMirror sizes its gutters and layers) are allowed.
+    expect(setAttribute.mock.calls.filter(([name]) => name === "style")).toEqual([]);
+    setAttribute.mockRestore();
+
+    /** The computed `display` of the editor's parts with only the `<style>`s the browser would apply. */
+    const gated = () => {
+      const blocked = [...document.querySelectorAll("style")].filter((s) => s.getAttribute("nonce") !== nonce);
+      const homes = blocked.map((s) => [s, s.parentNode, s.nextSibling] as const);
+      blocked.forEach((s) => s.remove());
+      const display = (sel: string) => getComputedStyle(parent.querySelector<HTMLElement>(sel)!).display;
+      const seen = { editor: display(".cm-editor"), scroller: display(".cm-scroller"), gutters: display(".cm-gutters") };
+      homes.forEach(([s, home, next]) => home?.insertBefore(s, next));
+      return seen;
+    };
+    expect(gated()).toEqual({ editor: "flex", scroller: "flex", gutters: "flex" });
+    expect(getComputedStyle(parent.querySelector<HTMLElement>(".cm-editor")!).flexDirection).toBe("column");
+
+    // The gate is real: the same sheet without its nonce leaves no flex layout (the #59 bug).
+    const sheet = [...document.head.querySelectorAll("style")].find((s) => s.getAttribute("nonce") === nonce)!;
+    sheet.removeAttribute("nonce");
+    expect(gated().gutters).not.toBe("flex");
+    sheet.setAttribute("nonce", nonce);
+
     editor.destroy();
     parent.remove();
     meta.remove();

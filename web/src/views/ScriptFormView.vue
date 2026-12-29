@@ -4,6 +4,7 @@
 import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { useSessionStore } from "@/stores/session";
 import { errorMessages } from "@/api";
 import type { PackScript } from "@/api";
@@ -28,7 +29,7 @@ import { accessTone, declaredAccess } from "@/lib/tone";
 import StatusPill from "@/components/StatusPill.vue";
 import { formatStructured, parseJsonField } from "@/lib/structured";
 import CodeEditor from "@/components/code/CodeEditor.vue";
-import { markFromState } from "@/lib/editor/marks";
+import { takeHandedMark } from "@/lib/editor/marks";
 import type { EditorMark } from "@/lib/editor/marks";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import type { Access, ScopeKind } from "@/api";
@@ -66,7 +67,9 @@ const form = ref<PackScript>(blank());
 const submitting = ref(false);
 const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
-// A failed test's position, handed over by the test panel's "show in editor" (#59).
+// A failed test's position, handed over by the test panel's "show in editor" (#59): taken once, in
+// setup, so a reload or a later visit shows none.
+const handedMark = props.mode === "edit" ? takeHandedMark(useRoute().path) : null;
 const marks = ref<EditorMark[]>([]);
 
 onMounted(async () => {
@@ -79,8 +82,7 @@ onMounted(async () => {
       form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
       schemaText.value = formatStructured(existing.output_schema);
-      const mark = markFromState(window.history.state);
-      marks.value = mark ? [mark] : [];
+      marks.value = handedMark ? [handedMark] : [];
     }
     loading.value = false;
   } else {
@@ -124,6 +126,7 @@ async function submit(apply = false): Promise<void> {
       });
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
+      marks.value = []; // the saved source is no longer the one that failed
       await finishTags(props.slug, {
         created: false,
         done: `/scripts/${props.slug}`,

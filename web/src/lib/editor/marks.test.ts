@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FAILURE_STATE_KEY, columnOffset, failureMark, markFromState, markRange } from "./marks";
+import { columnOffset, failureMark, handOverMark, markRange, takeHandedMark } from "./marks";
 
 describe("editor marks", () => {
   it("makes a mark of a failure with a position only", () => {
@@ -12,12 +12,15 @@ describe("editor marks", () => {
     expect(failureMark({ kind: "budget", message: "too many calls" })).toBeNull();
   });
 
-  it("reads a well-formed mark from history state, nothing else", () => {
-    expect(markFromState({ [FAILURE_STATE_KEY]: { line: 2, column: 1, message: "m" } })).toEqual({ line: 2, column: 1, message: "m" });
-    expect(markFromState({ [FAILURE_STATE_KEY]: { line: 2, column: "1", message: "m" } })).toEqual({ line: 2, message: "m" });
-    for (const bad of [null, undefined, {}, { [FAILURE_STATE_KEY]: { line: 0, message: "m" } }, { [FAILURE_STATE_KEY]: { line: 1 } }]) {
-      expect(markFromState(bad)).toBeNull();
-    }
+  it("hands a mark to its edit form once, never to another or a later visit", () => {
+    handOverMark("/scripts/s/edit", { line: 2, message: "m" });
+    expect(takeHandedMark("/scripts/s/edit")).toEqual({ line: 2, message: "m" });
+    // A reload or back/forward to the form after the fix was saved finds nothing.
+    expect(takeHandedMark("/scripts/s/edit")).toBeNull();
+
+    handOverMark("/scripts/s/edit", { line: 2, message: "m" });
+    expect(takeHandedMark("/scripts/other/edit")).toBeNull(); // the navigation went elsewhere
+    expect(takeHandedMark("/scripts/s/edit")).toBeNull();
   });
 
   it("counts a column in characters, as the server does, not UTF-16 units", () => {

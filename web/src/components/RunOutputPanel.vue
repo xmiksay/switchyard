@@ -4,12 +4,12 @@
 // `collapsed`: then it is a closed section that reads nothing until opened (an agent run's raw
 // `agent` + `stderr` streams under its chat, Fáze 8 — for debugging). Shown in the read-only code
 // viewer, one block per run of a stream's lines (an agent's stream-json as JSON, #59).
-import { computed, onUnmounted, ref, watch } from "vue";
+import { onUnmounted, ref, shallowRef, triggerRef, watch } from "vue";
 import { runsApi } from "@/api";
 import type { RunOutputLine } from "@/api";
 import { readAllPages } from "@/lib/chat";
 import { singleFlight } from "@/lib/singleFlight";
-import { outputBlocks } from "@/lib/runOutput";
+import { appendOutput, type OutputBlock } from "@/lib/runOutput";
 import DetailSection from "@/components/DetailSection.vue";
 import CodeBlock from "@/components/code/CodeBlock.vue";
 
@@ -17,8 +17,9 @@ const props = withDefaults(
   defineProps<{ runId: string; live: boolean; streams?: string[]; title?: string; collapsed?: boolean }>(),
   { streams: undefined, title: "live output", collapsed: false },
 );
-const lines = ref<RunOutputLine[]>([]);
-const blocks = computed(() => outputBlocks(lines.value));
+// Grown in place, a page at a time (`appendOutput`): a long agent transcript is never regrouped.
+const blocks = shallowRef<OutputBlock[]>([]);
+let lastSeq = 0;
 const open = ref(!props.collapsed);
 let timer: ReturnType<typeof setInterval> | null = null;
 const PAGE = 1000;
@@ -27,11 +28,14 @@ const PAGE = 1000;
 const fetchMore = singleFlight(readMore);
 
 async function readMore(): Promise<void> {
-  const after = lines.value.length ? lines.value[lines.value.length - 1].seq : 0;
+  const runId = props.runId;
   try {
-    const page = (seq: number, limit: number) => runsApi.output(props.runId, seq, props.streams, limit);
-    const more = await readAllPages(page, after, PAGE);
-    if (more.length) lines.value = [...lines.value, ...more];
+    const page = (seq: number, limit: number) => runsApi.output(runId, seq, props.streams, limit);
+    const more: RunOutputLine[] = await readAllPages(page, lastSeq, PAGE);
+    if (runId !== props.runId || !more.length) return; // another run is shown now
+    appendOutput(blocks.value, more);
+    lastSeq = more[more.length - 1]!.seq;
+    triggerRef(blocks);
   } catch {
     // Output is a convenience; the run's result is the record.
   }
@@ -45,7 +49,10 @@ function stop(): void {
 watch(
   () => [props.runId, props.live, open.value] as const,
   ([, live, isOpen], old) => {
-    if (!old || old[0] !== props.runId) lines.value = [];
+    if (!old || old[0] !== props.runId) {
+      blocks.value = [];
+      lastSeq = 0;
+    }
     stop();
     if (!isOpen) return;
     fetchMore();
@@ -66,13 +73,13 @@ function toggled(e: Event): void {
       <summary class="cursor-pointer text-[10px] tracking-wide text-ink-dim uppercase hover:text-read">
         {{ open ? "hide" : "show" }}
       </summary>
-      <div v-if="lines.length" class="mt-2 flex max-h-96 flex-col gap-1 overflow-auto">
+      <div v-if="blocks.length" class="mt-2 flex max-h-96 flex-col gap-1 overflow-auto">
         <CodeBlock v-for="b in blocks" :key="b.key" :code="b.text" :lang="b.lang" :label="`${b.stream} · ${b.lang}`" :collapse-after-lines="Infinity" />
       </div>
       <p v-else class="mt-2 text-xs text-ink-faint">no output</p>
     </details>
   </DetailSection>
-  <DetailSection v-else-if="lines.length" :title="title">
+  <DetailSection v-else-if="blocks.length" :title="title">
     <div class="flex max-h-96 flex-col gap-1 overflow-auto">
       <CodeBlock v-for="b in blocks" :key="b.key" :code="b.text" :lang="b.lang" :label="`${b.stream} · ${b.lang}`" :collapse-after-lines="Infinity" />
     </div>

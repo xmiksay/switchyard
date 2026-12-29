@@ -22,17 +22,28 @@ function isJsonLine(line: string): boolean {
   }
 }
 
-export function outputBlocks(lines: RunOutputLine[]): OutputBlock[] {
-  const groups: RunOutputLine[][] = [];
-  for (const l of lines) {
-    const last = groups[groups.length - 1];
-    if (last && last[0]!.stream === l.stream) last.push(l);
-    else groups.push([l]);
+/** Append `more` to `blocks` in place, at O(1) amortised per line: each line is parsed once, only
+ * the last block can grow, and a block it extends is replaced by a new object (an earlier block
+ * keeps its identity, so its viewer is not redrawn). A live run's transcript grows a line at a
+ * time; regrouping and re-parsing every line on each poll would be quadratic. */
+export function appendOutput(blocks: OutputBlock[], more: RunOutputLine[]): void {
+  for (const l of more) {
+    const last = blocks[blocks.length - 1];
+    if (last && last.stream === l.stream) {
+      blocks[blocks.length - 1] = {
+        ...last,
+        // Once a line is not JSON the block is text: the rest need no parsing.
+        lang: last.lang === "json" && isJsonLine(l.line) ? "json" : "text",
+        text: `${last.text}\n${l.line}`,
+      };
+    } else {
+      blocks.push({ key: l.seq, stream: l.stream, lang: isJsonLine(l.line) ? "json" : "text", text: l.line });
+    }
   }
-  return groups.map((g) => ({
-    key: g[0]!.seq,
-    stream: g[0]!.stream,
-    lang: g.every((l) => isJsonLine(l.line)) ? "json" : "text",
-    text: g.map((l) => l.line).join("\n"),
-  }));
+}
+
+export function outputBlocks(lines: RunOutputLine[]): OutputBlock[] {
+  const blocks: OutputBlock[] = [];
+  appendOutput(blocks, lines);
+  return blocks;
 }

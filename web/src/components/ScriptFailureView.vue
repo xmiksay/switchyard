@@ -6,11 +6,17 @@
 import { computed } from "vue";
 import type { ScriptFailure } from "@/api";
 import StatusPill from "@/components/StatusPill.vue";
-import { FAILURE_STATE_KEY, failureMark } from "@/lib/editor/marks";
+import { failureMark, handOverMark } from "@/lib/editor/marks";
 
 // `editTo`: the script's edit form, for an author — the failure opens there as an editor marker.
 const props = defineProps<{ source: string; failure: ScriptFailure; editTo?: string }>();
 const mark = computed(() => failureMark(props.failure));
+
+/** A plain left click navigates here (a modified one opens another tab, which gets no handoff). */
+function showInEditor(e: MouseEvent): void {
+  if (!props.editTo || !mark.value || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  handOverMark(props.editTo, mark.value);
+}
 
 const lines = computed(() => props.source.split("\n"));
 /** The `^`-under-the-column line is the snippet's own second line — see `ScriptFailure::build`. */
@@ -29,7 +35,8 @@ const kindLabel = computed(() => props.failure.kind.replace(/_/g, " "));
       <span class="text-sm text-ink">{{ failure.message }}</span>
       <RouterLink
         v-if="editTo && mark"
-        :to="{ path: editTo, state: { [FAILURE_STATE_KEY]: { ...mark } } }"
+        :to="editTo"
+        @click="showInEditor"
         class="ml-auto text-xs text-read hover:underline"
       >
         show in editor

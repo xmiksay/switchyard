@@ -11,9 +11,6 @@ export interface EditorMark {
   message: string;
 }
 
-/** The `history.state` key a failure travels under from the test panel to the edit form. */
-export const FAILURE_STATE_KEY = "scriptFailure";
-
 /** A failure as a mark, when it carries a line. */
 export function failureMark(f: ScriptFailure): EditorMark | null {
   if (!f.line || f.line < 1) return null;
@@ -21,13 +18,23 @@ export function failureMark(f: ScriptFailure): EditorMark | null {
   return f.column && f.column >= 1 ? { line: f.line, column: f.column, message } : { line: f.line, message };
 }
 
-/** The mark a navigation's `history.state` carries, if a well-formed one. */
-export function markFromState(state: unknown): EditorMark | null {
-  const m = (state as Record<string, unknown> | null)?.[FAILURE_STATE_KEY] as Record<string, unknown> | undefined;
-  if (!m || typeof m.line !== "number" || m.line < 1 || typeof m.message !== "string") return null;
-  return typeof m.column === "number" && m.column >= 1
-    ? { line: m.line, column: m.column, message: m.message }
-    : { line: m.line, message: m.message };
+// The failure travels from the test panel's "show in editor" to the edit form as a one-shot
+// handoff, not in `history.state`: a history entry keeps its state, so a reload or back/forward
+// would show the old failure again after the fix was saved (and the router writes its own copy of
+// an entry's state back on the next push, so clearing `history.state` alone would not hold).
+let handed: { path: string; mark: EditorMark } | null = null;
+
+/** Hand `mark` to the edit form at `path`, which the next navigation opens. */
+export function handOverMark(path: string, mark: EditorMark): void {
+  handed = { path, mark: { ...mark } };
+}
+
+/** The mark handed to the form at `path`, once: any take clears it, so a later visit — or another
+ * form, when the navigation went elsewhere — never finds a stale one. */
+export function takeHandedMark(path: string): EditorMark | null {
+  const h = handed;
+  handed = null;
+  return h && h.path === path ? h.mark : null;
 }
 
 /** The UTF-16 offset of 1-based character `column` in `lineText`, clamped to the line's end. */

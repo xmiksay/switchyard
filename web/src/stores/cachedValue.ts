@@ -6,7 +6,9 @@
 // shown error with one, and a transient failure keeps the good value it had.
 //
 // Only a value a mounted view holds refreshes in the background (#59): a fetch from a component's
-// setup or lifecycle hook holds it until that component unmounts. An invalidation of a value
+// setup or lifecycle hook holds it until that component unmounts. A fetch after an `await`, in a
+// watch callback or an event handler has no scope (Vue carries none across async boundaries): it
+// goes through `composables/useHeldReads`, and in dev one that leaves the value unheld warns. An invalidation of a value
 // nobody holds only marks it stale — the next mount's fetch (or `ensure`) reads it — so leaving a
 // page that loaded every endpoint plan does not make each later write re-read them all.
 import { getCurrentScope, onScopeDispose, ref, shallowRef, type EffectScope } from "vue";
@@ -55,7 +57,17 @@ export function cachedValue<T>(
 
   function hold(): void {
     const scope = getCurrentScope();
-    if (!scope || holders.has(scope)) return;
+    if (!scope) {
+      // Nobody will hold it: it would go stale, unrefreshed, under the view that asked (#59).
+      if (import.meta.env.DEV && holders.size === 0) {
+        console.warn(
+          "cachedValue: fetched outside any component scope, so no view holds it and it will not refresh " +
+            "in the background — read it in setup / a hook's synchronous part, or through useHeldReads()",
+        );
+      }
+      return;
+    }
+    if (holders.has(scope)) return;
     holders.add(scope);
     onScopeDispose(() => holders.delete(scope));
   }
