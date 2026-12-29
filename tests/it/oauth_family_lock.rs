@@ -3,7 +3,8 @@
 //! (holding the family lock, waiting for the row), starts the competing redemption, waits until
 //! Postgres reports both blocked, and only then lets go — the interleaving a lucky schedule
 //! would otherwise have to produce. Without the family lock, a revocation's snapshot predates
-//! the rotation's successor and leaves it live.
+//! the rotation's successor and leaves it live; without the user's row lock, so does
+//! `user disable`'s delete.
 
 use std::time::Duration;
 
@@ -53,6 +54,10 @@ async fn world() -> Result<World> {
 }
 
 impl World {
+    fn users(&self) -> switchyard::store::UserStore {
+        Stores::for_tests(self.db.conn.clone()).user()
+    }
+
     fn grant(&self) -> TokenGrant {
         TokenGrant {
             client_id: self.client_id,
@@ -66,7 +71,7 @@ impl World {
     async fn rotate(&self, refresh: &IssuedOauthToken) -> Result<IssuedOauthToken> {
         let token = Secret::for_tests(refresh.refresh_token.as_deref().context("a refresh")?);
         self.oauth
-            .rotate_refresh_token(&token, self.client_id)
+            .rotate_refresh_token(&token, Some(self.client_id))
             .await?
             .context("rotation")
     }
@@ -80,10 +85,61 @@ impl World {
         let token = refresh.refresh_token.clone().context("a refresh")?;
         Ok(tokio::spawn(async move {
             oauth
-                .rotate_refresh_token(&Secret::for_tests(&token), client)
+                .rotate_refresh_token(&Secret::for_tests(&token), Some(client))
                 .await
                 .expect("rotation")
         }))
+    }
+
+    async fn new_code(&self) -> Result<String> {
+        Ok(self
+            .oauth
+            .create_code(NewOauthCode {
+                client_id: self.client_id,
+                user_id: self.user_id,
+                redirect_uri: "http://client.example/callback".into(),
+                code_challenge: "unused".into(),
+                code_challenge_method: "S256".into(),
+                resource: None,
+                scope: None,
+                grant_id: None,
+                expires_at: Utc::now() + chrono::Duration::minutes(5),
+            })
+            .await?)
+    }
+
+    async fn redeem(&self, code: &str) -> Result<CodeRedemption<()>> {
+        let grant = self.grant();
+        Ok(self
+            .oauth
+            .redeem_code(
+                &Secret::for_tests(code),
+                |_| Ok::<_, ()>(grant),
+                HOUR,
+                Some(HOUR),
+            )
+            .await?)
+    }
+
+    /// `user disable`'s statements, in its order (`cli::user::disable`).
+    async fn disable(stores: Stores, user: Uuid) -> Result<()> {
+        stores.user().set_disabled(user, true).await?;
+        stores.oauth().delete_all_for_user(user).await?;
+        Ok(())
+    }
+
+    async fn tokens_of_user(&self) -> Result<i64> {
+        let row = self
+            .db
+            .conn
+            .query_one(Statement::from_sql_and_values(
+                self.db.conn.get_database_backend(),
+                "SELECT count(*) AS n FROM oauth_tokens WHERE user_id = $1 AND NOT revoked",
+                [self.user_id.into()],
+            ))
+            .await?
+            .context("a count row")?;
+        Ok(row.try_get("", "n")?)
     }
 
     async fn live_in_family(&self, family: Uuid) -> Result<i64> {
@@ -135,6 +191,9 @@ async fn until_blocked(conn: &DatabaseConnection, n: i64) -> Result<()> {
     bail!("{n} blocked backends never showed up")
 }
 
+/// Proves the single winner: the second rotation of one token gets nothing and kills the family.
+/// It would pass without the family lock too (the second one waits on the row instead); the
+/// lock itself is what the next two tests prove.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_rotation_waits_for_the_first_and_then_counts_as_reuse() -> Result<()> {
     let w = world().await?;
@@ -180,22 +239,16 @@ async fn reuse_during_a_rotation_revokes_the_successor_it_could_not_see_yet() ->
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_code_replay_during_the_first_rotation_revokes_its_successor() -> Result<()> {
     let w = world().await?;
-    let code = w
-        .oauth
-        .create_code(NewOauthCode {
-            client_id: w.client_id,
-            user_id: w.user_id,
-            redirect_uri: "http://client.example/callback".into(),
-            code_challenge: "unused".into(),
-            code_challenge_method: "S256".into(),
-            resource: None,
-            scope: None,
-            grant_id: None,
-            expires_at: Utc::now() + chrono::Duration::minutes(5),
-        })
-        .await?;
-    let grant = w.grant();
-    let redeem = |oauth: OauthStore, code: String, grant: TokenGrant| async move {
+    let code = w.new_code().await?;
+    let CodeRedemption::Issued { issued: r1, .. } = w.redeem(&code).await? else {
+        bail!("the first redemption issues");
+    };
+
+    let holder = hold_live_row(&w.db.conn, r1.family_id).await?;
+    let rotation = w.spawn_rotation(&r1)?;
+    until_blocked(&w.db.conn, 1).await?;
+    let (oauth, grant) = (w.oauth.clone(), w.grant());
+    let replay = tokio::spawn(async move {
         oauth
             .redeem_code(
                 &Secret::for_tests(&code),
@@ -204,17 +257,7 @@ async fn a_code_replay_during_the_first_rotation_revokes_its_successor() -> Resu
                 Some(HOUR),
             )
             .await
-    };
-    let CodeRedemption::Issued { issued: r1, .. } =
-        redeem(w.oauth.clone(), code.clone(), grant.clone()).await?
-    else {
-        bail!("the first redemption issues");
-    };
-
-    let holder = hold_live_row(&w.db.conn, r1.family_id).await?;
-    let rotation = w.spawn_rotation(&r1)?;
-    until_blocked(&w.db.conn, 1).await?;
-    let replay = tokio::spawn(redeem(w.oauth.clone(), code, grant));
+    });
     until_blocked(&w.db.conn, 2).await?;
     holder.commit().await?;
 
@@ -224,6 +267,56 @@ async fn a_code_replay_during_the_first_rotation_revokes_its_successor() -> Resu
         w.live_in_family(r1.family_id).await?,
         0,
         "R2, committed while the replay waited, must be revoked too"
+    );
+    w.db.teardown().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disable_during_a_rotation_leaves_the_user_no_token() -> Result<()> {
+    let w = world().await?;
+    let r1 = w.oauth.issue_token(w.grant(), HOUR, Some(HOUR)).await?;
+
+    let holder = hold_live_row(&w.db.conn, r1.family_id).await?;
+    let rotation = w.spawn_rotation(&r1)?;
+    until_blocked(&w.db.conn, 1).await?;
+    let disable = tokio::spawn(World::disable(
+        Stores::for_tests(w.db.conn.clone()),
+        w.user_id,
+    ));
+    until_blocked(&w.db.conn, 2).await?;
+    holder.commit().await?;
+
+    assert!(
+        rotation.await?.is_some(),
+        "the rotation in flight finishes first"
+    );
+    disable.await??;
+    assert_eq!(
+        w.tokens_of_user().await?,
+        0,
+        "the successor, committed before the disable went on, must be deleted too"
+    );
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn nothing_redeems_for_a_disabled_user() -> Result<()> {
+    let w = world().await?;
+    let code = w.new_code().await?;
+    let r1 = w.oauth.issue_token(w.grant(), HOUR, Some(HOUR)).await?;
+    w.users().set_disabled(w.user_id, true).await?;
+
+    assert!(matches!(w.redeem(&code).await?, CodeRedemption::Invalid));
+    let token = Secret::for_tests(r1.refresh_token.as_deref().context("a refresh")?);
+    let rotated = w
+        .oauth
+        .rotate_refresh_token(&token, Some(w.client_id))
+        .await?;
+    assert!(rotated.is_none());
+    assert_eq!(
+        w.tokens_of_user().await?,
+        1,
+        "only the pair issued before the disable"
     );
     w.db.teardown().await
 }

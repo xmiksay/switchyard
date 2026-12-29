@@ -271,3 +271,29 @@ async fn a_refresh_by_another_or_no_client_is_refused_without_rotating() -> Resu
 
     h.db.teardown().await
 }
+
+/// Issue #73: reuse is detected whoever presents the token — a `client_id` that is no uuid
+/// rotates nothing, but replaying a rotated-away token with it still kills the family.
+#[tokio::test]
+async fn replaying_a_rotated_token_with_a_malformed_client_id_still_revokes_the_family()
+-> Result<()> {
+    let (h, _access, refresh_token) = setup_with_initial_pair().await?;
+    let (status, doc) = refresh(&h, &refresh_token).await;
+    assert_eq!(status, StatusCode::OK);
+    let rotated = doc["refresh_token"]
+        .as_str()
+        .expect("rotated token")
+        .to_owned();
+
+    let (status, doc) = refresh_as(&h, &refresh_token, "garbage").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(doc["error"], serde_json::json!("invalid_grant"));
+
+    let (status, _doc) = refresh(&h, &rotated).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "the reuse must kill the family"
+    );
+    h.db.teardown().await
+}

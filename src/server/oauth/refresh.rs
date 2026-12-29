@@ -31,10 +31,9 @@ pub async fn grant(state: &AppState, req: TokenRequest) -> Result<Response, OAut
         .as_ref()
         .ok_or_else(|| OAuthError::bad("invalid_request", "refresh_token is required"))?;
     // A refresh token is bound to the client it was issued to (RFC 6749 §6): another client's
-    // `client_id` finds nothing to rotate, like an unknown token.
-    let Some(client_id) = client_id_of(&req)? else {
-        return Err(OAuthError::bad("invalid_grant", "client_id mismatch"));
-    };
+    // `client_id` (or one that is no uuid) rotates nothing, but a rotated-away token is reuse
+    // whoever presents it.
+    let client_id = client_id_of(&req)?;
 
     let store = state.stores().oauth();
     let issued = store

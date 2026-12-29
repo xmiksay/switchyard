@@ -15,11 +15,12 @@ use chrono::Utc;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, Set,
 };
 use uuid::Uuid;
 
 use super::oauth::OauthStore;
+use super::oauth_redeem::begin_read_committed;
 use super::service_token::generate_plaintext;
 use super::state_sql::stmt;
 use super::{StoreError, db_err, sha256_hex};
@@ -99,14 +100,17 @@ impl OauthStore {
     /// detected refresh-token reuse.
     pub async fn revoke_family(&self, family_id: Uuid) -> Result<(), StoreError> {
         let ctx = "oauth::revoke_family";
-        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        let txn = begin_read_committed(&self.db, ctx).await?;
         lock_family(&txn, family_id).await?;
         revoke_family_in(&txn, family_id).await?;
         txn.commit().await.map_err(db_err(ctx))
     }
 
     /// `user disable`: every OAuth token of the user is deleted, so MCP clients must sign in
-    /// again (and are refused while the account stays disabled).
+    /// again (and are refused while the account stays disabled). No family lock: `disable` sets
+    /// `disabled_at` first, which waits for every redemption holding the user's row `FOR SHARE`
+    /// (`oauth_redeem`'s lock order), so by the time this runs no new pair is in flight and none
+    /// can start.
     pub async fn delete_all_for_user(&self, user_id: Uuid) -> Result<u64, StoreError> {
         let res = oauth_tokens::Entity::delete_many()
             .filter(oauth_tokens::Column::UserId.eq(user_id))
