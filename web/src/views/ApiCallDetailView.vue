@@ -2,6 +2,7 @@
 // The detail view the brief cares most about after runs/plan: it has to make the curation
 // visible — the URL template, which params are fixed vs caller-supplied, the projection, and the
 // generated `inputSchema` a model actually sees for every endpoint that exposes this call.
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { canWrite } from "@/lib/scope";
 import { useSessionStore } from "@/stores/session";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -21,7 +22,6 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ApiCallTestPanel from "@/components/ApiCallTestPanel.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import TagChips from "@/components/TagChips.vue";
 import { accessTone } from "@/lib/tone";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { errorMessages } from "@/api";
@@ -88,6 +88,7 @@ async function remove(apply = false): Promise<void> {
 
     <DetailSection title="request">
       <dl>
+        <FieldRow label="tags"><TagEditor kind="api_call" :object-key="call.slug" :tags="call.tags" :item="call" @saved="load" /></FieldRow>
         <FieldRow label="service">
           <RouterLink :to="`/services/${call.service}`" class="text-read hover:underline">
             {{ call.service }}
@@ -95,7 +96,6 @@ async function remove(apply = false): Promise<void> {
         </FieldRow>
         <FieldRow label="url template" mono>{{ call.method }} {{ call.path_template }}</FieldRow>
         <FieldRow label="idempotent">{{ call.idempotent ? "yes" : "no" }}</FieldRow>
-        <FieldRow label="tags"><TagChips :tags="call.tags" /></FieldRow>
         <FieldRow v-if="call.description" label="description">{{ call.description }}</FieldRow>
         <FieldRow v-if="Object.keys(call.query_fixed).length > 0" label="fixed query">
           <span class="font-mono text-xs">

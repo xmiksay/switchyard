@@ -19,6 +19,7 @@ export { agentsApi, skillsApi } from "./agents";
 export { agentSessionsApi } from "./agentSessions";
 export { endpointsApi } from "./endpoints";
 export { tagsApi } from "./tags";
+export type { TagBody } from "./tags";
 export { runsApi } from "./runs";
 export { healthApi } from "./health";
 export { meApi } from "./me";

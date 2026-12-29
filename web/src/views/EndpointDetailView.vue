@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { canWrite } from "@/lib/scope";
 import { useSessionStore } from "@/stores/session";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -87,6 +88,7 @@ function targetLink(t: PackAliasTarget): { to: string; label: string } {
 
     <DetailSection title="selection">
       <dl>
+        <FieldRow label="tags"><TagEditor kind="endpoint" :object-key="endpoint.slug" :tags="endpoint.tags" :item="endpoint" @saved="load" /></FieldRow>
         <FieldRow label="items">
           <span v-if="endpoint.items.length === 0" class="text-xs text-ink-faint italic">nothing listed</span>
           <span v-else class="flex flex-wrap gap-2">

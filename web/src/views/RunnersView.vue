@@ -7,6 +7,10 @@ import { computed, onMounted, ref } from "vue";
 import { errorMessages, runnersApi } from "@/api";
 import type { RunnerRegistered, RunnerView, ScopeKind } from "@/api";
 import { useSessionStore } from "@/stores/session";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { fieldFacet, scopeFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -36,6 +40,20 @@ const { loading, load } = useLatestLoad(() => runnersApi.list(), (v) => (runners
 });
 onMounted(() => load());
 useRefreshOnReturn(() => load(true));
+
+function runnerState(r: RunnerView): string {
+  return r.revoked ? "revoked" : r.online ? "online" : "offline";
+}
+
+const { filter, rows } = useListFilter(computed(() => runners.value), {
+  text: (r: RunnerView) => [r.name, r.hostname ?? "", ...r.labels],
+  facets: [
+    useTagFacet<RunnerView>(),
+    scopeFacet<RunnerView>(),
+    fieldFacet<RunnerView>("kind", "kind", (r) => r.kind),
+    fieldFacet<RunnerView>("state", "state", runnerState),
+  ],
+});
 
 function mayManage(r: RunnerView): boolean {
   return r.scope === "space" ? isAdmin.value : r.owner_id === session.me?.id;
@@ -113,7 +131,8 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
 
   <LoadingState v-if="loading" label="loading runners" />
   <EmptyState v-else-if="!runners.length" title="no runners" hint="Commands wait for a runner until their queue ttl." />
-  <table v-else class="w-full text-left text-xs">
+  <ListFilters v-else :filter="filter" placeholder="filter by name, label or host…">
+  <table class="w-full text-left text-xs">
     <thead class="text-ink-faint">
       <tr>
         <th class="py-1">name</th>
@@ -123,17 +142,18 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
         <th>leases</th>
         <th>version · host</th>
         <th>token</th>
+        <th>tags</th>
         <th />
       </tr>
     </thead>
     <tbody>
-      <tr v-for="r in runners" :key="r.id" class="border-t border-border">
+      <tr v-for="r in rows" :key="r.id" class="border-t border-border">
         <td class="py-1 font-mono">{{ r.name }}<span v-if="r.kind === 'k8s'" class="text-ink-dim"> (k8s pool)</span></td>
         <td>{{ r.scope }}</td>
         <td class="font-mono">{{ r.labels.join(", ") || "—" }}</td>
         <td>
           <StatusPill
-            :label="r.revoked ? 'revoked' : r.online ? 'online' : 'offline'"
+            :label="runnerState(r)"
             :tone="r.revoked ? 'error' : r.online ? 'ok' : 'neutral'"
           />
         </td>
@@ -144,6 +164,7 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
           {{ r.token_prefix ? `${r.token_prefix}…` : "" }}
           <span v-if="r.token_expires_at"> until {{ r.token_expires_at.slice(0, 10) }}</span>
         </td>
+        <td><TagEditor kind="runner" :object-key="r.id" :tags="r.tags" :item="r" @saved="load(true)" /></td>
         <td class="flex gap-2 py-1">
           <template v-if="mayManage(r)">
             <ConfirmButton v-if="!r.revoked" label="revoke" :pending="busy === r.id" @confirm="act(r, 'revoke')" />
@@ -153,4 +174,5 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
       </tr>
     </tbody>
   </table>
+  </ListFilters>
 </template>

@@ -2,6 +2,8 @@
 // New/edit form for a `PackCommand` (Fáze 4, Fáze 6): shell lines run as one `/bin/sh -e` script
 // on a runner the labels select. A space command is a draft until approved (the approval screen
 // names the runner labels); a personal one is saved at once and runs on its owner's runners.
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
@@ -33,6 +35,7 @@ import type { SetupStep } from "@/api";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("command");
 const store = useCommandsStore();
 const session = useSessionStore();
 const roles = session.me?.roles ?? [];
@@ -97,6 +100,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       // Absent on the wire means write; keep it explicit so a read → write edit sends "write".
       form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
@@ -145,9 +149,11 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
+      await saveTags(slugInput.value);
       router.push(`/commands/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
+      await saveTags(props.slug);
       router.push(`/commands/${props.slug}`);
     }
   } catch (e) {
@@ -196,6 +202,7 @@ async function submit(apply = false): Promise<void> {
             <textarea v-model="form.description" rows="2" :class="textareaClass" />
           </FormField>
           <AccessField v-model="access" kind="command" />
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
 

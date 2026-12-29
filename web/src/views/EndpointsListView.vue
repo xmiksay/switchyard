@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import { useEndpointsStore } from "@/stores/endpoints";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -16,12 +20,18 @@ import { writeButtonClass } from "@/lib/formStyle";
 const store = useEndpointsStore();
 onMounted(() => store.fetchList());
 
+const { filter, rows } = useListFilter(computed(() => store.items), {
+  text: (r: EndpointView) => [r.slug, r.instructions ?? ""],
+  facets: [useTagFacet<EndpointView>(), scopeFacet<EndpointView>(), versionFacet<EndpointView>(), fieldFacet<EndpointView>("enabled", "enabled", (r) => (r.enabled ? "enabled" : "disabled")), fieldFacet<EndpointView>("ceiling", "write ceiling", (r) => r.write_ceiling)],
+});
+
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
   { key: "items", label: "items" },
   { key: "write_ceiling", label: "write ceiling" },
   { key: "enabled", label: "enabled" },
+  { key: "tags", label: "tags" },
 ];
 
 function rowTo(row: EndpointView): string {
@@ -44,11 +54,12 @@ function rowTo(row: EndpointView): string {
   <EmptyState
     v-else-if="store.items.length === 0"
     title="no endpoints defined"
-    hint="An endpoint selects a subset of api_calls/scripts by tag expression and exposes them at /mcp/{slug}."
+    hint="An endpoint lists instances, scripts, commands, skills and nested endpoints and exposes them as tools at /mcp/{slug}."
   >
     <RouterLink to="/endpoints/new" :class="writeButtonClass">new endpoint</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
+  <ListFilters v-else :filter="filter">
+  <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>
@@ -64,5 +75,9 @@ function rowTo(row: EndpointView): string {
     <template #cell-enabled="{ row }">
       <StatusPill :label="row.enabled ? 'enabled' : 'disabled'" :tone="row.enabled ? 'ok' : 'neutral'" />
     </template>
+    <template #cell-tags="{ row }">
+      <TagEditor kind="endpoint" :object-key="row.slug" :tags="row.tags" :item="row" />
+    </template>
   </DataTable>
+  </ListFilters>
 </template>

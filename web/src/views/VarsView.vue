@@ -6,6 +6,9 @@ import { computed, onMounted, ref } from "vue";
 import { errorMessages, varsApi } from "@/api";
 import type { ScopeKind, VarView } from "@/api";
 import { useSessionStore } from "@/stores/session";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import { useListFilter } from "@/composables/useListFilter";
+import { scopeFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -34,6 +37,11 @@ const { loading, load } = useLatestLoad(() => varsApi.list(), (v) => (vars.value
 });
 onMounted(() => load());
 useRefreshOnReturn(() => load(true));
+
+const { filter, rows } = useListFilter(computed(() => vars.value), {
+  text: (v: VarView) => [v.name],
+  facets: [scopeFacet<VarView>()],
+});
 
 function mayWrite(v: VarView): boolean {
   return mayWriteVar(session.me, v);
@@ -106,7 +114,8 @@ async function remove(v: VarView): Promise<void> {
 
   <LoadingState v-if="loading" label="loading variables" />
   <EmptyState v-else-if="!vars.length" title="no variables" hint="A definition naming a missing variable is refused before it runs." />
-  <table v-else class="w-full text-left text-xs">
+  <ListFilters v-else :filter="filter" placeholder="filter by name…">
+  <table class="w-full text-left text-xs">
     <thead class="text-ink-faint">
       <tr>
         <th class="py-1">name</th>
@@ -118,7 +127,7 @@ async function remove(v: VarView): Promise<void> {
       </tr>
     </thead>
     <tbody>
-      <tr v-for="v in vars" :key="`${v.scope}/${v.name}`" class="border-t border-border">
+      <tr v-for="v in rows" :key="`${v.scope}/${v.name}`" class="border-t border-border">
         <td class="py-1 font-mono">{{ v.name }}</td>
         <td>{{ v.scope }}</td>
         <td class="font-mono text-ink-dim">***</td>
@@ -133,4 +142,5 @@ async function remove(v: VarView): Promise<void> {
       </tr>
     </tbody>
   </table>
+  </ListFilters>
 </template>

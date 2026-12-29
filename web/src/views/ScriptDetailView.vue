@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { canWrite } from "@/lib/scope";
 import { useSessionStore } from "@/stores/session";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -18,7 +19,6 @@ import ErrorState from "@/components/ErrorState.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScriptTestPanel from "@/components/ScriptTestPanel.vue";
-import TagChips from "@/components/TagChips.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { accessTone, declaredAccess } from "@/lib/tone";
 import { ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
@@ -86,7 +86,7 @@ async function remove(apply = false): Promise<void> {
 
     <DetailSection title="declared">
       <dl>
-        <FieldRow label="tags"><TagChips :tags="script.tags" /></FieldRow>
+        <FieldRow label="tags"><TagEditor kind="script" :object-key="script.slug" :tags="script.tags" :item="script" @saved="load" /></FieldRow>
         <FieldRow v-if="script.description" label="description">{{ script.description }}</FieldRow>
         <FieldRow label="own budget"><BudgetsSummary :budgets="script.budgets" /></FieldRow>
         <FieldRow label="instances (I1)">

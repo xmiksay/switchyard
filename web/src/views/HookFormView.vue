@@ -2,6 +2,8 @@
 // New/edit form for a hook (roadmap Fáze 3). The secret is write-only (blank keeps the stored
 // one); enabling needs one, and a hook that does not pass the static check (its script reaches a
 // delegated instance, needs arguments, …) is refused with every problem (422).
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages, hooksApi } from "@/api";
@@ -20,6 +22,7 @@ import { defaultVerify, verifyProblems } from "@/lib/triggers";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("hook");
 const scripts = useScriptsStore();
 
 const slugInput = ref(props.slug ?? "");
@@ -39,6 +42,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     try {
       const h = await hooksApi.get(props.slug);
+      loadTags(h);
       description.value = h.description ?? "";
       script.value = h.script ?? "";
       verify.value = h.verify;
@@ -73,6 +77,7 @@ async function submit(): Promise<void> {
   try {
     if (props.mode === "create") await hooksApi.create({ ...body, slug: slugInput.value });
     else if (props.slug) await hooksApi.update(props.slug, body);
+    await saveTags(props.slug ?? slugInput.value);
     router.push(`/hooks/${props.slug ?? slugInput.value}`);
   } catch (e) {
     errors.value = errorMessages(e);
@@ -112,6 +117,7 @@ async function submit(): Promise<void> {
           <label class="flex items-center gap-2 text-sm text-ink-dim">
             <input v-model="enabled" type="checkbox" :class="checkboxClass" /> enabled
           </label>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
       <DetailSection title="verification">

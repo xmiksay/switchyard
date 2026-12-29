@@ -84,6 +84,8 @@ export interface PackService {
 }
 export interface ServiceView extends PackService, ScopeFields {
   slug: string;
+  /** Tag slugs (#53), sorted; absent on a create/update answer — refetch after a save. */
+  tags: string[];
 }
 
 /** A create body: `scope` defaults to `personal`; `space` (editor or admin) proposes a draft. */
@@ -105,6 +107,8 @@ export interface InstanceDef {
 }
 export interface InstanceView extends InstanceDef, ScopeFields {
   slug: string;
+  /** Tag slugs (#53), sorted; absent on a create/update answer — refetch after a save. */
+  tags: string[];
   /** Its service was deleted: calls fail `service_deleted`. Repair (pick a service) or delete it. */
   broken: boolean;
 }
@@ -129,6 +133,8 @@ export interface AuthorizationWrite extends AuthorizationDef {
 }
 export interface AuthorizationView extends AuthorizationDef, ScopeFields {
   slug: string;
+  /** Tag slugs (#53), sorted; absent on a create/update answer — refetch after a save. */
+  tags: string[];
   revoked_at: string | null;
   status: "active" | "expired" | "revoked";
   has_credential: boolean;
@@ -145,6 +151,8 @@ export interface ExternalAppWrite extends ExternalAppDef {
 }
 export interface ExternalAppView extends ExternalAppDef, ScopeFields {
   slug: string;
+  /** Tag slugs (#53), sorted; absent on a create/update answer — refetch after a save. */
+  tags: string[];
   kind: "oidc";
   has_client_secret: boolean;
 }
@@ -162,11 +170,12 @@ export interface PackApiCall {
   timeout_ms?: number;
   max_response_bytes?: number;
   params: PackParam[];
-  tags: string[];
   description?: string;
 }
 export interface ApiCallView extends PackApiCall, ScopeFields {
   slug: string;
+  /** Tag slugs (#53), sorted; absent on a create/update answer — refetch after a save. */
+  tags: string[];
 }
 
 export interface PackScript {
@@ -180,7 +189,6 @@ export interface PackScript {
   commands?: string[];
   budgets: PackBudgets;
   description?: string;
-  tags: string[];
   /** The JSON Schema the script's value must conform to (mandatory since Fáze 11; `{}` or `true`
    * = any, `false` = none). */
   output_schema: Record<string, unknown> | boolean;
@@ -190,6 +198,8 @@ export interface PackScript {
 }
 export interface ScriptView extends PackScript, ScopeFields {
   slug: string;
+  /** Tag slugs (#53), sorted; absent on a create/update answer — refetch after a save. */
+  tags: string[];
 }
 
 // Both externally tagged: `{ "instance": "<slug>" }` / `{ "script": "<slug>" }`, and an alias
@@ -213,7 +223,37 @@ export interface PackEndpoint {
 }
 export interface EndpointView extends PackEndpoint, ScopeFields {
   slug: string;
+  /** Tag slugs (#53), sorted; absent on a create/update answer — refetch after a save. */
+  tags: string[];
 }
+
+// --- Tags (#53) --------------------------------------------------------------------------------
+
+/** A tag of the global store — `src/server/api/tags.rs`'s `TagView`. Admin-managed, not versioned. */
+export interface Tag {
+  slug: string;
+  name: string;
+  description: string;
+  /** `#rrggbb` background; `null` is the theme's default tag colour. */
+  color: string | null;
+}
+
+/** The kinds `PUT /api/object_tags/{kind}/{key}` tags; the key is the slug, a runner's or token's id. */
+export type TagKind =
+  | "service"
+  | "api_call"
+  | "instance"
+  | "authorization"
+  | "external_app"
+  | "script"
+  | "command"
+  | "agent"
+  | "skill"
+  | "endpoint"
+  | "hook"
+  | "schedule"
+  | "runner"
+  | "token";
 
 // --- GET /api/endpoints/{slug}/plan -----------------------------------------------------------
 

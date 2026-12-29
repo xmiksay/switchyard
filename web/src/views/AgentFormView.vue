@@ -3,6 +3,8 @@
 // subagents are JSON (`lib/agents`). A session agent (Fáze 8) has an idle timeout and a
 // workspace lifetime instead of an output schema (its result is fixed). A space agent is a draft until approved — the approval shows
 // what it may reach (endpoints, tools, runner labels).
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
@@ -26,6 +28,7 @@ import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("agent");
 const store = useAgentsStore();
 const session = useSessionStore();
 const roles = session.me?.roles ?? [];
@@ -72,6 +75,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       load(existing);
       scope.value = existing.scope;
     }
@@ -120,6 +124,7 @@ async function submit(apply = false): Promise<void> {
     const slug = props.mode === "create" ? slugInput.value : props.slug!;
     if (props.mode === "create") await store.create(slug, { ...form.value, scope: scope.value }, { apply });
     else await store.update(slug, form.value, { apply });
+    await saveTags(slug);
     router.push(`/agents/${slug}`);
   } catch (e) {
     errors.value = errorMessages(e);
@@ -185,6 +190,7 @@ async function submit(apply = false): Promise<void> {
           </FormField>
           <FormField label="max concurrent runs"><input v-model.number="form.max_concurrent" type="number" :class="fieldClass" /></FormField>
           <FormField label="description"><input v-model="form.description" :class="fieldClass" /></FormField>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
       <DetailSection title="prompt">

@@ -2,6 +2,8 @@
 // New/edit form for an authorization. `delegated` always runs over the built-in `login` app on
 // the caller's own token; `app` uses an external app's client credentials; `token` stores a
 // sealed value that is never shown again (a blank field keeps the stored one).
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -24,6 +26,7 @@ import { invalidateLists } from "@/lib/freshness";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("authorization");
 const store = useAuthorizationsStore();
 const apps = useExternalAppsStore();
 
@@ -50,6 +53,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       form.value = { ...existing, app: existing.kind === "app" ? existing.app : null };
       scope.value = existing.scope;
       hasCredential.value = existing.has_credential;
@@ -86,6 +90,7 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") await store.create(slugInput.value, { ...payload(), scope: scope.value }, { apply });
     else if (props.slug) await store.update(props.slug, payload(), { apply });
+    await saveTags(props.slug ?? slugInput.value);
     router.push("/authorizations");
   } catch (e) {
     errors.value = errorMessages(e);
@@ -162,6 +167,7 @@ async function act(action: "revoke" | "remove"): Promise<void> {
           <FormField label="expires at" help="ISO 8601; empty for none. An expired authorization is refused at call time.">
             <input v-model="form.expires_at" :class="fieldClass + ' max-w-64 font-mono'" placeholder="2027-01-01T00:00:00Z" />
           </FormField>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
       <DetailSection title="placement">

@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import { useCommandsStore } from "@/stores/commands";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -16,6 +20,11 @@ import { writeButtonClass } from "@/lib/formStyle";
 const store = useCommandsStore();
 onMounted(() => store.fetchList());
 
+const { filter, rows } = useListFilter(computed(() => store.items), {
+  text: (r: CommandView) => [r.slug, r.description ?? "", ...r.script],
+  facets: [useTagFacet<CommandView>(), scopeFacet<CommandView>(), versionFacet<CommandView>(), fieldFacet<CommandView>("access", "access", (r) => declaredAccess(r))],
+});
+
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
@@ -24,6 +33,7 @@ const columns: Column[] = [
   { key: "runner", label: "runner labels" },
   { key: "vars", label: "vars" },
   { key: "limits", label: "max duration", class: "text-right" },
+  { key: "tags", label: "tags" },
 ];
 
 function rowTo(row: CommandView): string {
@@ -47,7 +57,8 @@ function rowTo(row: CommandView): string {
   >
     <RouterLink to="/commands/new" :class="writeButtonClass">new command</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
+  <ListFilters v-else :filter="filter">
+  <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>
@@ -69,5 +80,9 @@ function rowTo(row: CommandView): string {
     <template #cell-limits="{ row }">
       <span class="text-ink-dim">{{ row.max_duration_ms / 1000 }} s</span>
     </template>
+    <template #cell-tags="{ row }">
+      <TagEditor kind="command" :object-key="row.slug" :tags="row.tags" :item="row" />
+    </template>
   </DataTable>
+  </ListFilters>
 </template>

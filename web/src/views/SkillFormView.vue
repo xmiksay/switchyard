@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // New/edit form for a skill (Fáze 7): its description, the SKILL.md body and its files (YAML or
 // JSON of path → text). A space skill is a draft until approved.
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
@@ -20,6 +22,7 @@ import CodeEditor from "@/components/code/CodeEditor.vue";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("skill");
 const store = useSkillsStore();
 const session = useSessionStore();
 const roles = session.me?.roles ?? [];
@@ -36,6 +39,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       form.value = { description: existing.description, body: existing.body, files: existing.files ?? {} };
       filesText.value = formatStructured(existing.files ?? {});
       scope.value = existing.scope;
@@ -60,6 +64,7 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
     else if (props.slug) await store.update(props.slug, form.value, { apply });
+    await saveTags(props.slug ?? slugInput.value);
     router.push("/skills");
   } catch (e) {
     errors.value = errorMessages(e);
@@ -95,6 +100,7 @@ async function submit(apply = false): Promise<void> {
           <FormField label="description (one line; the MCP prompt's description)" required>
             <input v-model="form.description" :class="fieldClass" />
           </FormField>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
       <DetailSection title="SKILL.md body">

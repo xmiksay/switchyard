@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // New/edit form for a `PackScript`: source, its instances manifest (I1 — the only instances
 // `api(instance, method, args)` can ever reach), params and budgets.
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -17,7 +19,6 @@ import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import StringListEditor from "@/components/form/StringListEditor.vue";
 import ParamEditor from "@/components/form/ParamEditor.vue";
 import AccessField from "@/components/form/AccessField.vue";
 import BudgetsEditor from "@/components/form/BudgetsEditor.vue";
@@ -34,6 +35,7 @@ import type { Access, ScopeKind } from "@/api";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("script");
 const store = useScriptsStore();
 const instances = useInstancesStore();
 const endpoints = useEndpointsStore();
@@ -45,7 +47,7 @@ function toggleCommand(slug: string, on: boolean): void {
 }
 
 function blank(): PackScript {
-  return { source: "", params: [], instances: [], budgets: {}, description: undefined, tags: [], output_schema: {}, access: "write" };
+  return { source: "", params: [], instances: [], budgets: {}, description: undefined, output_schema: {}, access: "write" };
 }
 
 function toggleEndpoint(slug: string, on: boolean): void {
@@ -70,6 +72,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       // Absent on the wire means write; keep it explicit so a read → write edit sends "write".
       form.value = { ...existing, access: declaredAccess(existing) };
       scope.value = existing.scope;
@@ -110,9 +113,11 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
+      await saveTags(slugInput.value);
       router.push(`/scripts/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
+      await saveTags(props.slug);
       router.push(`/scripts/${props.slug}`);
     }
   } catch (e) {
@@ -153,10 +158,8 @@ async function submit(apply = false): Promise<void> {
           <FormField label="description">
             <textarea v-model="form.description" rows="2" :class="textareaClass" />
           </FormField>
-          <FormField label="tags">
-            <StringListEditor v-model="form.tags" placeholder="tag" />
-          </FormField>
           <AccessField v-model="access" kind="script" />
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
 

@@ -1,8 +1,12 @@
 <script setup lang="ts">
 // Authorizations: how an instance obtains its token. The credential is write-only — only its
 // presence, status and expiry are ever shown (I4).
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import { useAuthorizationsStore } from "@/stores/authorizations";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -17,6 +21,11 @@ import { writeButtonClass } from "@/lib/formStyle";
 const store = useAuthorizationsStore();
 onMounted(() => store.fetchList());
 
+const { filter, rows } = useListFilter(computed(() => store.items), {
+  text: (r: AuthorizationView) => [r.slug, r.app ?? "", r.kind],
+  facets: [useTagFacet<AuthorizationView>(), scopeFacet<AuthorizationView>(), versionFacet<AuthorizationView>(), fieldFacet<AuthorizationView>("kind", "kind", (r) => r.kind), fieldFacet<AuthorizationView>("status", "status", (r) => r.status)],
+});
+
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
@@ -24,6 +33,7 @@ const columns: Column[] = [
   { key: "app", label: "app" },
   { key: "status", label: "status" },
   { key: "expires_at", label: "expires" },
+  { key: "tags", label: "tags" },
 ];
 
 function rowTo(row: AuthorizationView): string {
@@ -42,7 +52,8 @@ function rowTo(row: AuthorizationView): string {
   <EmptyState v-else-if="store.items.length === 0" title="no authorizations defined" hint="An instance without one sends no credential.">
     <RouterLink to="/authorizations/new" :class="writeButtonClass">new authorization</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
+  <ListFilters v-else :filter="filter">
+  <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>
@@ -61,5 +72,9 @@ function rowTo(row: AuthorizationView): string {
     <template #cell-expires_at="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ row.expires_at ?? "—" }}</span>
     </template>
+    <template #cell-tags="{ row }">
+      <TagEditor kind="authorization" :object-key="row.slug" :tags="row.tags" :item="row" />
+    </template>
   </DataTable>
+  </ListFilters>
 </template>

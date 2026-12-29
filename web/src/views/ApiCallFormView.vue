@@ -2,6 +2,8 @@
 // New/edit form for a `PackApiCall` — the screen where curation actually happens (per the
 // chunk brief): the param editor below makes definer-fixed vs caller-supplied unmistakable while
 // editing, and the generated `inputSchema` is recomputed live as params change.
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -16,7 +18,6 @@ import ErrorState from "@/components/ErrorState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import KeyValueEditor from "@/components/form/KeyValueEditor.vue";
-import StringListEditor from "@/components/form/StringListEditor.vue";
 import ParamEditor from "@/components/form/ParamEditor.vue";
 import ProjectionEditor from "@/components/form/ProjectionEditor.vue";
 import PaginationEditor from "@/components/form/PaginationEditor.vue";
@@ -31,6 +32,7 @@ import type { ScopeKind } from "@/api";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("api_call");
 const store = useApiCallsStore();
 const services = useServicesStore();
 
@@ -50,7 +52,6 @@ function blank(): PackApiCall {
     timeout_ms: undefined,
     max_response_bytes: undefined,
     params: [],
-    tags: [],
     description: undefined,
   };
 }
@@ -68,6 +69,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       form.value = { ...existing };
       scope.value = existing.scope;
       if (existing.body_template !== undefined) {
@@ -140,9 +142,11 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
+      await saveTags(slugInput.value);
       router.push(`/api-calls/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
+      await saveTags(props.slug);
       router.push(`/api-calls/${props.slug}`);
     }
   } catch (e) {
@@ -226,9 +230,7 @@ async function submit(apply = false): Promise<void> {
             <textarea v-model="form.description" rows="2" :class="textareaClass" />
           </FormField>
 
-          <FormField label="tags">
-            <StringListEditor v-model="form.tags" placeholder="tag" />
-          </FormField>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
 

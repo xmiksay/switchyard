@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // A hook: where senders deliver, why it may not fire, its deliveries (redelivery is a new
 // production attempt with the hook's identity) and the replay panel.
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages, errorMessage, hooksApi } from "@/api";
@@ -89,6 +90,7 @@ const columns: Column[] = [
     <ValidationErrors :errors="actionErrors" />
     <DetailSection title="hook">
       <dl>
+        <FieldRow label="tags"><TagEditor kind="hook" :object-key="hook.slug" :tags="hook.tags" :item="{}" @saved="load" /></FieldRow>
         <FieldRow label="state">
           <StatusPill v-if="hook.broken" label="broken" tone="error" />
           <StatusPill v-else :label="hook.enabled ? 'enabled' : 'disabled'" :tone="hook.enabled ? 'ok' : 'neutral'" />

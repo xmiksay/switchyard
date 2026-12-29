@@ -20,6 +20,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
       { to: "/skills", label: "skills" },
       { to: "/endpoints", label: "endpoints" },
       { to: "/plugins", label: "plugins" },
+      { to: "/tags", label: "tags" },
     ],
   },
   {

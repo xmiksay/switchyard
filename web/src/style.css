@@ -33,6 +33,10 @@
   --color-denied: #c084fc;
   --color-budget: #fb923c;
   --color-timeout: #94a3b8;
+
+  /* A tag without its own colour (#53): a readable pair, like every computed one. */
+  --color-tag: #2f3b4a;
+  --color-tag-ink: #dbe4f0;
 }
 
 body {

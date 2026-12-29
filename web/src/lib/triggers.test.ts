@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HmacVerify, MeView } from "@/api";
-import { canManageTrigger, cronShapeProblem, defaultVerify, signedPreview, verifyProblems } from "./triggers";
+import { canManageTrigger, cronShapeProblem, defaultVerify, signedPreview, triggerState, verifyProblems } from "./triggers";
 
 function me(roles: MeView["roles"], id = "u1"): MeView {
   return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false, k8s: false };
@@ -51,5 +51,13 @@ describe("cron and rights", () => {
     expect(canManageTrigger(me(["member", "editor", "approver"]))).toBe(false);
     expect(canManageTrigger(me(["member", "admin"]))).toBe(true);
     expect(canManageTrigger(null)).toBe(false);
+  });
+});
+
+describe("triggerState", () => {
+  it("puts broken before enabled", () => {
+    expect(triggerState({ broken: true, enabled: true })).toBe("broken");
+    expect(triggerState({ broken: false, enabled: true })).toBe("enabled");
+    expect(triggerState({ broken: false, enabled: false })).toBe("disabled");
   });
 });

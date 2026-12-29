@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // New/edit form for a `PackService` — base URL, allowlisted origins, transport limits.
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -22,6 +24,7 @@ import type { ScopeKind } from "@/api";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("service");
 const store = useServicesStore();
 
 function blank(): PackService {
@@ -47,6 +50,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       form.value = { ...existing };
       scope.value = existing.scope;
     }
@@ -81,9 +85,11 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
+      await saveTags(slugInput.value);
       router.push(`/services/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
+      await saveTags(props.slug);
       router.push(`/services/${props.slug}`);
     }
   } catch (e) {
@@ -115,6 +121,7 @@ async function submit(apply = false): Promise<void> {
           <ScopeSelect v-model="scope" />
         </FormField>
         <p v-else class="font-mono text-sm text-ink">{{ props.slug }}</p>
+        <div class="mt-4"><TagsField v-model="formTags" /></div>
       </DetailSection>
 
       <DetailSection title="transport">

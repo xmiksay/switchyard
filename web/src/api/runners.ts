@@ -21,6 +21,7 @@ export interface RunnerView {
   revoked: boolean;
   /** Only for its manager or an admin. */
   token_prefix?: string;
+  tags: string[];
 }
 
 export interface RunnerRegistered {

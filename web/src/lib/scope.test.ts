@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MeView } from "@/api";
-import { canApprove, canDiscard, canWrite, canWriteCredentials, canWriteSpace, displayName } from "./scope";
+import { canApprove, canDiscard, canTag, canWrite, canWriteCredentials, canWriteSpace, displayName } from "./scope";
 
 function me(roles: MeView["roles"], id = "u1"): MeView {
   return { id, email: null, display_name: null, kind: "session", roles, perms: roles, login: "oidc", can_apply: false, k8s: false };
@@ -44,5 +44,24 @@ describe("displayName", () => {
     expect(displayName({ ...me(["member"]), email: "a@x", display_name: "A" })).toBe("a@x");
     expect(displayName({ ...me(["member"]), display_name: "A" })).toBe("A");
     expect(displayName(me(["member"]))).toBe("u1");
+  });
+});
+
+describe("canTag", () => {
+  it("follows the kind's write rule in the space", () => {
+    expect(canTag(me(["member"]), "script", { scope: "space" })).toBe(false);
+    expect(canTag(me(["member", "editor"]), "script", { scope: "space" })).toBe(true);
+    expect(canTag(me(["member", "editor"]), "authorization", { scope: "space" })).toBe(false);
+    expect(canTag(me(["member", "admin"]), "authorization", { scope: "space" })).toBe(true);
+    // Hooks and schedules carry no scope: they are space objects, an admin's.
+    expect(canTag(me(["member", "editor"]), "hook", {})).toBe(false);
+    expect(canTag(me(["member", "admin"]), "schedule", {})).toBe(true);
+    expect(canTag(me(["member", "editor"]), "runner", { scope: "space" })).toBe(false);
+  });
+
+  it("lets only the owner tag a personal object", () => {
+    expect(canTag(me(["member"], "u1"), "runner", { scope: "personal", owner_id: "u1" })).toBe(true);
+    expect(canTag(me(["member", "admin"], "u2"), "script", { scope: "personal", owner_id: "u1" })).toBe(false);
+    expect(canTag(null, "script", { scope: "personal", owner_id: "u1" })).toBe(false);
   });
 });

@@ -54,6 +54,7 @@ export type SetupStep =
 
 export interface CommandView extends PackCommand, ScopeFields {
   slug: string;
+  tags: string[];
 }
 
 export type CommandPreview =

@@ -8,7 +8,8 @@ import { ApiError } from "@/api";
 import { useTokensStore } from "@/stores/tokens";
 import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import TagChips from "@/components/TagChips.vue";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useSessionStore } from "@/stores/session";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import type { Column } from "@/lib/table";
 import { tokenState, tokenStateTone } from "@/lib/tone";
@@ -16,6 +17,7 @@ import { formatDateTime } from "@/lib/format";
 
 defineProps<{ tokens: TokenView[] }>();
 const store = useTokensStore();
+const session = useSessionStore();
 
 const columns: Column[] = [
   { key: "token_prefix", label: "prefix" },
@@ -26,6 +28,7 @@ const columns: Column[] = [
   { key: "last_used_at", label: "last used" },
   { key: "expires_at", label: "expires" },
   { key: "state", label: "state" },
+  { key: "tags", label: "tags" },
   { key: "actions", label: "", class: "text-right" },
 ];
 
@@ -67,7 +70,7 @@ function orNever(iso: string | null): string {
 
       <template #cell-endpoints="{ row }">
         <span v-if="row.endpoints.length === 0" class="text-xs text-ink-faint italic">all endpoints</span>
-        <TagChips v-else :tags="row.endpoints" />
+        <span v-else class="font-mono text-xs text-ink-dim">{{ row.endpoints.join(", ") }}</span>
       </template>
       <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
       <template #cell-last_used_at="{ row }">{{ orNever(row.last_used_at) }}</template>
@@ -77,6 +80,10 @@ function orNever(iso: string | null): string {
           :label="tokenState(row.revoked_at, row.expires_at)"
           :tone="tokenStateTone(tokenState(row.revoked_at, row.expires_at))"
         />
+      </template>
+      <!-- This list holds the caller's own tokens: theirs to tag. -->
+      <template #cell-tags="{ row }">
+        <TagEditor kind="token" :object-key="row.id" :tags="row.tags" :item="{ scope: 'personal', owner_id: session.me?.id }" />
       </template>
       <template #cell-actions="{ row }">
         <ConfirmButton

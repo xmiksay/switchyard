@@ -1,6 +1,6 @@
 // Mirrors `authz` for presentation: which actions the UI offers. The server enforces every rule
 // itself; hiding a button is a convenience, never a control.
-import type { MeView, ScopeFields } from "@/api";
+import type { MeView, ScopeFields, ScopeKind, TagKind } from "@/api";
 
 function hasAny(me: MeView | null, roles: MeView["roles"]): boolean {
   return !!me && roles.some((r) => me.roles.includes(r));
@@ -20,6 +20,20 @@ export function canWrite(me: MeView | null, item: ScopeFields): boolean {
 export function canWriteCredentials(me: MeView | null, item: ScopeFields): boolean {
   if (!me) return false;
   if (item.scope === "space") return hasAny(me, ["admin"]);
+  return item.owner_id === me.id;
+}
+
+/** Kinds whose space objects only an `admin` changes — and so only an admin tags (#53). */
+const ADMIN_TAGGED: ReadonlySet<TagKind> = new Set(["external_app", "authorization", "hook", "schedule", "token", "runner"]);
+
+/**
+ * May `me` retag this object (#53)? The kind's own write rule: a space object takes `editor` or
+ * `admin` (`admin` alone for the admin-managed kinds); a personal one only its owner. An object
+ * without a scope (hooks, schedules) is a space one.
+ */
+export function canTag(me: MeView | null, kind: TagKind, item: { scope?: ScopeKind; owner_id?: string | null }): boolean {
+  if (!me) return false;
+  if ((item.scope ?? "space") === "space") return hasAny(me, ADMIN_TAGGED.has(kind) ? ["admin"] : ["editor", "admin"]);
   return item.owner_id === me.id;
 }
 

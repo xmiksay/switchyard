@@ -1,8 +1,11 @@
 <script setup lang="ts">
 // Plugins (roadmap Fáze 5): the built-in catalog joined with what is installed. Every member
 // reads; installing, updating and uninstalling are an admin's (on the plugin's page).
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { pluginsApi, type PluginSummary } from "@/api";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import { useListFilter } from "@/composables/useListFilter";
+import { fieldFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -16,6 +19,14 @@ const plugins = ref<PluginSummary[]>([]);
 const { loading, error, load } = useLatestLoad(() => pluginsApi.list(), (v) => (plugins.value = v), { loading: true });
 useRefreshOnReturn(() => load(true));
 onMounted(() => load());
+
+const { filter, rows } = useListFilter(computed(() => plugins.value), {
+  text: (p: PluginSummary) => [p.slug, p.description],
+  facets: [
+    fieldFacet<PluginSummary>("installed", "installed", (p) => (p.installed ? "installed" : "not installed")),
+    fieldFacet<PluginSummary>("pending", "pending approval", (p) => (p.pending_changes > 0 ? "pending" : "none")),
+  ],
+});
 </script>
 
 <template>
@@ -26,9 +37,10 @@ onMounted(() => load());
   <LoadingState v-if="loading" label="loading plugins" />
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="plugins.length === 0" title="no plugins" hint="This build carries no plugins." />
-  <div v-else class="grid gap-4 md:grid-cols-2">
+  <ListFilters v-else :filter="filter" placeholder="filter plugins…">
+  <div class="grid gap-4 md:grid-cols-2">
     <RouterLink
-      v-for="p in plugins"
+      v-for="p in rows"
       :key="p.slug"
       :to="`/plugins/${p.slug}`"
       class="flex flex-col gap-2 border border-border bg-surface p-4 hover:border-read"
@@ -40,4 +52,5 @@ onMounted(() => load());
       </span>
     </RouterLink>
   </div>
+  </ListFilters>
 </template>

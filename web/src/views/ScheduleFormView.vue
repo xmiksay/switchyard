@@ -2,6 +2,8 @@
 // New/edit form for a schedule (roadmap Fáze 3): a five-field cron expression in an IANA zone
 // (the browser's by default) with a preview of the next five due times, the script and its
 // arguments (checked against the script's parameters on save, 422).
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages, ApiError, schedulesApi } from "@/api";
@@ -20,6 +22,7 @@ import { browserZone, cronShapeProblem } from "@/lib/triggers";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("schedule");
 const scripts = useScriptsStore();
 
 const slugInput = ref(props.slug ?? "");
@@ -40,6 +43,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     try {
       const s = await schedulesApi.get(props.slug);
+      loadTags(s);
       description.value = s.description ?? "";
       script.value = s.script ?? "";
       args.value = formatStructured(s.args);
@@ -94,6 +98,7 @@ async function submit(): Promise<void> {
   try {
     if (props.mode === "create") await schedulesApi.create({ ...body, slug: slugInput.value });
     else if (props.slug) await schedulesApi.update(props.slug, body);
+    await saveTags(props.slug ?? slugInput.value);
     router.push(`/schedules/${props.slug ?? slugInput.value}`);
   } catch (e) {
     errors.value = errorMessages(e);
@@ -144,6 +149,7 @@ async function submit(): Promise<void> {
           <label class="flex items-center gap-2 text-sm text-ink-dim">
             <input v-model="enabled" type="checkbox" :class="checkboxClass" /> enabled
           </label>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
       <div class="flex gap-3">

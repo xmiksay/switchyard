@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // New/edit form for a `PackEndpoint` — the explicit list of instances (every method a tool),
 // scripts and nested endpoints (their tools within the ceiling) an MCP client sees at `/mcp/{slug}`.
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref, watch } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -36,6 +38,7 @@ import type { ScopeKind } from "@/api";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("endpoint");
 const store = useEndpointsStore();
 const apiCalls = useApiCallsStore();
 const scripts = useScriptsStore();
@@ -64,6 +67,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       form.value = { ...existing };
       scope.value = existing.scope;
     }
@@ -130,9 +134,11 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") {
       await store.create(slugInput.value, { ...form.value, scope: scope.value }, { apply });
+      await saveTags(slugInput.value);
       router.push(`/endpoints/${slugInput.value}`);
     } else if (props.slug) {
       await store.update(props.slug, form.value, { apply });
+      await saveTags(props.slug);
       router.push(`/endpoints/${props.slug}`);
     }
   } catch (e) {
@@ -189,6 +195,7 @@ async function submit(apply = false): Promise<void> {
           <FormField label="instructions">
             <textarea v-model="form.instructions" rows="3" :class="textareaClass" />
           </FormField>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
 

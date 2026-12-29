@@ -98,4 +98,5 @@ export interface TokenView {
   revoked_at: string | null;
   endpoints: string[];
   control_plane: boolean;
+  tags: string[];
 }

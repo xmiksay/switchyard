@@ -63,6 +63,8 @@ export interface TriggerHead {
   /** Why it may not fire; empty when it may. */
   problems: string[];
   broken: boolean;
+  /** Tag slugs (#53). */
+  tags: string[];
   created_at: string;
   updated_at: string;
 }

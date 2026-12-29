@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // A schedule: its next due time, why it may not fire, its firings (started / skipped / missed /
 // refused / manual) and "run now" (a manual firing, under the same overlap rule).
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages, errorMessage, schedulesApi } from "@/api";
@@ -85,6 +86,7 @@ const columns: Column[] = [
     <ValidationErrors :errors="actionErrors" />
     <DetailSection title="schedule">
       <dl>
+        <FieldRow label="tags"><TagEditor kind="schedule" :object-key="schedule.slug" :tags="schedule.tags" :item="{}" @saved="load" /></FieldRow>
         <FieldRow label="state">
           <StatusPill v-if="schedule.broken" label="broken" tone="error" />
           <StatusPill v-else :label="schedule.enabled ? 'enabled' : 'disabled'" :tone="schedule.enabled ? 'ok' : 'neutral'" />

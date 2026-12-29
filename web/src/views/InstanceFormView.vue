@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // New/edit form for an instance. A personal instance may run over a space service but only uses
 // one of its owner's own authorizations; the server enforces that (`authz::scope_rules`).
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -23,6 +25,7 @@ import { slugError } from "@/lib/slug";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("instance");
 const store = useInstancesStore();
 const services = useServicesStore();
 const authorizations = useAuthorizationsStore();
@@ -41,6 +44,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       const { broken: isBroken, ...def } = existing;
       form.value = def;
       broken.value = isBroken;
@@ -79,6 +83,7 @@ async function submit(apply = false): Promise<void> {
     } else if (props.slug) {
       await store.update(props.slug, payload, { apply });
     }
+    await saveTags(props.slug ?? slugInput.value);
     router.push("/instances");
   } catch (e) {
     errors.value = errorMessages(e);
@@ -141,6 +146,7 @@ async function remove(): Promise<void> {
           <FormField label="bound origin" help="Must be the service's own origin (I5); blank uses it.">
             <input v-model="form.bound_origin" :class="fieldClass + ' font-mono'" :placeholder="serviceOrigin" />
           </FormField>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
       <DetailSection title="token request">

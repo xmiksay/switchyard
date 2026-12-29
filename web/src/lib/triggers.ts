@@ -1,12 +1,17 @@
 // Presentation helpers for hooks and schedules (roadmap Fáze 3). They mirror the server's rules
 // (`model::trigger::Verify::normalize`, `authz::can_manage_trigger`) so a form can warn early;
 // the server enforces every one of them itself.
-import type { DeliveryStatus, FiringStatus, MeView, Verify } from "@/api";
+import type { DeliveryStatus, FiringStatus, MeView, TriggerHead, Verify } from "@/api";
 import type { Tone } from "./tone";
 
 /** Triggers belong to the space and are `admin`'s alone. */
 export function canManageTrigger(me: MeView | null): boolean {
   return me?.roles.includes("admin") ?? false;
+}
+
+/** One word for a trigger's state, as its list shows it: `broken`, `enabled` or `disabled`. */
+export function triggerState(t: Pick<TriggerHead, "broken" | "enabled">): string {
+  return t.broken ? "broken" : t.enabled ? "enabled" : "disabled";
 }
 
 /** The headers that authenticate a delivery — never kept, never shown to a script. */

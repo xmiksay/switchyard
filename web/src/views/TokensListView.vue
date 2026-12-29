@@ -4,6 +4,10 @@
 // visible — only one of "generating" and "just generated, not yet acknowledged" can be true at a
 // time, and the reveal panel owns the plaintext for exactly as long as it's mounted.
 import { computed, onMounted, ref } from "vue";
+import type { TokenView } from "@/api";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { tokenFilterOptions } from "@/lib/tokenFilter";
 import type { TokenCreateResponse } from "@/api";
 import { useTokensStore } from "@/stores/tokens";
 import { useEndpointsStore } from "@/stores/endpoints";
@@ -29,6 +33,9 @@ onMounted(() => {
   store.fetchList();
   endpoints.fetchList();
 });
+
+const personal = computed(() => store.items.filter((t) => t.scope !== "space"));
+const { filter, rows } = useListFilter(personal, tokenFilterOptions(useTagFacet<TokenView>()));
 
 const showForm = ref(false);
 const revealed = ref<TokenCreateResponse | null>(null);
@@ -73,11 +80,13 @@ function dismissReveal(): void {
   <LoadingState v-if="store.loading" label="loading tokens" />
   <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
   <EmptyState
-    v-else-if="store.items.length === 0"
+    v-else-if="personal.length === 0"
     title="no tokens yet"
     hint="Generate one above to let an MCP client authenticate as you."
   />
-  <TokenTable v-else :tokens="store.items.filter((t) => t.scope !== 'space')" />
+  <ListFilters v-else :filter="filter" placeholder="filter by label, prefix or endpoint…">
+    <TokenTable :tokens="rows" />
+  </ListFilters>
 
   <DetailSection v-if="isAdmin" title="space tokens">
     <p class="mb-3 text-xs text-ink-dim">

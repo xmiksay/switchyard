@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // New/edit form for an external app. External apps are space-only (Fáze H) and an admin's; the
 // client secret is write-only (a blank field keeps the stored one).
+import TagsField from "@/components/tags/TagsField.vue";
+import { useFormTags } from "@/composables/useFormTags";
 import { computed, onMounted, ref } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -19,6 +21,7 @@ import { slugError } from "@/lib/slug";
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
 const router = useRouter();
+const { tags: formTags, load: loadTags, save: saveTags } = useFormTags("external_app");
 const store = useExternalAppsStore();
 
 const slugInput = ref(props.slug ?? "");
@@ -33,6 +36,7 @@ onMounted(async () => {
   if (props.mode === "edit" && props.slug) {
     const existing = await store.fetchOne(props.slug);
     if (existing) {
+      loadTags(existing);
       form.value = { issuer: existing.issuer, client_id: existing.client_id, client_auth: existing.client_auth };
       hasSecret.value = existing.has_client_secret;
     }
@@ -53,6 +57,7 @@ async function submit(apply = false): Promise<void> {
   try {
     if (props.mode === "create") await store.create(slugInput.value, { ...payload, scope: "space" }, { apply });
     else if (props.slug) await store.update(props.slug, payload, { apply });
+    await saveTags(props.slug ?? slugInput.value);
     router.push("/external-apps");
   } catch (e) {
     errors.value = errorMessages(e);
@@ -109,6 +114,7 @@ async function remove(): Promise<void> {
           <FormField v-if="form.client_auth === 'secret'" label="client secret" :help="hasSecret ? 'A secret is stored. Leave blank to keep it.' : 'Sealed in the database and never shown again.'">
             <input v-model="secret" type="password" autocomplete="new-password" :class="fieldClass + ' font-mono'" :placeholder="hasSecret ? 'unchanged' : ''" />
           </FormField>
+          <TagsField v-model="formTags" />
         </div>
       </DetailSection>
       <div class="flex items-center gap-3">

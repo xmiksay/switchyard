@@ -1,7 +1,11 @@
 <script setup lang="ts">
 // Instances: a service bound to an authorization (or none) and a human-set origin (I5).
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import { useInstancesStore } from "@/stores/instances";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import TagEditor from "@/components/tags/TagEditor.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -15,12 +19,18 @@ import { writeButtonClass } from "@/lib/formStyle";
 const store = useInstancesStore();
 onMounted(() => store.fetchList());
 
+const { filter, rows } = useListFilter(computed(() => store.items), {
+  text: (r: InstanceView) => [r.slug, r.service ?? "", r.authorization ?? "", r.bound_origin ?? ""],
+  facets: [useTagFacet<InstanceView>(), scopeFacet<InstanceView>(), versionFacet<InstanceView>(), fieldFacet<InstanceView>("service", "service", (r) => (r.broken ? "broken" : r.service)), fieldFacet<InstanceView>("authorization", "authorization", (r) => r.authorization)],
+});
+
 const columns: Column[] = [
   { key: "slug", label: "slug" },
   { key: "scope", label: "scope" },
   { key: "service", label: "service" },
   { key: "authorization", label: "authorization" },
   { key: "bound_origin", label: "bound origin" },
+  { key: "tags", label: "tags" },
 ];
 
 function rowTo(row: InstanceView): string {
@@ -43,7 +53,8 @@ function rowTo(row: InstanceView): string {
   <EmptyState v-else-if="store.items.length === 0" title="no instances defined" hint="An endpoint lists instances; create one per service and authorization.">
     <RouterLink to="/instances/new" :class="writeButtonClass">new instance</RouterLink>
   </EmptyState>
-  <DataTable v-else :columns="columns" :rows="store.items" :row-key="(r) => r.slug" :row-to="rowTo">
+  <ListFilters v-else :filter="filter">
+  <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>
     </template>
@@ -60,5 +71,9 @@ function rowTo(row: InstanceView): string {
     <template #cell-bound_origin="{ row }">
       <span class="font-mono text-xs text-ink-dim">{{ row.bound_origin }}</span>
     </template>
+    <template #cell-tags="{ row }">
+      <TagEditor kind="instance" :object-key="row.slug" :tags="row.tags" :item="row" />
+    </template>
   </DataTable>
+  </ListFilters>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
@@ -76,6 +77,7 @@ async function remove(apply = false): Promise<void> {
 
     <DetailSection title="declared">
       <dl>
+        <FieldRow label="tags"><TagEditor kind="command" :object-key="command.slug" :tags="command.tags" :item="command" @saved="load" /></FieldRow>
         <FieldRow v-if="command.description" label="description">{{ command.description }}</FieldRow>
         <FieldRow label="script">
           <CodeBlock :code="command.script.join('\n')" lang="shell" />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { canWrite } from "@/lib/scope";
 import { useSessionStore } from "@/stores/session";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -76,6 +77,7 @@ async function remove(apply = false): Promise<void> {
 
     <DetailSection title="transport">
       <dl>
+        <FieldRow label="tags"><TagEditor kind="service" :object-key="service.slug" :tags="service.tags" :item="service" @saved="load" /></FieldRow>
         <FieldRow label="base url" mono>{{ service.base_url }}</FieldRow>
         <FieldRow label="origin allowlist">
           <ul class="flex flex-col gap-0.5 font-mono text-xs">

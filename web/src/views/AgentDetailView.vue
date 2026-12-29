@@ -2,6 +2,7 @@
 // An agent (Fáze 7): what it is, its definition as written (#51), a preview of its prompt and
 // workspace and a test run (`AgentTestPanel`). A session agent (Fáze 8) lists its sessions and
 // starts new ones; its test opens a session.
+import TagEditor from "@/components/tags/TagEditor.vue";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
@@ -58,6 +59,7 @@ async function remove(apply = false): Promise<void> {
     <ValidationErrors :errors="errors" />
     <DetailSection title="declared">
       <dl>
+        <FieldRow label="tags"><TagEditor kind="agent" :object-key="agent.slug" :tags="agent.tags" :item="agent" @saved="() => store.fetchOne(props.slug)" /></FieldRow>
         <FieldRow v-if="agent.description" label="description">{{ agent.description }}</FieldRow>
         <FieldRow label="runs">
           <span class="text-xs">Claude Code on a runner with labels

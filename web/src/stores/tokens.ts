@@ -31,6 +31,7 @@ export const useTokensStore = defineStore("tokens", () => {
       revoked_at: null,
       endpoints: created.endpoints,
       control_plane: created.control_plane,
+      tags: [],
     };
     mutate((list) => [view, ...list]);
     invalidateLists();

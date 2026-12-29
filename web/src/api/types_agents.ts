@@ -13,6 +13,7 @@ export interface SkillSpec {
 
 export interface SkillView extends SkillSpec, ScopeFields {
   slug: string;
+  tags: string[];
 }
 
 export interface SubagentSpec {
@@ -57,6 +58,7 @@ export interface AgentSpec {
 
 export interface AgentView extends AgentSpec, ScopeFields {
   slug: string;
+  tags: string[];
 }
 
 export interface AgentArgs {

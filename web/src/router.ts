@@ -197,6 +197,7 @@ const routes: RouteRecordRaw[] = [
     props: true,
   },
 
+  { path: '/tags', name: 'tags', component: () => import('@/views/TagsView.vue') },
   { path: '/runs', name: 'runs', component: () => import('@/views/RunsView.vue') },
   {
     path: '/runs/:id',
