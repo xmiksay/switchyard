@@ -32,11 +32,26 @@ use super::endpoint::EndpointStore;
 use super::{StoreError, db_err, sha256_hex};
 
 /// A freshly minted token. `plaintext` exists only in this struct — it is never stored, and
-/// this is the only place in the crate it is ever produced.
-#[derive(Debug, Clone)]
+/// this is the only place in the crate it is ever produced. Its `Debug` is hand-written to
+/// redact it (#61).
+#[derive(Clone)]
 pub struct MintedServiceToken {
     pub record: ServiceTokenRecord,
     pub plaintext: String,
+}
+
+impl std::fmt::Debug for MintedServiceToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so a new field fails to compile here until it is printed or redacted.
+        let Self {
+            record,
+            plaintext: _,
+        } = self;
+        f.debug_struct("MintedServiceToken")
+            .field("record", record)
+            .field("plaintext", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Never carries `token_hash`: [`ServiceTokenStore::list_for_owner`] must not be able to leak
@@ -329,13 +344,24 @@ mod tests {
     }
 
     #[test]
+    fn debug_redacts_the_plaintext() {
+        let plaintext = generate_plaintext();
+        let minted = MintedServiceToken {
+            record: record(false, false),
+            plaintext: plaintext.clone(),
+        };
+        let shown = format!("{minted:?}");
+        assert!(!shown.contains(&plaintext), "{shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+    }
+
+    #[test]
     fn generated_tokens_are_unique() {
         assert_ne!(generate_plaintext(), generate_plaintext());
     }
 
-    #[test]
-    fn only_an_unrestricted_control_plane_token_reaches_the_control_plane() {
-        let record = |control_plane, restricted| ServiceTokenRecord {
+    fn record(control_plane: bool, restricted: bool) -> ServiceTokenRecord {
+        ServiceTokenRecord {
             id: Uuid::nil(),
             token_prefix: String::new(),
             owner_id: None,
@@ -348,7 +374,11 @@ mod tests {
             restricted,
             endpoints: BTreeSet::new(),
             control_plane,
-        };
+        }
+    }
+
+    #[test]
+    fn only_an_unrestricted_control_plane_token_reaches_the_control_plane() {
         assert!(record(true, false).reaches_control_plane());
         assert!(!record(true, true).reaches_control_plane(), "a legacy row");
         assert!(!record(false, false).reaches_control_plane());

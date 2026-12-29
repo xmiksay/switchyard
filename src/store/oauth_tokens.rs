@@ -33,13 +33,19 @@ pub struct IssuedOauthToken {
 
 impl std::fmt::Debug for IssuedOauthToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so a new field fails to compile here until it is printed or redacted.
+        let Self {
+            access_token: _,
+            refresh_token,
+            family_id,
+        } = self;
         f.debug_struct("IssuedOauthToken")
             .field("access_token", &"<redacted>")
             .field(
                 "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+                &refresh_token.as_ref().map(|_| "<redacted>"),
             )
-            .field("family_id", &self.family_id)
+            .field("family_id", family_id)
             .finish()
     }
 }
