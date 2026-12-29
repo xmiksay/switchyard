@@ -4,6 +4,7 @@
 import { defineStore } from "pinia";
 import { tokensApi } from "@/api";
 import type { TokenCreateRequest, TokenCreateResponse, TokenView } from "@/api";
+import { invalidateLists } from "@/lib/freshness";
 import { cachedList } from "./cachedList";
 
 
@@ -32,6 +33,7 @@ export const useTokensStore = defineStore("tokens", () => {
       control_plane: created.control_plane,
     };
     mutate((list) => [view, ...list]);
+    invalidateLists();
     return created;
   }
 
@@ -40,6 +42,7 @@ export const useTokensStore = defineStore("tokens", () => {
     // Revoked tokens stay listed (the whole point of `revoked_at`) — mark rather than remove.
     const revokedAt = new Date().toISOString();
     mutate((list) => list.map((t) => (t.id === id ? { ...t, revoked_at: revokedAt } : t)));
+    invalidateLists();
   }
 
   return { items, loaded, loading, error, fetchList, create, revoke };

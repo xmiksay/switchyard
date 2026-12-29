@@ -4,15 +4,13 @@
 import { reactive, ref } from "vue";
 import { defineStore } from "pinia";
 import { errorMessage, runsApi } from "@/api";
+import { useLatestLoad } from "@/composables/useLatestLoad";
 import type { RunDetailView, RunFilterParams, RunStatus, RunSummaryView } from "@/api";
 
 const PAGE_SIZE = 50;
 
-
 export const useRunsStore = defineStore("runs", () => {
   const items = ref<RunSummaryView[]>([]);
-  const loading = ref(false);
-  const error = ref<string | null>(null);
   const filter = reactive<{ endpoint: string; status: RunStatus | ""; offset: number }>({
     endpoint: "",
     status: "",
@@ -21,33 +19,23 @@ export const useRunsStore = defineStore("runs", () => {
   /** One past the end of the current page implies more; the API returns no total count. */
   const hasMore = ref(false);
 
-  // A filter or page change may overtake a read in flight; only the latest read is applied.
-  let latest = 0;
+  function readPage(): Promise<RunSummaryView[]> {
+    const params: RunFilterParams = { limit: PAGE_SIZE + 1, offset: filter.offset };
+    if (filter.endpoint) params.endpoint = filter.endpoint;
+    if (filter.status) params.status = filter.status;
+    return runsApi.list(params);
+  }
+
+  // A filter or page change may overtake a read in flight; only the latest read is applied, and a
+  // quiet refresh never overtakes a filter change's read.
+  const { loading, error, load } = useLatestLoad(readPage, (rows) => {
+    hasMore.value = rows.length > PAGE_SIZE;
+    items.value = rows.slice(0, PAGE_SIZE);
+  });
 
   /** `quiet`: a refresh when the tab comes back — the page stays shown, a failure keeps it. */
-  async function fetchList(quiet = false): Promise<void> {
-    const seq = ++latest;
-    if (!quiet) {
-      loading.value = true;
-      error.value = null;
-    }
-    try {
-      const params: RunFilterParams = {
-        limit: PAGE_SIZE + 1,
-        offset: filter.offset,
-      };
-      if (filter.endpoint) params.endpoint = filter.endpoint;
-      if (filter.status) params.status = filter.status;
-      const rows = await runsApi.list(params);
-      if (seq !== latest) return;
-      error.value = null;
-      hasMore.value = rows.length > PAGE_SIZE;
-      items.value = rows.slice(0, PAGE_SIZE);
-    } catch (e) {
-      if (seq === latest && !quiet) error.value = errorMessage(e);
-    } finally {
-      if (seq === latest) loading.value = false;
-    }
+  function fetchList(quiet = false): Promise<void> {
+    return load(quiet);
   }
 
   function resetAndFetch(): Promise<void> {

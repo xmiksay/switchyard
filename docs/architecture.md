@@ -377,13 +377,20 @@ definitions are mutable and last-write-wins, and the run's snapshot is their rec
 - **Login and OAuth consent are server-rendered**, not SPA views, so the auth flow does not depend
   on `web/dist` holding a real bundle — which it does not on a fresh clone or in CI.
 - **SPA lists are stale-while-revalidate, never cached for the page's life** (#47): objects appear
-  over MCP in another client while the tab stays open. Every cached Pinia list (`stores/cachedList`:
-  definitions, tags, tokens; the endpoint plans) re-reads on each view's mount (the `RouterView` is
-  keyed by path, so every navigation), on every successful write, Changes decision and plugin
-  apply (`lib/freshness::invalidateLists`), and when the tab comes back (`focus` /
-  `visibilitychange`, coalesced). A refresh shows the cached list meanwhile, keeps it on failure,
-  shares one request in flight and never applies a read that predates a local write. Views that
-  read the API directly re-read on mount; Changes and Runs also on return (`useRefreshOnReturn`).
+  over MCP in another client while the tab stays open. Every cached Pinia value
+  (`stores/cachedValue`: the lists of `stores/cachedList` — definitions, tags, tokens — and each
+  endpoint plan) re-reads on each view's mount (the `RouterView` is keyed by path, so every
+  navigation), on every successful write, Changes decision and plugin apply
+  (`lib/freshness::invalidateLists`), and when the tab comes back (`focus` / `visibilitychange`,
+  coalesced; a value read less than `MIN_RETURN_AGE_MS` ago, a failed read too, is skipped — that
+  bounds the fan-out and a failing backend). A background refresh shows the cached value meanwhile,
+  never flips a shown error to a spinner, keeps the value on a transient failure, shares one request
+  in flight, re-reads after an invalidation that arrived during it and never applies a read that
+  predates a local write. A plan the server now refuses (`422`) drops its old tools and shows why; a
+  `404`, or its endpoint leaving the list, retires it. Views that read the API directly
+  (`composables/useLatestLoad`: the latest load wins, a quiet one never overtakes a load the user
+  started) re-read on mount and on return (`useRefreshOnReturn`). Return refreshes are background
+  reads (`api::inBackground`): a `401` there fails quietly instead of redirecting to `/login`.
 - **Plans are cached, registries are not.** A client calls `tools/list` on every session start;
   rebuilding a plan each time means re-querying, re-compiling every template and re-generating
   every schema. The cache is keyed on a `meta.definitions_generation` counter.

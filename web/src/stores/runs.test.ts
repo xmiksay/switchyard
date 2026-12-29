@@ -35,4 +35,20 @@ describe("runs store", () => {
     expect(store.items.map((r) => r.id)).toEqual(["a"]);
     expect(store.error).toBeNull();
   });
+
+  it("a quiet refresh never overtakes a filter change in flight", async () => {
+    const answers: Array<{ resolve: (v: RunSummaryView[]) => void; reject: (e: unknown) => void }> = [];
+    const list = vi
+      .spyOn(runsApi, "list")
+      .mockImplementation(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    const store = useRunsStore();
+    store.filter.status = "failed";
+    const filtered = store.resetAndFetch();
+    const refresh = store.fetchList(true); // the tab came back meanwhile
+    expect(list).toHaveBeenCalledTimes(1);
+    answers[0]!.resolve([run("failed-1")]);
+    await Promise.all([filtered, refresh]);
+    expect(store.items.map((r) => r.id)).toEqual(["failed-1"]);
+    expect(store.loading).toBe(false);
+  });
 });

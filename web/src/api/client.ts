@@ -65,7 +65,24 @@ function messagesFrom(body: unknown, fallback: string): string[] {
   return [fallback];
 }
 
+// How many `inBackground` calls are on the stack. `request` reads it synchronously, before its first
+// `await`, which is still inside the call that started the read.
+let backgroundDepth = 0;
+
+/** Runs `start` with every request it starts synchronously marked as a background read (a
+ * refresh when the tab comes back): a 401 there rejects instead of redirecting to /login, so a
+ * focus never navigates away from a half-filled form — the next request the user makes still does. */
+export function inBackground<T>(start: () => T): T {
+  backgroundDepth += 1;
+  try {
+    return start();
+  } finally {
+    backgroundDepth -= 1;
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const background = backgroundDepth > 0;
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
@@ -73,7 +90,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  if (res.status === 401) loginRedirect();
+  if (res.status === 401) {
+    if (background) throw new ApiError(401, ["session ended"]);
+    loginRedirect();
+  }
   if (res.status === 204) return undefined as T;
 
   const payload = await parseBody(res);

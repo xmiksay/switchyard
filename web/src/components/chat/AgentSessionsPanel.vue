@@ -9,6 +9,8 @@ import StatusPill from "@/components/StatusPill.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { formatCost } from "@/lib/agents";
 import { fieldClass, primaryButtonClass, textareaClass } from "@/lib/formStyle";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const props = defineProps<{ slug: string }>();
 const router = useRouter();
@@ -18,13 +20,15 @@ const varsText = ref("{}");
 const errors = ref<string[]>([]);
 const starting = ref(false);
 
-onMounted(async () => {
-  try {
-    sessions.value = await agentSessionsApi.list(props.slug);
-  } catch {
-    sessions.value = null;
-  }
-});
+// Sessions are started elsewhere too (over MCP `agent.test`, by scripts): re-read on return. A
+// failed read leaves `null` — the list is only for readers of this agent's runs.
+const { load } = useLatestLoad(
+  () => agentSessionsApi.list(props.slug),
+  (v) => (sessions.value = v),
+  { onError: () => (sessions.value = null) },
+);
+onMounted(() => load());
+useRefreshOnReturn(() => load(true));
 
 async function start(): Promise<void> {
   errors.value = [];

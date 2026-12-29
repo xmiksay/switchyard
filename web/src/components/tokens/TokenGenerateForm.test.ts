@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endpointsApi, tokensApi } from "@/api";
 import type { EndpointView, TokenCreateResponse } from "@/api";
-import { installRefreshOnReturn, resetFreshness } from "@/lib/freshness";
+import { installRefreshOnReturn, MIN_RETURN_AGE_MS, resetFreshness } from "@/lib/freshness";
 import TokenGenerateForm from "./TokenGenerateForm.vue";
 
 const minted: TokenCreateResponse = {
@@ -31,7 +31,10 @@ describe("TokenGenerateForm", () => {
     resetFreshness();
     setActivePinia(createPinia());
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("a control-plane token hides the endpoint grants and sends none", async () => {
     vi.spyOn(endpointsApi, "list").mockResolvedValue([]);
@@ -65,12 +68,14 @@ describe("TokenGenerateForm", () => {
   });
 
   it("shows an endpoint created meanwhile after the tab comes back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     installRefreshOnReturn();
     const list = vi.spyOn(endpointsApi, "list").mockResolvedValueOnce([ep("a")]);
     const w = await picker();
     expect(w.text()).not.toContain("fresh");
 
     list.mockResolvedValueOnce([ep("a"), ep("fresh")]);
+    vi.setSystemTime(Date.now() + MIN_RETURN_AGE_MS + 1);
     window.dispatchEvent(new Event("focus"));
     await flushPromises();
     expect(w.text()).toContain("fresh");

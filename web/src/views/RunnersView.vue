@@ -16,11 +16,12 @@ import FormField from "@/components/form/FormField.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
 const runners = ref<RunnerView[]>([]);
-const loading = ref(true);
 const errors = ref<string[]>([]);
 const showForm = ref(false);
 const name = ref("");
@@ -29,17 +30,12 @@ const labels = ref("");
 const registered = ref<RunnerRegistered | null>(null);
 const busy = ref<string | null>(null);
 
-async function load(): Promise<void> {
-  loading.value = true;
-  try {
-    runners.value = await runnersApi.list();
-  } catch (e) {
-    errors.value = errorMessages(e);
-  } finally {
-    loading.value = false;
-  }
-}
-onMounted(load);
+const { loading, load } = useLatestLoad(() => runnersApi.list(), (v) => (runners.value = v), {
+  loading: true,
+  onError: (e) => (errors.value = errorMessages(e)),
+});
+onMounted(() => load());
+useRefreshOnReturn(() => load(true));
 
 function mayManage(r: RunnerView): boolean {
   return r.scope === "space" ? isAdmin.value : r.owner_id === session.me?.id;

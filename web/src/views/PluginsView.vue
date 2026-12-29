@@ -2,30 +2,20 @@
 // Plugins (roadmap Fáze 5): the built-in catalog joined with what is installed. Every member
 // reads; installing, updating and uninstalling are an admin's (on the plugin's page).
 import { onMounted, ref } from "vue";
-import { errorMessage, pluginsApi, type PluginSummary } from "@/api";
+import { pluginsApi, type PluginSummary } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import { pluginBadges } from "@/lib/plugins";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const plugins = ref<PluginSummary[]>([]);
-const loading = ref(true);
-const error = ref<string | null>(null);
-
-async function load(): Promise<void> {
-  loading.value = true;
-  error.value = null;
-  try {
-    plugins.value = await pluginsApi.list();
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    loading.value = false;
-  }
-}
-onMounted(load);
+const { loading, error, load } = useLatestLoad(() => pluginsApi.list(), (v) => (plugins.value = v), { loading: true });
+useRefreshOnReturn(() => load(true));
+onMounted(() => load());
 </script>
 
 <template>

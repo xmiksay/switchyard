@@ -44,7 +44,7 @@ export function createResourceStore<T extends { slug: string }, D>(
   resource: WritableResourceApi<T, D>,
 ) {
   return defineStore(id, () => {
-    const { items, loaded, loading, error, fetchList, mutate } = cachedList<T>(id, () => resource.list());
+    const { items, loaded, loading, error, fetchList, mutate, patch } = cachedList<T>(id, () => resource.list());
 
     const detailLoading = ref(false);
     const detailError = ref<string | null>(null);
@@ -55,7 +55,8 @@ export function createResourceStore<T extends { slug: string }, D>(
       detailError.value = null;
       try {
         const item = await resource.get(slug);
-        mutate((list) => upsert(list, item));
+        // `patch`, not `mutate`: a list read in flight is as fresh as this one and goes on.
+        patch((list) => upsert(list, item));
         return item;
       } catch (e) {
         detailError.value = errorMessage(e);

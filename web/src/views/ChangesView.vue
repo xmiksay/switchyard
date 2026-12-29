@@ -2,7 +2,7 @@
 // Open change sets (roadmap 2c): every pending version, grouped into the sets an approver decides
 // as a whole. Every member sees the drafts.
 import { onMounted, ref } from "vue";
-import { errorMessage, changesApi, type ChangeSetView } from "@/api";
+import { changesApi, type ChangeSetView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -11,27 +11,12 @@ import ErrorState from "@/components/ErrorState.vue";
 import { splitEntries } from "@/lib/changes";
 import { pluginLabel } from "@/lib/plugins";
 import { formatDateTime } from "@/lib/format";
+import { useLatestLoad } from "@/composables/useLatestLoad";
 import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const sets = ref<ChangeSetView[]>([]);
-const loading = ref(false);
-const error = ref<string | null>(null);
-
-/** `quiet`: a refresh when the tab comes back — keeps the sets shown, a failure included. */
-async function load(quiet = false): Promise<void> {
-  if (!quiet) {
-    loading.value = true;
-    error.value = null;
-  }
-  try {
-    sets.value = await changesApi.list();
-    error.value = null;
-  } catch (e) {
-    if (!quiet) error.value = errorMessage(e);
-  } finally {
-    if (!quiet) loading.value = false;
-  }
-}
+// `load(true)`: a refresh when the tab comes back — keeps the sets shown, a failure included.
+const { loading, error, load } = useLatestLoad(() => changesApi.list(), (v) => (sets.value = v), { loading: true });
 onMounted(() => load());
 useRefreshOnReturn(() => load(true));
 </script>

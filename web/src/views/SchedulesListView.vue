@@ -3,7 +3,7 @@
 // outage; an overlapping firing is skipped.
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { errorMessage, schedulesApi } from "@/api";
+import { schedulesApi } from "@/api";
 import type { ScheduleView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -14,24 +14,14 @@ import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import { formatDateTime } from "@/lib/format";
 import { writeButtonClass } from "@/lib/formStyle";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const router = useRouter();
 const schedules = ref<ScheduleView[]>([]);
-const loading = ref(true);
-const error = ref<string | null>(null);
-
-async function load(): Promise<void> {
-  loading.value = true;
-  error.value = null;
-  try {
-    schedules.value = await schedulesApi.list();
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    loading.value = false;
-  }
-}
-onMounted(load);
+const { loading, error, load } = useLatestLoad(() => schedulesApi.list(), (v) => (schedules.value = v), { loading: true });
+useRefreshOnReturn(() => load(true));
+onMounted(() => load());
 
 const columns: Column[] = [
   { key: "slug", label: "slug" },

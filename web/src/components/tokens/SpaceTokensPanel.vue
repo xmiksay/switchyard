@@ -12,6 +12,8 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { checkboxClass, fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import { tokenState, tokenStateTone } from "@/lib/tone";
 import { formatDateTime } from "@/lib/format";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const endpoints = useEndpointsStore();
 const tokens = ref<TokenView[]>([]);
@@ -24,13 +26,10 @@ const busy = ref(false);
 
 const spaceEndpoints = computed(() => endpoints.items.filter((e) => e.scope === "space"));
 
-async function load(): Promise<void> {
-  try {
-    tokens.value = await tokensApi.list("space");
-  } catch (e) {
-    errors.value = errorMessages(e);
-  }
-}
+const { load } = useLatestLoad(() => tokensApi.list("space"), (v) => (tokens.value = v), {
+  onError: (e) => (errors.value = errorMessages(e)),
+});
+useRefreshOnReturn(() => load(true));
 onMounted(() => {
   endpoints.fetchList();
   load();

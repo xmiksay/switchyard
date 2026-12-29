@@ -1,49 +1,74 @@
-// Endpoints get one extra concern the other four definition stores don't: the resolved plan
-// (`GET /api/endpoints/{slug}/plan`) is a separate, per-slug cached fetch, not part of `EndpointView`,
-// revalidated like the lists (`lib/freshness`).
-import { ref } from "vue";
+// Endpoints get one extra concern the other definition stores don't: the resolved plan
+// (`GET /api/endpoints/{slug}/plan`) is a separate, per-slug cached fetch, not part of
+// `EndpointView` — one `cachedValue` per slug, revalidated like the lists (`lib/freshness`).
+import { computed, shallowReactive, watch } from "vue";
 import { defineStore } from "pinia";
-import { errorMessage, endpointsApi } from "@/api";
+import { ApiError, endpointsApi } from "@/api";
 import type { PlanView } from "@/api";
-import { registerList } from "@/lib/freshness";
+import { registerList, type RefreshReason } from "@/lib/freshness";
+import { cachedValue, type FailureKind } from "./cachedValue";
 import { createResourceStore } from "./createResourceStore";
 
 export const useEndpointsStore = createResourceStore("endpoints", endpointsApi);
 
+/** A plan the server refuses now (a 422 after an edit broke the endpoint) must not keep showing
+ * the old tools; a 404 is a deleted endpoint, not asked again; anything else may pass. */
+export function planFailure(e: unknown): FailureKind {
+  if (!(e instanceof ApiError)) return "transient";
+  if (e.status === 404) return "gone";
+  const retryable = e.status === 401 || e.status === 408 || e.status === 429;
+  return e.status >= 400 && e.status < 500 && !retryable ? "definitive" : "transient";
+}
+
+type PlanEntry = ReturnType<typeof cachedValue<PlanView | null>>;
+
 export const useEndpointPlanStore = defineStore("endpointPlan", () => {
-  const plans = ref<Record<string, PlanView>>({});
-  const loading = ref(false);
-  const error = ref<string | null>(null);
+  const entries = shallowReactive(new Map<string, PlanEntry>());
 
-  const inFlight = new Map<string, Promise<void>>();
-
-  /** Always re-reads, one request per slug at a time. A plan already shown refreshes quietly (a
-   * failure keeps it) unless `force`, which is a screen that must show the plan's error. */
-  function fetchPlan(slug: string, force = false): Promise<void> {
-    const running = inFlight.get(slug);
-    if (running) return running;
-    const loud = force || !plans.value[slug];
-    if (loud) {
-      loading.value = true;
-      error.value = null;
+  function entry(slug: string): PlanEntry {
+    let e = entries.get(slug);
+    if (!e) {
+      e = cachedValue<PlanView | null>(() => endpointsApi.plan(slug), null, planFailure);
+      entries.set(slug, e);
     }
-    const read = (async () => {
-      try {
-        plans.value[slug] = await endpointsApi.plan(slug);
-      } catch (e) {
-        if (loud) error.value = errorMessage(e);
-      } finally {
-        if (loud) loading.value = false;
-        inFlight.delete(slug);
-      }
-    })();
-    inFlight.set(slug, read);
-    return read;
+    return e;
   }
 
-  registerList("endpointPlan", () => {
-    for (const slug of Object.keys(plans.value)) void fetchPlan(slug);
+  /** Always re-reads, one request per slug at a time. `force`: a screen that shows this plan's
+   * error — a transient failure shows too, even over a plan already held. */
+  function fetchPlan(slug: string, force = false): Promise<void> {
+    return entry(slug).fetch(force ? "force" : "mount");
+  }
+
+  const plans = computed(() => {
+    const out: Record<string, PlanView> = {};
+    for (const [slug, e] of entries) if (e.data.value) out[slug] = e.data.value;
+    return out;
+  });
+  const loading = computed(() => [...entries.values()].some((e) => e.loading.value));
+
+  function planLoading(slug: string): boolean {
+    return entries.get(slug)?.loading.value ?? false;
+  }
+  function planError(slug: string): string | null {
+    return entries.get(slug)?.error.value ?? null;
+  }
+
+  // An endpoint that left the list (deleted here or elsewhere) takes its plan with it — `sync`, so
+  // the removal's own invalidation already skips it.
+  const endpoints = useEndpointsStore();
+  watch(
+    () => endpoints.items,
+    (next, prev) => {
+      const live = new Set(next.map((ep) => ep.slug));
+      for (const ep of prev) if (!live.has(ep.slug)) entries.get(ep.slug)?.retire("endpoint not found");
+    },
+    { flush: "sync" },
+  );
+
+  registerList("endpointPlan", (reason: RefreshReason) => {
+    for (const e of entries.values()) e.invalidate(reason);
   });
 
-  return { plans, loading, error, fetchPlan };
+  return { plans, loading, planLoading, planError, fetchPlan };
 });

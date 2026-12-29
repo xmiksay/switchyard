@@ -3,7 +3,7 @@
 // admin's; everyone reads them.
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { errorMessage, hooksApi } from "@/api";
+import { hooksApi } from "@/api";
 import type { HookView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -13,24 +13,14 @@ import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import { writeButtonClass } from "@/lib/formStyle";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const router = useRouter();
 const hooks = ref<HookView[]>([]);
-const loading = ref(true);
-const error = ref<string | null>(null);
-
-async function load(): Promise<void> {
-  loading.value = true;
-  error.value = null;
-  try {
-    hooks.value = await hooksApi.list();
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    loading.value = false;
-  }
-}
-onMounted(load);
+const { loading, error, load } = useLatestLoad(() => hooksApi.list(), (v) => (hooks.value = v), { loading: true });
+useRefreshOnReturn(() => load(true));
+onMounted(() => load());
 
 const columns: Column[] = [
   { key: "slug", label: "slug" },

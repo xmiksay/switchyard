@@ -28,6 +28,7 @@ const TARGET_PATHS: Record<ToolView["target_kind"], string> = {
 };
 const store = useEndpointPlanStore();
 const plan = computed(() => store.plans[props.slug] ?? null);
+const error = computed(() => store.planError(props.slug));
 
 function load(): void {
   store.fetchPlan(props.slug, true);
@@ -36,8 +37,8 @@ onMounted(load);
 </script>
 
 <template>
-  <LoadingState v-if="store.loading && !plan" label="resolving plan" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="load" />
+  <LoadingState v-if="store.planLoading(props.slug) && !plan" label="resolving plan" />
+  <ErrorState v-else-if="error" :message="error" @retry="load" />
   <div v-else-if="plan">
     <PageHeader
       :title="`${plan.slug} — plan`"

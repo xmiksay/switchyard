@@ -15,11 +15,12 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
 import { mayWriteVar, updatedByLabel } from "@/lib/vars";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
 const vars = ref<VarView[]>([]);
-const loading = ref(true);
 const errors = ref<string[]>([]);
 const showForm = ref(false);
 const name = ref("");
@@ -27,17 +28,12 @@ const value = ref("");
 const scope = ref<ScopeKind>("personal");
 const busy = ref<string | null>(null);
 
-async function load(): Promise<void> {
-  loading.value = true;
-  try {
-    vars.value = await varsApi.list();
-  } catch (e) {
-    errors.value = errorMessages(e);
-  } finally {
-    loading.value = false;
-  }
-}
-onMounted(load);
+const { loading, load } = useLatestLoad(() => varsApi.list(), (v) => (vars.value = v), {
+  loading: true,
+  onError: (e) => (errors.value = errorMessages(e)),
+});
+onMounted(() => load());
+useRefreshOnReturn(() => load(true));
 
 function mayWrite(v: VarView): boolean {
   return mayWriteVar(session.me, v);

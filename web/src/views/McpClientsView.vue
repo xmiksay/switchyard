@@ -11,22 +11,12 @@ import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import { dangerButtonClass } from "@/lib/formStyle";
+import { useLatestLoad } from "@/composables/useLatestLoad";
+import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 
 const grants = ref<GrantView[]>([]);
-const loading = ref(true);
-const error = ref<string | null>(null);
-
-async function load(): Promise<void> {
-  loading.value = true;
-  error.value = null;
-  try {
-    grants.value = await grantsApi.listMcp();
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    loading.value = false;
-  }
-}
+const { loading, error, load } = useLatestLoad(() => grantsApi.listMcp(), (v) => (grants.value = v), { loading: true });
+useRefreshOnReturn(() => load(true));
 
 async function revoke(id: string): Promise<void> {
   try {
@@ -37,7 +27,7 @@ async function revoke(id: string): Promise<void> {
   }
 }
 
-onMounted(load);
+onMounted(() => load());
 
 const columns: Column[] = [
   { key: "client_name", label: "client" },
