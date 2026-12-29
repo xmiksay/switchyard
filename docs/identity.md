@@ -178,6 +178,12 @@ Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je d
 5. **Konec:** revoke MCP grantu v UI smaže jeho refresh token. Selhání obnovy v IdP (zrušení,
    Conditional Access, expirace) ukončí delegaci (`delegation_expired`) a MCP klient dostane
    401 s výzvou k novému přihlášení.
+6. **Jednorázovost (#73):** kód i refresh token vymění vždy právě jeden požadavek
+   (`store::oauth_redeem`, podmíněný `UPDATE … RETURNING` v transakci s vložením nového páru).
+   Opakovaný kód zneplatní rodinu tokenů, kterou vydal (`oauth_codes.family_id`, m0022),
+   opakovaný či prohraný refresh celou svou rodinu. Pořadí zámků: advisory zámek rodiny →
+   uživatel `FOR SHARE` (zakázaný uživatel nedostane nic, `user disable` počká) → grant
+   `FOR KEY SHARE` → řádky. Oba granty vyžadují `client_id` veřejného klienta a cizí odmítnou.
 
 ---
 
