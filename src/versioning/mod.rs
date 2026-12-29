@@ -42,7 +42,8 @@ use crate::store::{Conn, Stores};
 /// Materializes `versions` into `stores`' transaction and checks the space that results
 /// ([`problems::space_problems`]). Only a problem the change **introduces** refuses it (issue #52):
 /// one the current space already has — a read endpoint listing a script m0018 made `write` — keeps
-/// failing to plan, but blocks neither an unrelated change nor a partial fix. The caller commits
+/// failing to plan, but blocks neither an unrelated change nor a fix. A different error on an
+/// object that already fails is a new problem ([`problems::Problems`]). The caller commits
 /// (an approval) or rolls back (a draft check). Every new problem found, as messages.
 pub(crate) async fn check<C: Conn>(
     stores: &Stores<C>,
@@ -61,7 +62,7 @@ pub(crate) async fn check<C: Conn>(
     }
     sp.rollback().await.map_err(|e| fail(&e))?;
     let before = problems::space_problems(stores).await?;
-    let new = problems::introduced(before, after);
+    let new = problems::introduced(&before, &after);
     if !new.is_empty() {
         return Err(new);
     }

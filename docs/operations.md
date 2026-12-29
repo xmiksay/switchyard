@@ -205,5 +205,9 @@ jde opravovat po jednom.
    Schválit v Changes. Osobní endpointy opravuje jejich vlastník stejně (bez schválení).
 3. **Ověřit:** po restartu už log žádné `space definition does not check` nemá.
 
+Endpoint se stropem `read`, který vnořuje jiný endpoint, už jeho tooly `write` neukazuje; má-li
+na takový tool alias, neprojde plánem (`UnknownAliasTarget`), dokud se alias neodstraní nebo
+se strop nezvýší na `write`.
+
 Sdílené packy z doby před #52 se stejného důvodu neimportují, dokud jejich skripty pod endpointy
 `read` nedostanou `access: read` (pack formát zůstává 2).

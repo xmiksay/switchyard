@@ -90,10 +90,7 @@ pub(crate) fn describe(plan: &EndpointPlan, tool: &PlannedTool) -> String {
             .method(instance, method)
             .map(|(_, planned)| {
                 planned.api_call.description.clone().unwrap_or_else(|| {
-                    let access = match planned.api_call.access {
-                        Access::Read => "read",
-                        Access::Write => "write",
-                    };
+                    let access = planned.api_call.access.as_str();
                     format!(
                         "{} {} ({access} api call on {} via {instance})",
                         planned.api_call.method,

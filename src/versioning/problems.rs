@@ -2,18 +2,17 @@
 //! definition and a plan for every space endpoint, command and agent — keyed, so a check can
 //! tell a problem a change introduces from one the space already had ([`introduced`]).
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use crate::model::{EndpointItem, Scope};
 use crate::resolve::ResolveError;
 use crate::store::{Conn, Stores};
 
-/// Every problem, by a stable key → its message. A pack rule's key is its message (it names the
-/// object and the item, and the pack check reports every one). A plan stops at its first error,
-/// so a plan failure is keyed by the object (`endpoint "x"`): an object that already failed to
-/// plan still does — a partial fix may surface its next error — and it stays unserved until it
-/// plans again, which a later change then has to make it do.
-pub type Problems = BTreeMap<String, String>;
+/// Every problem, as its message — the object and what is wrong with it (a pack rule names the
+/// object and the item; a plan failure is `endpoint "x": <its first error>`). A problem is the
+/// same only when its message is: a change that gives an object that already fails to plan a
+/// different first error introduces that error, so it is refused, not approved unseen.
+pub type Problems = BTreeSet<String>;
 
 /// The space's problems in `stores`. `Err` only when the definitions cannot be read.
 pub async fn space_problems<C: Conn>(stores: &Stores<C>) -> Result<Problems, Vec<String>> {
@@ -23,13 +22,12 @@ pub async fn space_problems<C: Conn>(stores: &Stores<C>) -> Result<Problems, Vec
         .await
         .map_err(|e| store(&e))?
     {
-        out.insert(message.clone(), message);
+        out.insert(message);
     }
     let mut plan_failed = |key: String, err: ResolveError| match err {
         ResolveError::Store(e) => Err(vec![e]),
         err => {
-            let message = format!("{key}: {err}");
-            out.insert(key, message);
+            out.insert(format!("{key}: {err}"));
             Ok(())
         }
     };
@@ -73,12 +71,8 @@ pub async fn space_problems<C: Conn>(stores: &Stores<C>) -> Result<Problems, Vec
 }
 
 /// The messages of the problems in `after` that `before` did not have.
-pub fn introduced(before: Problems, after: Problems) -> Vec<String> {
-    after
-        .into_iter()
-        .filter(|(key, _)| !before.contains_key(key))
-        .map(|(_, message)| message)
-        .collect()
+pub fn introduced(before: &Problems, after: &Problems) -> Vec<String> {
+    after.difference(before).cloned().collect()
 }
 
 /// Logs every problem the space has right now — at startup, so an operator finds what an upgrade
@@ -88,7 +82,7 @@ pub fn introduced(before: Problems, after: Problems) -> Vec<String> {
 pub async fn warn_space_problems<C: Conn>(stores: &Stores<C>) {
     match space_problems(stores).await {
         Ok(problems) => {
-            for message in problems.values() {
+            for message in &problems {
                 tracing::warn!(%message, "space definition does not check; fix it in a change set");
             }
         }
@@ -100,25 +94,37 @@ pub async fn warn_space_problems<C: Conn>(stores: &Stores<C>) {
 mod tests {
     use super::*;
 
-    fn problems(keys: &[&str]) -> Problems {
-        keys.iter()
-            .map(|k| ((*k).to_owned(), format!("{k}: msg")))
-            .collect()
+    fn problems(messages: &[&str]) -> Problems {
+        messages.iter().map(|m| (*m).to_owned()).collect()
     }
 
     /// Issue #52: only what the change added counts; a fix, partial or whole, adds nothing.
     #[test]
     fn only_introduced_problems_count() {
-        let before = problems(&["endpoint \"a\"", "endpoint \"b\""]);
-        assert!(introduced(before.clone(), problems(&["endpoint \"b\""])).is_empty());
-        assert!(introduced(before.clone(), before.clone()).is_empty());
+        let before = problems(&["endpoint \"a\": x", "endpoint \"b\": x"]);
+        assert!(introduced(&before, &problems(&["endpoint \"b\": x"])).is_empty());
+        assert!(introduced(&before, &before).is_empty());
         assert_eq!(
-            introduced(before, problems(&["endpoint \"a\"", "endpoint \"c\""])),
-            vec!["endpoint \"c\": msg".to_owned()]
+            introduced(
+                &before,
+                &problems(&["endpoint \"a\": x", "endpoint \"c\": x"])
+            ),
+            vec!["endpoint \"c\": x".to_owned()]
         );
         assert_eq!(
-            introduced(Problems::new(), problems(&["x"])),
-            vec!["x: msg".to_owned()]
+            introduced(&Problems::new(), &problems(&["x"])),
+            vec!["x".to_owned()]
+        );
+    }
+
+    /// A different error on an object that already fails to plan is a new problem.
+    #[test]
+    fn a_different_error_on_a_broken_object_counts() {
+        let before = problems(&["endpoint \"a\": lists a write script"]);
+        let after = problems(&["endpoint \"a\": nests a broken endpoint"]);
+        assert_eq!(
+            introduced(&before, &after),
+            vec!["endpoint \"a\": nests a broken endpoint".to_owned()]
         );
     }
 }

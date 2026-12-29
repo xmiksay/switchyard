@@ -86,7 +86,7 @@ pub(super) fn build_tools(
         for t in &child.tools {
             // Issue #52: the ceiling applies to every tool kind. A nested endpoint contributes a
             // set, like an instance: a tool of it above this ceiling is not a tool here (and an
-            // alias over it is a dead name, as over a method above the ceiling).
+            // alias over it fails the plan with `UnknownAliasTarget`, as over a method above it).
             if child.target_access(&t.target) > endpoint.write_ceiling {
                 continue;
             }

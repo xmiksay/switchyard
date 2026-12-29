@@ -1,7 +1,8 @@
 //! Issue #52, the upgrade: m0018 makes every existing script `write`, so a `read` endpoint listing
 //! one stops planning. Save and approval refuse only a problem the change **introduces**: an
 //! unrelated change and a fix of one of two broken endpoints go through, a new break does not —
-//! in the space (`versioning::check`) and in a personal scope (`validate_change`).
+//! in the space (`versioning::check`) and in a personal scope (`validate_change`). A different
+//! error on an endpoint that already fails is a new one.
 
 use crate::common::versions;
 use crate::nested_support::{self, endpoint, slug};
@@ -67,10 +68,13 @@ async fn the_space_is_fixed_one_endpoint_at_a_time() -> Result<()> {
     upgrade(&w, &["s1", "s2"]).await?;
     assert!(!plans(&w, Scope::Space, "e1").await?);
     assert!(!plans(&w, Scope::Space, "e2").await?);
-    // What the startup warning logs: one plan failure per broken endpoint, keyed by it.
+    // What the startup warning logs: one plan failure per broken endpoint, naming it.
     let problems = space_problems(&w.stores).await.expect("readable");
-    for key in [r#"endpoint "e1""#, r#"endpoint "e2""#] {
-        assert!(problems.contains_key(key), "{key} not in {problems:?}");
+    for key in [r#"endpoint "e1": "#, r#"endpoint "e2": "#] {
+        assert!(
+            problems.iter().any(|m| m.starts_with(key)),
+            "{key} not in {problems:?}"
+        );
     }
 
     // An unrelated change goes through.
@@ -116,6 +120,53 @@ async fn the_space_is_fixed_one_endpoint_at_a_time() -> Result<()> {
     assert!(plans(&w, Scope::Space, "e2").await?);
     let problems = space_problems(&w.stores).await.expect("readable");
     assert!(problems.is_empty(), "{problems:?}");
+    w.db.teardown().await
+}
+
+/// A different plan error on an endpoint that already fails to plan is a new problem: an `e1`
+/// that lists a `write` script, changed to nest `e2` (broken the same way) first, now fails on
+/// `e2` — refused with 422, not approved unseen. No pack rule changes, only the plan's error.
+#[tokio::test]
+async fn a_different_error_on_a_broken_endpoint_is_refused() -> Result<()> {
+    let w = nested_support::world(&[]).await?;
+    let e = |name: &str, s: &str| endpoint(Scope::Space, name, vec![EndpointItem::Script(slug(s))]);
+    versions::put(
+        &w.stores,
+        w.admin_id,
+        vec![
+            versions::script(&script(Scope::Space, "s1", Access::Read)),
+            versions::script(&script(Scope::Space, "s2", Access::Read)),
+            versions::endpoint(&e("e1", "s1")),
+            versions::endpoint(&e("e2", "s2")),
+        ],
+    )
+    .await?;
+    upgrade(&w, &["s1", "s2"]).await?;
+    let before = space_problems(&w.stores).await.expect("readable");
+
+    let (_, cookie) = w.cookie(&["member", "admin"]).await?;
+    let (status, body) = w
+        .json(
+            Method::PUT,
+            "/api/endpoints/e1?apply=true",
+            None,
+            Some(&cookie),
+            Some(
+                json!({"slug": "e1", "scope": "space", "write_ceiling": "read",
+                        "items": [{"endpoint": "e2"}, {"script": "s1"}]}),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    let text = body.to_string();
+    assert!(
+        text.contains(r#"endpoint \"e1\": endpoint \"e2\""#),
+        "the plan error: {body:?}"
+    );
+    // No pack rule (`endpoints.e1: …`) is new: before, keyed by the object alone, this passed.
+    assert!(!text.contains("endpoints.e1"), "{body:?}");
+    // Nothing changed: the space has exactly the problems it had.
+    assert_eq!(space_problems(&w.stores).await.expect("readable"), before);
     w.db.teardown().await
 }
 
