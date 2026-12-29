@@ -153,7 +153,7 @@ v [`examples/k8s/`](../examples/k8s/):
   leasy s credentials tečou clusterem nešifrovaně a chrání je NetworkPolicy),
   `SY_K8S_IMAGE_PULL_SECRETS`, `SY_K8S_JOB_SERVICE_ACCOUNT`, mimo cluster
   `SY_K8S_API_URL`/`_TOKEN_FILE`/`_CA_FILE`. URL v `SY_BASE_URL`, `SY_OIDC_ISSUER`,
-  `SY_RUNNER_SERVER`, `SY_K8S_SERVER_URL` a `SY_K8S_API_URL` nesmí nést `user:password@` (logují
+  `SY_RUNNER_SERVER`, `SY_K8S_SERVER_URL` a `SY_K8S_API_URL` nesmí obsahovat `@` (tedy ani `user:password@`; logují
   se) — start ji odmítne.
 - **Jediná instance:** Joby spravuje leader. Restart ukončí runy na podech `interrupted` a
   reconcile nového leadera smaže jejich Joby (do 60 s).

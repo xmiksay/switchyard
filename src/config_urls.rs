@@ -23,18 +23,15 @@ pub fn is_tls_or_loopback(raw: &str) -> bool {
 
 /// Refuses a URL carrying `user:password@`: the settings this guards are plain `String`/`Url`
 /// fields, logged and `Debug`-printed, so a credential in one would be printed with it. The error
-/// names only the variable, never the value. Judged by the WHATWG parse the connection itself
-/// uses (it reads `https:u:pw@h` and `https:/u:pw@h` as userinfo too). A value that does not parse
-/// is refused if it holds an `@` anywhere: a password with an unencoded `/`, `?` or `#` is exactly
-/// what breaks the parse (`https://u:pa/ss@h` reads `pa` as the port), so no textual guess at
-/// where its authority ends can be trusted. Without an `@` it carries no userinfo either way.
+/// names only the variable, never the value. Any `@` anywhere is refused, whatever the parse says:
+/// a password with an unencoded `/`, `?` or `#` hides its userinfo from the parser
+/// (`https://u:12/pw@h` parses as host `u`, port 12, path `/pw@h`), and an `@` has no legitimate
+/// use in a base, issuer, server or API URL. The parsed username/password check catches the rest.
 pub(crate) fn refuse_userinfo(key: &str, raw: &str) -> Result<()> {
-    let has_userinfo = match url::Url::parse(raw) {
-        Ok(u) => !u.username().is_empty() || u.password().is_some(),
-        Err(_) => raw.contains('@'),
-    };
-    if has_userinfo {
-        bail!("{key} must not carry credentials (user:password@)");
+    let parsed_userinfo =
+        url::Url::parse(raw).is_ok_and(|u| !u.username().is_empty() || u.password().is_some());
+    if raw.contains('@') || parsed_userinfo {
+        bail!("{key} must not contain an `@` or carry credentials (user:password@)");
     }
     Ok(())
 }
@@ -42,16 +39,18 @@ pub(crate) fn refuse_userinfo(key: &str, raw: &str) -> Result<()> {
 /// What [`redact_db_url`] prints for a value it cannot prove safe to show.
 const NOT_A_URL: &str = "<not a URL, redacted>";
 
-/// Query parameters libpq reads a secret from.
-const SECRET_PARAMS: &[&str] = &["password", "sslpassword"];
-
-/// A database URL for a log line or error context: the password (`scheme://user:password@…`, and
-/// the `password=` / `sslpassword=` query parameters libpq also reads) replaced with `***`.
+/// A database URL for a log line or error context, rebuilt only from parts that cannot hold a
+/// secret: `scheme://`, the username (with `:***` when a password is present), host, port and
+/// path. A query or fragment is never printed (libpq reads `password=` / `sslpassword=` from it,
+/// and an unencoded `#` or `&` in such a password splits it): it shows as `?<redacted>`.
 /// Fail-safe: a value that does not parse is replaced whole, and so is one with an `@` left
 /// anywhere but the userinfo separator — that is a password with an unencoded `/`, `?` or `#`
 /// the parser did not read as one (`postgres://u:12/ab@h` parses as port 12, path `/ab@h`).
+/// A multi-host (`postgres://h1,h2/d`) or socket-directory DSN (`postgres:///d?host=/run`, a
+/// `host=… password=…` keyword string) does not survive this and logs as `<not a URL, redacted>`
+/// or without its query.
 pub fn redact_db_url(raw: &str) -> String {
-    let Ok(mut u) = url::Url::parse(raw) else {
+    let Ok(u) = url::Url::parse(raw) else {
         return NOT_A_URL.to_owned();
     };
     let stray_at = [Some(u.path()), u.query(), u.fragment()]
@@ -61,31 +60,26 @@ pub fn redact_db_url(raw: &str) -> String {
     if stray_at {
         return format!("{}://<redacted>", u.scheme());
     }
-    if u.password().is_some() && u.set_password(Some("***")).is_err() {
+    let Some(host) = u.host_str() else {
         return NOT_A_URL.to_owned();
+    };
+    let mut out = format!("{}://", u.scheme());
+    if !u.username().is_empty() || u.password().is_some() {
+        out.push_str(u.username());
+        if u.password().is_some() {
+            out.push_str(":***");
+        }
+        out.push('@');
     }
-    if let Some(query) = u.query().map(redact_query) {
-        u.set_query(Some(&query));
+    out.push_str(host);
+    if let Some(port) = u.port() {
+        out.push_str(&format!(":{port}"));
     }
-    u.into()
-}
-
-/// `query` with the value of every [`SECRET_PARAMS`] key (matched case-insensitively, also when
-/// percent-encoded) replaced by `***`.
-fn redact_query(query: &str) -> String {
-    query
-        .split('&')
-        .map(|p| match p.split_once('=') {
-            Some((k, _)) if is_secret_param(k) => format!("{k}=***"),
-            _ => p.to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join("&")
-}
-
-fn is_secret_param(key: &str) -> bool {
-    let key = percent_encoding::percent_decode_str(key).decode_utf8_lossy();
-    SECRET_PARAMS.iter().any(|s| key.eq_ignore_ascii_case(s))
+    out.push_str(u.path());
+    if u.query().is_some() || u.fragment().is_some() {
+        out.push_str("?<redacted>");
+    }
+    out
 }
 
 #[cfg(test)]
@@ -107,7 +101,7 @@ mod tests {
         let r = redact_db_url("postgres://u:p@ss@h/d");
         assert_eq!(r, "postgres://u:***@h/d");
         let r = redact_db_url("postgres://h/d?sslmode=require&password=hunter2");
-        assert_eq!(r, "postgres://h/d?sslmode=require&password=***");
+        assert_eq!(r, "postgres://h/d?<redacted>");
         assert!(!redact_db_url("postgres://u:hunter2@h/d?PASSWORD=hunter2").contains("hunter2"));
     }
 
@@ -140,6 +134,9 @@ mod tests {
             "postgres://db/sy?sslpassword=hunter2",
             "postgres://db/sy?Pass%77ord=hunter2",
             "host=db user=sy password=hunter2",
+            "postgres://sy@db/sy?password=ab#hunter2",
+            "postgres://sy@db/sy?password=ab&hunter2",
+            "postgres://db/sy#hunter2",
         ] {
             let r = redact_db_url(raw);
             assert!(!r.contains("hunter2"), "{raw} -> {r}");
@@ -149,8 +146,8 @@ mod tests {
             "postgres://sy:***@db/sy"
         );
         assert_eq!(
-            redact_db_url("postgres://db/sy?sslmode=require&sslpassword=x"),
-            "postgres://db/sy?sslmode=require&sslpassword=***"
+            redact_db_url("postgres://sy@db/sy?password=ab#hunter2"),
+            "postgres://sy@db/sy?<redacted>"
         );
     }
 
@@ -169,7 +166,6 @@ mod tests {
         let err = refuse_userinfo("SY_X", "https://u:hunter2@h/p").unwrap_err();
         assert!(!err.to_string().contains("hunter2"));
         assert!(refuse_userinfo("SY_X", "https://u@h").is_err());
-        assert!(refuse_userinfo("SY_X", "https://h/p?q=a@b").is_ok());
         assert!(refuse_userinfo("SY_X", "https://h:8443/").is_ok());
         // WHATWG parsing (what `url::Url` and so the connection uses) reads these as userinfo too.
         for raw in [
@@ -183,14 +179,18 @@ mod tests {
     }
 
     #[test]
-    fn an_unparseable_value_with_an_at_sign_is_refused() {
-        // A delimiter in the password breaks the parse (`pa` read as the port); no text guess.
+    fn any_at_sign_is_refused() {
+        // A delimiter in the password hides it from the parser (`12` read as the port).
         for raw in [
             "https://u:pa/hunter2@h",
             "https://u:pa?hunter2@h",
             "https://u:pa#hunter2@h",
             "https:u:hunter2@h:99999",
             "https://h:99999/?q=a@b",
+            "https://u:12/hunter2@h",
+            "https://u:12?hunter2@h",
+            "https://u:12#hunter2@h",
+            "https://h/p?q=a@b",
         ] {
             let err = refuse_userinfo("SY_X", raw).expect_err(raw);
             assert!(!format!("{err:#}").contains("hunter2"), "{raw}");

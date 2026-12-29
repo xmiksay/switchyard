@@ -4,13 +4,19 @@
 //! [`Secret`] makes that a compile-time property rather than a discipline to remember: it has no
 //! `Debug` (a hand-written one prints only `Secret(<redacted>)`), no `Display`, no `Serialize`,
 //! and no `Deref<Target = str>` — there is no expression that turns a `Secret` into a `String`
-//! or `&str` by accident. There are three deliberate, `pub(crate)` exits. Two go toward the
-//! network and write straight into an `http::HeaderValue` marked `set_sensitive(true)`, so even
-//! `http`'s own `Debug` for a `HeaderMap` redacts it downstream (see `http::redact` for the rest
-//! of I4): [`Secret::into_header_value`] for an instance's token, and
-//! [`Secret::into_basic_auth_header`] for a client secret at a token endpoint. The third is
-//! [`Secret::expose_for_token_request`]: a refresh token, an OBO assertion or an RFC 8693
-//! subject token going into a token-endpoint form body (`server::oidc`, `credential::exchange`). Persistence has no exit at all:
+//! or `&str` by accident. Every exit is deliberate, `pub(crate)` and named for its one use.
+//! Three go toward the network and write straight into a value with no `Display` — an
+//! `http::HeaderValue` marked `set_sensitive(true)`, so even `http`'s own `Debug` for a
+//! `HeaderMap` redacts it downstream (see `http::redact` for the rest of I4), or a
+//! `http::PathPrefix`: [`Secret::into_header_value`] for an instance's token,
+//! [`Secret::into_basic_auth_header`] for a client secret at a token endpoint and
+//! [`Secret::into_path_prefix`] for a token in the path. The others yield the raw value to a
+//! single consumer: [`Secret::expose_for_token_request`] (a refresh token, an OBO assertion or an
+//! RFC 8693 subject token going into a token-endpoint form body), [`Secret::expose_for_process`]
+//! (a command's or agent's environment and the output mask), [`Secret::expose_for_connection`]
+//! (`DATABASE_URL` to the driver), [`Secret::expose_for_hashing`] (a local password into its KDF)
+//! and [`Secret::expose_for_signature`] (an HMAC key or the token a presented one is compared against);
+//! [`Secret::is_empty`] reveals only emptiness. Persistence has no exit at all:
 //! [`SecretBackend::seal`] encrypts inside this module, so a stored secret never becomes a `String`.
 //!
 //! `tests/ui/` holds the `trybuild` compile-fail cases that pin this down:
@@ -137,7 +143,7 @@ impl Secret {
         self.0.as_bytes()
     }
 
-    /// The one exit from this type: renders `template` into a sensitive `http::HeaderValue` with
+    /// Renders `template` into a sensitive `http::HeaderValue` with
     /// the credential substituted in.
     ///
     /// `{token}` is replaced by the credential wherever it appears; a template with no `{token}`
