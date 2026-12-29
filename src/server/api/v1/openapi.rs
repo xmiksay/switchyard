@@ -44,7 +44,7 @@ pub(crate) fn build(plan: &EndpointPlan, who: &Principal, base_url: &str) -> Val
                     "summary": tool.name,
                     "description": describe_tool(plan, tool),
                     // The declared access (issue #52), as MCP's readOnlyHint has it.
-                    "x-access": crate::store::access_to_str(plan.target_access(&tool.target)),
+                    "x-access": plan.target_access(&tool.target).as_str(),
                     "parameters": [wait_parameter()],
                     "requestBody": {
                         "required": false,

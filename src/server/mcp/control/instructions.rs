@@ -32,8 +32,8 @@ an endpoint that lists it.
 - **endpoint** — an explicit list of `items` (`{\"instance\": ..}` exposes every method of \
 the instance as a tool; `{\"script\": ..}` and `{\"command\": ..}` one tool each; \
 `{\"skill\": ..}` an MCP prompt; `{\"endpoint\": ..}` nests another endpoint) at \
-`/mcp/{that endpoint's slug}`, plus a write ceiling (methods above it are not tools; a script or \
-command declared above it is refused) and a budget.
+`/mcp/{that endpoint's slug}`, plus a write ceiling (methods and nested endpoints' tools above it \
+are not tools; a script or command declared above it is refused) and a budget.
 
 A script or command **declares** its `access`: `write` (the default) or `read`, a claim the \
 approver checks against its code. An agent is always a write. A run of a `read` script dispatches \

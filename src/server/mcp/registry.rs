@@ -20,14 +20,16 @@ pub const LIST_TOOLS_NAME: &str = "list_tools";
 /// The full `tools/list` payload: every tool `plan`'s tag selection produced, plus the two
 /// synthetic dispatcher tools every endpoint exposes.
 pub fn tool_list(plan: &EndpointPlan, who: &crate::authz::Principal) -> Value {
+    // `invoke` reaches every tool listed: read-only exactly when all of them are.
+    let mut all_read = true;
     let mut tools: Vec<Value> = plan
         .visible_tools(who)
-        .map(|tool| tool_descriptor(plan, tool))
+        .map(|tool| {
+            let read = plan.target_access(&tool.target) == Access::Read;
+            all_read &= read;
+            tool_descriptor(plan, tool, read)
+        })
         .collect();
-    // `invoke` reaches every tool above: read-only exactly when all of them are.
-    let all_read = plan
-        .visible_tools(who)
-        .all(|t| plan.target_access(&t.target) == Access::Read);
     let mut invoke = invoke_descriptor();
     invoke["annotations"] = read_only_hint(all_read);
     tools.push(invoke);
@@ -41,12 +43,12 @@ fn read_only_hint(read_only: bool) -> Value {
     json!({ "readOnlyHint": read_only })
 }
 
-fn tool_descriptor(plan: &EndpointPlan, tool: &PlannedTool) -> Value {
+fn tool_descriptor(plan: &EndpointPlan, tool: &PlannedTool, read_only: bool) -> Value {
     let mut d = json!({
         "name": tool.name,
         "description": describe(plan, tool),
         "inputSchema": tool.input_schema,
-        "annotations": read_only_hint(plan.target_access(&tool.target) == Access::Read),
+        "annotations": read_only_hint(read_only),
     });
     if let Some(schema) = output_schema(plan, &tool.target) {
         d["outputSchema"] = schema.clone();

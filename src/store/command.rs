@@ -268,7 +268,7 @@ fn to_active_model(c: &CommandDef, id: Uuid, version_id: Option<Uuid>) -> comman
         max_output_bytes: Set(c.max_output_bytes.min(i32::MAX as u32) as i32),
         setup: Set(serde_json::to_value(&c.setup).unwrap_or_else(|_| serde_json::json!([]))),
         output_schema: Set(c.output_schema.clone()),
-        access: Set(crate::store::access_to_str(c.access).to_owned()),
+        access: Set(c.access.as_str().to_owned()),
         state: Set(serde_json::to_value(&c.state).unwrap_or_else(|_| serde_json::json!({}))),
         ..Default::default()
     }

@@ -184,3 +184,26 @@ se zakládají nově.
 **Přijaté riziko:** agent smí komentovat kdekoli, kam token dosáhne. Proto token jen na
 vybraná repa. Co agenta spustí, rozhoduje mapování v handleru, ne autor události; vlastní bot je
 ignorován (ochrana proti smyčce), dedupe hooku řeší opakované doručení.
+
+## 9. Upgrade na deklarovaný přístup (#52)
+
+Migrace m0018 dá každému existujícímu skriptu i commandu `access: write` (nic se nepovyšuje
+samo — `read` je tvrzení autora, které schvaluje approver). Endpoint se stropem `read`, který
+uvádí skript (nebo command), proto po upgradu **neprojde plánem a jeho tooly se neservírují**,
+dokud se neopraví. Ostatní změny to neblokuje: uložení i schválení odmítá jen problémy, které
+změna přináší ([Rozhodnutí #52](approvals.md#deklarovaný-přístup-52)), takže rozbité endpointy
+jde opravovat po jednom.
+
+1. **Najít rozbité endpointy:** server je při startu vypíše do logu (`WARN … space definition
+   does not check; fix it in a change set`, jedna řádka na problém, např. `endpoint "x": endpoint
+   "x" lists script "y", which is declared write; …`). V UI je ukáže náhled plánu endpointu
+   (Endpoints → endpoint → plán, chyba `above_ceiling`); přes API `GET
+   /api/endpoints/{slug}/plan`.
+2. **Opravit každý:** skript, který jen čte, dostane `access: read` (approver ověří zdroj — skript
+   `read` nesmí volat metodu, command ani tool `write` ani agenta; runtime to odmítne
+   `not_declared`), nebo endpoint dostane `write_ceiling: write`, pokud má opravdu zapisovat.
+   Schválit v Changes. Osobní endpointy opravuje jejich vlastník stejně (bez schválení).
+3. **Ověřit:** po restartu už log žádné `space definition does not check` nemá.
+
+Sdílené packy z doby před #52 se stejného důvodu neimportují, dokud jejich skripty pod endpointy
+`read` nedostanou `access: read` (pack formát zůstává 2).

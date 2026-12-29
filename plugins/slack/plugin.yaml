@@ -2,7 +2,7 @@
 # deliveries (signed with a timestamp; the URL handshake is answered after verification,
 # Rozhodnutí 5/O2) and normalize them.
 plugin: slack
-version: 1.0.1
+version: 1.1.0
 description: Slack Web API (post a message, read a channel's history), Events API webhooks and event normalization.
 setup: |
   1. Create a Slack app with the bot scopes chat:write and channels:history, install it into
@@ -107,6 +107,7 @@ pack:
         - {name: text, location: local, type: string, required: true, position: 1}
         - {name: thread, location: local, type: string, position: 2}
     slack-normalize:
+      access: read
       description: >-
         Turns a slack-events delivery (event() as JSON text) into
         #{type, user, channel, text, thread, ts}.

@@ -156,7 +156,10 @@ A command **declares** `access: read | write` (absent: `write`). `read` is the a
 that it changes nothing anywhere (`uname`, `df`, `dig`, `ping`, a report) — the approver reads
 the shell and vouches for it; it is in the version hash, so changing it is a reviewed change.
 One ceiling rule: an endpoint with a `read` write ceiling lists only a `read` command (anything
-else is refused on save and approval, `above_ceiling`), and a script declared `read` runs only a
-`read` command — `command()` of a `write` one fails `not_declared`, like a method above the
+else is refused on save and approval with a validation error, `endpoints.<slug>: command "<x>" is
+declared "write", above this endpoint's write_ceiling "read"`; the endpoint's plan fails
+`above_ceiling`, formerly `command_above_ceiling`), and a script declared `read` names only `read`
+commands (refused on save the same way; plan error `read_script_names_write_command`) — and should
+a run reach one anyway, `command()` of a `write` one fails `not_declared`, like a method above the
 ceiling. A `write` script may run either, its manifest being definer rights. The tool's MCP
 `readOnlyHint` is the declaration.

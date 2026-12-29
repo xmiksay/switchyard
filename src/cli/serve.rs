@@ -73,6 +73,7 @@ pub async fn run() -> Result<()> {
     let runs = crate::store::RunStore::new(conn);
     runs_supervisor::interrupt_leftovers(&runs).await;
     triggers::recover(&state.stores()).await;
+    crate::versioning::problems::warn_space_problems(&state.stores()).await;
     drop(runs);
     // The k8s pool joins the hub after the leftovers are interrupted (its reconcile deletes
     // their Jobs); it acts for the leader.

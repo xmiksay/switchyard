@@ -7,7 +7,8 @@
 //! service's own origin is in its allowlist — see that module's own doc for the full list).
 //! Reporting *every* failure in one pass, not just the first, is the entire reason this
 //! revalidates the whole definition set instead of just the one item being written: someone
-//! fixing a form should see everything wrong with it at once.
+//! fixing a form should see everything wrong with it at once. Only the failures the change
+//! *introduces* refuse it, though (issue #52): what the scope already had is not this change's.
 //!
 //! **Authorizations and instance bindings don't go through here** because a pack carries no
 //! authorization at all (see `pack`'s own module doc) — there is nothing in a `Pack` for a
@@ -20,6 +21,8 @@
 //! (a script whose manifest instance just disappeared, an endpoint alias pointing at nothing)
 //! *before* the delete ever reaches the database, as a clean [`crate::server::error::ApiError::Validation`]
 //! rather than a raw foreign-key violation.
+
+use std::collections::BTreeSet;
 
 use crate::model::Scope;
 
@@ -116,12 +119,31 @@ pub async fn validate_change(
     if personal_image && !scope.is_space() {
         return Err(vec![crate::model::runner::PERSONAL_IMAGE.to_owned()]);
     }
-    let (mut pack, broken) = build_full_pack(stores, scope)
+    let (before, broken) = build_full_pack(stores, scope)
         .await
         .map_err(|e| vec![e.to_string()])?;
-    apply_change(&mut pack, change);
-    strip_broken(&mut pack, &broken);
-    crate::pack::validate(&pack).map_err(|errors| errors.iter().map(|e| e.to_string()).collect())
+    let mut after = before.clone();
+    apply_change(&mut after, change);
+    strip_broken(&mut after, &broken);
+    let messages = |pack: &Pack| -> BTreeSet<String> {
+        crate::pack::validate(pack)
+            .err()
+            .map(|errors| errors.iter().map(|e| e.to_string()).collect())
+            .unwrap_or_default()
+    };
+    let problems = messages(&after);
+    if problems.is_empty() {
+        return Ok(());
+    }
+    // Issue #52: only a problem this change introduces refuses it — one the scope already had
+    // (a read endpoint listing a script m0018 made `write`) blocks neither an unrelated change
+    // nor a partial fix. A pack rule's message names its object and item, so it is the key.
+    let mut before = before;
+    strip_broken(&mut before, &broken);
+    crate::pack::snapshot::recompute_tags(&mut before);
+    let existing = messages(&before);
+    let new: Vec<String> = problems.difference(&existing).cloned().collect();
+    if new.is_empty() { Ok(()) } else { Err(new) }
 }
 
 #[cfg(test)]

@@ -26,7 +26,7 @@ fn pack_endpoint_schema() -> Value {
                     "type": "object",
                     "description": "{\"instance\": \"<slug>\"} (every method of the instance), \
                         {\"script\": \"<slug>\"}, {\"endpoint\": \"<slug>\"} (every tool of \
-                        that endpoint, under its own ceiling and aliases), {\"command\": \
+                        that endpoint within this ceiling too, under its aliases), {\"command\": \
                         \"<slug>\"} (a tool) or {\"skill\": \"<slug>\"} (an MCP prompt, not a \
                         tool). A script or command declared above the write ceiling is refused"
                 },

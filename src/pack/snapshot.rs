@@ -164,12 +164,17 @@ pub fn recompute_tags(pack: &mut Pack) {
     pack.tags = tags;
 }
 
-/// Validates every definition `scope` holds right now, as one pack.
-pub async fn validate_scope<C: Conn>(stores: &Stores<C>, scope: Scope) -> Result<(), Vec<String>> {
-    let (mut pack, broken) = build_full_pack(stores, scope)
-        .await
-        .map_err(|e| vec![e.to_string()])?;
+/// Validates every definition `scope` holds right now, as one pack: every problem found, as
+/// messages (empty: valid). `Err` only when the definitions cannot be read.
+pub async fn scope_problems<C: Conn>(
+    stores: &Stores<C>,
+    scope: Scope,
+) -> Result<Vec<String>, StoreError> {
+    let (mut pack, broken) = build_full_pack(stores, scope).await?;
     strip_broken(&mut pack, &broken);
     recompute_tags(&mut pack);
-    super::validate(&pack).map_err(|errors| errors.iter().map(|e| e.to_string()).collect())
+    Ok(super::validate(&pack)
+        .err()
+        .map(|errors| errors.iter().map(|e| e.to_string()).collect())
+        .unwrap_or_default())
 }

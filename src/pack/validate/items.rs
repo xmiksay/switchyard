@@ -175,6 +175,24 @@ pub(super) fn validate_script(
             message: "is declared \"read\" but names agents; an agent is always a write".to_owned(),
         });
     }
+    // Nor a command declared `write` (a missing one is reported where `commands` is checked).
+    if script.access == "read" {
+        for (command, def) in script
+            .commands
+            .iter()
+            .filter_map(|c| pack.commands.get(c).map(|d| (c, d)))
+        {
+            if def.access != "read" {
+                errors.push(ValidationError::Script {
+                    slug: slug.to_owned(),
+                    message: format!(
+                        "is declared \"read\" but its commands names {command:?}, declared {:?}",
+                        def.access
+                    ),
+                });
+            }
+        }
+    }
     if script.v1.callable.is_some() {
         errors.push(ValidationError::Script {
             slug: slug.to_owned(),

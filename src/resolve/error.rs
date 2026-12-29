@@ -119,4 +119,10 @@ pub enum ResolveError {
     /// An agent is always a write: a script declared `read` cannot start one (issue #52).
     #[error("script {script:?} is declared read but names agents; an agent is always a write")]
     ReadScriptNamesAgent { script: String },
+
+    /// A script declared `read` runs no command declared `write` (issue #52).
+    #[error(
+        "script {script:?} is declared read but its commands manifest names {command:?}, which is declared write"
+    )]
+    ReadScriptNamesWriteCommand { script: String, command: String },
 }

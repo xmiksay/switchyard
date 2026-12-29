@@ -251,12 +251,13 @@ Script-facing strana je v [`scripting_commands.md`](scripting_commands.md).
   by ho autor spustil v produkci (B1): `approver`/`admin`, nebo `call` na schválený endpoint,
   který command uvádí. Přímý test-run schváleného commandu (`/api/commands/{slug}/test`) smí
   `approver`/`admin`.
-- **O3 — každý command je zápis** (nahrazeno [deklarovaným přístupem](#deklarovaný-přístup-52):
-  command deklaruje `read`/`write`, výchozí `write`). Endpoint se stropem `read` command neuvede (plán i pack
-  validace to odmítnou); skript pod takovým endpointem ho přes svůj manifest volat smí
-  (definer rights, jako `api()`). Run commandu označí první zápis (`runs.first_write_at`, celý
-  strom) **před spawnem**, fail-closed: neuložená značka = proces se nespustí. Doručení hooku se
-  po commandu nikdy neopakuje — i když command skončil `expired` (konzervativní).
+- **O3 — každý command je zápis — překonáno** [deklarovaným přístupem (#52)](#deklarovaný-přístup-52):
+  command dnes deklaruje `read`/`write` (výchozí `write`) a endpoint se stropem `read` uvede
+  command `read`; skript `read` volá jen command `read`. *Původní znění (neplatí):* endpoint se
+  stropem `read` command neuvede, skript pod ním ho přes manifest volat smí (definer rights).
+  **Platí dál:** run commandu (i `read`) označí první zápis (`runs.first_write_at`, celý strom)
+  **před spawnem**, fail-closed: neuložená značka = proces se nespustí. Doručení hooku se po
+  commandu nikdy neopakuje — i když command skončil `expired` (konzervativní).
 - **`env_from` jen `token` nebo `app`.** `delegated` (token volajícího nemá v procesu co dělat)
   a `none` (není co předat) plán odmítne; kontroluje se při každém draftu (plán každého space
   commandu) i schválení. Pack instance importuje jako `none`, takže command s `env_from` jde
@@ -399,9 +400,19 @@ command nemohl říct, že jen čte.
   nejde).
 - **Hash zůstává.** Obsah verze nese `access` jen když je `read` (chybí = `write`, jako
   `runner.image`), takže žádná schválená verze nemění hash. Pack se chová stejně.
-- **Jedno pravidlo stropu.** Endpoint odmítne skript nebo command deklarovaný nad svým
-  `write_ceiling` (`above_ceiling`; plán, pack validace při uložení i schválení). Metoda nad
-  stropem dál jen není tool. Skript `read`, jehož manifest jmenuje agenta, se odmítne.
+- **Jedno pravidlo stropu pro každý druh toolu.** Endpoint odmítne skript nebo command
+  deklarovaný nad svým `write_ceiling`: při uložení a schválení jako validační chyba packu
+  (`endpoints.<slug>: script "<x>" is declared "write", above this endpoint's write_ceiling
+  "read"`), v plánu jako chyba `above_ceiling` (přejmenováno z `command_above_ceiling`, které
+  platilo jen pro commandy). Metoda nad stropem dál jen není tool; stejně **tool vnořeného
+  endpointu nad stropem není tool rodiče** (vnořený endpoint přispívá množinou jako instance,
+  takže se položka neodmítá, tool se vynechá; alias na takový tool je mrtvé jméno =
+  `unknown_alias_target`, jako alias na metodu nad stropem). Endpoint `read`, který vnoří
+  endpoint `write`, tak nabízí jen jeho tooly `read`; volání vynechaného toolu je `unknown tool`.
+- **Skript `read` nejmenuje nic, co zapisuje:** agenta (pack validace, plán
+  `read_script_names_agent`) ani command deklarovaný `write` (pack validace, plán
+  `read_script_names_write_command`). Runtime to odmítá znovu (níže) — statická kontrola jen
+  odmítne definici, která by jako deklarovaná nikdy neběžela, už při uložení a schválení.
 - **Run toolu `read` nedispatchuje nic `write`:** `api()` na metodu `write`, `command()` commandu
   `write`, `endpoint()` na tool `write` a jakékoli `agent()`/`agent_send()` skončí
   `not_declared` — stejný druh jako metoda nad stropem. `agent_status()` a `state_*` nejsou zápis
@@ -413,7 +424,26 @@ command nemohl říct, že jen čte.
   jen když jsou `read` všechny tooly endpointu, `list_tools` `true`). `destructiveHint` ne.
   OpenAPI operace nese `x-access`, náhled plánu (`/api/endpoints/{slug}/plan`) `access` u toolu.
 - **Konzervativně:** run commandu dál označí první zápis před předáním runneru i u commandu
-  `read` (doručení hooku se po commandu neopakuje). Vnořený endpoint dál přispívá svými tooly
-  pod vlastním stropem; run skriptu `read` je přes `endpoint()` volat smí jen `read`.
-- **Upgrade:** endpoint se stropem `read`, který uvádí skript, po migraci neprojde plánem, dokud
-  skript nedostane `access: read` (schválenou změnou) nebo endpoint strop `write`.
+  `read` (doručení hooku se po commandu neopakuje). Skript volaný přes `endpoint()` dosáhne na
+  celý cílový endpoint pod jeho vlastním stropem; run skriptu `read` z něj smí volat jen tool
+  `read`.
+- **Upgrade: kontrola odmítá jen problémy, které změna přináší.** m0018 udělá každý existující
+  skript `write`, takže každý endpoint se stropem `read`, který skript uvádí, po migraci neprojde
+  plánem (jeho tooly se neservírují), dokud skript nedostane `access: read` (schválenou změnou)
+  nebo endpoint strop `write`. Automaticky se nepovyšuje nic (ani `read` skriptům, ani strop
+  endpointům) — obojí by obešlo schválení. Protože kontrola draftu i schválení validuje celý
+  space (a osobní uložení celý osobní pack), odmítala by jinak **každou** změnu v rozbitém
+  scope, a dva nezávisle rozbité endpointy by nešly opravit po jednom (deadlock). Proto
+  `versioning::check` (a `validate_write::validate_change`) porovná problémy před změnou a po
+  ní a odmítne jen nové: pravidlo packu má klíč svou zprávu (jmenuje objekt i položku), selhání
+  plánu klíč objekt (`endpoint "x"`, `command "x"`, `agent "x"`) — plán končí první chybou, takže
+  částečná oprava smí odhalit další chybu téhož objektu, ten ale zůstává neservírovaný, dokud
+  plánem neprojde. Nezávislá změna i oprava jednoho ze dvou rozbitých endpointů tak projde, nový
+  problém se dál odmítne. Rozbité endpointy vypíše server při startu (`tracing::warn!` „space
+  definition does not check“) a ukáže je náhled plánu endpointu (`above_ceiling`); postup je v
+  [`operations.md`](operations.md#9-upgrade-na-deklarovaný-přístup-52).
+- **Pack formát 2 — zlom pro sdílené packy:** pack z doby před #52 nemá u skriptů ani commandů
+  `access` (= `write`), takže jeho endpoint se stropem `read`, který uvádí skript, import
+  odmítne (`is declared "write", above this endpoint's write_ceiling "read"`). Před importem
+  doplňte `access: read` skriptům, které jen čtou (nebo endpointu `write_ceiling: write`).
+  Formát zůstává `version: 2` — mění se jen to, co validace přijme.

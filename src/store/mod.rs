@@ -228,15 +228,7 @@ pub(crate) fn json_string_map(
         .collect()
 }
 
-/// `access` is `read`|`write` in four tables (`api_calls`, `scripts`, `commands`,
-/// `endpoints.write_ceiling`) — one conversion, shared, so the spellings can never drift apart.
-pub(crate) fn access_to_str(access: Access) -> &'static str {
-    match access {
-        Access::Read => "read",
-        Access::Write => "write",
-    }
-}
-
+/// The column's spelling back ([`Access::as_str`] writes it).
 pub(crate) fn str_to_access(s: &str) -> Result<Access, StoreError> {
     match s {
         "read" => Ok(Access::Read),

@@ -9,7 +9,6 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::model::{ScriptDef, Slug};
-use crate::pack::convert::access_to_str;
 
 use super::EndpointPlan;
 use super::command::PlannedCommand;
@@ -29,7 +28,7 @@ pub fn compute(
 ) -> String {
     let mut v = json!({
         "endpoint": endpoint.slug.as_str(),
-        "write_ceiling": access_to_str(endpoint.write_ceiling),
+        "write_ceiling": endpoint.write_ceiling.as_str(),
         "budgets": slice::budgets(&endpoint.budgets),
         "instances": map(instances, slice::instance),
         "broken_instances": broken_instances.iter().map(Slug::as_str).collect::<Vec<_>>(),

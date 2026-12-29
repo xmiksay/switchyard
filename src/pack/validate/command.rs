@@ -193,6 +193,7 @@ scripts:
   r: {access: read, source: "1", output_schema: {}}
   w: {source: "1", output_schema: {}}
   ra: {access: read, source: "1", agents: [bot], output_schema: {}}
+  rc: {access: read, source: "1", commands: [uname, rm], output_schema: {}}
   odd: {access: sometimes, source: "1", output_schema: {}}
 endpoints:
   ro: {items: [{command: uname}, {command: rm}, {script: r}, {script: w}]}
@@ -209,6 +210,7 @@ endpoints:
             "endpoints.ro: command \"rm\" is declared \"write\"",
             "endpoints.ro: script \"w\" is declared \"write\"",
             "scripts.ra: is declared \"read\" but names agents",
+            "scripts.rc: is declared \"read\" but its commands names \"rm\", declared \"write\"",
             "scripts.odd: access \"sometimes\"",
         ] {
             assert!(all.contains(needle), "{needle:?} not in:\n{all}");
@@ -217,11 +219,12 @@ endpoints:
             "\"uname\" is declared",
             "script \"r\" is declared",
             "endpoints.rw",
+            "names \"uname\"",
         ] {
             assert!(!all.contains(absent), "{absent:?} in:\n{all}");
         }
         let yaml = serde_norway::to_string(&p).expect("yaml");
-        assert_eq!(yaml.matches("access: read").count(), 3, "{yaml}");
+        assert_eq!(yaml.matches("access: read").count(), 4, "{yaml}");
         assert!(!yaml.contains("access: write"), "{yaml}");
     }
 }

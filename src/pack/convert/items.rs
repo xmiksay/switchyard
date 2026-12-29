@@ -10,9 +10,9 @@ use crate::model::{
 };
 
 use super::{
-    ConvertError, access_from_str, access_to_str, budgets_from_pack, budgets_to_pack,
-    pagination_from_pack, pagination_to_pack, param_from_pack, param_to_pack, parse_origin,
-    parse_slug, projection_from_pack, projection_to_pack,
+    ConvertError, access_from_str, budgets_from_pack, budgets_to_pack, pagination_from_pack,
+    pagination_to_pack, param_from_pack, param_to_pack, parse_origin, parse_slug,
+    projection_from_pack, projection_to_pack,
 };
 use crate::pack::{
     PackAliasTarget, PackApiCall, PackEndpoint, PackEndpointItem, PackInstance, PackScript,
@@ -25,7 +25,7 @@ pub(crate) fn api_call_to_pack(c: &ApiCall, tags: &BTreeSet<Tag>) -> PackApiCall
         path_template: c.path_template.clone(),
         query_fixed: c.query_fixed.clone(),
         body_template: c.body_template.clone(),
-        access: access_to_str(c.access).to_owned(),
+        access: c.access.as_str().to_owned(),
         idempotent: c.idempotent,
         projection: c.projection.as_ref().map(projection_to_pack),
         pagination: pagination_to_pack(&c.pagination),
@@ -86,7 +86,7 @@ pub(crate) fn script_to_pack(s: &ScriptDef, tags: &BTreeSet<Tag>) -> PackScript 
         tags: tags.iter().map(|t| t.0.as_str().to_owned()).collect(),
         v1: Default::default(),
         output_schema: s.output_schema.clone(),
-        access: access_to_str(s.access).to_owned(),
+        access: s.access.as_str().to_owned(),
     }
 }
 
@@ -217,7 +217,7 @@ fn alias_from_pack(t: &PackAliasTarget) -> Result<AliasTarget, ConvertError> {
 pub(crate) fn endpoint_to_pack(e: &EndpointDef) -> PackEndpoint {
     PackEndpoint {
         items: e.items.iter().map(item_to_pack).collect(),
-        write_ceiling: access_to_str(e.write_ceiling).to_owned(),
+        write_ceiling: e.write_ceiling.as_str().to_owned(),
         budgets: budgets_to_pack(&e.budgets),
         instructions: e.instructions.clone(),
         enabled: e.enabled,

@@ -26,8 +26,8 @@ use super::api_call_projection::{
 };
 use super::conn::{Conn, Writes};
 use super::{
-    ServiceStore, StoreError, TagStore, access_to_str, db_err, in_scope, json_string_map,
-    parse_slug, slug_taken, str_to_access, string_map_to_json,
+    ServiceStore, StoreError, TagStore, db_err, in_scope, json_string_map, parse_slug, slug_taken,
+    str_to_access, string_map_to_json,
 };
 
 /// An api_call plus the tags it carries. Tags aren't a field of [`ApiCall`] itself (tag
@@ -281,7 +281,7 @@ fn to_active_model(
         path_template: Set(api_call.path_template.clone()),
         query_fixed: Set(string_map_to_json(&api_call.query_fixed)),
         body_template: Set(api_call.body_template.clone()),
-        access: Set(access_to_str(api_call.access).to_owned()),
+        access: Set(api_call.access.as_str().to_owned()),
         idempotent: Set(api_call.idempotent),
         projection: Set(api_call.projection.as_ref().map(projection_to_json)),
         pagination: Set(pagination_to_json(&api_call.pagination)),

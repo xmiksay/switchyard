@@ -22,6 +22,9 @@ const change = computed(() => accessChange(props.entry));
       a read claim — check that the {{ entry.kind === "script" ? "source" : "shell lines" }} change nothing before
       approving
     </span>
-    <span v-else>no longer read — a read endpoint that lists this {{ entry.kind }} stops planning</span>
+    <span v-else>
+      no longer read — approval is refused while a read endpoint lists this {{ entry.kind
+      }}{{ entry.kind === "command" ? " or a read script names it" : "" }}
+    </span>
   </p>
 </template>

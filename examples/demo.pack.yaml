@@ -148,7 +148,7 @@ endpoints:
       required.
     enabled: true
   demo-hub:
-    # Nests `demo` whole (its tools under its own ceiling and aliases; whoever may call
+    # Nests `demo` whole (its tools under its own ceiling and aliases, and within this one; whoever may call
     # demo-hub calls them too, O2) and adds a script that calls `demo` itself.
     items:
       - endpoint: demo

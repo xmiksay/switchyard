@@ -16,7 +16,7 @@ use crate::resolve::plan::ToolTarget;
 use crate::server::state::AppState;
 
 use super::access::{self, Kind, ScopeQuery};
-use super::convert::{access_to_str, parse_slug};
+use super::convert::parse_slug;
 use super::convert::{endpoint_from_pack, endpoint_to_pack};
 use super::dto::{EndpointCreate, EndpointView};
 use super::test_run::resolve_plan;
@@ -322,7 +322,7 @@ pub(crate) async fn plan_visible(
                 target_kind,
                 target_slug,
                 instance,
-                access: access_to_str(plan.target_access(&t.target)),
+                access: plan.target_access(&t.target).as_str(),
                 budgets: budgets_view(&t.budgets),
             }
         })
@@ -330,7 +330,7 @@ pub(crate) async fn plan_visible(
 
     Ok(PlanView {
         slug: plan.slug.as_str().to_owned(),
-        write_ceiling: access_to_str(plan.write_ceiling),
+        write_ceiling: plan.write_ceiling.as_str(),
         instructions: plan.instructions.clone(),
         digest: plan.digest.clone(),
         budgets: budgets_view(&plan.budgets),

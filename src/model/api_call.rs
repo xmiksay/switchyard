@@ -23,6 +23,17 @@ pub enum Access {
     Write,
 }
 
+impl Access {
+    /// Its one spelling, `read` | `write` — in every table (`api_calls`, `scripts`, `commands`,
+    /// `endpoints.write_ceiling`), pack and API view alike, so the spellings never drift apart.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Access::Read => "read",
+            Access::Write => "write",
+        }
+    }
+}
+
 /// How to advance to the next page of a paginated response. This is the *mechanism*; the
 /// *ceiling* on how many pages to fetch is `Budgets::max_pages` (I6) — a different question,
 /// enforced by the runtime, not declared here.

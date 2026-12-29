@@ -4,7 +4,7 @@
 //! workspace's 400-line cap. No authorization conversion lives here: a pack carries no
 //! authorization at all (see `pack`'s own module doc).
 //!
-//! Deliberately not `crate::store`'s `parse_slug`/`parse_url`/`parse_origin`/`access_to_str`/
+//! Deliberately not `crate::store`'s `parse_slug`/`parse_url`/`parse_origin`/
 //! `str_to_access` even though those already exist: they return `StoreError`, and threading that
 //! through here would make [`ConvertError`] (which must stay usable from [`super::validate`], a
 //! DB-free module) depend on a type whose own doc says it exists to keep raw `DbErr` detail away
@@ -69,13 +69,6 @@ pub(crate) fn parse_url(s: &str) -> Result<url::Url, ConvertError> {
 pub(crate) fn parse_origin(s: &str) -> Result<Origin, ConvertError> {
     s.parse()
         .map_err(|e: crate::model::OriginError| ConvertError::Origin(s.to_owned(), e.to_string()))
-}
-
-pub(crate) fn access_to_str(a: Access) -> &'static str {
-    match a {
-        Access::Read => "read",
-        Access::Write => "write",
-    }
 }
 
 pub(crate) fn access_from_str(s: &str) -> Result<Access, ConvertError> {
@@ -292,11 +285,11 @@ mod tests {
     #[test]
     fn access_round_trips() {
         assert_eq!(
-            access_from_str(access_to_str(Access::Read)).unwrap(),
+            access_from_str(Access::Read.as_str()).unwrap(),
             Access::Read
         );
         assert_eq!(
-            access_from_str(access_to_str(Access::Write)).unwrap(),
+            access_from_str(Access::Write.as_str()).unwrap(),
             Access::Write
         );
         assert!(access_from_str("nonsense").is_err());

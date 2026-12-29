@@ -21,8 +21,8 @@ use crate::model::{AliasTarget, EndpointDef, EndpointItem, Scope, Slug};
 use super::conn::{Conn, Writes};
 use super::endpoint_budgets::{budgets_to_json, json_to_budgets};
 use super::{
-    InstanceStore, ScriptStore, StoreError, access_to_str, check_reference, db_err, in_scope,
-    parse_slug, slug_taken, str_to_access,
+    InstanceStore, ScriptStore, StoreError, check_reference, db_err, in_scope, parse_slug,
+    slug_taken, str_to_access,
 };
 
 #[derive(Clone)]
@@ -347,7 +347,7 @@ fn to_active_model(
         scope_kind: Set(endpoint.scope.kind().as_db().to_owned()),
         owner_id: Set(endpoint.scope.owner_id()),
         slug: Set(endpoint.slug.as_str().to_owned()),
-        write_ceiling: Set(access_to_str(endpoint.write_ceiling).to_owned()),
+        write_ceiling: Set(endpoint.write_ceiling.as_str().to_owned()),
         budgets: Set(budgets_to_json(&endpoint.budgets)),
         instructions: Set(endpoint.instructions.clone()),
         enabled: Set(endpoint.enabled),

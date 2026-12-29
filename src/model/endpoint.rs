@@ -11,7 +11,8 @@ use super::slug::Slug;
 
 /// One `endpoint_items` row. An instance contributes every method of its service (those above
 /// the write ceiling are filtered out); a script contributes itself; a nested endpoint every tool
-/// it has (its own ceiling and aliases applied, roadmap 2d).
+/// it has (its own ceiling and aliases applied, roadmap 2d) that is not declared above this
+/// endpoint's ceiling too (issue #52).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EndpointItem {
     Instance(Slug),

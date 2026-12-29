@@ -2,7 +2,8 @@
 //! listed instance and per listed script, its alias applied, its `inputSchema` generated, its
 //! budget folded — plus the "one name, one owner" check: two instances offering a method of the
 //! same name collide unless one is aliased (design §9). A nested endpoint (roadmap 2d) contributes
-//! every tool it has under the name it has there, which an alias here may rename again.
+//! every tool it has at or below this endpoint's write ceiling (issue #52), under the name it has
+//! there, which an alias here may rename again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -83,6 +84,12 @@ pub(super) fn build_tools(
         // a space one is checked on its owner's `call` (the gate) every time.
         let crossing = endpoint.scope != Scope::Space && child.scope == Scope::Space;
         for t in &child.tools {
+            // Issue #52: the ceiling applies to every tool kind. A nested endpoint contributes a
+            // set, like an instance: a tool of it above this ceiling is not a tool here (and an
+            // alias over it is a dead name, as over a method above the ceiling).
+            if child.target_access(&t.target) > endpoint.write_ceiling {
+                continue;
+            }
             let target = ToolTarget::Nested {
                 endpoint: child_slug.clone(),
                 tool: t.name.clone(),

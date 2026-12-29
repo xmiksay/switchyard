@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // New/edit form for a `PackEndpoint` — the explicit list of instances (every method a tool),
-// scripts and nested endpoints (every tool of theirs) an MCP client sees at `/mcp/{slug}`.
+// scripts and nested endpoints (their tools within the ceiling) an MCP client sees at `/mcp/{slug}`.
 import { computed, onMounted, ref, watch } from "vue";
 import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
@@ -83,21 +83,27 @@ const nestable = computed(() => reachableEndpoints(store.items, scope.value, pro
 // Commands are space objects; a read endpoint lists only read ones (#52), like scripts.
 const listableCommands = computed(() => (scope.value === "space" ? commands.items : []));
 
-// The nested endpoints' tools, for aliases: read from their plans as they are added.
-const nestedTools = ref<{ endpoint: string; tool: string }[]>([]);
+// The nested endpoints' tools, for aliases: read from their plans as they are added. A tool
+// declared above this endpoint's ceiling is not a tool here (#52), so it cannot be aliased.
+const nestedPlanTools = ref<{ endpoint: string; tool: string; access: string }[]>([]);
+const nestedTools = computed(() =>
+  nestedPlanTools.value
+    .filter((t) => form.value.write_ceiling === "write" || t.access === "read")
+    .map(({ endpoint, tool }) => ({ endpoint, tool })),
+);
 watch(
   () => form.value.items.filter((it): it is { endpoint: string } => "endpoint" in it).map((it) => it.endpoint),
   async (slugs) => {
-    const out: { endpoint: string; tool: string }[] = [];
+    const out: { endpoint: string; tool: string; access: string }[] = [];
     for (const slug of slugs) {
       try {
         const plan = await endpointsApi.plan(slug);
-        out.push(...plan.tools.map((t) => ({ endpoint: slug, tool: t.name })));
+        out.push(...plan.tools.map((t) => ({ endpoint: slug, tool: t.name, access: t.access })));
       } catch {
         // An endpoint that does not plan (or is not readable) offers nothing to alias.
       }
     }
-    nestedTools.value = out;
+    nestedPlanTools.value = out;
   },
   { immediate: true },
 );
@@ -189,8 +195,8 @@ async function submit(apply = false): Promise<void> {
       <DetailSection title="items">
         <p class="mb-3 text-xs text-ink-dim">
           An instance exposes every method of its service (those above the write ceiling are filtered out); a script exposes
-          itself; a nested endpoint every tool it has, under its own ceiling and aliases. A script or command declared
-          write is refused under a read ceiling.
+          itself; a nested endpoint every tool it has at or below this endpoint's ceiling, under its aliases. A script or
+          command declared write is refused under a read ceiling.
         </p>
         <p v-if="aboveCeiling.length" class="mb-3 text-xs text-error">
           declared write, above the read ceiling: {{ aboveCeiling.join(", ") }} — set the write ceiling to write or

@@ -111,8 +111,10 @@ GitLabu), takže výsledek commandu je celý stdout včetně echa; zvláštní n
 
 **Deklarovaný přístup (#52**, podrobně [`approvals.md`](approvals.md#deklarovaný-přístup-52)):
 skript a command deklarují `access: read | write` (výchozí `write`), agent je vždy `write`;
-endpoint odmítne položku deklarovanou nad svým stropem a run toolu `read` nedispatchuje nic
-`write` (`not_declared`). MCP tooly nesou `readOnlyHint`. Hotovo.
+endpoint odmítne položku deklarovanou nad svým stropem (tool vnořeného endpointu nad stropem
+vynechá) a run toolu `read` nedispatchuje nic `write` (`not_declared`). MCP tooly nesou
+`readOnlyHint`. Uložení a schválení odmítá jen problémy, které změna přináší (upgrade:
+[`operations.md`](operations.md#9-upgrade-na-deklarovaný-přístup-52)). Hotovo.
 
 ### Fáze 7 — Agent oneshot, skills, subagenti, setup
 Entity `agent` a `skill`, `AgentRuntime` + `claude_code`, workspace (`.claude/`, `.mcp.json`),

@@ -45,7 +45,8 @@ declares:
 - **`access`** — `read` or `write` (absent: `write`; issue #52): the author's declaration, which
   the approver checks against the Rune and which is in the version hash. An endpoint with a
   `read` write ceiling lists only a `read` script (refused on save and approval otherwise), a
-  `read` script may not name `agents` (an agent is always a write), and a **run of a `read`
+  `read` script may not name `agents` (an agent is always a write) nor a `commands` entry declared
+  `write` (both refused on save and approval), and a **run of a `read`
   script dispatches no write**: `api()` of a `write` method, `command()` of a `write` command,
   `endpoint()` to a `write` tool, any `agent()` / `agent_send()` fail `not_declared` — the same
   kind as a method above the endpoint's ceiling. `state_*` is not a write. A hook or schedule

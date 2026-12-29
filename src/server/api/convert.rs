@@ -11,7 +11,7 @@ use crate::pack::convert as pack;
 use crate::pack::{PackApiCall, PackEndpoint, PackScript, PackService};
 
 pub(crate) use crate::pack::convert::{
-    access_to_str, api_call_to_pack, endpoint_to_pack, script_to_pack, service_to_pack,
+    api_call_to_pack, endpoint_to_pack, script_to_pack, service_to_pack,
 };
 
 fn msg(e: pack::ConvertError) -> String {

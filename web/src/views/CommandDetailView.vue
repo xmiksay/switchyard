@@ -105,7 +105,8 @@ async function remove(apply = false): Promise<void> {
         </FieldRow>
       </dl>
       <p class="mt-2 text-xs text-ink-faint">
-        Every command is a write: a read endpoint never lists it, and a hook delivery that started it is not retried.
+        A read endpoint lists only a command declared read. Any command run counts as a write for retries: a hook
+        delivery that started it is not retried.
       </p>
     </DetailSection>
 

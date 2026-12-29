@@ -2,7 +2,8 @@
 //! variables (`command::render`), the scope variables it names (`vars`, Fáze 12) and the setup
 //! credentials loaded, the declared
 //! state keys read (`command_state`), the first write marked
-//! (every command is a write, Rozhodnutí 4/O3 — a hook delivery is never retried past it), the job
+//! (any command run, even one declared `read` (issue #52), counts as a write for retries — a hook
+//! delivery is never retried past it), the job
 //! handed to the backend ([`crate::exec::CommandExecutor`]: a runner), `running` recorded when
 //! its process starts, live output stored as it comes (`command_output`), and what the process
 //! did recorded in `runs.exec` — its output masked against every credential it was given and cut

@@ -147,11 +147,15 @@ tool, and a script under that endpoint cannot call it either. **Access is declar
 carry `access: read|write` (scripts/commands m0018, default `write`; in a version's content and a
 pack only when `read`, so old hashes hold), an agent is always `write`. One ceiling rule: a script
 or command declared above the endpoint's ceiling is refused (`ResolveError::AboveCeiling`, pack
-validation on save/approval); a `read` script naming an agent is refused; a run of a `read`
+validation on save/approval), a nested endpoint's tool declared above it is dropped (like a method);
+a `read` script naming an agent or a `write` command is refused (`resolve::access`); a run of a `read`
 script dispatches no write (`api()`/`command()`/`endpoint()` of a write, any `agent()`/
 `agent_send()` → `not_declared`; `EndpointPlan::script_reads_only`, `target_access`), `state_*`
 is no write, and a trigger's package plan has no ceiling. `tools/list` carries
-`annotations.readOnlyHint` from `EndpointPlan::target_access`. Two items offering a tool of the
+`annotations.readOnlyHint` from `EndpointPlan::target_access`. Save and approval refuse only the
+problems a change **introduces** (`versioning::check` diffs `versioning::problems` before/after,
+`validate_write` diffs the pack messages), so what m0018 broke (a `read` endpoint listing a script
+now `write`) is fixed one endpoint at a time; startup logs it (`warn_space_problems`). Two items offering a tool of the
 same name collide unless one is aliased (`AliasTarget::Method{instance, method}`, `Script`,
 `EndpointTool{endpoint, tool}`). Deleting an instance or script an endpoint lists is refused
 (`RESTRICT`), naming the endpoint; deleting an endpoint still nested or called in the space too

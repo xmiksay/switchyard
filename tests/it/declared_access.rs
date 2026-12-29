@@ -1,7 +1,8 @@
 //! Issue #52 — declared access, end to end: an endpoint with a `read` write ceiling refuses a
-//! script or command declared `write` (on save), a run of a script declared `read` cannot run a
-//! `write` command (refused `not_declared`, no child run) but may run a `read` one, and a trigger
-//! still runs a `write` script (its package plan has no ceiling).
+//! script or command declared `write` (on save), a script declared `read` naming a `write`
+//! command is refused on save, and a run of one still cannot run it (refused `not_declared`, no
+//! child run) but may run a `read` one, and a trigger still runs a `write` script (its package
+//! plan has no ceiling). More rules: `declared_access_rules`; the upgrade: `declared_access_upgrade`.
 
 use crate::command_support;
 use crate::common::versions;
@@ -13,16 +14,31 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use switchyard::model::{Access, EndpointItem, Scope};
+use switchyard::resolve::EndpointPlan;
 use switchyard::store::{RunOutcome, RunVisibility};
 
-/// Runs space script `name` as a package (what the CLI and a trigger run) with `args`.
-async fn run_script(
+/// Space script `name`'s package plan (what the CLI and a trigger run).
+pub(crate) async fn script_plan(w: &nested_support::World, name: &str) -> Result<EndpointPlan> {
+    let item = EndpointItem::Script(slug(name));
+    Ok(switchyard::resolve::build_package_plan(&w.stores, Scope::Space, &item).await?)
+}
+
+/// Runs space script `name` as a package with `args`.
+pub(crate) async fn run_script(
     w: &nested_support::World,
     name: &str,
     args: Value,
 ) -> Result<switchyard::runtime::RunResult> {
-    let item = EndpointItem::Script(slug(name));
-    let plan = switchyard::resolve::build_package_plan(&w.stores, Scope::Space, &item).await?;
+    run_plan(w, script_plan(w, name).await?, name, args).await
+}
+
+/// Runs tool `name` of `plan` with `args`, as the CLI.
+pub(crate) async fn run_plan(
+    w: &nested_support::World,
+    plan: EndpointPlan,
+    name: &str,
+    args: Value,
+) -> Result<switchyard::runtime::RunResult> {
     Ok(w.state
         .executor()
         .run(switchyard::runtime::RunSpec {
@@ -113,6 +129,20 @@ async fn a_read_script_runs_only_read_commands() -> Result<()> {
     reads.access = Access::Read;
     reads.commands = [slug("echo-tok"), slug("uname")].into();
     reads.params = vec![command_support::param("which", true).param];
+    // A `read` script naming a `write` command is refused on save (pack rule and plan).
+    let err = versions::propose(
+        &w.stores,
+        w.admin_id,
+        vec![versions::command(&uname), versions::script(&reads)],
+    )
+    .await
+    .expect_err("a read script naming a write command");
+    assert!(
+        err.to_string()
+            .contains(r#"scripts.reads: is declared "read" but its commands names "echo-tok""#),
+        "{err}"
+    );
+    reads.commands = [slug("uname")].into();
     versions::put(
         &w.stores,
         w.admin_id,
@@ -120,9 +150,25 @@ async fn a_read_script_runs_only_read_commands() -> Result<()> {
     )
     .await?;
 
-    let refused = run_script(&w, "reads", json!({"which": "echo-tok"})).await?;
+    // The runtime refuses it again, should a plan ever hold one (here: put in by hand).
+    let mut plan = script_plan(&w, "reads").await?;
+    let echo = EndpointItem::Command(slug("echo-tok"));
+    let echo_plan = switchyard::resolve::build_package_plan(&w.stores, Scope::Space, &echo).await?;
+    plan.command_plans
+        .insert(slug("echo-tok"), std::sync::Arc::new(echo_plan));
+    plan.script_commands
+        .entry(slug("reads"))
+        .or_default()
+        .insert(slug("echo-tok"));
+    let refused = run_plan(&w, plan, "reads", json!({"which": "echo-tok"})).await?;
     let value = refused.value.expect("a value");
     assert_eq!(value["err"]["kind"], json!("not_declared"), "{value:?}");
+    assert!(
+        value
+            .to_string()
+            .contains("a script declared read may not call it"),
+        "{value:?}"
+    );
     let children = w
         .stores
         .run()

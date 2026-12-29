@@ -31,15 +31,6 @@ impl Stores {
         }
     }
 
-    /// The same stores over an open transaction.
-    pub fn in_txn<'a>(&self, txn: &'a DatabaseTransaction) -> Stores<TxConn<'a>> {
-        Stores {
-            db: TxConn(txn),
-            secrets: self.secrets.clone(),
-            w: self.w,
-        }
-    }
-
     pub fn db(&self) -> &DatabaseConnection {
         &self.db
     }
@@ -104,6 +95,20 @@ impl Stores {
 }
 
 impl<C: Conn> Stores<C> {
+    /// The same stores over an open transaction.
+    pub fn in_txn<'a>(&self, txn: &'a DatabaseTransaction) -> Stores<TxConn<'a>> {
+        Stores {
+            db: TxConn(txn),
+            secrets: self.secrets.clone(),
+            w: self.w,
+        }
+    }
+
+    /// A transaction on this connection — a savepoint when it is one already.
+    pub(crate) async fn begin(&self) -> Result<DatabaseTransaction, sea_orm::DbErr> {
+        self.db.begin().await
+    }
+
     /// The same stores with their writes stamped by `w`.
     pub(crate) fn with_writes(&self, w: Writes) -> Self {
         Self {
