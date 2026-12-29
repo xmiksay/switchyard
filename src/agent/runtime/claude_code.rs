@@ -14,7 +14,8 @@
 //! - **workspace:** the server-rendered `.claude/**` files and a `.mcp.json` naming each endpoint
 //!   as `sy-<slug>` at `<server>/mcp/<slug>` with `Authorization: Bearer ${SY_RUN_TOKEN}` — the
 //!   token stays in the process environment, never on disk. No settings file: a planted one is
-//!   removed first and a server-sent one skipped ([`super::claude_ws`], #49).
+//!   removed before and after the job's files are written, and a server-sent one skipped
+//!   ([`super::claude_ws`], #49).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -168,6 +169,8 @@ impl AgentRuntime for ClaudeCode {
             ws.write_file(path, text)?;
         }
         ws.write_file(".mcp.json", &self.mcp_json(job))?;
+        // Again, for a settings file a job path reached without the filter seeing it.
+        drop_settings(ws)?;
         let mut env = base;
         env.extend(job.env.clone());
         env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
@@ -216,6 +219,7 @@ impl AgentRuntime for ClaudeCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::runtime::claude_ws::TestDir;
 
     fn job() -> AgentJob {
         AgentJob {
@@ -238,8 +242,8 @@ mod tests {
 
     #[test]
     fn the_workspace_and_argv_are_prepared_without_the_token_on_disk() {
-        let base = std::env::temp_dir().join(format!("sy-cc-{}", uuid::Uuid::new_v4()));
-        let ws = Workspace::create(&base, uuid::Uuid::new_v4()).unwrap();
+        let dir = TestDir::new("sy-cc");
+        let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
         let rt = ClaudeCode::new(ClaudeConfig {
             program: "/usr/local/bin/claude".into(),
             server: "http://127.0.0.1:8080/".parse().unwrap(),
@@ -305,14 +309,12 @@ mod tests {
         let mut bad = job();
         bad.files.insert("../x".into(), "y".into());
         assert!(rt.prepare(&bad, &ws, BTreeMap::new()).is_err());
-        drop(ws);
-        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
     fn settings_files_are_neither_kept_nor_written() {
-        let base = std::env::temp_dir().join(format!("sy-cc-{}", uuid::Uuid::new_v4()));
-        let ws = Workspace::create(&base, uuid::Uuid::new_v4()).unwrap();
+        let dir = TestDir::new("sy-cc");
+        let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
         let rt = ClaudeCode::new(ClaudeConfig {
             program: "/usr/local/bin/claude".into(),
             server: "http://127.0.0.1:8080/".parse().unwrap(),
@@ -334,7 +336,15 @@ mod tests {
             assert!(!ws.ws().join(".claude").join(name).exists(), "{name}");
         }
         assert!(ws.ws().join(".claude/agents/r.md").is_file());
-        drop(ws);
-        let _ = std::fs::remove_dir_all(base);
+        // A planted `.claude/agents -> .` turns an agent file into `.claude/settings.json`
+        // behind the filter's back: the removal after writing catches it.
+        std::fs::remove_dir_all(ws.ws().join(".claude/agents")).unwrap();
+        std::os::unix::fs::symlink(".", ws.ws().join(".claude/agents")).unwrap();
+        let mut aliased = job();
+        aliased
+            .files
+            .insert(".claude/agents/settings.json".into(), "{}".into());
+        rt.prepare(&aliased, &ws, BTreeMap::new()).unwrap();
+        assert!(!ws.ws().join(".claude/settings.json").exists());
     }
 }

@@ -173,6 +173,13 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   nesleduje ani nemění), vytvoří skutečný adresář a zaloguje varování. Není to sandbox pro
   obsah repa: checkout do `.` dál dodá CLI své `.claude/agents`, `skills` a `commands`
   (frontmatter může nést hooky) — repa patří do podadresáře ([`agents.md`](agents.md#setup)).
+  Maže se před zápisem `files` i po něm (cesta mimo filtr, např. přes symlinkovaný
+  `.claude/agents`, nic nenechá); settings „soubor“, který je adresář, se smaže i s obsahem,
+  symlink se odlinkuje. Maže se jednou za `prepare`: agent s nástrojem Write si soubor může
+  vytvořit během živé session (načte ho až další run, jehož `prepare` ho zase smaže) — to je
+  mimo rozsah, jde o obranu do hloubky. **Upgrade: nejdřív runnery, pak server** — nový server
+  se starým runnerem zasazený soubor nepřepíše ani nesmaže
+  ([`operations.md`](operations.md#11-přihlášení-claude-cli-na-runneru-49)).
   Stdout čte po řádcích (stream `agent`),
   z posledního `system/init` a `result` sestaví hlášení. **Přihlášení CLI je věc provozovatele**
   (Rozhodnutí 7/Q2): buď `claude login` pro uživatele daemonu a `SY_RUNNER_CLAUDE_CONFIG_DIR`
@@ -193,7 +200,9 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   (`runner::daemon::claude_check`) varuje v logu: když `SY_RUNNER_CLAUDE` neexistuje, ale
   `SY_RUNNER_CLAUDE_CONFIG_DIR`, login proměnná nebo `$HOME/.claude.json` říkají, že runner
   má běžet agenty (bez nich mlčí úplně, i s nainstalovaným CLI — runner jen pro commandy); když
-  adresář `SY_RUNNER_CLAUDE_CONFIG_DIR` chybí (rada podle druhu loginu); když soubor nebo
+  adresář `SY_RUNNER_CLAUDE_CONFIG_DIR` chybí (rada podle druhu loginu; jsou-li v home
+  daemonu `~/.claude.json` / `~/.claude/.credentials.json`, navrhne `install -d -m 0700 <dir>`
+  a `cp` obou); když soubor nebo
   adresář nejde přečíst (`cannot be read: <druh chyby>`, např. `permission denied` — ne
   „chybí“); když `.claude.json` chybí a není login proměnnou, nebo existuje záloha
   (jmenuje nejnovější; s loginem proměnnou ho CLI vytvoří samo) — a existuje-li

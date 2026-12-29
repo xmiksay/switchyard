@@ -6,7 +6,14 @@
 //! [`drop_settings`] removes it — and `settings.local.json`, which belongs to the separate `local`
 //! source the CLI is not given, as defense in depth should the sources ever change — on every
 //! run, a continuation too. Removed, not replaced by `{}`, so the CLI does not warn about an
-//! untrusted workspace's settings.
+//! untrusted workspace's settings. `ClaudeCode::prepare` removes them before and again after
+//! writing the job's files, so a path its filter does not recognise (a symlinked
+//! `.claude/agents`, say) cannot leave one behind.
+//!
+//! The removal runs once per `prepare`, before the CLI starts: an agent allowed to write files
+//! could still create `.claude/settings.json` during a live session, for the next run's CLI —
+//! which the next `prepare` removes again. That is out of scope; this is defense in depth, not a
+//! guarantee about what the agent itself does.
 //!
 //! This narrows the settings files only; it is no sandbox for repo content in the workspace
 //! root: `--setting-sources project` still loads a checked-out `.claude/agents`, `skills` and
@@ -31,8 +38,12 @@ pub(super) fn is_settings_file(rel: &str) -> bool {
     matches!(parts.as_slice(), [Some(".claude"), Some(f)] if SETTINGS_FILES.contains(f))
 }
 
-/// Removes `ws/.claude/settings{,.local}.json`. A `.claude` symlink is unlinked itself (never
-/// followed, so nothing outside the workspace is touched) and replaced by a real directory.
+/// Removes `ws/.claude/settings{,.local}.json`. A `.claude` symlink is unlinked itself and
+/// replaced by a real directory, and a settings entry that is a symlink is unlinked: neither is
+/// followed. (Other paths under `.claude/` are written by `Workspace::write_file`, which does
+/// follow a planted symlink such as `.claude/agents`.) A settings entry that is a directory is
+/// removed with its contents — it sits in the real `.claude`, and `remove_dir_all` does not
+/// follow symlinks inside it.
 pub(super) fn drop_settings(ws: &Workspace) -> Result<(), String> {
     let dir = ws.ws().join(".claude");
     match std::fs::symlink_metadata(&dir) {
@@ -54,13 +65,41 @@ pub(super) fn drop_settings(ws: &Workspace) -> Result<(), String> {
         Err(e) => return Err(format!("reading the workspace's .claude: {e}")),
     }
     for name in SETTINGS_FILES {
-        match std::fs::remove_file(dir.join(name)) {
+        let path = dir.join(name);
+        let removed = match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&path),
+            Ok(_) => std::fs::remove_file(&path),
+            Err(e) => Err(e),
+        };
+        match removed {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("removing .claude/{name} from the workspace: {e}")),
         }
     }
     Ok(())
+}
+
+/// A test directory under `target/` (never `/tmp`), removed on drop — a failing assertion too.
+#[cfg(test)]
+pub(super) struct TestDir(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl TestDir {
+    pub(super) fn new(prefix: &str) -> Self {
+        Self(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target")
+                .join(format!("{prefix}-{}", uuid::Uuid::new_v4())),
+        )
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[cfg(test)]
@@ -90,8 +129,9 @@ mod tests {
 
     #[test]
     fn planted_settings_are_removed_and_a_symlink_is_replaced_not_followed() {
-        let base = std::env::temp_dir().join(format!("sy-cw-{}", uuid::Uuid::new_v4()));
-        let ws = Workspace::create(&base, uuid::Uuid::new_v4()).unwrap();
+        let dir = TestDir::new("sy-cw");
+        let base = &dir.0;
+        let ws = Workspace::create(base, uuid::Uuid::new_v4()).unwrap();
         // No `.claude` yet: nothing to remove.
         drop_settings(&ws).unwrap();
         assert!(!ws.ws().join(".claude").exists());
@@ -122,7 +162,28 @@ mod tests {
         std::fs::remove_dir(ws.ws().join(".claude")).unwrap();
         std::fs::write(ws.ws().join(".claude"), "").unwrap();
         assert!(drop_settings(&ws).is_err());
-        drop(ws);
-        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn settings_directories_and_symlinks_are_removed_not_followed() {
+        let dir = TestDir::new("sy-cw");
+        let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
+        let claude = ws.ws().join(".claude");
+        let outside = dir.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "x").unwrap();
+        // `settings.json` a directory holding a link out; `settings.local.json` a link out.
+        std::fs::create_dir_all(claude.join("settings.json/sub")).unwrap();
+        std::os::unix::fs::symlink(&outside, claude.join("settings.json/sub/out")).unwrap();
+        std::os::unix::fs::symlink(outside.join("keep"), claude.join("settings.local.json"))
+            .unwrap();
+        drop_settings(&ws).unwrap();
+        for name in SETTINGS_FILES {
+            assert!(
+                std::fs::symlink_metadata(claude.join(name)).is_err(),
+                "{name}"
+            );
+        }
+        assert!(outside.join("keep").is_file());
     }
 }

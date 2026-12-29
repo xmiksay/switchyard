@@ -40,7 +40,9 @@ stderr). Pravidla nástrojů a režim jdou jen jako flagy — `--allowedTools` (
 `.claude/settings.json` / `settings.local.json`, který do workspace dostal setup krok, repo
 nebo dřívější run session, runner před spuštěním CLI smaže (i při pokračování session), aby
 se z něj nenačetly `hooks`/`env`/`apiKeyHelper`/permissions; `settings.json`, který pošle
-server starší verze, runner nezapíše. Preview i vstupy runu je ukazují jako pole, ne jako
+server starší verze, runner nezapíše. Maže je jednou za přípravu runu: soubor, který si
+agent s nástrojem Write vytvoří během živé session, smaže až příprava dalšího runu — to je
+mimo rozsah, jde o obranu do hloubky. Preview i vstupy runu je ukazují jako pole, ne jako
 soubor.
 
 Agent startuje v kořeni, takže skills a subagenti platí nad všemi checkouty a do cizího repa

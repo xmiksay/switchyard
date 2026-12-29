@@ -230,6 +230,9 @@ Commit hlásí runner novým rámcem `setup`, proto se protokol runneru zvedl na
 
 ## 11. Přihlášení Claude CLI na runneru (#49)
 
+**Upgrade na verzi s #49: nejdřív daemony runnerů, pak server** — důvod
+v posledním odstavci této sekce.
+
 Agent běží jako `claude` na runneru; přihlášení je věc provozovatele ([`runners.md`](runners.md#daemon)).
 Daemon dá CLI `CLAUDE_CONFIG_DIR` = `SY_RUNNER_CLAUDE_CONFIG_DIR` a CLI v něm hledá
 `.claude.json` (konfigurace) a `.credentials.json` (přihlášení).
@@ -268,9 +271,13 @@ nesleduje) a vytvoří skutečný adresář. Není to sandbox pro repo checkoutn
 workspace (jeho `.claude/agents`, `skills`, `commands` CLI načte dál) — checkoutovat do
 podadresáře ([`agents.md`](agents.md#setup)).
 
-Smíšené verze fungují oběma směry, protokol se nemění: **starý server + nový runner** — server
-dál posílá `.claude/settings.json` v `files`, runner ho nezapíše (jeho pravidla nesou flagy)
-a run proběhne; **nový server + starý runner** — server soubor nepošle, starý runner jen nic
-nemaže, takže jeho pokračující session dál čtou svůj starý `settings.json` (jen `permissions`,
-které CLI v nedůvěřovaném adresáři ignoruje) a zasazený soubor se načte jako dřív. Ochranu
-proti zasazeným settings dá až runner této verze — aktualizovat ho spolu se serverem.
+**Pořadí upgradu: nejdřív všechny runnery, pak server.** Protokol se nemění, ale smíšené
+verze nejsou rovnocenné. **Starý server + nový runner** je v pořádku: server dál posílá
+`.claude/settings.json` v `files`, runner ho nezapíše (jeho pravidla nesou flagy), zasazený
+soubor smaže a run proběhne. **Nový server + starý runner** ochranu ztrácí: starý runner
+zapisoval serverový `settings.json` až po setupu, a tím zasazený soubor přepsal; nový server
+žádný nepošle a starý runner nic nemaže, takže `ws/.claude/settings.json` zasazený setup
+krokem nebo checkoutem do `.` zůstane a CLI ho načte i s `hooks`/`env`/`apiKeyHelper` v procesu
+s přihlášením provozovatele (pokračující session navíc čtou svůj starý `settings.json`).
+Server proto nasaď až ve chvíli, kdy všechny daemony běží v této verzi (k8s Joby berou runner
+z `SY_K8S_RUNNER_IMAGE`, výchozí verze serveru; je-li nastavený napevno, zvednout ho předem).
