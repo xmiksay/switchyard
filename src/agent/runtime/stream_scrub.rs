@@ -19,16 +19,20 @@ pub fn scrub_line(line: &str, scrub: &Scrub) -> String {
     if !scrub.has_short(&masked) {
         return masked;
     }
-    // Parsed as they are, `1.50` would come back `1.5` and keep a secret from being found.
-    let masked = scrub.quote_short(&masked);
-    let Ok(mut v) = serde_json::from_str::<Value>(&masked) else {
+    // Parsed as they are, `1.50` would come back `1.5` and keep a secret from being found: the
+    // free-text check reads numbers and literals a short secret touches as strings of their own
+    // text, the line shown has them `***` whole (the same shape, so the same pointers).
+    let (Ok(quoted), Ok(mut v)) = (
+        serde_json::from_str::<Value>(&scrub.quote_short(&masked)),
+        serde_json::from_str::<Value>(&scrub.mask_short_scalars(&masked)),
+    ) else {
         return CONTAINS_SECRET.to_owned();
     };
     // The free-text fields first, while their keys are still whole: masking a key on a path
     // first would lose the field. The marker survives the masking after (`output::finish`).
-    for p in free_text(&v) {
-        if let Some(f) = v.pointer_mut(&p)
-            && holds_short(f, scrub)
+    for p in free_text(&quoted) {
+        if quoted.pointer(&p).is_some_and(|f| holds_short(f, scrub))
+            && let Some(f) = v.pointer_mut(&p)
         {
             *f = Value::String(CONTAINS_SECRET.to_owned());
         }
@@ -232,6 +236,12 @@ mod tests {
         assert_eq!(v["total_cost_usd"], json!(MASK));
         assert_eq!(v["n"], json!(MASK));
         assert_eq!(v["tool_use_result"], json!(CONTAINS_SECRET));
+        // A secret inside a number (reported raw elsewhere) masks the number whole.
+        let pin = Scrub::new(["2345", "als"]);
+        let line = r#"{"type":"result","total_cost_usd":0.123456,"is_error":false}"#;
+        let v: Value = serde_json::from_str(&scrub_line(line, &pin)).unwrap();
+        assert_eq!(v["total_cost_usd"], json!(MASK));
+        assert_eq!(v["is_error"], json!(MASK));
         let cost = Scrub::new(["0.25"]);
         let line = json!({"type": "result", "total_cost_usd": 0.25}).to_string();
         assert_eq!(

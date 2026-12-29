@@ -94,6 +94,16 @@ fn has_number(v: &Value, hit: &impl Fn(f64) -> bool) -> bool {
 /// (serde would write `1.50` back as `1.5`, a long integer as an `f64`) and string masking sees
 /// the secret in it.
 pub fn quote_scalars(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
+    rewrite_scalars(text, secrets, false)
+}
+
+/// `text` with every number or literal a secret touches replaced whole by the string `***` —
+/// never `***` inside one, whose rest is often reported raw elsewhere (a cost, a duration).
+pub fn mask_scalars(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
+    rewrite_scalars(text, secrets, true)
+}
+
+fn rewrite_scalars(text: &str, secrets: &[impl AsRef<[u8]>], whole: bool) -> String {
     let data = text.as_bytes();
     let hits: Vec<(usize, usize)> = secrets
         .iter()
@@ -121,11 +131,13 @@ pub fn quote_scalars(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
                 i += 1;
             }
             let touched = hits.iter().any(|&(a, b)| a < i && start < b);
-            if touched {
+            if !touched {
+                out.extend_from_slice(&data[start..i]);
+            } else if whole {
+                out.extend_from_slice(format!("\"{MASK}\"").as_bytes());
+            } else {
                 out.push(b'"');
-            }
-            out.extend_from_slice(&data[start..i]);
-            if touched {
+                out.extend_from_slice(&data[start..i]);
                 out.push(b'"');
             }
         } else {
@@ -267,6 +279,13 @@ mod tests {
         let out = quote_scalars(r#"[912345678,true,null]"#, &["12345678", "ru"]);
         assert_eq!(out, r#"["912345678","true",null]"#);
         assert_eq!(quote_scalars("not json 42", &["42"]), r#"not json "42""#);
+        assert_eq!(
+            mask_scalars(
+                r#"{"c": 0.123456, "e": false, "s": "2345"}"#,
+                &["2345", "als"]
+            ),
+            r#"{"c": "***", "e": "***", "s": "2345"}"#
+        );
         let v: Value = serde_json::from_str(&quote_scalars(r#"{"n":-1E5}"#, &["1E5"])).unwrap();
         assert_eq!(v, json!({"n": "-1E5"}));
     }

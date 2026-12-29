@@ -1,10 +1,10 @@
 //! How an agent job's end becomes its run (roadmap Fáze 7, design §7.2 step 9) — pure.
 //!
 //! The value is the CLI's `structured_output`, masked once more (withheld when a secret touches a
-//! number or literal in it — the server never trusts a runner to have masked it) and validated
-//! against the agent's `output_schema` — the same value every caller gets (Rozhodnutí 7/Q7). Everything else
-//! (CLI version, model, session, turns, cost, the final text, stderr) is in `runs.exec`. In
-//! order: `timeout` past `max_duration`; `runner_not_logged_in` (the operator's CLI has no login,
+//! number or literal in it — checked again here over the parsed value, which a runner older than
+//! #59's fix may already have rounded) and validated against the agent's `output_schema` — the
+//! same value every caller gets (Rozhodnutí 7/Q7). Everything else (CLI version, model, session,
+//! turns, cost, the final text, stderr) is in `runs.exec`. In order: `timeout` past `max_duration`; `runner_not_logged_in` (the operator's CLI has no login,
 //! R7/Q2); `agent_failed` without a `result` event (a crash); `budget_exceeded` / `max_turns` from
 //! the CLI's `subtype`; `agent_failed` for any other error; `mcp_unavailable` when a switchyard
 //! server did not connect; `output_schema_violation` for a missing or non-conforming result.
