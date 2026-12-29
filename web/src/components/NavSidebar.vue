@@ -1,5 +1,15 @@
 <script setup lang="ts">
 // The one nav every view must be reachable from — the brief's own gate against orphan routes.
+// It holds the expiry report (#66) for the app's life, so its badges refresh like every cached
+// list: on each write and when the tab comes back.
+import { useExpiringStore } from "@/stores/expiring";
+import { toneClasses } from "@/lib/tone";
+
+const expiring = useExpiringStore();
+void expiring.fetch();
+
+const badgeClass = "border px-1 text-[10px] leading-4 tabular-nums";
+
 interface NavItem {
   to: string;
   label: string;
@@ -41,6 +51,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
     heading: "account",
     items: [
       { to: "/tokens", label: "tokens" },
+      { to: "/expiring", label: "expiring" },
       { to: "/runners", label: "runners" },
       { to: "/vars", label: "variables" },
       { to: "/mcp-clients", label: "delegation" },
@@ -67,7 +78,21 @@ const groups: { heading: string; items: NavItem[] }[] = [
         class="px-2 py-1.5 text-sm text-ink-dim hover:bg-surface-raised hover:text-ink"
         active-class="!bg-surface-raised !text-read"
       >
-        {{ item.label }}
+        <span class="flex items-center gap-1">
+          <span class="mr-auto">{{ item.label }}</span>
+          <template v-if="item.to === '/expiring'">
+            <span
+              v-if="expiring.badges.week > 0"
+              :class="[badgeClass, toneClasses('error')]"
+              :title="`${expiring.badges.week} expired or expiring within 7 days`"
+            >{{ expiring.badges.week }}<span class="sr-only"> within 7 days</span></span>
+            <span
+              v-if="expiring.badges.month > 0"
+              :class="[badgeClass, toneClasses('partial')]"
+              :title="`${expiring.badges.month} expired or expiring within 30 days`"
+            >{{ expiring.badges.month }}<span class="sr-only"> within 30 days</span></span>
+          </template>
+        </span>
       </RouterLink>
     </div>
   </nav>

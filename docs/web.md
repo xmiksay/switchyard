@@ -178,6 +178,20 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   kinds changed, re-pinned dependents left out —, `change`, `author` — "you" or a short user id,
   `none` —, `plugin` — the plugin a version came from, `none`; a set matches a value when any of
   its entries carries it; `lib/changes::changeSetFacets`).
+- **Expiring items have one page and two nav badges, nothing else** (#66). `stores/expiring` caches
+  `GET /api/expiring` (one `cachedValue`, registered as a list, so every `invalidateLists` and the
+  tab's return refresh it); `components/NavSidebar` fetches it in setup and holds it for the app's
+  life, so the badges need no fetch of their own: "< 7 days" (`error` tone) = expired + week,
+  "< 30 days" (`partial`) = everything listed, each hidden at zero (`lib/expiring::badgeCounts`).
+  `views/ExpiringView` (nav "expiring") lists what the server sends — no client-side visibility
+  rule — filtered by `due` (bucket), `kind` and `scope`; each row shows the expiry relative to the
+  report's `now` (the server's clock) and as a date, highlighted by bucket, links to its kind's own
+  page to renew (tokens, the authorization's edit form — a draft also `/changes` —, runners,
+  delegation) and revokes through its kind's own route after `ConfirmButton` (none for a draft or
+  an MCP client without a grant). An MCP client's connection lives at most 30 days and renews on
+  each sign-in, so every active one sits in `month`: it is counted, but its row stays neutral and
+  says so. Runner register/revoke/delete and an MCP grant's revoke now `invalidateLists` too, so the
+  badges follow writes made on those pages.
 - **The run log's filter is server-side, its state in the URL too** (`lib/runsQuery`):
   `?endpoint=<slug>&status=<run status>&offset=<n>` (a key at its default is left out; an unknown
   status or a malformed offset reads as the default; other keys are kept). `views/RunsView` reads

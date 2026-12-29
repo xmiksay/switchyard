@@ -34,3 +34,5 @@ export { runnersApi } from "./runners";
 export type * from "./runners";
 export { varsApi } from "./vars";
 export type * from "./vars";
+export { expiringApi } from "./expiring";
+export type * from "./expiring";

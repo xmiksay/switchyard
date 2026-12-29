@@ -21,6 +21,7 @@ import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
 import { useViewLoad } from "@/composables/useViewLoad";
+import { invalidateLists } from "@/lib/freshness";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
@@ -67,6 +68,7 @@ async function register(): Promise<void> {
     showForm.value = false;
     name.value = "";
     labels.value = "";
+    invalidateLists();
     await load();
   } catch (e) {
     errors.value = errorMessages(e);
@@ -78,6 +80,7 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
   errors.value = [];
   try {
     await (what === "revoke" ? runnersApi.revoke(r.id) : runnersApi.remove(r.id));
+    invalidateLists();
     await load();
   } catch (e) {
     errors.value = errorMessages(e);

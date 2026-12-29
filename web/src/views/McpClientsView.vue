@@ -15,6 +15,7 @@ import { useListFilter } from "@/composables/useListFilter";
 import { fieldFacet } from "@/lib/facets";
 import { dangerButtonClass } from "@/lib/formStyle";
 import { useViewLoad } from "@/composables/useViewLoad";
+import { invalidateLists } from "@/lib/freshness";
 
 const grants = ref<GrantView[]>([]);
 const { loading, error, load } = useViewLoad((o) => grantsApi.listMcp(o), (v) => (grants.value = v), { loading: true });
@@ -22,6 +23,7 @@ const { loading, error, load } = useViewLoad((o) => grantsApi.listMcp(o), (v) =>
 async function revoke(id: string): Promise<void> {
   try {
     await grantsApi.revoke(id);
+    invalidateLists();
     await load();
   } catch (e) {
     error.value = errorMessage(e);

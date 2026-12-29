@@ -6,14 +6,17 @@ import { createPinia, setActivePinia, type Pinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
-import { authorizationsApi, changesApi, endpointsApi, externalAppsApi, pluginsApi, tagsApi, tokensApi } from "@/api";
-import type { AuthorizationView, ChangeSetDetail, MeView, PluginDetail, TokenCreateResponse } from "@/api";
+import { authorizationsApi, changesApi, endpointsApi, expiringApi, externalAppsApi, grantsApi, pluginsApi, runnersApi, tagsApi, tokensApi } from "@/api";
+import type { AuthorizationView, ChangeSetDetail, ExpiryReport, GrantView, MeView, PluginDetail, RunnerView, TokenCreateResponse } from "@/api";
 import { registerList, resetFreshness } from "@/lib/freshness";
 import { useSessionStore } from "@/stores/session";
 import AuthorizationFormView from "./AuthorizationFormView.vue";
 import ChangeSetView from "./ChangeSetView.vue";
 import PluginDetailView from "./PluginDetailView.vue";
 import SpaceTokensPanel from "@/components/tokens/SpaceTokensPanel.vue";
+import RunnersView from "./RunnersView.vue";
+import McpClientsView from "./McpClientsView.vue";
+import ExpiringView from "./ExpiringView.vue";
 
 const me = { id: "u1", roles: ["admin", "approver"], can_apply: false } as unknown as MeView;
 const stubs = { CodeBlock: true, PluginApplyPanel: true, PluginHooks: true, TagEditor: true, TagChips: true };
@@ -24,7 +27,12 @@ let probe: ReturnType<typeof vi.fn>;
 async function mountAt(component: Component, path: string, props: Record<string, unknown> = {}) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: "/:any(.*)", component: { template: "<div />" } }],
+    // The named routes the Expiring page links to; everything else lands on the catch-all.
+    routes: [
+      ...["tokens", "runners", "mcp-clients", "changes"].map((name) => ({ path: `/${name}`, name, component: { template: "<div />" } })),
+      { path: "/authorizations/:slug/edit", name: "authorization-edit", component: { template: "<div />" } },
+      { path: "/:any(.*)", component: { template: "<div />" } },
+    ],
   });
   await router.push(path);
   vi.spyOn(router, "push").mockResolvedValue(undefined);
@@ -132,5 +140,45 @@ describe("writes outside a store invalidate the cached lists", () => {
     await click(w, "click again to confirm");
     expect(tokensApi.revoke).toHaveBeenCalledWith("t1");
     expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it("a runner's revoke", async () => {
+    vi.spyOn(runnersApi, "list").mockResolvedValue([
+      { id: "r1", name: "b1", kind: "daemon", scope: "personal", owner_id: "u1", labels: [], revoked: false, tags: [] } as unknown as RunnerView,
+    ]);
+    vi.spyOn(runnersApi, "revoke").mockResolvedValue(undefined);
+    const w = await mountAt(RunnersView, "/runners");
+    await click(w, "revoke");
+    await click(w, "click again to confirm");
+    expect(runnersApi.revoke).toHaveBeenCalledWith("r1");
+    expect(probe).toHaveBeenCalledWith("write");
+  });
+
+  it("an MCP client's revoke", async () => {
+    vi.spyOn(grantsApi, "listMcp").mockResolvedValue([{ id: "g1", client_name: "cli" } as unknown as GrantView]);
+    vi.spyOn(grantsApi, "revoke").mockResolvedValue(undefined);
+    const w = await mountAt(McpClientsView, "/mcp-clients");
+    await click(w, "revoke");
+    expect(grantsApi.revoke).toHaveBeenCalledWith("g1");
+    expect(probe).toHaveBeenCalledWith("write");
+  });
+
+  it("a revoke on the Expiring page, after its confirmation", async () => {
+    const report: ExpiryReport = {
+      now: "2026-01-10T00:00:00Z",
+      counts: { expired: 0, week: 1, month: 0 },
+      items: [{ kind: "runner", id: "r1", name: "b1", scope: "personal", expires_at: "2026-01-12T00:00:00Z", bucket: "week" }],
+    };
+    const get = vi.spyOn(expiringApi, "get").mockResolvedValue(report);
+    vi.spyOn(runnersApi, "revoke").mockResolvedValue(undefined);
+    const w = await mountAt(ExpiringView, "/expiring");
+    expect(w.text()).toContain("in 2 days");
+    expect(w.find("a[href='/runners']").exists()).toBe(true);
+    await click(w, "revoke");
+    expect(runnersApi.revoke).not.toHaveBeenCalled();
+    await click(w, "click again to confirm");
+    expect(runnersApi.revoke).toHaveBeenCalledWith("r1");
+    expect(probe).toHaveBeenCalledWith("write");
+    expect(get).toHaveBeenCalledTimes(2);
   });
 });

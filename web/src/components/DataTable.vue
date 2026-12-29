@@ -25,6 +25,8 @@ const props = defineProps<{
   rowTo?: (row: T) => string | null;
   /** The text of a row's link for assistive technology; `open <row key>` when absent. */
   rowLabel?: (row: T) => string;
+  /** Extra classes for a row (a highlight). */
+  rowClass?: (row: T) => string;
 }>();
 
 // Composables run unconditionally; a component test may mount a table without a router, where this
@@ -70,7 +72,7 @@ function cell(row: T, key: string): unknown {
           v-for="row in rows"
           :key="rowKey(row)"
           class="border-b border-border last:border-b-0"
-          :class="target(row) ? 'cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none' : ''"
+          :class="[target(row) ? 'cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none' : '', rowClass?.(row) ?? '']"
           :tabindex="target(row) ? 0 : undefined"
           @click="open(row, $event)"
           @auxclick="$event.button === 1 && open(row, $event)"
