@@ -44,14 +44,36 @@ fn text_cond(text: &str, terms: &[String]) -> Condition {
     })
 }
 
-/// The source's failed statuses the filter keeps; `None` when it keeps none of them.
-fn statuses(all: &[&'static str], wanted: &BTreeSet<String>) -> Option<Vec<&'static str>> {
+/// `column IN ('a', 'b', …)` over a source's fixed failed statuses, as literal SQL: a bound
+/// list would leave a generic prepared plan unable to prove m0025's partial index predicate,
+/// which this text repeats.
+fn failed_in(column: &str, all: &[&'static str]) -> String {
+    let list: Vec<String> = all.iter().map(|s| format!("'{s}'")).collect();
+    format!("{column} IN ({})", list.join(", "))
+}
+
+/// The source's failed statuses as a condition: the literal full set (the index), narrowed by
+/// the `status` facet when it keeps fewer (bound is fine there); `None` when it keeps none.
+fn statuses<C: ColumnTrait>(
+    column: C,
+    all: &[&'static str],
+    wanted: &BTreeSet<String>,
+) -> Option<Condition> {
     let kept: Vec<&'static str> = all
         .iter()
         .copied()
         .filter(|s| wanted.is_empty() || wanted.contains(*s))
         .collect();
-    (!kept.is_empty()).then_some(kept)
+    if kept.is_empty() {
+        return None;
+    }
+    let qualified = format!("{}.{}", column.entity_name().to_string(), column.as_str());
+    let cond = Condition::all().add(Expr::cust(failed_in(&qualified, all)));
+    Some(if kept.len() < all.len() {
+        cond.add(column.is_in(kept))
+    } else {
+        cond
+    })
 }
 
 fn owners_cond(owners: &RunOwners) -> Option<Condition> {
@@ -158,10 +180,8 @@ impl ErrorEventFilter {
             return None;
         }
         let (visibility, owners) = self.runs.as_ref()?;
-        let failed = statuses(&RUN_FAILED, &self.statuses)?;
-        let mut cond = Condition::all()
-            .add(runs::Column::Status.is_in(failed))
-            .add(Expr::cust(NOT_A_TRY));
+        let failed = statuses(runs::Column::Status, &RUN_FAILED, &self.statuses)?;
+        let mut cond = Condition::all().add(failed).add(Expr::cust(NOT_A_TRY));
         if !self.targets.is_empty() {
             cond = cond.add(runs::Column::TargetKind.is_in(self.run_target_kinds()?));
         }
@@ -179,12 +199,16 @@ impl ErrorEventFilter {
         {
             return None;
         }
-        let failed = statuses(&FIRING_FAILED, &self.statuses)?;
+        let failed = statuses(
+            schedule_firings::Column::Status,
+            &FIRING_FAILED,
+            &self.statuses,
+        )?;
         let text = format!(
             "concat_ws(' ', {FIRING_SUBJECT}, schedule_firings.status, schedule_firings.error)"
         );
         let cond = Condition::all()
-            .add(schedule_firings::Column::Status.is_in(failed))
+            .add(failed)
             .add(text_cond(&text, &self.terms));
         Some(schedule_firings::Entity::find().filter(cond))
     }
@@ -196,13 +220,17 @@ impl ErrorEventFilter {
         {
             return None;
         }
-        let failed = statuses(&DELIVERY_FAILED, &self.statuses)?;
+        let failed = statuses(
+            hook_deliveries::Column::Status,
+            &DELIVERY_FAILED,
+            &self.statuses,
+        )?;
         let text = format!(
             "concat_ws(' ', {DELIVERY_SUBJECT}, hook_deliveries.status, hook_deliveries.error, \
              hook_deliveries.event_type, hook_deliveries.delivery_id)"
         );
         let cond = Condition::all()
-            .add(hook_deliveries::Column::Status.is_in(failed))
+            .add(failed)
             .add(text_cond(&text, &self.terms));
         Some(hook_deliveries::Entity::find().filter(cond))
     }
@@ -212,13 +240,53 @@ impl ErrorEventFilter {
 mod tests {
     use super::*;
 
+    fn sql(cond: Condition) -> String {
+        use sea_orm::sea_query::PostgresQueryBuilder;
+        Query::select()
+            .expr(Expr::val(1))
+            .cond_where(cond)
+            .to_string(PostgresQueryBuilder)
+    }
+
     #[test]
-    fn statuses_narrow_each_source() {
+    fn statuses_keep_the_literal_set_and_narrow_on_top() {
         let none = BTreeSet::new();
-        assert_eq!(statuses(&RUN_FAILED, &none), Some(RUN_FAILED.to_vec()));
+        let all = statuses(runs::Column::Status, &RUN_FAILED, &none).map(sql);
+        assert_eq!(
+            all.as_deref(),
+            Some(
+                "SELECT 1 WHERE runs.status IN ('failed', 'timed_out', 'interrupted', \
+                 'expired')"
+            )
+        );
         let missed = BTreeSet::from(["missed".to_owned()]);
-        assert_eq!(statuses(&FIRING_FAILED, &missed), Some(vec!["missed"]));
-        assert_eq!(statuses(&RUN_FAILED, &missed), None);
+        let narrowed = statuses(schedule_firings::Column::Status, &FIRING_FAILED, &missed).map(sql);
+        assert_eq!(
+            narrowed.as_deref(),
+            Some(
+                "SELECT 1 WHERE (schedule_firings.status IN ('refused', 'missed')) \
+                 AND \"schedule_firings\".\"status\" IN ('missed')"
+            )
+        );
+        assert!(statuses(runs::Column::Status, &RUN_FAILED, &missed).is_none());
+    }
+
+    #[test]
+    fn the_literals_repeat_m0025s_index_predicates() {
+        let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let up: Vec<String> = crate::migration::m0025_error_indexes::UP
+            .iter()
+            .map(|s| squash(s))
+            .collect();
+        for (i, all) in [&RUN_FAILED[..], &FIRING_FAILED, &DELIVERY_FAILED]
+            .into_iter()
+            .enumerate()
+        {
+            let literal = format!("WHERE {}", failed_in("status", all));
+            assert!(up[i].contains(&literal), "{literal} in {}", up[i]);
+        }
+        assert!(up[0].contains(&squash("AND channel <> 'test' AND NOT draft")));
+        assert!(NOT_A_TRY.starts_with("runs.channel <> 'test' AND NOT runs.draft"));
     }
 
     #[test]

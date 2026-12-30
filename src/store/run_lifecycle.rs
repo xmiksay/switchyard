@@ -12,9 +12,9 @@ use crate::entity::runs;
 use crate::model::Slug;
 
 use super::run::visibility_cond;
-use super::run_codec::state_to_str;
+use super::run_codec::{state_to_str, str_to_channel};
 use super::run_rows::summary_to_model;
-use super::run_types::{RunState, RunSummary, RunVisibility};
+use super::run_types::{RunChannel, RunState, RunSummary, RunVisibility};
 use super::{RunStore, StoreError, db_err};
 
 impl RunStore {
@@ -59,6 +59,18 @@ impl RunStore {
             .await
             .map_err(db_err("run::request_cancel"))?;
         Ok((res.rows_affected() > 0).then_some(root))
+    }
+
+    /// The channel run `id` came in on; `None` when there is no such run (purged).
+    pub async fn channel_of(&self, id: Uuid) -> Result<Option<RunChannel>, StoreError> {
+        let channel: Option<String> = runs::Entity::find_by_id(id)
+            .select_only()
+            .column(runs::Column::Channel)
+            .into_tuple()
+            .one(&self.db)
+            .await
+            .map_err(db_err("run::channel_of"))?;
+        channel.as_deref().map(str_to_channel).transpose()
     }
 
     /// The top of `id`'s run tree — the unit one task runs. An agent run is a root of its own

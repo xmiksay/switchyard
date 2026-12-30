@@ -1,10 +1,21 @@
 <script setup lang="ts">
-// The run-level `errors[]` envelope — one row per failed batch item, keyed by its input index.
-// Not `DataTable`: these rows aren't a navigation target, so this skips its hover/click affordance
-// rather than wire an unused `rowClick` that would make the rows look clickable.
+// The run-level `errors[]` envelope — one row per failed batch item, keyed by its input index,
+// then the run's own failure (no index: its script's error, a job's verdict, a cancel, the
+// watchdog). Not `DataTable`: these rows aren't a navigation target, so this skips its
+// hover/click affordance rather than wire an unused `rowClick` that would make the rows look
+// clickable.
+import { computed } from "vue";
 import type { RunErrorEntry } from "@/api";
 
-defineProps<{ errors: RunErrorEntry[] }>();
+const props = defineProps<{ errors: RunErrorEntry[] }>();
+
+const rows = computed(() =>
+  props.errors.map((e, i) =>
+    "error" in e
+      ? { key: `item-${e.index}`, index: String(e.index), name: e.name, kind: e.error.kind, message: e.error.message }
+      : { key: `run-${i}`, index: "—", name: "run", kind: e.kind ?? "", message: e.message },
+  ),
+);
 </script>
 
 <template>
@@ -19,13 +30,13 @@ defineProps<{ errors: RunErrorEntry[] }>();
         </tr>
       </thead>
       <tbody>
-        <tr v-for="e in errors" :key="e.index" class="border-b border-border last:border-b-0">
-          <td class="px-3 py-2 align-top font-mono text-xs text-ink-dim">{{ e.index }}</td>
-          <td class="px-3 py-2 align-top font-mono text-xs text-ink">{{ e.name }}</td>
+        <tr v-for="r in rows" :key="r.key" class="border-b border-border last:border-b-0">
+          <td class="px-3 py-2 align-top font-mono text-xs text-ink-dim">{{ r.index }}</td>
+          <td class="px-3 py-2 align-top font-mono text-xs text-ink">{{ r.name }}</td>
           <td class="px-3 py-2 align-top">
-            <span class="font-mono text-[11px] tracking-wide text-error uppercase">{{ e.error.kind }}</span>
+            <span class="font-mono text-[11px] tracking-wide text-error uppercase">{{ r.kind }}</span>
           </td>
-          <td class="px-3 py-2 align-top text-xs text-error">{{ e.error.message }}</td>
+          <td class="px-3 py-2 align-top text-xs text-error">{{ r.message }}</td>
         </tr>
       </tbody>
     </table>

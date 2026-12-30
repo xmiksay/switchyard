@@ -31,10 +31,15 @@ export function noErrors(): ErrorCounts {
   return { kinds, state: 0, events: 0 };
 }
 
-/** A nav badge opens the Errors page filtered to its kind: the failures when it has any (they
- * are what changes), else what is broken. */
+/** A nav badge opens the Errors page filtered to its kind: what is broken when anything is (it
+ * stays until repaired, and explains the failures it causes), else the failures. */
 export function badgeLink(kind: ErrorBadgeKind, count: ErrorKindCount): RouteLocationRaw {
-  return count.events > 0 ? { path: "/errors/events", query: { target: kind } } : { path: "/errors/state", query: { kind } };
+  return count.state > 0 ? { path: "/errors/state", query: { kind } } : { path: "/errors/events", query: { target: kind } };
+}
+
+/** A section badge's accessible name: its count and the section it counts for. */
+export function badgeLabel(n: number, section: string): string {
+  return `${n} errors in ${section}`;
 }
 
 export function badgeTitle(count: ErrorKindCount): string {

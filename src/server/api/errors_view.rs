@@ -6,7 +6,6 @@
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::model::{Scope, TagKind};
@@ -247,7 +246,7 @@ pub struct EventItem {
 impl From<ErrorEvent> for EventItem {
     fn from(e: ErrorEvent) -> Self {
         let (code, message) = match e.kind {
-            ErrorEventKind::Run => first_error(&e.status, e.errors.as_ref()),
+            ErrorEventKind::Run => super::errors_cause::first_error(e.errors.as_ref()),
             ErrorEventKind::Firing | ErrorEventKind::Delivery => (None, e.error),
         };
         Self {
@@ -270,89 +269,11 @@ impl From<ErrorEvent> for EventItem {
     }
 }
 
-/// The `(kind, message)` that explains a run: `runs.errors` is a per-item array
-/// (`{index, name, error: {kind, message}}`) with a run-level entry (`{kind, message}`, a
-/// cancel, the watchdog, a runner's verdict) appended, or one object (a lost runner). A run
-/// that timed out, was interrupted or expired ended for that run-level cause, so it is the last
-/// entry without an `index`; any other run's first error.
-fn first_error(status: &str, errors: Option<&Value>) -> (Option<String>, Option<String>) {
-    let run_level = matches!(status, "timed_out" | "interrupted" | "expired");
-    let first = match errors {
-        Some(Value::Array(list)) => run_level
-            .then(|| list.iter().rev().find(|e| e.get("index").is_none()))
-            .flatten()
-            .or_else(|| list.first()),
-        Some(v @ Value::Object(_)) => Some(v),
-        _ => None,
-    };
-    let Some(first) = first else {
-        return (None, None);
-    };
-    let err = first
-        .get("error")
-        .filter(|e| e.is_object())
-        .unwrap_or(first);
-    let text = |k: &str| err.get(k).and_then(Value::as_str).map(str::to_owned);
-    (text("kind"), text("message"))
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn a_runs_first_error_in_each_shape() {
-        let item = json!([{"index": 0, "name": "a",
-            "error": {"kind": "http_status", "message": "upstream 500", "status": 500}}]);
-        assert_eq!(
-            first_error("failed", Some(&item)),
-            (Some("http_status".into()), Some("upstream 500".into()))
-        );
-        let run_level = json!([{"kind": "missing_var", "message": "missing_var: X"}]);
-        assert_eq!(
-            first_error("failed", Some(&run_level)),
-            (Some("missing_var".into()), Some("missing_var: X".into()))
-        );
-        let object = json!({"kind": "runner_lost", "message": "gone"});
-        assert_eq!(
-            first_error("failed", Some(&object)).0.as_deref(),
-            Some("runner_lost")
-        );
-        let no_kind = json!([{"kind": null, "message": "exit 1"}]);
-        assert_eq!(
-            first_error("failed", Some(&no_kind)),
-            (None, Some("exit 1".into()))
-        );
-        assert_eq!(first_error("failed", None), (None, None));
-        assert_eq!(first_error("failed", Some(&json!([]))), (None, None));
-    }
-
-    #[test]
-    fn a_run_level_cause_explains_a_run_that_did_not_finish() {
-        let errors = json!([
-            {"index": 0, "name": "a", "error": {"kind": "http_status", "message": "upstream 500"}},
-            {"kind": "timeout", "message": "run exceeded its deadline"}
-        ]);
-        for status in ["timed_out", "interrupted", "expired"] {
-            assert_eq!(
-                first_error(status, Some(&errors)).0.as_deref(),
-                Some("timeout"),
-                "{status}"
-            );
-        }
-        assert_eq!(
-            first_error("failed", Some(&errors)).0.as_deref(),
-            Some("http_status")
-        );
-        // No run-level entry: the first item's error still explains it.
-        let items = json!([{"index": 0, "name": "a", "error": {"kind": "http_status"}}]);
-        assert_eq!(
-            first_error("timed_out", Some(&items)).0.as_deref(),
-            Some("http_status")
-        );
-    }
 
     #[test]
     fn enum_names_match_their_wire_values() {

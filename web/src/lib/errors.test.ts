@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ErrorEventItem, ErrorStateItem } from "@/api";
 import {
   BADGE_KINDS,
+  badgeLabel,
   badgeLink,
   badgeTitle,
   CODE_LABELS,
@@ -80,9 +81,11 @@ describe("errors", () => {
     expect(BADGE_KINDS.filter((k) => !EVENT_TARGETS.includes(k))).toEqual(["instance", "runner"]);
   });
 
-  it("link a badge to its kind's failures, or to what is broken when nothing failed", () => {
-    expect(badgeLink("script", { state: 1, events: 2 })).toEqual({ path: "/errors/events", query: { target: "script" } });
+  it("link a badge to what is broken of its kind, or to its failures when nothing is", () => {
+    expect(badgeLink("endpoint", { state: 1, events: 2 })).toEqual({ path: "/errors/state", query: { kind: "endpoint" } });
     expect(badgeLink("runner", { state: 1, events: 0 })).toEqual({ path: "/errors/state", query: { kind: "runner" } });
+    expect(badgeLink("script", { state: 0, events: 2 })).toEqual({ path: "/errors/events", query: { target: "script" } });
+    expect(badgeLabel(3, "endpoints")).toBe("3 errors in endpoints");
     expect(badgeTitle({ state: 1, events: 2 })).toBe("1 broken, 2 failed");
   });
 });

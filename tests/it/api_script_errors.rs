@@ -27,7 +27,12 @@ fn slug(s: &str) -> Slug {
 
 /// One service, one `get-item` api_call (`GET /items/{id}`), one script calling it as `get`,
 /// one endpoint exposing both. `budgets` is the script's own.
-async fn seed(h: &Harness, fixture: &Fixture, source: &str, budgets: Budgets) -> Result<()> {
+pub(crate) async fn seed(
+    h: &Harness,
+    fixture: &Fixture,
+    source: &str,
+    budgets: Budgets,
+) -> Result<()> {
     let owner_id: Uuid = h.admin_id;
     let base_url = fixture.base_url();
     let service = Service {

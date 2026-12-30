@@ -28,6 +28,10 @@ pub(crate) struct Body {
     pub(crate) status: Option<RunState>,
     /// What a command's process did (`runs.exec`).
     pub(crate) exec: Option<Value>,
+    /// The run-level error's `kind` when the body knows one better than its script failure's.
+    pub(crate) kind: Option<&'static str>,
+    /// `error` is the run's one api_call's own failure, already an item of `runs.errors`.
+    pub(crate) error_in_calls: bool,
 }
 
 impl Default for Body {
@@ -39,6 +43,8 @@ impl Default for Body {
             failure: None,
             status: None,
             exec: None,
+            kind: None,
+            error_in_calls: false,
         }
     }
 }
@@ -99,6 +105,7 @@ impl Executor {
                             outcome: RunOutcome::Error,
                             failure: Some(crate::script::ScriptFailure::runtime(error.clone())),
                             error: Some(error),
+                            kind: Some("output_schema_violation"),
                             ..Body::default()
                         },
                     },
@@ -117,7 +124,10 @@ impl Executor {
                     && m.api_call.access == crate::model::Access::Write
                     && link.mark_write().await.is_err()
                 {
-                    return Body::error(RunOutcome::Error, WRITE_NOT_MARKED.to_owned());
+                    return Body {
+                        kind: Some("write_not_marked"),
+                        ..Body::error(RunOutcome::Error, WRITE_NOT_MARKED.to_owned())
+                    };
                 }
                 let marked =
                     resolved.map(|(i, m)| link.in_flight.begin(vec![InFlightCall::of(i, m)]));
@@ -147,6 +157,7 @@ impl Executor {
                     error: (outcome != RunOutcome::Ok)
                         .then(|| first.map(entry_error_string))
                         .flatten(),
+                    error_in_calls: outcome != RunOutcome::Ok && first.is_some(),
                     ..Body::default()
                 }
             }
@@ -181,6 +192,31 @@ impl Body {
             ..Body::default()
         }
     }
+
+    /// The run-level entry of `runs.errors` (`{kind, message}`, no `index`) for a failed body:
+    /// a job's verdict (its `exec.error_kind`), a script's failure (its kind, or the body's own —
+    /// `output_schema_violation`, `write_not_marked`), a nested tool's. The message is the one
+    /// the caller and the run detail already show. `None` when nothing failed, or when the error
+    /// is the run's one api_call's own, already an item of `errors[]`.
+    pub(super) fn run_level_error(&self) -> Option<Value> {
+        let message = self.error.as_ref()?;
+        if self.error_in_calls {
+            return None;
+        }
+        let kind = match &self.exec {
+            Some(exec) => exec.get("error_kind").cloned().unwrap_or(Value::Null),
+            None => self
+                .kind
+                .map(Value::from)
+                .or_else(|| {
+                    self.failure
+                        .as_ref()
+                        .and_then(|f| serde_json::to_value(f.kind).ok())
+                })
+                .unwrap_or(Value::Null),
+        };
+        Some(serde_json::json!({"kind": kind, "message": message}))
+    }
 }
 
 /// A script's value against its `output_schema` (Fáze 10, mandatory since Fáze 11): `Some(error)` when it does
@@ -198,5 +234,54 @@ fn script_failure(err: RunScriptError) -> crate::script::ScriptFailure {
     match err {
         RunScriptError::Args(e) => crate::script::ScriptFailure::runtime(format!("arguments: {e}")),
         RunScriptError::Script(f) => f,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::script::ScriptFailure;
+
+    #[test]
+    fn every_failed_body_has_one_run_level_error() {
+        assert_eq!(
+            Body::default().run_level_error(),
+            None,
+            "no error, no entry"
+        );
+        let script = Body {
+            failure: Some(ScriptFailure::runtime("boom")),
+            ..Body::error(RunOutcome::Error, "Runtime: boom".into())
+        };
+        assert_eq!(
+            script.run_level_error(),
+            Some(json!({"kind": "runtime", "message": "Runtime: boom"}))
+        );
+        let schema = Body {
+            kind: Some("output_schema_violation"),
+            failure: Some(ScriptFailure::runtime("x")),
+            ..Body::error(RunOutcome::Error, "output_schema_violation: x".into())
+        };
+        assert_eq!(
+            schema.run_level_error().map(|e| e["kind"].clone()),
+            Some(json!("output_schema_violation"))
+        );
+        let job = crate::runtime::job_result::refused("missing_var", RunOutcome::Error, "no X");
+        assert_eq!(
+            job.run_level_error(),
+            Some(json!({"kind": "missing_var", "message": "no X"}))
+        );
+        let bare = Body::error(RunOutcome::Error, "nested endpoint gone".into());
+        assert_eq!(
+            bare.run_level_error().map(|e| e["kind"].clone()),
+            Some(Value::Null)
+        );
+        let method = Body {
+            error_in_calls: true,
+            ..Body::error(RunOutcome::Error, "upstream 500".into())
+        };
+        assert_eq!(method.run_level_error(), None, "the item already names it");
     }
 }

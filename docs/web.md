@@ -241,8 +241,12 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `state + events` (`stores/errors::kindBadges`), error tone, hidden at zero, titled "N broken, M
   failed". The badge is a link of its own, laid over the row beside the section's link (an `<a>`
   cannot hold another), so the label still opens the section and the badge opens the Errors page
-  filtered to the kind (`lib/errors::badgeLink`): `/errors/events?target=<kind>` when the kind has
-  failed events, else `/errors/state?kind=<kind>`. The **Errors item keeps the total** badge
+  filtered to the kind (`lib/errors::badgeLink`): `/errors/state?kind=<kind>` when the kind has
+  broken state (it stays until repaired and explains the failures it causes), else
+  `/errors/events?target=<kind>`. Its `aria-label` names count and section ("N errors in
+  scripts", `lib/errors::badgeLabel`) and it shows a focus outline. A run's detail lists its
+  `errors[]` (`components/RunErrorList`): the failed items, then the run's own failure (no index).
+  The **Errors item keeps the total** badge
   (`state + events`, the tabs' counts, not a link of its own): the sections are spread over three
   nav groups, so one number says at a glance that anything is wrong. The server decides whose
   items are listed.

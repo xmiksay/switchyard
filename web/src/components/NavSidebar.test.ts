@@ -78,14 +78,19 @@ describe("NavSidebar's errors badges", () => {
     const w = await mountNav(emptyReport, counts);
     const badges = w.findAll("a[title]").map((a) => [a.attributes("href"), a.text(), a.attributes("title")]);
     expect(badges).toEqual([
-      ["/errors/state?kind=instance", "1 errors", "1 broken, 0 failed"],
-      ["/errors/events?target=script", "4 errors", "0 broken, 4 failed"],
-      ["/errors/events?target=endpoint", "3 errors", "1 broken, 2 failed"],
-      ["/errors/state?kind=runner", "1 errors", "1 broken, 0 failed"],
+      ["/errors/state?kind=instance", "1", "1 broken, 0 failed"],
+      ["/errors/events?target=script", "4", "0 broken, 4 failed"],
+      ["/errors/state?kind=endpoint", "3", "1 broken, 2 failed"],
+      ["/errors/state?kind=runner", "1", "1 broken, 0 failed"],
     ]);
     // The badge is a sibling of the section's own link, so the label still opens the section.
     expect(w.find("a[href='/endpoints']").find("a").exists()).toBe(false);
     expect(w.find("a[href='/endpoints']").text()).toBe("endpoints");
+  });
+
+  it("names each badge link by its count and section, for a screen reader", async () => {
+    const w = await mountNav(emptyReport, errorCounts(1, 4, { script: { state: 0, events: 4 }, runner: { state: 1, events: 0 } }));
+    expect(w.findAll("a[title]").map((a) => a.attributes("aria-label"))).toEqual(["4 errors in scripts", "1 errors in runners"]);
   });
 
   it("hides a section's badge at zero, and shows none on sections without a kind", async () => {

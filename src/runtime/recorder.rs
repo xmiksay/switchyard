@@ -82,7 +82,8 @@ pub fn new_run(run: RunStart<'_>) -> NewRun {
 }
 
 /// How a run ends: the terminal fields, plus one `run_calls` row per attempted request.
-/// `extra_error` (a cancel, the watchdog) joins the per-call `errors[]`.
+/// `extra_error` — the run-level entry (the body's own failure, a cancel, the watchdog) — joins the
+/// per-call `errors[]`.
 pub fn run_finish(
     status: RunState,
     outcome: Option<RunOutcome>,

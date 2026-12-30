@@ -192,9 +192,7 @@ impl Executor {
                 // An expired or interrupted run never came to an outcome (design §4).
                 let reached = !matches!(status, RunState::Expired | RunState::Interrupted);
                 let outcome = reached.then_some(body.outcome);
-                let extra = body.exec.as_ref().and(body.error.as_ref()).map(|message| {
-                    json!({"kind": body.exec.as_ref().and_then(|e| e.get("error_kind").cloned()), "message": message})
-                });
+                let extra = body.run_level_error();
                 (status, outcome, Some(body), extra)
             }
             Ended::Stopped(state) => {

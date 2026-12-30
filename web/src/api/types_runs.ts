@@ -82,14 +82,24 @@ export interface RunErrorObject {
   [field: string]: unknown;
 }
 
-/** One entry of a run's `errors[]` envelope — `store::run`/`runtime::recorder::errors_json`. */
-export interface RunErrorEntry {
+/** One failed item of a run's `errors[]` envelope — `runtime::recorder::errors_json`. */
+export interface RunItemError {
   index: number;
   /** The failed item's own label from the fan-out input — stable across repeat runs of the same
    * input shape, unlike `error`'s message text. */
   name: string;
   error: RunErrorObject;
 }
+
+/** Why the run itself failed (no `index`): its script's error, `output_schema_violation`, a job's
+ * verdict, a cancel or the watchdog — `runtime::body::Body::run_level_error`, `runtime::run::drive`. */
+export interface RunLevelError {
+  kind: string | null;
+  message: string;
+}
+
+/** One entry of a run's `errors[]` envelope: the failed items, then any run-level entry. */
+export type RunErrorEntry = RunItemError | RunLevelError;
 
 /** `runtime::budget::snapshot_json` — the ceilings that applied to this run and what it actually
  * used against each. A `max_*` of `null` means that axis had no ceiling. */

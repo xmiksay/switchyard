@@ -6,8 +6,7 @@
 //! token expired (read each time: a few rows and the hub). Whose scopes is
 //! `authz::lists_errors`.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
@@ -17,60 +16,9 @@ use crate::resolve::ResolveError;
 use crate::server::state::AppState;
 use crate::store::ErrorTarget;
 
+pub use super::errors_state_cache::ErrorStateCache;
 use super::errors_view::{StateCode, StateItem, StateKind};
 use super::{ApiError, Caller};
-
-type Entries = BTreeMap<Scope, (u64, Arc<Vec<StateItem>>)>;
-
-/// One scope's definition problems, valid for one generation. Like `resolve::PlanCache`, a
-/// build runs outside the lock; two requests racing past a bump both build, and either result
-/// is right — but a slow build of an older generation never replaces a newer one ([`keep`]).
-#[derive(Default)]
-pub struct ErrorStateCache {
-    entries: Mutex<Entries>,
-}
-
-impl ErrorStateCache {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
-        self.entries
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-    }
-
-    async fn definitions(
-        &self,
-        state: &AppState,
-        scope: Scope,
-    ) -> Result<Arc<Vec<StateItem>>, ApiError> {
-        // Read before building: a write meanwhile bumps past it, so the next request rebuilds.
-        let generation = state
-            .stores()
-            .meta()
-            .definitions_generation()
-            .await
-            .map_err(ApiError::from_store)?;
-        if let Some((g, items)) = self.lock().get(&scope)
-            && *g == generation
-        {
-            return Ok(Arc::clone(items));
-        }
-        let items = Arc::new(definitions(state, scope).await?);
-        keep(&mut self.lock(), scope, generation, Arc::clone(&items));
-        Ok(items)
-    }
-}
-
-/// Caches `items`, built at `generation`, for `scope` — unless a newer generation's entry is
-/// already there (a request that read the counter after a bump finished first). An older
-/// generation's entry is never read again: drop it, so the cache holds at most the newest
-/// generation's scopes.
-fn keep(entries: &mut Entries, scope: Scope, generation: u64, items: Arc<Vec<StateItem>>) {
-    entries.retain(|_, (g, _)| *g >= generation);
-    if entries.get(&scope).is_some_and(|(g, _)| *g > generation) {
-        return;
-    }
-    entries.insert(scope, (generation, items));
-}
 
 /// A plan failure as an item; the store failing is the request's error, not the object's.
 fn plan_failed(
@@ -97,7 +45,10 @@ fn plan_failed(
 
 /// Every endpoint, command and agent of `scope` that fails to plan — the plans
 /// `versioning::problems` checks for the space — and every broken instance.
-async fn definitions(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, ApiError> {
+pub(super) async fn definitions(
+    state: &AppState,
+    scope: Scope,
+) -> Result<Vec<StateItem>, ApiError> {
     let stores = state.stores();
     let (endpoint, command, agent, instance) = (
         stores.endpoint(),
@@ -279,48 +230,4 @@ pub(super) async fn collect(
         }
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn items(n: usize) -> Arc<Vec<StateItem>> {
-        let item = |i: usize| {
-            StateItem::new(
-                StateKind::Endpoint,
-                Scope::Space,
-                format!("e{i}"),
-                format!("e{i}"),
-                StateCode::PlanFailed,
-                String::new(),
-            )
-        };
-        Arc::new((0..n).map(item).collect())
-    }
-
-    fn generations(entries: &Entries) -> Vec<(Scope, u64, usize)> {
-        entries
-            .iter()
-            .map(|(s, (g, i))| (*s, *g, i.len()))
-            .collect()
-    }
-
-    #[test]
-    fn an_older_build_never_replaces_a_newer_one() {
-        let user = Scope::User(uuid::Uuid::from_u128(1));
-        let mut entries = Entries::new();
-        keep(&mut entries, Scope::Space, 5, items(1));
-        // A request that read generation 4 before the bump finishes last: dropped.
-        keep(&mut entries, Scope::Space, 4, items(2));
-        assert_eq!(generations(&entries), [(Scope::Space, 5, 1)]);
-        // An older build of another scope is still cached; a newer one evicts it.
-        keep(&mut entries, user, 4, items(3));
-        assert_eq!(generations(&entries), [(Scope::Space, 5, 1), (user, 4, 3)]);
-        keep(&mut entries, Scope::Space, 6, items(4));
-        assert_eq!(generations(&entries), [(Scope::Space, 6, 4)]);
-        // The same generation built twice: either result is right, the last one stays.
-        keep(&mut entries, Scope::Space, 6, items(5));
-        assert_eq!(generations(&entries), [(Scope::Space, 6, 5)]);
-    }
 }

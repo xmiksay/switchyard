@@ -7,7 +7,7 @@
 import type { ErrorBadgeKind } from "@/api";
 import { useErrorsStore } from "@/stores/errors";
 import { useExpiringStore } from "@/stores/expiring";
-import { badgeLink, badgeTitle } from "@/lib/errors";
+import { badgeLabel, badgeLink, badgeTitle } from "@/lib/errors";
 import { toneClasses } from "@/lib/tone";
 
 const expiring = useExpiringStore();
@@ -16,6 +16,9 @@ const errors = useErrorsStore();
 void errors.fetch();
 
 const badgeClass = "border px-1 text-[10px] leading-4 tabular-nums";
+// A section badge is a link of its own: it shows where keyboard focus is.
+const badgeLinkClass =
+  "absolute top-1/2 right-2 -translate-y-1/2 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
 
 interface NavItem {
   to: string;
@@ -114,9 +117,10 @@ const groups: { heading: string; items: NavItem[] }[] = [
         <RouterLink
           v-if="item.errors && kindBadge(item) > 0"
           :to="badgeLink(item.errors, errors.counts.kinds[item.errors])"
-          :class="[badgeClass, toneClasses('error'), 'absolute top-1/2 right-2 -translate-y-1/2 hover:underline']"
+          :class="[badgeClass, toneClasses('error'), badgeLinkClass]"
           :title="badgeTitle(errors.counts.kinds[item.errors])"
-        >{{ kindBadge(item) }}<span class="sr-only"> errors</span></RouterLink>
+          :aria-label="badgeLabel(kindBadge(item), item.label)"
+        >{{ kindBadge(item) }}</RouterLink>
       </div>
     </div>
   </nav>

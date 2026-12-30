@@ -16,7 +16,7 @@ impl MigrationName for Migration {
     }
 }
 
-const UP: &[&str] = &[
+pub(crate) const UP: &[&str] = &[
     "CREATE INDEX ix_runs_failed ON runs (created_at)
         WHERE status IN ('failed', 'timed_out', 'interrupted', 'expired')
           AND channel <> 'test' AND NOT draft",
