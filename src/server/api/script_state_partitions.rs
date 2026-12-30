@@ -4,7 +4,7 @@
 //! may change it.
 
 use crate::authz;
-use crate::model::{ObjectKind, Scope, VersionStatus};
+use crate::model::{ObjectKind, Scope};
 use crate::server::state::AppState;
 
 use super::script_state_views::{PartitionRef, PartitionView, PartitionsView};
@@ -49,29 +49,27 @@ pub(crate) async fn partitions_as(
         });
     }
     let layers = store.layers().await.map_err(ApiError::from_store)?;
-    let pending = state
-        .stores()
-        .version()
-        .current()
+    let pending = store
+        .pending_layers()
         .await
         .map_err(ApiError::from_store)?
         .into_iter()
-        .filter(|v| v.status == VersionStatus::Pending)
         .filter(|v| {
-            layers.contains_key(&v.id) || matches!(v.kind, ObjectKind::Script | ObjectKind::Command)
+            layers.contains_key(&v.version_id)
+                || matches!(v.kind, ObjectKind::Script | ObjectKind::Command)
         });
     for v in pending {
         let realm = authz::StateRealm::Draft { author: v.author };
         if authz::can_read_state(p, realm).is_err() {
             continue;
         }
-        let name = PartitionRef::Draft(v.id);
+        let name = PartitionRef::Draft(v.version_id);
         out.push(PartitionView {
             partition: name.label(),
             kind: "draft",
-            keys: layers.get(&v.id).copied().unwrap_or(0),
+            keys: layers.get(&v.version_id).copied().unwrap_or(0),
             writable: authz::can_write_state(p, realm).is_ok(),
-            version_id: Some(v.id),
+            version_id: Some(v.version_id),
             object_kind: Some(v.kind),
             slug: Some(v.slug.as_str().to_owned()),
             author: v.author,

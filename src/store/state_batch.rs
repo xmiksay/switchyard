@@ -4,13 +4,14 @@
 //! all or nothing, in one transaction under the lock, each key whose value the run read checked
 //! against the version it read (CAS), so a run that raced another writer changes nothing.
 
+use chrono::{DateTime, FixedOffset};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
-use crate::model::{StateMode, StatePartition, StateWriteOutcome};
+use crate::model::{StateMode, StatePartition, StateTtl, StateWriteOutcome};
 
 use super::state::StateStore;
-use super::state_sql::{Guard, address, lock_owner, own_keys, stmt, version_of};
+use super::state_sql::{EFFECTIVE, Guard, address, lock_owner, own_keys, stmt, version_of};
 use super::{StoreError, db_err};
 
 pub(super) struct Upsert<'a> {
@@ -20,9 +21,59 @@ pub(super) struct Upsert<'a> {
     pub mode: StateMode,
     pub value: Option<Value>,
     pub hash: Option<String>,
-    pub ttl_ms: Option<i64>,
+    pub ttl: StateTtl,
     pub max_keys: u64,
     pub guard: Guard,
+}
+
+/// Whether the live entry `p` sees at the address is a row of its own — in a draft layer, not
+/// the scope's read through. `live` false: there is none.
+async fn own_live(
+    txn: &DatabaseTransaction,
+    p: StatePartition,
+    namespace: &str,
+    key: &str,
+    live: bool,
+) -> Result<bool, StoreError> {
+    if !live || p.layer.is_none() {
+        return Ok(live);
+    }
+    let ctx = "state::write";
+    let row = txn
+        .query_one(stmt(
+            &format!("SELECT layer {EFFECTIVE}"),
+            address(p, namespace, key),
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    Ok(match row {
+        Some(r) => r
+            .try_get::<Option<uuid::Uuid>>("", "layer")
+            .map_err(db_err(ctx))?
+            .is_some(),
+        None => false,
+    })
+}
+
+/// The expiry [`StateTtl::Keep`] keeps: the live entry's, read under the caller's lock.
+async fn kept_expiry(
+    txn: &DatabaseTransaction,
+    p: StatePartition,
+    namespace: &str,
+    key: &str,
+) -> Result<Option<DateTime<FixedOffset>>, StoreError> {
+    let ctx = "state::write";
+    let row = txn
+        .query_one(stmt(
+            &format!("SELECT expires_at {EFFECTIVE}"),
+            address(p, namespace, key),
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    match row {
+        Some(r) => r.try_get("", "expires_at").map_err(db_err(ctx)),
+        None => Ok(None),
+    }
 }
 
 /// One guarded upsert; the caller holds the lock and commits.
@@ -36,16 +87,23 @@ pub(super) async fn write_in(
     if !u.guard.allows(old_version, live) {
         return Ok(StateWriteOutcome::VersionMismatch);
     }
-    if !live && own_keys(txn, owner).await? >= u.max_keys {
+    // A layer copying a read-through entry into itself creates a key of its own.
+    if !own_live(txn, owner, u.namespace, u.key, live).await?
+        && own_keys(txn, owner).await? >= u.max_keys
+    {
         return Ok(StateWriteOutcome::KeyLimit);
     }
+    let (ttl_ms, kept) = match u.ttl {
+        StateTtl::Set(ttl) => (ttl, None),
+        StateTtl::Keep => (None, kept_expiry(txn, owner, u.namespace, u.key).await?),
+    };
     let row = txn
         .query_one(stmt(
             "INSERT INTO state_entries \
                 (scope_kind, owner_id, namespace, key, mode, value, hash, version, expires_at, \
                  layer) \
              VALUES ($8, $1, $2, $3, $4, $5, $6, nextval('state_entry_version'), \
-                     CASE WHEN $7::bigint IS NULL THEN NULL \
+                     CASE WHEN $7::bigint IS NULL THEN $10::timestamptz \
                           ELSE now() + ($7::bigint * interval '1 millisecond') END, $9) \
              ON CONFLICT ON CONSTRAINT ux_state_entries_address DO UPDATE SET \
                 mode = EXCLUDED.mode, value = EXCLUDED.value, hash = EXCLUDED.hash, \
@@ -58,9 +116,10 @@ pub(super) async fn write_in(
                 u.mode.as_str().into(),
                 u.value.into(),
                 u.hash.into(),
-                u.ttl_ms.into(),
+                ttl_ms.into(),
                 owner.scope.kind().as_db().into(),
                 owner.layer.into(),
+                kept.into(),
             ],
         ))
         .await
@@ -118,7 +177,7 @@ impl StateStore {
                             mode: StateMode::Value,
                             value: Some(v.clone()),
                             hash: None,
-                            ttl_ms: None,
+                            ttl: StateTtl::Set(None),
                             max_keys,
                             guard: Guard::Always,
                         },

@@ -4,9 +4,8 @@
 //! the per-scope advisory lock and the fresh version (a running script's `state_cas` with the old
 //! one fails) hold alike. Every edit writes its audit row (`state_changes`, m0024) in the write's
 //! own transaction: who, the partition, namespace, key, operation, mode and new version — never
-//! the value.
-
-use std::collections::BTreeMap;
+//! the value. An edit of a draft layer re-checks, under the lock, that its version is still
+//! pending (`state_layers::layer_alive`): a layer decided meanwhile is [`StoreError::NotFound`].
 
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, TransactionTrait};
@@ -14,11 +13,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::model::{
-    StateChangeOp, StateMode, StatePartition, StateRow, StateWrite, StateWriteOutcome,
+    StateChangeOp, StateMode, StatePartition, StateRow, StateTtl, StateWrite, StateWriteOutcome,
 };
 
 use super::state::StateStore;
 use super::state_batch::{Upsert, write_in};
+use super::state_layers::layer_alive;
 use super::state_sql::{
     EFFECTIVE, Guard, LIVE, TOMBSTONE, address, lock_owner, own_keys, parse_mode, stmt,
 };
@@ -174,35 +174,12 @@ impl StateStore {
         own_keys(&self.db, part).await
     }
 
-    /// Every draft layer that holds a row, with its live keys (a layer of tombstones only: `0`).
-    pub async fn layers(&self) -> Result<BTreeMap<Uuid, u64>, StoreError> {
-        let ctx = "state::layers";
-        let rows = self
-            .db
-            .query_all(stmt(
-                &format!(
-                    "SELECT layer, count(*) FILTER (WHERE mode <> 'tombstone' AND {LIVE}) AS n \
-                     FROM state_entries WHERE layer IS NOT NULL GROUP BY layer"
-                ),
-                vec![],
-            ))
-            .await
-            .map_err(db_err(ctx))?;
-        let mut out = BTreeMap::new();
-        for r in rows {
-            let layer: Uuid = r.try_get("", "layer").map_err(db_err(ctx))?;
-            let n: i64 = r.try_get("", "n").map_err(db_err(ctx))?;
-            out.insert(layer, u64::try_from(n).unwrap_or(0));
-        }
-        Ok(out)
-    }
-
     /// A person's write: `expected` makes it a compare-and-swap (`0`: only if absent).
     pub async fn set_by(
         &self,
         at: StateEdit<'_>,
         write: StateWrite,
-        ttl_ms: Option<i64>,
+        ttl: StateTtl,
         max_keys: u64,
         expected: Option<i64>,
     ) -> Result<StateWriteOutcome, StoreError> {
@@ -213,7 +190,7 @@ impl StateStore {
             at.namespace,
             at.key,
             write,
-            ttl_ms,
+            ttl,
             max_keys,
             guard,
             audit,
@@ -221,7 +198,8 @@ impl StateStore {
         .await
     }
 
-    /// A person's deletion; `true` when a live entry was removed (only then is it logged).
+    /// A person's deletion; `true` when a live entry was removed (only then is it logged — and
+    /// in a draft layer only then is a tombstone written).
     pub async fn delete_by(&self, at: StateEdit<'_>) -> Result<bool, StoreError> {
         let audit = at.audit(StateChangeOp::Delete);
         self.delete_with(at.part, at.namespace, at.key, audit).await
@@ -229,17 +207,20 @@ impl StateStore {
 
     /// A person's new expiry for the live entry, keeping its mode and value (a `hash` entry its
     /// hash — re-timing never needs the plaintext) under a fresh version. In a draft layer an
-    /// entry read through is copied into the layer. `None`: no live entry.
+    /// entry read through is copied into the layer, a new key of the layer under `max_keys`.
+    /// `None`: no live entry.
     pub async fn retime_by(
         &self,
         at: StateEdit<'_>,
         ttl_ms: Option<i64>,
+        max_keys: u64,
         expected: Option<i64>,
     ) -> Result<Option<StateWriteOutcome>, StoreError> {
         let ctx = "state::retime";
         let part = at.part;
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, part.scope, ctx).await?;
+        layer_alive(&txn, part, ctx).await?;
         let Some(r) = txn
             .query_one(stmt(
                 &format!("SELECT mode, value, hash, version {EFFECTIVE}"),
@@ -265,9 +246,8 @@ impl StateStore {
                 mode,
                 value: r.try_get("", "value").map_err(db_err(ctx))?,
                 hash: r.try_get("", "hash").map_err(db_err(ctx))?,
-                ttl_ms,
-                // The entry is live: the write creates no key.
-                max_keys: u64::MAX,
+                ttl: StateTtl::Set(ttl_ms),
+                max_keys,
                 guard: Guard::Expect(expected.unwrap_or(version)),
             },
         )

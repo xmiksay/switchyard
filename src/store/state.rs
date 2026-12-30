@@ -16,16 +16,19 @@
 //! **A draft layer** (roadmap 2c, design §5): a [`StatePartition`] with a `layer` (a pending
 //! version id) reads through to its scope's entries, writes only rows of its layer and deletes by
 //! writing a `tombstone` there — so unapproved code never overwrites state approved runs read.
-//! The key limit counts the layer's own keys; the per-scope lock covers its writes too. The layer
-//! dies with its version's decision (`VersionStore::close`).
+//! The key limit counts the layer's own keys (a write that copies a read-through entry into the
+//! layer creates one); the per-scope lock covers its writes too. The layer dies with its
+//! version's decision (`VersionStore::close`).
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 
 use crate::model::{
-    StateCompareOutcome, StateEntry, StateMode, StatePartition, StateWrite, StateWriteOutcome,
+    StateCompareOutcome, StateEntry, StateMode, StatePartition, StateTtl, StateWrite,
+    StateWriteOutcome,
 };
 
 use super::state_admin::{Audit, record};
+use super::state_layers::layer_alive;
 use super::state_sql::{
     EFFECTIVE, Guard, LIVE, TOMBSTONE, address, entry_from_row, hash_secret, lock_owner,
     parse_mode, stmt, verify, version_of,
@@ -76,7 +79,7 @@ impl StateStore {
             namespace,
             key,
             write,
-            ttl_ms,
+            StateTtl::Set(ttl_ms),
             max_keys,
             Guard::Always,
             None,
@@ -103,7 +106,7 @@ impl StateStore {
             namespace,
             key,
             write,
-            ttl_ms,
+            StateTtl::Set(ttl_ms),
             max_keys,
             guard,
             None,
@@ -123,6 +126,9 @@ impl StateStore {
     }
 
     /// [`Self::delete`], recording a person's deletion of a live entry in the same transaction.
+    /// A person (`audit`) deletes from a draft layer only a live key, and only while the layer's
+    /// version is pending ([`StoreError::NotFound`] otherwise); a script's tombstone is written
+    /// either way.
     pub(super) async fn delete_with(
         &self,
         part: StatePartition,
@@ -133,8 +139,15 @@ impl StateStore {
         let ctx = "state::delete";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, part.scope, ctx).await?;
+        if audit.is_some() {
+            layer_alive(&txn, part, ctx).await?;
+        }
         if part.layer.is_some() {
             let (_, live) = version_of(&txn, part, namespace, key).await?;
+            if !live && audit.is_some() {
+                // Nothing to hide: dropping `txn` rolls back, no tombstone, no audit row.
+                return Ok(false);
+            }
             txn.execute(stmt(
                 "INSERT INTO state_entries \
                     (scope_kind, owner_id, namespace, key, mode, version, layer) \
@@ -243,7 +256,7 @@ impl StateStore {
         namespace: &str,
         key: &str,
         write: StateWrite,
-        ttl_ms: Option<i64>,
+        ttl: StateTtl,
         max_keys: u64,
         guard: Guard,
         audit: Option<Audit>,
@@ -270,6 +283,9 @@ impl StateStore {
         let ctx = "state::write";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, owner.scope, ctx).await?;
+        if audit.is_some() {
+            layer_alive(&txn, owner, ctx).await?;
+        }
 
         let row = super::state_batch::write_in(
             &txn,
@@ -280,7 +296,7 @@ impl StateStore {
                 mode,
                 value,
                 hash,
-                ttl_ms,
+                ttl,
                 max_keys,
                 guard,
             },

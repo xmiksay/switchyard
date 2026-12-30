@@ -273,10 +273,10 @@ error). Reading a space partition a caller may not change is `403` on a write.
 |---|---|
 | `GET /api/state/partitions` | `{max_keys, partitions: [{partition, kind: space\|personal\|draft, keys, writable, version_id?, object_kind?, slug?, author?}]}` — draft layers listed: every pending version holding layer rows, plus every pending script and command. Not paged. |
 | `GET /api/state?partition=…` | One partition's keys under the [list contract](lists.md): `{items: [{namespace, key, mode, version, expires_at, updated_at, inherited}], total, offset, limit}` — never a value. `inherited`: a draft layer's read-through entry of the space. |
-| `GET /api/state/entry?partition=…&namespace=…&key=…` | One entry: the row above plus `partition` and, for a `value` entry only, `value`. |
-| `PUT /api/state/entry?…` | Body `{"value": <JSON>}` or `{"hash": "<plaintext>"}` (stored as argon2id), optional `ttl_ms` (absent: keep the entry's expiry; `null`: none; else 1 ms – 100 years) and `expected_version` (compare-and-swap; `0`: only if absent). Answers the entry. |
-| `PATCH /api/state/entry?…` | Body `{"ttl_ms": <ms> \| null}`, optional `expected_version`: re-times the entry, keeping its value (a `hash` entry its hash). |
-| `DELETE /api/state/entry?…` | `204`; in a draft layer the key is hidden from the layer only. |
+| `GET /api/state/entry?partition=…&namespace=…&key=…` | One entry: the row above plus `partition`, `writable` (the caller may change its partition) and, for a `value` entry only, `value`. |
+| `PUT /api/state/entry?…` | Body `{"value": <JSON>}` or `{"hash": "<plaintext>"}` (stored as argon2id), optional `ttl_ms` (absent: keep the entry's expiry, read under the write's lock; `null`: none; else 1 ms – 100 years) and `expected_version` (compare-and-swap; `0`: only if absent). Answers the entry. |
+| `PATCH /api/state/entry?…` | Body `{"ttl_ms": <ms> \| null}` — **required** (absent: `422`; `null` removes the expiry) —, optional `expected_version`: re-times the entry, keeping its value (a `hash` entry its hash). |
+| `DELETE /api/state/entry?…` | `204`; in a draft layer the key is hidden from the layer only; a key the partition does not see is `404` and changes nothing. |
 
 A **`hash` entry never shows its value** — not in a list, a read, a write's answer, an error or the
 audit; it can only be replaced or deleted. Writes are checked like a script's (`422`: name
@@ -284,7 +284,10 @@ lengths, `SY_STATE_MAX_VALUE_BYTES`, the TTL range, `SY_STATE_MAX_KEYS`); a stal
 `expected_version` is `409`. Every human write gives the entry a new version through the same
 locked path a script's `state_set` takes, so a running script's `state_cas` with the version it
 read before fails. In a draft layer, a write or re-time of an entry read through from the space
-copies it into the layer — the space's state never changes.
+copies it into the layer — the space's state never changes, and the copy is a new key of the
+layer under `SY_STATE_MAX_KEYS` (for a draft run's `state_set` too). A draft layer whose version
+is approved, rejected or discarded is gone: reads and edits answer `404`, an edit racing the
+decision included.
 
 **Audit.** Every human change is a row of `state_changes`, written in the change's own
 transaction: who (`actor_id`), when, the partition, namespace, key, operation (`set`, `delete`,

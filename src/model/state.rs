@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::Scope;
+use super::{ObjectKind, Scope, Slug};
 
 /// Where a state operation lands: a scope's state, or — for a draft run (roadmap 2c, design §5)
 /// — the draft layer of a pending version over the space's state. A layer reads through to the
@@ -72,6 +72,14 @@ impl StateWrite {
             Self::Hash(_) => StateMode::Hash,
         }
     }
+}
+
+/// The expiry a write gives an entry: a new one (`Set(None)`: none), or — a person's write
+/// without `ttl_ms` (issue #81) — the one the entry has, read under the write's lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateTtl {
+    Keep,
+    Set(Option<i64>),
 }
 
 /// The result of a `set` or `cas`.
@@ -149,4 +157,14 @@ impl StateChangeOp {
             Self::Ttl => "ttl",
         }
     }
+}
+
+/// A pending version's draft layer as `GET /api/state/partitions` lists it (issue #81).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateLayer {
+    pub version_id: Uuid,
+    pub kind: ObjectKind,
+    pub slug: Slug,
+    /// `None`: drafted by the CLI (or the author was deleted).
+    pub author: Option<Uuid>,
 }

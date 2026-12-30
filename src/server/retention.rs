@@ -48,6 +48,7 @@ pub fn spawn(db: DatabaseConnection, cfg: Arc<Config>) -> JoinHandle<()> {
 /// that this is working at all.
 pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
     sweep_triggers(db, retention_days).await;
+    sweep_state_changes(db, retention_days).await;
     match RunStore::new(db.clone())
         .purge_expired(retention_days, RUN_PURGE_BATCH_SIZE)
         .await
@@ -112,8 +113,7 @@ pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
     }
 }
 
-/// Deletes finished hook deliveries, schedule firings and the audit rows of human state changes
-/// (`state_changes`, issue #81) older than `days` (`0`: keep). A
+/// Deletes finished hook deliveries and schedule firings older than `days` (`0`: keep). A
 /// delivery's id dedupe ends with it, its body fingerprint does not (`hook_seen_bodies`, kept by
 /// `DeliveryStore::purge`); an `hmac` preset with a timestamp refuses an old replay by its window.
 async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
@@ -143,6 +143,15 @@ async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
             crate::observe::sweep_error(crate::observe::Sweep::Retention);
         }
     }
+}
+
+/// Deletes the audit rows of human state changes (`state_changes`, issue #81) older than `days`
+/// (`0`: keep).
+async fn sweep_state_changes(db: &DatabaseConnection, days: u32) {
+    if days == 0 {
+        return;
+    }
+    let before = chrono::Utc::now() - chrono::Duration::days(days.into());
     match StateStore::new(db.clone()).purge_changes(before).await {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged state change audit rows"),

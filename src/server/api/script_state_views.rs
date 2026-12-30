@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::authz::{self, Denied, StateRealm};
 use crate::model::{ObjectKind, Scope, StateMode, StatePartition, StateRow, VersionStatus};
 use crate::server::state::AppState;
+use crate::store::StoreError;
 
 use super::list_page::Listed;
 use super::list_query::{Facet, ListSpec, Order};
@@ -56,6 +57,8 @@ pub(crate) struct Resolved {
     pub name: PartitionRef,
     pub part: StatePartition,
     pub realm: StateRealm,
+    /// The caller may change it ([`authz::can_write_state`]).
+    pub can_write: bool,
 }
 
 fn missing(name: PartitionRef) -> ApiError {
@@ -97,12 +100,17 @@ pub(crate) async fn resolve(
         }
     };
     authz::can_read_state(&caller.principal, realm).map_err(|_| missing(name))?;
-    Ok(Resolved { name, part, realm })
+    Ok(Resolved {
+        name,
+        part,
+        realm,
+        can_write: authz::can_write_state(&caller.principal, realm).is_ok(),
+    })
 }
 
 impl Resolved {
     /// The caller may change this partition: `404` / `403` as [`authz::can_write_state`] says.
-    pub(crate) fn writable(&self, caller: &Caller) -> Result<(), ApiError> {
+    pub(crate) fn check_writable(&self, caller: &Caller) -> Result<(), ApiError> {
         authz::can_write_state(&caller.principal, self.realm).map_err(|d| match d {
             Denied::NotFound => missing(self.name),
             Denied::Forbidden => ApiError::Forbidden(match self.realm {
@@ -110,6 +118,15 @@ impl Resolved {
                 _ => "a draft layer is changed by its draft's author or an admin".into(),
             }),
         })
+    }
+}
+
+/// A store error of an edit in `r`: a draft layer decided meanwhile is the partition missing.
+pub(crate) fn edit_err(r: &Resolved) -> impl Fn(StoreError) -> ApiError {
+    let name = r.name;
+    move |e| match e {
+        StoreError::NotFound => missing(name),
+        e => ApiError::from_store(e),
     }
 }
 
@@ -144,6 +161,8 @@ impl From<StateRow> for StateKeyView {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct StateEntryView {
     pub partition: String,
+    /// The caller may change the entry's partition (as `GET /api/state/partitions` says).
+    pub writable: bool,
     #[serde(flatten)]
     pub meta: StateKeyView,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,13 +170,14 @@ pub(crate) struct StateEntryView {
 }
 
 impl StateEntryView {
-    pub(crate) fn new(name: PartitionRef, mut row: StateRow) -> Self {
+    pub(crate) fn new(name: PartitionRef, writable: bool, mut row: StateRow) -> Self {
         let value = match row.mode {
             StateMode::Value => Some(row.value.take().unwrap_or(Value::Null)),
             StateMode::Hash => None,
         };
         Self {
             partition: name.label(),
+            writable,
             meta: row.into(),
             value,
         }
@@ -270,11 +290,11 @@ mod tests {
 
     #[test]
     fn a_hash_entry_never_serializes_a_value() {
-        let hash = StateEntryView::new(PartitionRef::Space, row(StateMode::Hash, None));
+        let hash = StateEntryView::new(PartitionRef::Space, true, row(StateMode::Hash, None));
         let json = serde_json::to_value(&hash).unwrap();
         assert!(json.get("value").is_none(), "{json}");
         assert_eq!(json["mode"], "hash");
-        let null = StateEntryView::new(PartitionRef::Space, row(StateMode::Value, None));
+        let null = StateEntryView::new(PartitionRef::Space, true, row(StateMode::Value, None));
         let json = serde_json::to_value(&null).unwrap();
         assert_eq!(
             json.get("value"),

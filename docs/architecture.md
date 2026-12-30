@@ -314,16 +314,23 @@ in the layer, across runs of the same version, until the version is decided.
 
 **People browse and edit state** (issue #81) through `/api/state` and the control plane's
 `state.list|get|set|delete` (`server::api::script_state`, `script_state_views`,
-`script_state_partitions`; `store::state_admin`). A partition is named `space`, `personal` (the
+`script_state_partitions`; `store::state_admin`, `state_layers`). A partition is named `space`, `personal` (the
 caller's own) or `draft:<version id>`; `authz::can_read_state` / `can_write_state` decide it (space:
 members read, `admin` writes; personal: the owner only, no `admin` read; a draft layer: members
 read, the draft's author and `admin` write), a refused one answers like a missing one. A `hash`
 entry's value is never returned. Each edit goes through the script path's locked write
 (`StateStore::write` / `delete_with`: the per-scope lock, the key limit, a fresh version a stale
-`state_cas` loses to) and appends its audit row to **`state_changes`** (m0024) in the same
-transaction — actor, partition (`scope_kind`, `owner_id`, `layer`), namespace, key, `op`
+`state_cas` loses to; a write that copies a read-through entry into a draft layer is a new key of
+the layer) and appends its audit row to **`state_changes`** (m0024) in the same
+transaction. An edit of a draft layer re-checks under the lock that its version is still pending
+(`state_layers::layer_alive`, `FOR SHARE` on the `versions` row, so the decision's
+`VersionStore::close` either waits for the edit and deletes the layer with it, or makes the edit
+see the version decided and answer `404`); a person's delete of a key the layer does not see
+writes no tombstone. `PUT` without `ttl_ms` keeps the expiry read under the same lock
+(`StateTtl::Keep`); `PATCH` requires `ttl_ms`. An entry answers with `writable`. The audit row:
+actor, partition (`scope_kind`, `owner_id`, `layer`), namespace, key, `op`
 (`set`|`delete`|`ttl`), mode and new version, never the value; no foreign keys (the record outlives
-the user and the version), purged after `SY_RETENTION_DAYS`.
+the user and the version), purged after `SY_RETENTION_DAYS` (its own retention step).
 
 ## Replaceable layers and contracts
 

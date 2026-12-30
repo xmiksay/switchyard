@@ -68,6 +68,7 @@ mod spec_rows;
 mod state;
 mod state_admin;
 mod state_batch;
+mod state_layers;
 mod state_sql;
 mod stores;
 mod tag;

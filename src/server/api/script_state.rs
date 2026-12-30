@@ -9,8 +9,12 @@
 //! - `PUT /api/state/entry` — `{value}` or `{hash}` (the plaintext, stored as argon2id), with
 //!   `ttl_ms` (absent: keep the entry's expiry; `null`: none) and `expected_version` (CAS, `0`:
 //!   only if absent).
-//! - `PATCH /api/state/entry` — `{ttl_ms}` (`null`: no expiry), `expected_version` optional.
+//! - `PATCH /api/state/entry` — `{ttl_ms}`, required (`null`: no expiry), `expected_version`
+//!   optional.
 //! - `DELETE /api/state/entry` — `204`.
+//!
+//! An entry comes back with `writable` (the caller may change its partition). An edit of a draft
+//! layer whose version was decided meanwhile is `404`, like a missing partition.
 //!
 //! Rights are [`crate::authz::can_read_state`] / `can_write_state`; every write goes through the
 //! store's locked write path and is audited without its value (`StateStore::set_by`, m0024).
@@ -23,7 +27,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::model::{StateWrite, StateWriteOutcome};
+use crate::model::{StateTtl, StateWrite, StateWriteOutcome};
 use crate::script::state::{MAX_TTL_MS, StateOp, WriteOpts, validate};
 use crate::server::state::AppState;
 use crate::store::StateEdit;
@@ -31,7 +35,9 @@ use crate::store::StateEdit;
 use super::list_page::{Listed, apply};
 use super::list_query::{ListQuery, Page};
 use super::script_state_partitions::partitions_as;
-use super::script_state_views::{PartitionsView, Resolved, StateEntryView, StateKeyView, resolve};
+use super::script_state_views::{
+    PartitionsView, Resolved, StateEntryView, StateKeyView, edit_err, resolve,
+};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -74,12 +80,13 @@ pub(crate) struct StateSet {
     pub expected_version: Option<i64>,
 }
 
-/// `PATCH /api/state/entry`'s body.
+/// `PATCH /api/state/entry`'s body. `ttl_ms` is required: absent is refused, not read as
+/// "no expiry".
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateRetime {
-    #[serde(default)]
-    pub ttl_ms: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    pub ttl_ms: Option<Option<i64>>,
     #[serde(default)]
     pub expected_version: Option<i64>,
 }
@@ -132,7 +139,7 @@ async fn read(state: &AppState, r: &Resolved, a: &EntryAddr) -> Result<StateEntr
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| entry_missing(a))?;
-    Ok(StateEntryView::new(r.name, row))
+    Ok(StateEntryView::new(r.name, r.can_write, row))
 }
 
 fn check_ttl(ttl: Option<i64>) -> Result<(), ApiError> {
@@ -197,7 +204,7 @@ pub(crate) async fn set_as(
     body: StateSet,
 ) -> Result<StateEntryView, ApiError> {
     let r = resolve(state, caller, a.partition.as_deref()).await?;
-    r.writable(caller)?;
+    r.check_writable(caller)?;
     let write = match (body.value, body.hash) {
         (Some(v), None) => StateWrite::Value(v),
         (None, Some(h)) => StateWrite::Hash(h),
@@ -207,24 +214,21 @@ pub(crate) async fn set_as(
             ]));
         }
     };
-    let store = state.stores().state();
-    let ttl = match body.ttl_ms {
-        Some(ttl) => ttl,
-        // Absent: the entry keeps the expiry it has (what is left of it).
-        None => store
-            .row(r.part, &a.namespace, &a.key)
-            .await
-            .map_err(ApiError::from_store)?
-            .and_then(|row| row.expires_at)
-            .map(|at| (at - chrono::Utc::now()).num_milliseconds().max(1)),
+    // Absent: the entry keeps the expiry it has, read under the write's lock.
+    let ttl = body.ttl_ms.map_or(StateTtl::Keep, StateTtl::Set);
+    let checked = match ttl {
+        StateTtl::Set(t) => t,
+        StateTtl::Keep => None,
     };
-    check_write(state, a, &write, ttl)?;
+    check_write(state, a, &write, checked)?;
     if body.expected_version.is_some_and(|v| v < 0) {
         return Err(ApiError::Unprocessable(vec![
             "expected_version must be 0 or a version".into(),
         ]));
     }
-    let out = store
+    let out = state
+        .stores()
+        .state()
         .set_by(
             edit(caller, &r, a),
             write,
@@ -233,7 +237,7 @@ pub(crate) async fn set_as(
             body.expected_version,
         )
         .await
-        .map_err(ApiError::from_store)?;
+        .map_err(edit_err(&r))?;
     written(state, out)?;
     read(state, &r, a).await
 }
@@ -245,14 +249,22 @@ pub(crate) async fn retime_as(
     body: StateRetime,
 ) -> Result<StateEntryView, ApiError> {
     let r = resolve(state, caller, a.partition.as_deref()).await?;
-    r.writable(caller)?;
-    check_ttl(body.ttl_ms)?;
+    r.check_writable(caller)?;
+    let ttl = body.ttl_ms.ok_or_else(|| {
+        ApiError::Unprocessable(vec!["ttl_ms is required; null removes the expiry".into()])
+    })?;
+    check_ttl(ttl)?;
     let out = state
         .stores()
         .state()
-        .retime_by(edit(caller, &r, a), body.ttl_ms, body.expected_version)
+        .retime_by(
+            edit(caller, &r, a),
+            ttl,
+            state.cfg.state.max_keys,
+            body.expected_version,
+        )
         .await
-        .map_err(ApiError::from_store)?
+        .map_err(edit_err(&r))?
         .ok_or_else(|| entry_missing(a))?;
     written(state, out)?;
     read(state, &r, a).await
@@ -264,13 +276,13 @@ pub(crate) async fn delete_as(
     a: &EntryAddr,
 ) -> Result<(), ApiError> {
     let r = resolve(state, caller, a.partition.as_deref()).await?;
-    r.writable(caller)?;
+    r.check_writable(caller)?;
     let gone = state
         .stores()
         .state()
         .delete_by(edit(caller, &r, a))
         .await
-        .map_err(ApiError::from_store)?;
+        .map_err(edit_err(&r))?;
     if gone { Ok(()) } else { Err(entry_missing(a)) }
 }
 
@@ -323,4 +335,23 @@ async fn remove(
 ) -> Result<StatusCode, ApiError> {
     delete_as(&state, &caller, &a).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retime_tells_an_absent_ttl_from_a_null_one() {
+        let parse = |v: Value| serde_json::from_value::<StateRetime>(v).map(|r| r.ttl_ms);
+        assert_eq!(parse(serde_json::json!({})).ok(), Some(None));
+        assert_eq!(
+            parse(serde_json::json!({"ttl_ms": null})).ok(),
+            Some(Some(None))
+        );
+        assert_eq!(
+            parse(serde_json::json!({"ttl_ms": 5})).ok(),
+            Some(Some(Some(5)))
+        );
+    }
 }
