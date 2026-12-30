@@ -1,7 +1,7 @@
 // Hooks and schedules (roadmap Fáze 3) — mirrors `src/server/api/{hooks,hook_deliveries,replay,
 // schedules}.rs`. A hook's secret is write-only: it goes out in a body and never comes back.
 import { api } from "./client";
-import type { ReadOpts } from "./client";
+import { listing } from "./pages";
 import type { RunOutcome, RunStatus } from "./types_runs";
 import type { ScriptTestResult } from "./types_runs_tokens";
 
@@ -150,7 +150,7 @@ export interface FiringView {
 const enc = encodeURIComponent;
 
 export const hooksApi = {
-  list: (opts?: ReadOpts): Promise<HookView[]> => api.get("/api/hooks", opts),
+  ...listing<HookView>("/api/hooks"),
   get: (slug: string): Promise<HookView> => api.get(`/api/hooks/${enc(slug)}`),
   create: (body: HookWrite): Promise<HookView> => api.post("/api/hooks", body),
   update: (slug: string, body: HookWrite): Promise<HookView> => api.put(`/api/hooks/${enc(slug)}`, body),
@@ -167,7 +167,7 @@ export const hooksApi = {
 };
 
 export const schedulesApi = {
-  list: (opts?: ReadOpts): Promise<ScheduleView[]> => api.get("/api/schedules", opts),
+  ...listing<ScheduleView>("/api/schedules"),
   get: (slug: string): Promise<ScheduleView> => api.get(`/api/schedules/${enc(slug)}`),
   create: (body: ScheduleWrite): Promise<ScheduleView> => api.post("/api/schedules", body),
   update: (slug: string, body: ScheduleWrite): Promise<ScheduleView> =>

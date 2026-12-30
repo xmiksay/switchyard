@@ -21,6 +21,9 @@ import ExpiringView from "./ExpiringView.vue";
 const me = { id: "u1", roles: ["admin", "approver"], can_apply: false } as unknown as MeView;
 const stubs = { CodeBlock: true, PluginApplyPanel: true, PluginHooks: true, TagEditor: true, TagChips: true };
 
+/** One page holding `items`, as every paged list answers (#64). */
+const pageOf = <T>(items: T[]) => ({ items, total: items.length, offset: 0, limit: 50 });
+
 let pinia: Pinia;
 let probe: ReturnType<typeof vi.fn>;
 
@@ -126,13 +129,13 @@ describe("writes outside a store invalidate the cached lists", () => {
   });
 
   it("a space token's mint and revoke", async () => {
-    const list = vi.spyOn(tokensApi, "list").mockResolvedValue([
-      { id: "t1", scope: "space", token_prefix: "sy_", label: "ci", endpoints: [], tags: [], revoked_at: null } as never,
-    ]);
+    const list = vi.spyOn(tokensApi.space, "page").mockResolvedValue(
+      pageOf([{ id: "t1", scope: "space", token_prefix: "sy_", label: "ci", endpoints: [], tags: [], revoked_at: null } as never]),
+    );
     const create = vi.spyOn(tokensApi, "create").mockResolvedValue({ id: "t2", token: "sy_x" } as TokenCreateResponse);
     vi.spyOn(tokensApi, "revoke").mockResolvedValue(undefined);
     const w = await mountAt(SpaceTokensPanel, "/tokens");
-    expect(list).toHaveBeenCalledWith("space", { background: false });
+    expect(list).toHaveBeenCalledWith({}, { background: false });
 
     await w.find("form").trigger("submit");
     await flushPromises();
@@ -146,9 +149,9 @@ describe("writes outside a store invalidate the cached lists", () => {
   });
 
   it("a runner's revoke", async () => {
-    vi.spyOn(runnersApi, "list").mockResolvedValue([
-      { id: "r1", name: "b1", kind: "daemon", scope: "personal", owner_id: "u1", labels: [], revoked: false, tags: [] } as unknown as RunnerView,
-    ]);
+    vi.spyOn(runnersApi, "page").mockResolvedValue(
+      pageOf([{ id: "r1", name: "b1", kind: "daemon", scope: "personal", owner_id: "u1", labels: [], revoked: false, tags: [] } as unknown as RunnerView]),
+    );
     vi.spyOn(runnersApi, "revoke").mockResolvedValue(undefined);
     const w = await mountAt(RunnersView, "/runners");
     await click(w, "revoke");
@@ -158,7 +161,7 @@ describe("writes outside a store invalidate the cached lists", () => {
   });
 
   it("an MCP client's revoke", async () => {
-    vi.spyOn(grantsApi, "listMcp").mockResolvedValue([{ id: "g1", client_name: "cli" } as unknown as GrantView]);
+    vi.spyOn(grantsApi.mcp, "page").mockResolvedValue(pageOf([{ id: "g1", client_name: "cli" } as unknown as GrantView]));
     vi.spyOn(grantsApi, "revoke").mockResolvedValue(undefined);
     const w = await mountAt(McpClientsView, "/mcp-clients");
     await click(w, "revoke");

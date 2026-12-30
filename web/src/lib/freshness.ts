@@ -17,6 +17,7 @@ export const MIN_RETURN_AGE_MS = 10_000;
 type Refresh = (reason: RefreshReason) => unknown;
 
 const lists = new Map<string, Refresh>();
+const viewLists = new Set<Refresh>();
 const views = new Set<() => unknown>();
 
 /** Called by a cached store once it exists; `refresh` revalidates it if it holds anything. */
@@ -28,6 +29,14 @@ export function registerList(id: string, refresh: Refresh): void {
  * have moved, so each one a mounted view holds refreshes in the background, the rest go stale. */
 export function invalidateLists(reason: RefreshReason = "write"): void {
   for (const refresh of lists.values()) refresh(reason);
+  for (const refresh of viewLists) refresh(reason);
+}
+
+/** Registers a mounted view's paged list (#64, `useListFilter`): refreshed like a cached list on
+ * every invalidation and when the tab comes back. Returns its removal. */
+export function addListRefresh(refresh: Refresh): () => void {
+  viewLists.add(refresh);
+  return () => viewLists.delete(refresh);
 }
 
 /** Registers a mounted view's own loader for focus refreshes; returns its removal. The loader
@@ -71,6 +80,7 @@ export function installRefreshOnReturn(win: EventTarget = window, doc: Document 
 /** Tests only: forget every registration, installed listener and the coalescing clock. */
 export function resetFreshness(): void {
   lists.clear();
+  viewLists.clear();
   views.clear();
   while (installed.length > 0) installed.pop()?.();
   lastRefresh = -Infinity;

@@ -1,29 +1,21 @@
 <script setup lang="ts">
 // Authorizations: how an instance obtains its token. The credential is write-only — only its
 // presence, status and expiry are ever shown (I4).
-import { computed, onMounted } from "vue";
-import { useAuthorizationsStore } from "@/stores/authorizations";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
-import type { AuthorizationView } from "@/api";
+import { authorizationsApi, type AuthorizationView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useAuthorizationsStore();
-onMounted(() => store.fetchList());
-
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: AuthorizationView) => [r.slug, r.app ?? "", r.kind],
-  facets: [useTagFacet<AuthorizationView>(), scopeFacet<AuthorizationView>(), versionFacet<AuthorizationView>(), fieldFacet<AuthorizationView>("kind", "kind", (r) => r.kind), fieldFacet<AuthorizationView>("status", "status", (r) => r.status)],
+const { filter, rows } = useListFilter((p, o) => authorizationsApi.page(p, o), {
+  facets: [useTagFacet<AuthorizationView>(), scopeFacet<AuthorizationView>(), versionFacet<AuthorizationView>(), enumFacet<AuthorizationView>("kind", "kind", ["delegated", "app", "token"]), enumFacet<AuthorizationView>("status", "status", ["active", "expired", "revoked"])],
 });
 
 const columns: Column[] = [
@@ -47,12 +39,12 @@ function rowTo(row: AuthorizationView): string {
       <RouterLink to="/authorizations/new" :class="writeButtonClass">new authorization</RouterLink>
     </template>
   </PageHeader>
-  <LoadingState v-if="store.loading" label="loading authorizations" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState v-else-if="store.items.length === 0" title="no authorizations defined" hint="An instance without one sends no credential.">
-    <RouterLink to="/authorizations/new" :class="writeButtonClass">new authorization</RouterLink>
-  </EmptyState>
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading authorizations">
+    <template #empty>
+      <EmptyState title="no authorizations defined" hint="An instance without one sends no credential.">
+        <RouterLink to="/authorizations/new" :class="writeButtonClass">new authorization</RouterLink>
+      </EmptyState>
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

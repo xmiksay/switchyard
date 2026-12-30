@@ -1,11 +1,11 @@
-// The run log. Unlike the definition stores, the list is filtered/paged server-side
-// (`RunFilter` in `src/store/run.rs`) rather than fetched whole and cached — a growing audit
-// trail is exactly the case a full-list cache doesn't scale to.
+// The run log. Unlike the definition caches, it is one page read from the server's filter
+// (`docs/lists.md`: SQL filter, order, window and count) — a growing audit trail is exactly the
+// case a full-list cache doesn't scale to. The envelope's `total` says whether a next page exists.
 import { reactive, ref } from "vue";
 import { defineStore } from "pinia";
 import { errorMessage, runsApi } from "@/api";
 import { useLatestLoad } from "@/composables/useLatestLoad";
-import type { ReadOpts, RunDetailView, RunFilterParams, RunSummaryView } from "@/api";
+import type { ListParams, Page, ReadOpts, RunDetailView, RunSummaryView } from "@/api";
 import type { RunsFilter } from "@/lib/runsQuery";
 
 export const PAGE_SIZE = 50;
@@ -17,21 +17,23 @@ export const useRunsStore = defineStore("runs", () => {
     status: "",
     offset: 0,
   });
-  /** One past the end of the current page implies more; the API returns no total count. */
+  /** Every run matching the filter (the envelope's `total`). */
+  const total = ref(0);
   const hasMore = ref(false);
 
-  function readPage(opts: ReadOpts): Promise<RunSummaryView[]> {
-    const params: RunFilterParams = { limit: PAGE_SIZE + 1, offset: filter.offset };
+  function readPage(opts: ReadOpts): Promise<Page<RunSummaryView>> {
+    const params: ListParams = { limit: String(PAGE_SIZE), offset: String(filter.offset) };
     if (filter.endpoint) params.endpoint = filter.endpoint;
     if (filter.status) params.status = filter.status;
-    return runsApi.list(params, opts);
+    return runsApi.page(params, opts);
   }
 
   // A filter or page change may overtake a read in flight; only the latest read is applied, and a
   // quiet refresh never overtakes a filter change's read.
-  const { loading, error, load } = useLatestLoad(readPage, (rows) => {
-    hasMore.value = rows.length > PAGE_SIZE;
-    items.value = rows.slice(0, PAGE_SIZE);
+  const { loading, error, load } = useLatestLoad(readPage, (page) => {
+    items.value = page.items;
+    total.value = page.total;
+    hasMore.value = filter.offset + page.items.length < page.total;
   });
 
   /** `quiet`: a refresh when the tab comes back — a background read; the page stays shown, a
@@ -99,6 +101,7 @@ export const useRunsStore = defineStore("runs", () => {
     loading,
     error,
     filter,
+    total,
     hasMore,
     pageSize: PAGE_SIZE,
     fetchList,

@@ -1,7 +1,8 @@
 // `GET/POST/PUT/DELETE /api/agents[/{slug}]`, `/preview`, `/test` and `/api/skills[/{slug}]` —
 // mirrors `src/server/api/agents.rs` (Fáze 7). Space ones are drafts until approved.
 import { api, writePath } from "./client";
-import type { ReadOpts, WriteOpts } from "./client";
+import { listing } from "./pages";
+import type { WriteOpts } from "./client";
 import type { Creatable } from "./types";
 import type { AgentArgs, AgentPreview, AgentSpec, AgentTestResult, AgentView, SkillSpec, SkillView } from "./types_agents";
 
@@ -9,7 +10,7 @@ const agent = (slug: string) => `/api/agents/${encodeURIComponent(slug)}`;
 const skill = (slug: string) => `/api/skills/${encodeURIComponent(slug)}`;
 
 export const agentsApi = {
-  list: (opts?: ReadOpts): Promise<AgentView[]> => api.get("/api/agents", opts),
+  ...listing<AgentView>("/api/agents"),
   get: (slug: string): Promise<AgentView> => api.get(agent(slug)),
   create: (slug: string, def: Creatable<AgentSpec>, opts?: WriteOpts): Promise<AgentView> =>
     api.post(writePath("/api/agents", opts), { slug, scope: "space", ...def }),
@@ -20,7 +21,7 @@ export const agentsApi = {
 };
 
 export const skillsApi = {
-  list: (opts?: ReadOpts): Promise<SkillView[]> => api.get("/api/skills", opts),
+  ...listing<SkillView>("/api/skills"),
   get: (slug: string): Promise<SkillView> => api.get(skill(slug)),
   create: (slug: string, def: Creatable<SkillSpec>, opts?: WriteOpts): Promise<SkillView> =>
     api.post(writePath("/api/skills", opts), { slug, scope: "space", ...def }),

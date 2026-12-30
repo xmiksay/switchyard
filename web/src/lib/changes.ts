@@ -86,19 +86,28 @@ function isObject(v: unknown): v is { access?: Access } {
 
 const uniq = (xs: readonly string[]): string[] => [...new Set(xs)];
 
-/** What the Changes list's search box matches: every entry's slug and kind. */
-export function changeSetText(set: ChangeSetView): string[] {
-  return set.entries.flatMap((e) => [e.slug, e.kind]);
-}
+/** The object kinds a change set may hold. */
+export const OBJECT_KINDS: readonly ChangeEntry["kind"][] = [
+  "service",
+  "instance",
+  "authorization",
+  "external_app",
+  "script",
+  "command",
+  "endpoint",
+  "agent",
+  "skill",
+];
 
 /**
- * The Changes list's facets (#53), over whole sets: a set matches a value when any of its entries
- * carries it. `author` is a user id; `authorLabel` reads it ("you", a short id).
+ * The Changes list's facets (#53), over whole sets — the server matches a set when any of its
+ * entries carries a value. `kind` and `change` are fixed; `author` (a user id; `authorLabel`
+ * reads it: "you", a short id) and `plugin` are offered from the shown sets.
  */
 export function changeSetFacets(authorLabel: (id: string) => string): FacetDef<ChangeSetView>[] {
   return [
-    { key: "kind", label: "kind", values: (s) => uniq(splitEntries(s.entries).changed.map((e) => e.kind)) },
-    { key: "change", label: "change", values: (s) => uniq(s.entries.map((e) => e.change)) },
+    { key: "kind", label: "kind", options: () => OBJECT_KINDS },
+    { key: "change", label: "change", options: () => ["created", "modified", "deleted", "repinned"] },
     {
       key: "author",
       label: "author",

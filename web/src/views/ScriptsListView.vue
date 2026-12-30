@@ -1,28 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
-import { useScriptsStore } from "@/stores/scripts";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { ACCESS, enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { accessTone, declaredAccess } from "@/lib/tone";
 import type { Column } from "@/lib/table";
-import type { ScriptView } from "@/api";
+import { scriptsApi, type ScriptView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useScriptsStore();
-onMounted(() => store.fetchList());
-
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: ScriptView) => [r.slug, r.description ?? "", ...r.instances],
-  facets: [useTagFacet<ScriptView>(), scopeFacet<ScriptView>(), versionFacet<ScriptView>(), fieldFacet<ScriptView>("access", "access", (r) => declaredAccess(r))],
+const { filter, rows } = useListFilter((p, o) => scriptsApi.page(p, o), {
+  facets: [useTagFacet<ScriptView>(), scopeFacet<ScriptView>(), versionFacet<ScriptView>(), enumFacet<ScriptView>("access", "access", ACCESS)],
 });
 
 const columns: Column[] = [
@@ -49,16 +41,15 @@ function rowTo(row: ScriptView): string {
     </template>
   </PageHeader>
 
-  <LoadingState v-if="store.loading" label="loading scripts" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState
-    v-else-if="store.items.length === 0"
-    title="no scripts defined"
-    hint="A script folds several api_calls into one model-usable answer."
-  >
-    <RouterLink to="/scripts/new" :class="writeButtonClass">new script</RouterLink>
-  </EmptyState>
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading scripts">
+    <template #empty>
+      <EmptyState
+        title="no scripts defined"
+        hint="A script folds several api_calls into one model-usable answer."
+      >
+        <RouterLink to="/scripts/new" :class="writeButtonClass">new script</RouterLink>
+      </EmptyState>
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

@@ -2,7 +2,9 @@
 // load wins — a filter change or an action's reload may overtake a read in flight — and a quiet
 // load (the tab came back, `useRefreshOnReturn`) shows no spinner and no transient failure, and
 // never supersedes a load the user started: while one is in flight it is skipped, so its answer
-// (for the new filter) is the one applied.
+// (for the new filter) is the one applied. `reload` (a write elsewhere moved the server) is quiet
+// too, but never lost: while a load is in flight, it runs once that load is done, since the
+// load's answer may predate the write.
 import { ref } from "vue";
 import { errorMessage, type ReadOpts } from "@/api";
 
@@ -18,6 +20,7 @@ export function useLatestLoad<T>(read: (opts: ReadOpts) => Promise<T>, apply: (v
   const loading = ref(opts.loading ?? false);
   const error = ref<string | null>(null);
   let latest = 0;
+  let reloadAfter = false;
 
   async function load(quiet = false): Promise<void> {
     if (quiet && loading.value) return;
@@ -36,9 +39,21 @@ export function useLatestLoad<T>(read: (opts: ReadOpts) => Promise<T>, apply: (v
       error.value = errorMessage(e);
       opts.onError?.(e);
     } finally {
-      if (seq === latest) loading.value = false;
+      if (seq === latest) {
+        loading.value = false;
+        if (reloadAfter) {
+          reloadAfter = false;
+          void load(true);
+        }
+      }
     }
   }
 
-  return { loading, error, load };
+  /** A quiet load after a write: now, or after the load in flight (which it then follows). */
+  function reload(): void {
+    if (loading.value) reloadAfter = true;
+    else void load(true);
+  }
+
+  return { loading, error, load, reload };
 }

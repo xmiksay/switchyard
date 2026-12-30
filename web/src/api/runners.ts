@@ -2,7 +2,7 @@
 // (Fáze 6) — mirrors `src/server/api/runners.rs`. Runners are not versioned: a change counts at
 // once. Registration shows the token exactly once.
 import { api } from "./client";
-import type { ReadOpts } from "./client";
+import { listing } from "./pages";
 import type { ScopeKind } from "./types";
 
 export interface RunnerView {
@@ -35,7 +35,7 @@ export interface RunnerRegistered {
 const path = (id: string) => `/api/runners/${encodeURIComponent(id)}`;
 
 export const runnersApi = {
-  list: (opts?: ReadOpts): Promise<RunnerView[]> => api.get("/api/runners", opts),
+  ...listing<RunnerView>("/api/runners"),
   create: (body: { name: string; scope: ScopeKind; labels: string[] }): Promise<RunnerRegistered> =>
     api.post("/api/runners", body),
   update: (id: string, body: { name: string; labels: string[] }): Promise<RunnerView> => api.put(path(id), body),

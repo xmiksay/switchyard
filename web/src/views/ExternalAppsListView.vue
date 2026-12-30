@@ -1,28 +1,20 @@
 <script setup lang="ts">
 // External apps: OIDC client registrations `app` authorizations use. `login` (the login IdP) is
 // built in and never listed here.
-import { computed, onMounted } from "vue";
-import { useExternalAppsStore } from "@/stores/externalApps";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
-import type { ExternalAppView } from "@/api";
+import { externalAppsApi, type ExternalAppView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useExternalAppsStore();
-onMounted(() => store.fetchList());
-
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: ExternalAppView) => [r.slug, r.issuer, r.client_id],
-  facets: [useTagFacet<ExternalAppView>(), scopeFacet<ExternalAppView>(), versionFacet<ExternalAppView>(), fieldFacet<ExternalAppView>("client_auth", "client auth", (r) => r.client_auth)],
+const { filter, rows } = useListFilter((p, o) => externalAppsApi.page(p, o), {
+  facets: [useTagFacet<ExternalAppView>(), scopeFacet<ExternalAppView>(), versionFacet<ExternalAppView>(), enumFacet<ExternalAppView>("client_auth", "client auth", ["secret", "federated"])],
 });
 
 const columns: Column[] = [
@@ -45,10 +37,10 @@ function rowTo(row: ExternalAppView): string {
       <RouterLink to="/external-apps/new" :class="writeButtonClass">new external app</RouterLink>
     </template>
   </PageHeader>
-  <LoadingState v-if="store.loading" label="loading external apps" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState v-else-if="store.items.length === 0" title="no external apps defined" hint="Delegated authorizations use the built-in login app and need none." />
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading external apps">
+    <template #empty>
+      <EmptyState title="no external apps defined" hint="Delegated authorizations use the built-in login app and need none." />
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

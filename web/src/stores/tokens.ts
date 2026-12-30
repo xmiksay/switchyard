@@ -1,49 +1,27 @@
-// Tokens don't fit `createResourceStore`'s shape: it's id-keyed (not slug), and `create`'s
-// response carries a plaintext field (`token`) that the list view's `TokenView` never has. That
-// plaintext is deliberately not part of this store's state — see `create` below.
+// The token writes (mint, revoke). The lists are paged views of their own (`TokensListView`,
+// `SpaceTokensPanel`, #64), refreshed by the `invalidateLists` each write makes. `create`'s
+// response carries the plaintext (`token`), which is deliberately never part of any state here.
 import { defineStore } from "pinia";
 import { tokensApi } from "@/api";
-import type { TokenCreateRequest, TokenCreateResponse, TokenView } from "@/api";
+import type { TokenCreateRequest, TokenCreateResponse } from "@/api";
 import { invalidateLists } from "@/lib/freshness";
-import { cachedList } from "./cachedList";
 
 export const useTokensStore = defineStore("tokens", () => {
-  const { items, loaded, loading, error, fetchList, mutate } = cachedList<TokenView>("tokens", (o) => tokensApi.list("personal", o));
-
   /**
    * Throws `ApiError` on failure — same contract as `createResourceStore`'s writes, so the form
    * owns its own submit/error state. Returns the full response (plaintext included) to the
-   * caller; only the non-secret fields get folded into `items`, so the token itself never enters
-   * reactive state that could survive past the reveal screen.
+   * caller, the only holder of the token until its reveal screen is dismissed.
    */
   async function create(body: TokenCreateRequest): Promise<TokenCreateResponse> {
     const created = await tokensApi.create(body);
-    const view: TokenView = {
-      id: created.id,
-      scope: body.scope === "space" ? "space" : "personal",
-      issued_by: null,
-      token_prefix: created.token_prefix,
-      label: created.label,
-      created_at: new Date().toISOString(),
-      last_used_at: null,
-      expires_at: created.expires_at,
-      revoked_at: null,
-      endpoints: created.endpoints,
-      control_plane: created.control_plane,
-      tags: [],
-    };
-    mutate((list) => [view, ...list]);
     invalidateLists();
     return created;
   }
 
   async function revoke(id: string): Promise<void> {
     await tokensApi.revoke(id);
-    // Revoked tokens stay listed (the whole point of `revoked_at`) — mark rather than remove.
-    const revokedAt = new Date().toISOString();
-    mutate((list) => list.map((t) => (t.id === id ? { ...t, revoked_at: revokedAt } : t)));
     invalidateLists();
   }
 
-  return { items, loaded, loading, error, fetchList, create, revoke };
+  return { create, revoke };
 });

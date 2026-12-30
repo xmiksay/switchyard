@@ -1,27 +1,33 @@
 <script setup lang="ts">
 // Instances: a service bound to an authorization (or none) and a human-set origin (I5).
-import { computed, onMounted } from "vue";
-import { useInstancesStore } from "@/stores/instances";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { onMounted } from "vue";
+import { useServicesStore } from "@/stores/services";
+import { useAuthorizationsStore } from "@/stores/authorizations";
+import { enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
-import type { InstanceView } from "@/api";
+import { instancesApi, type InstanceView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useInstancesStore();
-onMounted(() => store.fetchList());
+// The service and authorization facets offer every one (cached lists), not only this page's.
+const services = useServicesStore();
+const authorizations = useAuthorizationsStore();
+onMounted(() => {
+  services.fetchList();
+  authorizations.fetchList();
+});
 
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: InstanceView) => [r.slug, r.service ?? "", r.authorization ?? "", r.bound_origin ?? ""],
-  facets: [useTagFacet<InstanceView>(), scopeFacet<InstanceView>(), versionFacet<InstanceView>(), fieldFacet<InstanceView>("service", "service", (r) => (r.broken ? "broken" : r.service)), fieldFacet<InstanceView>("authorization", "authorization", (r) => r.authorization)],
+const { filter, rows } = useListFilter((p, o) => instancesApi.page(p, o), {
+  facets: [useTagFacet<InstanceView>(), scopeFacet<InstanceView>(), versionFacet<InstanceView>(), 
+    enumFacet<InstanceView>("service", "service", () => [...services.items.map((s) => s.slug), "broken"]),
+    enumFacet<InstanceView>("authorization", "authorization", () => [...authorizations.items.map((a) => a.slug), "none"]),
+  ],
 });
 
 const columns: Column[] = [
@@ -48,12 +54,12 @@ function rowTo(row: InstanceView): string {
     </template>
   </PageHeader>
 
-  <LoadingState v-if="store.loading" label="loading instances" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState v-else-if="store.items.length === 0" title="no instances defined" hint="An endpoint lists instances; create one per service and authorization.">
-    <RouterLink to="/instances/new" :class="writeButtonClass">new instance</RouterLink>
-  </EmptyState>
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading instances">
+    <template #empty>
+      <EmptyState title="no instances defined" hint="An endpoint lists instances; create one per service and authorization.">
+        <RouterLink to="/instances/new" :class="writeButtonClass">new instance</RouterLink>
+      </EmptyState>
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

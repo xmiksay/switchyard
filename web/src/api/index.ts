@@ -1,6 +1,7 @@
 // Barrel for the admin API client. Views/stores import from "@/api" rather than reaching into
 // individual resource files.
 export * from "./client";
+export * from "./pages";
 export * from "./types";
 export * from "./types_runs";
 export * from "./types_runs_tokens";

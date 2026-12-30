@@ -1,42 +1,38 @@
 <script setup lang="ts">
 // Delegation: the MCP clients you consented to (an MCP grant, 2b). Revoking one ends it at once.
-import { computed, ref } from "vue";
-import { errorMessage, grantsApi } from "@/api";
+import { ref } from "vue";
+import { errorMessages, grantsApi } from "@/api";
+import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import type { GrantView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import DetailSection from "@/components/DetailSection.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter } from "@/composables/useListFilter";
-import { fieldFacet } from "@/lib/facets";
+import { enumFacet, fieldFacet } from "@/lib/facets";
 import { dangerButtonClass } from "@/lib/formStyle";
-import { useViewLoad } from "@/composables/useViewLoad";
 import { invalidateLists } from "@/lib/freshness";
 
-const grants = ref<GrantView[]>([]);
-const { loading, error, load } = useViewLoad((o) => grantsApi.listMcp(o), (v) => (grants.value = v), { loading: true });
+const errors = ref<string[]>([]);
 
 async function revoke(id: string): Promise<void> {
+  errors.value = [];
   try {
     await grantsApi.revoke(id);
     invalidateLists();
-    await load();
   } catch (e) {
-    error.value = errorMessage(e);
+    errors.value = errorMessages(e);
   }
 }
 
-
 const clientName = (g: GrantView) => g.client_name ?? "unknown client";
-const { filter, rows } = useListFilter(computed(() => grants.value), {
-  text: (g: GrantView) => [clientName(g), g.id],
+// `kind=mcp` is fixed: the server's only grant kind, and the one this page lists.
+const { filter, rows } = useListFilter((p, o) => grantsApi.mcp.page(p, o), {
   facets: [
     fieldFacet<GrantView>("client", "client", clientName),
-    fieldFacet<GrantView>("refreshed", "refreshed", (g) => (g.last_refreshed_at ? "refreshed" : "never")),
+    enumFacet<GrantView>("refreshed", "refreshed", ["refreshed", "never"]),
   ],
 });
 
@@ -50,12 +46,13 @@ const columns: Column[] = [
 
 <template>
   <PageHeader title="Delegation" subtitle="Who acts on your behalf: the MCP clients you approved." />
-  <LoadingState v-if="loading" label="loading delegation" />
-  <ErrorState v-else-if="error" :message="error" @retry="load" />
-  <div v-else class="flex flex-col gap-6">
+  <ValidationErrors :errors="errors" />
+  <div class="flex flex-col gap-6">
     <DetailSection title="mcp clients">
-      <EmptyState v-if="grants.length === 0" title="no MCP clients" hint="A client appears here after you approve it on the consent screen." />
-      <ListFilters v-else :filter="filter" placeholder="filter clients…">
+      <ListFilters :filter="filter" placeholder="filter clients…" label="loading delegation">
+      <template #empty>
+        <EmptyState title="no MCP clients" hint="A client appears here after you approve it on the consent screen." />
+      </template>
       <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.id">
         <template #cell-client_name="{ row }">
           <span class="font-medium text-ink">{{ clientName(row) }}</span>

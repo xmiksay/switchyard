@@ -1,31 +1,45 @@
-// Client-side list filtering (#53): a text search plus facets, over rows the list already holds
-// (no API query params). Within a facet the selected values are alternatives (OR); facets and the
-// text combine with AND. A facet's counts are disjunctive — each value counts the rows that match
-// the text and every *other* facet — so picking one value never zeroes its siblings.
+// A list's filter (#53, #64): a text search plus facets, its state in the route query. The server
+// filters, counts and pages every list (`docs/lists.md`), so the URL query of a list is its request
+// — same keys, a prefix stripped. Within a facet the selected values are alternatives (OR), facets
+// and the text combine with AND; `tag_mode=all` makes the tags all required. No per-facet counts:
+// a facet offers fixed values (an enum, a cached list's slugs) and the values the shown rows carry.
+// `applyFilter` is the client-side half, for the one list the server does not page (`/api/expiring`).
+import { DEFAULT_LIMIT, MAX_LIMIT, type ListParams } from "@/api/pages";
 
 export interface FacetDef<T> {
-  /** The URL query key (`tag`, `scope`, …). */
+  /** The URL query key and the server's parameter (`tag`, `scope`, …). */
   key: string;
   label: string;
-  /** The values a row carries for this facet; several for a multi-valued field (tags). */
-  values: (row: T) => readonly string[];
+  /** Values always offered: an enum, a cached list's slugs. */
+  options?: () => readonly string[];
+  /** The values a row carries: offered from the shown rows (an open-valued facet: model, client,
+   * …) and, for a client-side list, what it matches. */
+  values?: (row: T) => readonly string[];
   /** How a value reads; the value itself when absent. */
   valueLabel?: (value: string) => string;
-  /** Values are tag slugs: the filter UI draws them as tag chips. */
+  /** Values are tag slugs: the filter UI draws them as tag chips and offers `tag_mode`. */
   tags?: boolean;
 }
+
+/** `any`: a row carrying one of the selected tags (the default); `all`: every one. */
+export type TagMode = "any" | "all";
 
 export interface FilterState {
   /** The free text; whitespace-separated terms must all occur (case-insensitive). */
   q: string;
   /** facet key → selected values. */
   selected: Record<string, readonly string[]>;
+  tagMode: TagMode;
+}
+
+export interface PageState {
+  offset: number;
+  limit: number;
 }
 
 export interface FacetOption {
   value: string;
   label: string;
-  count: number;
   selected: boolean;
 }
 
@@ -41,60 +55,46 @@ export function terms(q: string): string[] {
   return q.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-function matchesText(haystack: readonly string[], ts: readonly string[]): boolean {
-  if (ts.length === 0) return true;
-  const hay = haystack.join("\u0000").toLowerCase();
-  return ts.every((t) => hay.includes(t));
-}
-
-function matchesFacet<T>(row: T, def: FacetDef<T>, chosen: readonly string[] | undefined): boolean {
-  if (!chosen || chosen.length === 0) return true;
-  const vals = def.values(row);
-  return chosen.some((c) => vals.includes(c));
-}
-
-/** Does `row` pass the text and every facet, except `skip` (for that facet's own counts)? */
-function passes<T>(row: T, text: (row: T) => readonly string[], defs: readonly FacetDef<T>[], state: FilterState, ts: string[], skip?: string): boolean {
-  if (!matchesText(text(row), ts)) return false;
-  return defs.every((d) => d.key === skip || matchesFacet(row, d, state.selected[d.key]));
-}
-
+/** Client-side: the rows passing the text and every facet (tag mode included). */
 export function applyFilter<T>(rows: readonly T[], text: (row: T) => readonly string[], defs: readonly FacetDef<T>[], state: FilterState): T[] {
   const ts = terms(state.q);
-  return rows.filter((r) => passes(r, text, defs, state, ts));
+  return rows.filter((row) => {
+    const hay = text(row).join("\u0000").toLowerCase();
+    if (!ts.every((t) => hay.includes(t))) return false;
+    return defs.every((d) => {
+      const chosen = state.selected[d.key] ?? [];
+      if (chosen.length === 0) return true;
+      const vals = d.values?.(row) ?? [];
+      const all = d.tags && state.tagMode === "all";
+      return all ? chosen.every((c) => vals.includes(c)) : chosen.some((c) => vals.includes(c));
+    });
+  });
 }
 
-/**
- * Every facet with its values and disjunctive counts. A value is listed when any row carries it
- * or it is selected (a selected value that no longer occurs stays visible, so it can be cleared).
- * Sorted by count, then label.
- */
-export function facetViews<T>(rows: readonly T[], text: (row: T) => readonly string[], defs: readonly FacetDef<T>[], state: FilterState): FacetView[] {
-  const ts = terms(state.q);
+/** Every facet with the values it offers: its fixed ones in their order, then those the rows
+ * carry and the selected ones (a selected value stays, so it can be cleared), by label. */
+export function facetViews<T>(defs: readonly FacetDef<T>[], rows: readonly T[], state: FilterState): FacetView[] {
   return defs.map((def) => {
     const chosen = state.selected[def.key] ?? [];
-    const counts = new Map<string, number>();
-    for (const v of chosen) counts.set(v, 0);
-    for (const row of rows) {
-      const vals = new Set(def.values(row));
-      const ok = passes(row, text, defs, state, ts, def.key);
-      for (const v of vals) counts.set(v, (counts.get(v) ?? 0) + (ok ? 1 : 0));
-    }
+    const fixed = def.options?.() ?? [];
     const label = def.valueLabel ?? ((v: string) => v);
-    const options = [...counts.entries()]
-      .map(([value, count]) => ({ value, label: label(value), count, selected: chosen.includes(value) }))
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    const extra = new Set<string>();
+    for (const row of rows) for (const v of def.values?.(row) ?? []) extra.add(v);
+    for (const v of chosen) extra.add(v);
+    for (const v of fixed) extra.delete(v);
+    const rest = [...extra].sort((a, b) => label(a).localeCompare(label(b)));
+    const options = [...fixed, ...rest].map((value) => ({ value, label: label(value), selected: chosen.includes(value) }));
     return { key: def.key, label: def.label, tags: def.tags ?? false, options };
   });
 }
 
 /** Rows above this many — or a facet with more values than `MANY_VALUES` — get the faceted
- * panel with counts; a short list shows its filters as one row of chips. */
+ * panel; a short list shows its filters as one row of chips. */
 export const MANY_ROWS = 12;
 export const MANY_VALUES = 8;
 
-export function wantsFacets(rowCount: number, facets: readonly FacetView[]): boolean {
-  return rowCount > MANY_ROWS || facets.some((f) => f.options.length > MANY_VALUES);
+export function wantsFacets(total: number, facets: readonly FacetView[]): boolean {
+  return total > MANY_ROWS || facets.some((f) => f.options.length > MANY_VALUES);
 }
 
 /** Toggle `value` in facet `key`, returning a new selection. */
@@ -104,7 +104,7 @@ export function toggled(selected: FilterState["selected"], key: string, value: s
   return { ...selected, [key]: next };
 }
 
-/** True when anything narrows the list. */
+/** True when anything narrows the list (the tag mode alone does not). */
 export function isActive(state: FilterState): boolean {
   return terms(state.q).length > 0 || Object.values(state.selected).some((v) => v.length > 0);
 }
@@ -119,27 +119,69 @@ function asList(v: QueryValue): string[] {
   return (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && x !== "");
 }
 
-/** Reads the state from a route query: `{prefix}q` is the text, `{prefix}{facet key}` repeats per
- * selected value (`?tag=a&tag=b`). Keys of other facets or other prefixes are ignored. */
+/** A whole number from the query, or `fallback` when missing or malformed. */
+function count(v: QueryValue, fallback: number, min: number, max: number): number {
+  const n = Number(asList(v)[0]);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+/** Reads the filter from a route query: `{prefix}q` is the text, `{prefix}{facet key}` repeats per
+ * selected value (`?tag=a&tag=b`), `{prefix}tag_mode=all` when the list has a `tag` facet. Keys
+ * of other facets or prefixes are ignored; a malformed value reads as the default. */
 export function fromQuery(query: Query, keys: readonly string[], prefix = ""): FilterState {
   const selected: Record<string, string[]> = {};
   for (const k of keys) {
     const vals = asList(query[prefix + k]);
     if (vals.length) selected[k] = vals;
   }
-  return { q: asList(query[`${prefix}q`])[0] ?? "", selected };
+  const all = keys.includes("tag") && asList(query[`${prefix}tag_mode`])[0] === "all";
+  return { q: asList(query[`${prefix}q`])[0] ?? "", selected, tagMode: all ? "all" : "any" };
 }
 
-/** `query` with this filter's keys replaced by `state`; every other key is kept as it was. */
+/** The page from a route query: `{prefix}offset` and `{prefix}limit`, each left out at its
+ * default (0, `DEFAULT_LIMIT`); a malformed value reads as the default. */
+export function pageFromQuery(query: Query, prefix = ""): PageState {
+  return {
+    offset: count(query[`${prefix}offset`], 0, 0, Number.MAX_SAFE_INTEGER),
+    limit: count(query[`${prefix}limit`], DEFAULT_LIMIT, 1, MAX_LIMIT),
+  };
+}
+
+/** `query` with this filter's keys replaced by `state` and its offset dropped (a filter change
+ * starts at the first page); every other key is kept as it was. */
 export function toQuery(query: Query, keys: readonly string[], state: FilterState, prefix = ""): Query {
   const next: Query = { ...query };
-  delete next[`${prefix}q`];
-  for (const k of keys) delete next[prefix + k];
+  for (const k of ["q", "tag_mode", "offset", ...keys]) delete next[prefix + k];
   if (state.q.trim()) next[`${prefix}q`] = state.q;
   for (const k of keys) {
     const vals = state.selected[k] ?? [];
     if (vals.length === 1) next[prefix + k] = vals[0];
     else if (vals.length > 1) next[prefix + k] = [...vals];
   }
+  if (keys.includes("tag") && state.tagMode === "all") next[`${prefix}tag_mode`] = "all";
   return next;
+}
+
+/** `query` showing the page at `offset` (left out at 0). */
+export function withOffset(query: Query, offset: number, prefix = ""): Query {
+  const next: Query = { ...query };
+  delete next[`${prefix}offset`];
+  if (offset > 0) next[`${prefix}offset`] = String(offset);
+  return next;
+}
+
+/** The server request of a filter: the same keys without the prefix, only those the list takes
+ * (anything else is a `400`), defaults left out. */
+export function toParams(keys: readonly string[], state: FilterState, page: PageState): ListParams {
+  const params: ListParams = {};
+  const q = state.q.trim();
+  if (q) params.q = q;
+  for (const k of keys) {
+    const vals = state.selected[k] ?? [];
+    if (vals.length) params[k] = [...vals];
+  }
+  if (state.tagMode === "all" && (state.selected.tag?.length ?? 0) > 0) params.tag_mode = "all";
+  if (page.offset > 0) params.offset = String(page.offset);
+  if (page.limit !== DEFAULT_LIMIT) params.limit = String(page.limit);
+  return params;
 }

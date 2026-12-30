@@ -13,18 +13,16 @@ import { useListFilter, useTagFacet } from "@/composables/useListFilter";
 import { scopeFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import FormField from "@/components/form/FormField.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
 import { mayWriteVar, updatedByLabel, varTagKey } from "@/lib/vars";
-import { useViewLoad } from "@/composables/useViewLoad";
+import { invalidateLists } from "@/lib/freshness";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
-const vars = ref<VarView[]>([]);
 const errors = ref<string[]>([]);
 const showForm = ref(false);
 const name = ref("");
@@ -32,13 +30,7 @@ const value = ref("");
 const scope = ref<ScopeKind>("personal");
 const busy = ref<string | null>(null);
 
-const { loading, load } = useViewLoad((o) => varsApi.list(o), (v) => (vars.value = v), {
-  loading: true,
-  onError: (e) => (errors.value = errorMessages(e)),
-});
-
-const { filter, rows } = useListFilter(computed(() => vars.value), {
-  text: (v: VarView) => [v.name],
+const { filter, rows } = useListFilter((p, o) => varsApi.page(p, o), {
   facets: [useTagFacet<VarView>(), scopeFacet<VarView>()],
 });
 
@@ -59,7 +51,7 @@ async function save(): Promise<void> {
     await varsApi.set(name.value, scope.value, value.value);
     showForm.value = false;
     value.value = "";
-    await load();
+    invalidateLists();
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {
@@ -72,7 +64,7 @@ async function remove(v: VarView): Promise<void> {
   errors.value = [];
   try {
     await varsApi.remove(v.name, v.scope);
-    await load();
+    invalidateLists();
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {
@@ -111,9 +103,10 @@ async function remove(v: VarView): Promise<void> {
     </form>
   </DetailSection>
 
-  <LoadingState v-if="loading" label="loading variables" />
-  <EmptyState v-else-if="!vars.length" title="no variables" hint="A definition naming a missing variable is refused before it runs." />
-  <ListFilters v-else :filter="filter" placeholder="filter by name…">
+  <ListFilters :filter="filter" placeholder="filter by name…" label="loading variables">
+    <template #empty>
+      <EmptyState title="no variables" hint="A definition naming a missing variable is refused before it runs." />
+    </template>
   <table class="w-full text-left text-xs">
     <thead class="text-ink-faint">
       <tr>
@@ -133,7 +126,7 @@ async function remove(v: VarView): Promise<void> {
         <td class="font-mono text-ink-dim">***</td>
         <td class="text-ink-dim">{{ v.updated_at.slice(0, 16).replace("T", " ") }}</td>
         <td class="font-mono text-ink-dim" :title="v.updated_by">{{ updatedByLabel(session.me, v) }}</td>
-        <td><TagEditor kind="var" :object-key="varTagKey(v)" :tags="v.tags" :item="v" @saved="load(true)" /></td>
+        <td><TagEditor kind="var" :object-key="varTagKey(v)" :tags="v.tags" :item="v" /></td>
         <td class="flex gap-2 py-1">
           <template v-if="mayWrite(v)">
             <button type="button" :class="ghostButtonClass" @click="openForm(v)">replace</button>

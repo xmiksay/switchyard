@@ -1,10 +1,11 @@
 // `GET/POST/PUT/DELETE /api/instances[/{slug}]` — mirrors `src/server/api/instances.rs`.
 import { api, writePath } from "./client";
-import type { ReadOpts, WriteOpts } from "./client";
+import { listing } from "./pages";
+import type { WriteOpts } from "./client";
 import type { Creatable, InstanceDef, InstanceView } from "./types";
 
 export const instancesApi = {
-  list: (opts?: ReadOpts): Promise<InstanceView[]> => api.get("/api/instances", opts),
+  ...listing<InstanceView>("/api/instances"),
   get: (slug: string): Promise<InstanceView> => api.get(`/api/instances/${encodeURIComponent(slug)}`),
   create: (slug: string, def: Creatable<InstanceDef>, opts?: WriteOpts): Promise<InstanceView> =>
     api.post(writePath("/api/instances", opts), { slug, ...def }),

@@ -10,17 +10,15 @@ import StatusPill from "@/components/StatusPill.vue";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { tokenFilterOptions } from "@/lib/tokenFilter";
+import { tokenFacets } from "@/lib/tokenFilter";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { checkboxClass, fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import { tokenState, tokenStateTone } from "@/lib/tone";
 import { formatDateTime } from "@/lib/format";
-import { useViewLoad } from "@/composables/useViewLoad";
 import { invalidateLists } from "@/lib/freshness";
 
 const endpoints = useEndpointsStore();
-const tokens = ref<TokenView[]>([]);
 const errors = ref<string[]>([]);
 const label = ref("");
 const days = ref(90);
@@ -30,13 +28,11 @@ const busy = ref(false);
 
 const spaceEndpoints = computed(() => endpoints.items.filter((e) => e.scope === "space"));
 
-const { load } = useViewLoad((o) => tokensApi.list("space", o), (v) => (tokens.value = v), {
-  onError: (e) => (errors.value = errorMessages(e)),
-});
 onMounted(() => endpoints.fetchList());
 
-// Its own query keys (`space_q`, `space_tag`, …): the page's personal list has the plain ones.
-const { filter, rows } = useListFilter(tokens, { ...tokenFilterOptions(useTagFacet<TokenView>()), prefix: "space_" });
+// Its own query keys (`space_q`, `space_tag`, …): the page's personal list has the plain ones. The
+// request strips the prefix; `scope=space` picks the space's tokens.
+const { filter, rows } = useListFilter((p, o) => tokensApi.space.page(p, o), { facets: tokenFacets(useTagFacet<TokenView>()), prefix: "space_" });
 
 function toggle(slug: string, on: boolean): void {
   const rest = chosen.value.filter((s) => s !== slug);
@@ -57,7 +53,6 @@ async function mint(): Promise<void> {
     label.value = "";
     chosen.value = [];
     invalidateLists();
-    await load();
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {
@@ -69,7 +64,6 @@ async function revoke(id: string): Promise<void> {
   try {
     await tokensApi.revoke(id);
     invalidateLists();
-    await load();
   } catch (e) {
     errors.value = errorMessages(e);
   }
@@ -108,7 +102,8 @@ async function revoke(id: string): Promise<void> {
         {{ busy ? "minting…" : "mint space token" }}
       </button>
     </form>
-    <ListFilters v-if="tokens.length > 0" :filter="filter" placeholder="filter space tokens…">
+    <ListFilters :filter="filter" placeholder="filter space tokens…" label="loading space tokens">
+    <template #empty><span /></template>
     <table class="w-full text-left text-xs">
       <thead class="text-ink-faint uppercase">
         <tr>
@@ -133,7 +128,7 @@ async function revoke(id: string): Promise<void> {
               :tone="tokenStateTone(tokenState(t.revoked_at, t.expires_at))"
             />
           </td>
-          <td><TagEditor kind="token" :object-key="t.id" :tags="t.tags" :item="{ scope: 'space' }" @saved="load()" /></td>
+          <td><TagEditor kind="token" :object-key="t.id" :tags="t.tags" :item="{ scope: 'space' }" /></td>
           <td class="text-right">
             <ConfirmButton v-if="!t.revoked_at" label="revoke" @confirm="revoke(t.id)" />
           </td>

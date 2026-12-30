@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeEntry, ChangeSetView } from "@/api";
-import { accessChange, changeSetFacets, changeSetText, objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
-import { applyFilter } from "./listFilter";
+import { accessChange, changeSetFacets, objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
+import { facetViews } from "./listFilter";
 
 function entry(slug: string, change: ChangeEntry["change"]): ChangeEntry {
   return {
@@ -95,21 +95,12 @@ describe("changeSetFacets", () => {
     { set_hash: "2", entries: [{ ...entry("gh", "created"), author: null, plugin: { slug: "github", version: "1.2.0" } }] },
   ];
   const facets = changeSetFacets((id) => `user ${id}`);
-  const pick = (selected: Record<string, string[]>, q = "") =>
-    applyFilter(sets, changeSetText, facets, { q, selected }).map((s) => s.set_hash);
+  const options = (key: string) => facetViews(facets, sets, { q: "", selected: {}, tagMode: "any" }).find((f) => f.key === key)!.options.map((o) => o.label);
 
-  it("matches a set when any entry carries the value", () => {
-    expect(pick({ kind: ["service"] })).toEqual(["1"]);
-    expect(pick({ change: ["created"] })).toEqual(["2"]);
-    expect(pick({ author: ["none"] })).toEqual(["2"]);
-    expect(pick({ plugin: ["github"] })).toEqual(["2"]);
-    expect(pick({}, "obo")).toEqual(["1"]);
-  });
-
-  it("leaves re-pinned dependents out of the kind facet and labels authors", () => {
-    expect(pick({ kind: ["instance"] })).toEqual([]);
-    const author = facets.find((f) => f.key === "author")!;
-    expect(author.valueLabel!("u1")).toBe("user u1");
-    expect(author.valueLabel!("none")).toBe("none");
+  it("offers every object kind and change, and the shown sets' authors and plugins", () => {
+    expect(options("kind")).toContain("external_app");
+    expect(options("change")).toEqual(["created", "modified", "deleted", "repinned"]);
+    expect(options("author")).toEqual(["none", "user u1"]);
+    expect(options("plugin")).toEqual(["github", "none"]);
   });
 });

@@ -5,8 +5,8 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
 
 - **SPA lists are stale-while-revalidate, never cached for the page's life** (#47): objects appear
   over MCP in another client while the tab stays open. Every cached Pinia value
-  (`stores/cachedValue`: the lists of `stores/cachedList` — definitions, tags, tokens — and each
-  endpoint plan) re-reads on each view's mount (the `RouterView` is keyed by path, so every
+  (`stores/cachedValue`: the lists of `stores/cachedList` — definitions and tags, read whole for
+  forms and pickers — and each endpoint plan; a list view's own page is `useListFilter`'s, below) re-reads on each view's mount (the `RouterView` is keyed by path, so every
   navigation), on every successful write, Changes decision, plugin apply and token mint/revoke
   (`lib/freshness::invalidateLists`), and when the tab comes back (`focus` / `visibilitychange`,
   coalesced; a value read less than `MIN_RETURN_AGE_MS` ago, a failed read too, is skipped — that
@@ -159,25 +159,45 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   **Variables** (`kind` `var`) are tagged by `lib/vars::varTagKey` — `space:NAME` or
   `personal:NAME` (always the caller's own: a personal variable row has no owner, so `canTag`
   allows it for anyone signed in) — on the Variables page; a value is never shown.
-- **Every list filters client-side, its state in the URL** (#53). `composables/useListFilter`
-  (rows + `{text, facets, prefix?}`) and `components/filters/ListFilters` (search box, facets, a
-  "N of M · clear" line; its default slot is the list, replaced by "nothing matches" when the
-  filter leaves no row) are the one implementation; the pure half is `lib/listFilter` (text terms
-  ANDed, values within a facet ORed, facets ANDed; disjunctive counts — a facet's counts ignore its
-  own selection) and the shared facets `lib/facets` (`tag`, `scope`, `version` = pending/approved
-  for space objects, `fieldFacet` for anything else: service, access, kind, state, …). Above
-  `MANY_ROWS` (12) rows, or with a facet of more than `MANY_VALUES` (8) values, the filters are a
-  faceted panel with a count per value; below, one row of chips. **URL contract:** `q` is the
-  search text; each facet's key repeats per selected value (`?tag=crm&tag=mail&scope=space`); a
-  second filtered list on one page namespaces its keys (`prefix`, the space tokens' `space_q`,
-  `space_tag`, …); keys it does not own are kept. A facet click or "clear" is a `router.push` (back
-  undoes it), typing is a `router.replace` (no history entry per key). Lists of kinds that are not
-  taggable filter the same way: **Delegation** (`views/McpClientsView`, MCP grants: `q` over the
-  client name and grant id, `client`, `refreshed` = refreshed/never) and **Changes**
-  (`views/ChangesView`, change sets: `q` over every entry's slug and kind; `kind` — the object
-  kinds changed, re-pinned dependents left out —, `change`, `author` — "you" or a short user id,
-  `none` —, `plugin` — the plugin a version came from, `none`; a set matches a value when any of
-  its entries carries it; `lib/changes::changeSetFacets`).
+- **Every list is filtered, sorted and paged by the server, its state in the URL** (#53, #64;
+  the contract is [`lists.md`](lists.md)). `composables/useListFilter` (a page read
+  `(params, opts) → Page`, the facets, an optional `prefix`) and `components/filters/ListFilters`
+  (search box, facets, the server's `total`, prev/next; it also owns the list's states: a spinner
+  and an error until the first page, its `empty` slot when the unfiltered list has no row, "nothing
+  matches" when the filter leaves none) are the one implementation; the pure half is
+  `lib/listFilter` (URL ↔ state ↔ request) and the shared facets `lib/facets`. Each list view
+  reads its page through its API module's `page` (`api/pages::listing`: `{items, total, offset,
+  limit}`). **URL contract** (#53's, unchanged; old links keep working): `q` is the search text;
+  each facet's key repeats per selected value (`?tag=crm&tag=mail&scope=space`); `tag_mode=all`
+  makes the selected tags all required (an any/all toggle once two are picked; `any`, the default,
+  is left out); `offset` and `limit` page (left out at 0 and 50); a second filtered list on one
+  page namespaces its keys (`prefix`, the space tokens' `space_q`, `space_tag`, `space_offset`, …)
+  and its request strips the prefix; keys a list does not own are kept, and only the keys a list
+  takes are sent (the server answers anything else `400`); a malformed value reads as the default.
+  A facet click, "clear", the tag mode and a page button are a `router.push` (back undoes it),
+  typing is a `router.replace` whose request waits `TYPING_DEBOUNCE_MS` for the typing to pause; a
+  filter change goes back to the first page. The lists sort by the server's default (no column
+  sorts). **No counts**: the server sends none per facet, so a facet offers its fixed values — an
+  enum (scope, version, access, method, enabled, ceiling, mode, kind, state, …), the tag store's
+  tags, another cached list's slugs (an api_call's service; an instance's service + `broken` and
+  authorization + `none`) — plus, for an open-valued one (model, time zone, client, author,
+  plugin), the values the shown page carries and the selected ones. Above `MANY_ROWS` (12) matching
+  rows, or with a facet of more than `MANY_VALUES` (8) values, the filters are a faceted panel;
+  below, one row of chips. **Freshness** stays #47's: a paged list re-reads on mount, on every
+  change of its own query, on every `invalidateLists` (registered while mounted,
+  `lib/freshness::addListRefresh`; a write while a read is in flight reads again once it lands —
+  `useLatestLoad::reload`) and when the tab comes back; refreshes are `background` reads and the
+  latest load wins, so an older read never overwrites the page of a newer query. Lists of kinds
+  that are not taggable page the same way: **Delegation** (`views/McpClientsView`, `kind=mcp`
+  fixed: `client` — `unknown client` without a name —, `refreshed`) and **Changes**
+  (`views/ChangesView`: `kind` — re-pinned dependents left out —, `change`, `author` — "you" or a
+  short user id, `none` —, `plugin`, `none`; a set matches a value when any entry carries it;
+  `lib/changes::changeSetFacets`). **Caches and pickers** that need every row
+  (`stores/cachedList`: definitions and tags, so forms, pickers, detail views and the facets above)
+  page through with `limit=500` until `offset + items.length >= total` (`api/pages::readAll`, each
+  API module's `list`); a list view's page is a separate read. Only the **Expiring** page filters
+  client-side (`useLocalFilter`, same URL keys, no paging): `/api/expiring` is one report whose
+  counts the navigation needs whole.
 - **Expiring items have one page and two nav badges, nothing else** (#66). `stores/expiring` caches
   `GET /api/expiring` (one `cachedValue`, registered as a list, so every `invalidateLists` and the
   tab's return refresh it); `components/NavSidebar` fetches it in setup and holds it for the app's
@@ -208,9 +228,10 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `?endpoint=<slug>&status=<run status>&offset=<n>` (a key at its default is left out; an unknown
   status or a malformed offset reads as the default; other keys are kept). `views/RunsView` reads
   the query on load and on every query change of its own route — back/forward included — and
-  refetches (`stores/runs::applyFilter`); the endpoint and status selects and the prev/next buttons
-  only navigate, each a `router.push` (a filter change goes back to offset 0). It has no text
-  box, so nothing there is a `router.replace`.
+  refetches (`stores/runs::applyFilter`, one page of 50 from the envelope; `total` says whether a
+  next page exists and shows "a–b of total"); the endpoint and status selects and the prev/next
+  buttons only navigate, each a `router.push` (a filter change goes back to offset 0). It has no
+  text box, so nothing there is a `router.replace`.
 - **A write body is built field by field where the server refuses unknown fields**
   (`deny_unknown_fields`: instances, authorizations, external apps, variables, plugin apply): a
   form never spreads a fetched view (with its `slug`, `scope`, `tags`, `broken`, …) into the body —

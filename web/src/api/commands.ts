@@ -2,14 +2,15 @@
 // `POST /api/commands/{slug}/test` — mirrors `src/server/api/commands.rs`. A space command is a
 // draft until approved; a personal one (Fáze 6) is its owner's and runs on their own runners.
 import { api, writePath } from "./client";
-import type { ReadOpts, WriteOpts } from "./client";
+import { listing } from "./pages";
+import type { WriteOpts } from "./client";
 import type { Creatable } from "./types";
 import type { CommandPreview, CommandTestResult, CommandView, PackCommand } from "./types_commands";
 
 const path = (slug: string) => `/api/commands/${encodeURIComponent(slug)}`;
 
 export const commandsApi = {
-  list: (opts?: ReadOpts): Promise<CommandView[]> => api.get("/api/commands", opts),
+  ...listing<CommandView>("/api/commands"),
   get: (slug: string): Promise<CommandView> => api.get(path(slug)),
   create: (slug: string, def: Creatable<PackCommand>, opts?: WriteOpts): Promise<CommandView> =>
     api.post(writePath("/api/commands", opts), { slug, scope: "space", ...def }),

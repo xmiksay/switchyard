@@ -1,13 +1,14 @@
 // `GET/POST/PUT/DELETE /api/external_apps[/{slug}]` — mirrors `src/server/api/external_apps.rs`.
 // `client_secret` is write-only.
 import { api, writePath } from "./client";
-import type { ReadOpts, WriteOpts } from "./client";
+import { listing } from "./pages";
+import type { WriteOpts } from "./client";
 import type { Creatable, ExternalAppView, ExternalAppWrite } from "./types";
 
 const path = (slug: string): string => `/api/external_apps/${encodeURIComponent(slug)}`;
 
 export const externalAppsApi = {
-  list: (opts?: ReadOpts): Promise<ExternalAppView[]> => api.get("/api/external_apps", opts),
+  ...listing<ExternalAppView>("/api/external_apps"),
   get: (slug: string): Promise<ExternalAppView> => api.get(path(slug)),
   create: (slug: string, def: Creatable<ExternalAppWrite>, opts?: WriteOpts): Promise<ExternalAppView> =>
     api.post(writePath("/api/external_apps", opts), { slug, ...def }),

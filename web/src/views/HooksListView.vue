@@ -1,30 +1,21 @@
 <script setup lang="ts">
 // Hooks (roadmap Fáze 3): inbound webhooks starting an approved script. Space hooks are the
 // admin's; everyone reads them.
-import { computed, ref } from "vue";
-import { hooksApi } from "@/api";
-import type { HookView } from "@/api";
+import { hooksApi, type HookView } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet } from "@/lib/facets";
-import { triggerState } from "@/lib/triggers";
+import { enumFacet } from "@/lib/facets";
+import { TRIGGER_STATES } from "@/lib/triggers";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import { writeButtonClass } from "@/lib/formStyle";
-import { useViewLoad } from "@/composables/useViewLoad";
 
-const hooks = ref<HookView[]>([]);
-const { loading, error, load } = useViewLoad((o) => hooksApi.list(o), (v) => (hooks.value = v), { loading: true });
-
-const { filter, rows } = useListFilter(computed(() => hooks.value), {
-  text: (r: HookView) => [r.slug, r.script ?? "", r.description ?? ""],
-  facets: [useTagFacet<HookView>(), fieldFacet<HookView>("state", "state", triggerState), fieldFacet<HookView>("verify", "verify", (r) => r.verify.preset)],
+const { filter, rows } = useListFilter((p, o) => hooksApi.page(p, o), {
+  facets: [useTagFacet<HookView>(), enumFacet<HookView>("state", "state", TRIGGER_STATES), enumFacet<HookView>("verify", "verify", ["hmac", "token"])],
 });
 
 const columns: Column[] = [
@@ -42,10 +33,10 @@ const columns: Column[] = [
       <RouterLink to="/hooks/new" :class="writeButtonClass">new hook</RouterLink>
     </template>
   </PageHeader>
-  <LoadingState v-if="loading" label="loading hooks" />
-  <ErrorState v-else-if="error" :message="error" @retry="load" />
-  <EmptyState v-else-if="hooks.length === 0" title="no hooks" hint="A hook gives a sender a URL; each delivery runs its script." />
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading hooks">
+    <template #empty>
+      <EmptyState title="no hooks" hint="A hook gives a sender a URL; each delivery runs its script." />
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="(r: HookView) => `/hooks/${r.slug}`">
     <template #cell-slug="{ row }"><span class="font-medium text-ink">{{ row.slug }}</span></template>
     <template #cell-script="{ row }"><span class="font-mono text-xs text-ink-dim">{{ row.script ?? "—" }}</span></template>
@@ -55,7 +46,7 @@ const columns: Column[] = [
     </template>
     <template #cell-preset="{ row }"><span class="text-xs text-ink-dim">{{ row.verify.preset }}</span></template>
     <template #cell-tags="{ row }">
-      <TagEditor kind="hook" :object-key="row.slug" :tags="row.tags" :item="{}" @saved="load(true)" />
+      <TagEditor kind="hook" :object-key="row.slug" :tags="row.tags" :item="{}" />
     </template>
   </DataTable>
   </ListFilters>

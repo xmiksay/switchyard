@@ -1,28 +1,20 @@
 <script setup lang="ts">
 // Agents (Fáze 7): oneshot Claude Code packages that run on a runner with a prepared workspace
 // and reach switchyard endpoints over MCP with a run token.
-import { computed, onMounted } from "vue";
-import { useAgentsStore } from "@/stores/agents";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { enumFacet, fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
-import type { AgentView } from "@/api";
+import { agentsApi, type AgentView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useAgentsStore();
-onMounted(() => store.fetchList());
-
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: AgentView) => [r.slug, r.model, r.description ?? ""],
-  facets: [useTagFacet<AgentView>(), scopeFacet<AgentView>(), versionFacet<AgentView>(), fieldFacet<AgentView>("mode", "mode", (r) => r.mode ?? "oneshot"), fieldFacet<AgentView>("model", "model", (r) => r.model)],
+const { filter, rows } = useListFilter((p, o) => agentsApi.page(p, o), {
+  facets: [useTagFacet<AgentView>(), scopeFacet<AgentView>(), versionFacet<AgentView>(), enumFacet<AgentView>("mode", "mode", ["oneshot", "session"]), fieldFacet<AgentView>("model", "model", (r) => r.model)],
 });
 
 const columns: Column[] = [
@@ -45,16 +37,15 @@ function rowTo(row: AgentView): string {
       <RouterLink to="/agents/new" :class="writeButtonClass">new agent</RouterLink>
     </template>
   </PageHeader>
-  <LoadingState v-if="store.loading" label="loading agents" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState
-    v-else-if="store.items.length === 0"
-    title="no agents defined"
-    hint="An agent runs Claude Code once on a runner: a prompt, skills and subagents, checkouts, and a JSON result checked against its schema."
-  >
-    <RouterLink to="/agents/new" :class="writeButtonClass">new agent</RouterLink>
-  </EmptyState>
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading agents">
+    <template #empty>
+      <EmptyState
+        title="no agents defined"
+        hint="An agent runs Claude Code once on a runner: a prompt, skills and subagents, checkouts, and a JSON result checked against its schema."
+      >
+        <RouterLink to="/agents/new" :class="writeButtonClass">new agent</RouterLink>
+      </EmptyState>
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }"><span class="font-medium text-ink">{{ row.slug }}</span></template>
     <template #cell-scope="{ row }"><ScopeBadge :item="row" /></template>

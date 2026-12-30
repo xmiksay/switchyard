@@ -124,7 +124,7 @@ function rowTo(row: RunSummaryView): string {
     </DataTable>
 
     <div class="mt-3 flex items-center justify-between text-xs text-ink-faint">
-      <span>offset {{ store.filter.offset }}</span>
+      <span>{{ store.items.length ? `${store.filter.offset + 1}–${store.filter.offset + store.items.length}` : "—" }} of {{ store.total }}</span>
       <div class="flex gap-2">
         <button
           type="button"

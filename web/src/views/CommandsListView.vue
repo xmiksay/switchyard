@@ -1,28 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
-import { useCommandsStore } from "@/stores/commands";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { ACCESS, enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { accessTone, declaredAccess } from "@/lib/tone";
 import type { Column } from "@/lib/table";
-import type { CommandView } from "@/api";
+import { commandsApi, type CommandView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useCommandsStore();
-onMounted(() => store.fetchList());
-
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: CommandView) => [r.slug, r.description ?? "", ...r.script],
-  facets: [useTagFacet<CommandView>(), scopeFacet<CommandView>(), versionFacet<CommandView>(), fieldFacet<CommandView>("access", "access", (r) => declaredAccess(r))],
+const { filter, rows } = useListFilter((p, o) => commandsApi.page(p, o), {
+  facets: [useTagFacet<CommandView>(), scopeFacet<CommandView>(), versionFacet<CommandView>(), enumFacet<CommandView>("access", "access", ACCESS)],
 });
 
 const columns: Column[] = [
@@ -48,16 +40,15 @@ function rowTo(row: CommandView): string {
     </template>
   </PageHeader>
 
-  <LoadingState v-if="store.loading" label="loading commands" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState
-    v-else-if="store.items.length === 0"
-    title="no commands defined"
-    hint="A command is a list of shell lines a runner runs with typed parameters as variables, an empty environment and hard limits."
-  >
-    <RouterLink to="/commands/new" :class="writeButtonClass">new command</RouterLink>
-  </EmptyState>
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading commands">
+    <template #empty>
+      <EmptyState
+        title="no commands defined"
+        hint="A command is a list of shell lines a runner runs with typed parameters as variables, an empty environment and hard limits."
+      >
+        <RouterLink to="/commands/new" :class="writeButtonClass">new command</RouterLink>
+      </EmptyState>
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

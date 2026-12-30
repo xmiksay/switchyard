@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFilter, facetViews, fromQuery, isActive, terms, toggled, toQuery, wantsFacets } from "./listFilter";
+import { applyFilter, facetViews, fromQuery, isActive, pageFromQuery, terms, toggled, toParams, toQuery, wantsFacets, withOffset } from "./listFilter";
 import type { FacetDef, FilterState } from "./listFilter";
 
 interface Row {
@@ -16,13 +16,14 @@ const rows: Row[] = [
 ];
 const defs: FacetDef<Row>[] = [
   { key: "tag", label: "tag", values: (r) => r.tags, tags: true },
-  { key: "scope", label: "scope", values: (r) => [r.scope] },
+  { key: "scope", label: "scope", options: () => ["space", "personal"], values: (r) => [r.scope] },
 ];
 const text = (r: Row) => [r.slug];
-const st = (q: string, selected: FilterState["selected"] = {}): FilterState => ({ q, selected });
+const st = (q: string, selected: FilterState["selected"] = {}, tagMode: FilterState["tagMode"] = "any"): FilterState => ({ q, selected, tagMode });
 const slugs = (s: FilterState) => applyFilter(rows, text, defs, s).map((r) => r.slug);
+const page = { offset: 0, limit: 50 };
 
-describe("applyFilter", () => {
+describe("applyFilter (client-side)", () => {
   it("passes everything without a filter", () => {
     expect(slugs(st(""))).toEqual(["crm-list", "crm-write", "mail-send", "misc"]);
   });
@@ -36,42 +37,36 @@ describe("applyFilter", () => {
     expect(slugs(st("", { tag: ["crm"], scope: ["space"] }))).toEqual(["crm-list"]);
     expect(slugs(st("mail", { tag: ["crm"] }))).toEqual([]);
   });
+  it("requires every tag in tag mode all", () => {
+    expect(slugs(st("", { tag: ["crm", "read"] }, "all"))).toEqual(["crm-list"]);
+  });
 });
 
 describe("facetViews", () => {
-  it("counts disjunctively and sorts by count", () => {
-    const [tag, scope] = facetViews(rows, text, defs, st("", { tag: ["crm"] }));
-    // The tag facet ignores its own selection: every tag keeps its count.
-    expect(tag.options.map((o) => [o.value, o.count, o.selected])).toEqual([
-      ["crm", 2, true],
-      ["mail", 1, false],
-      ["read", 1, false],
+  it("offers the fixed values first, then the rows' and the selected ones by label, without counts", () => {
+    const [tag, scope] = facetViews(defs, rows, st("", { tag: ["gone"] }));
+    expect(tag.options.map((o) => [o.value, o.selected])).toEqual([
+      ["crm", false],
+      ["gone", true],
+      ["mail", false],
+      ["read", false],
     ]);
-    // The scope facet counts only rows tagged crm.
-    expect(scope.options.map((o) => [o.value, o.count])).toEqual([
-      ["personal", 1],
-      ["space", 1],
-    ]);
+    expect(scope.options.map((o) => o.value)).toEqual(["space", "personal"]);
+    expect(tag.tags).toBe(true);
   });
-  it("keeps a selected value no row carries, with count 0", () => {
-    const [tag] = facetViews(rows, text, defs, st("", { tag: ["gone"] }));
-    expect(tag.options.find((o) => o.value === "gone")).toMatchObject({ count: 0, selected: true });
-  });
-  it("applies the text to every count", () => {
-    const [, scope] = facetViews(rows, text, defs, st("mail"));
-    expect(scope.options.map((o) => [o.value, o.count])).toEqual([
-      ["space", 1],
-      ["personal", 0],
-    ]);
+  it("offers fixed values even with no rows", () => {
+    const [tag, scope] = facetViews(defs, [], st(""));
+    expect(tag.options).toEqual([]);
+    expect(scope.options.map((o) => o.value)).toEqual(["space", "personal"]);
   });
 });
 
 describe("thresholds and state", () => {
-  it("wants facets for many rows or many values", () => {
-    const few = facetViews(rows, text, defs, st(""));
+  it("wants facets for a long list or many values", () => {
+    const few = facetViews(defs, rows, st(""));
     expect(wantsFacets(rows.length, few)).toBe(false);
     expect(wantsFacets(13, few)).toBe(true);
-    const many = [{ ...few[0], options: Array.from({ length: 9 }, (_, i) => ({ value: `${i}`, label: `${i}`, count: 1, selected: false })) }];
+    const many = [{ ...few[0], options: Array.from({ length: 9 }, (_, i) => ({ value: `${i}`, label: `${i}`, selected: false })) }];
     expect(wantsFacets(3, many)).toBe(true);
   });
   it("toggles a value and knows when a filter is active", () => {
@@ -79,32 +74,64 @@ describe("thresholds and state", () => {
     expect(s1).toEqual({ tag: ["crm"] });
     expect(toggled(s1, "tag", "crm")).toEqual({ tag: [] });
     expect(isActive(st(" "))).toBe(false);
-    expect(isActive(st("", { tag: [] }))).toBe(false);
+    expect(isActive(st("", { tag: [] }, "all"))).toBe(false);
     expect(isActive(st("", s1))).toBe(true);
   });
 });
 
 describe("URL query", () => {
   const keys = ["tag", "scope"];
-  it("reads repeated keys and the text", () => {
-    expect(fromQuery({ q: "crm", tag: ["a", "b"], scope: "space", other: "x" }, keys)).toEqual({
-      q: "crm",
-      selected: { tag: ["a", "b"], scope: ["space"] },
-    });
-    expect(fromQuery({ tag: [null, ""] }, keys)).toEqual({ q: "", selected: {} });
+  it("reads repeated keys, the text and the tag mode", () => {
+    expect(fromQuery({ q: "crm", tag: ["a", "b"], scope: "space", tag_mode: "all", other: "x" }, keys)).toEqual(
+      st("crm", { tag: ["a", "b"], scope: ["space"] }, "all"),
+    );
+    expect(fromQuery({ tag: [null, ""] }, keys)).toEqual(st(""));
+    // A malformed mode, or one on a list without tags, is the default.
+    expect(fromQuery({ tag_mode: "some" }, keys).tagMode).toBe("any");
+    expect(fromQuery({ tag_mode: "all" }, ["scope"]).tagMode).toBe("any");
   });
-  it("writes only its own keys and keeps the rest", () => {
-    const q = toQuery({ other: "x", tag: "old", q: "old" }, keys, st("new", { tag: ["a", "b"], scope: ["space"] }));
-    expect(q).toEqual({ other: "x", q: "new", tag: ["a", "b"], scope: "space" });
-    expect(toQuery({ tag: "a", q: "z" }, keys, st(""))).toEqual({});
+  it("writes only its own keys, keeps the rest and goes back to the first page", () => {
+    const q = toQuery({ other: "x", tag: "old", q: "old", offset: "50", limit: "100" }, keys, st("new", { tag: ["a", "b"], scope: ["space"] }));
+    expect(q).toEqual({ other: "x", q: "new", tag: ["a", "b"], scope: "space", limit: "100" });
+    expect(toQuery({ tag: "a", q: "z", tag_mode: "all" }, keys, st(""))).toEqual({});
+    expect(toQuery({}, keys, st("", { tag: ["a", "b"] }, "all"))).toEqual({ tag: ["a", "b"], tag_mode: "all" });
   });
   it("namespaces keys with a prefix", () => {
-    const q = toQuery({ tag: "page" }, keys, st("x", { tag: ["s"] }), "space_");
-    expect(q).toEqual({ tag: "page", space_q: "x", space_tag: "s" });
-    expect(fromQuery(q, keys, "space_")).toEqual({ q: "x", selected: { tag: ["s"] } });
+    const q = toQuery({ tag: "page", space_offset: "50" }, keys, st("x", { tag: ["s"] }, "all"), "space_");
+    expect(q).toEqual({ tag: "page", space_q: "x", space_tag: "s", space_tag_mode: "all" });
+    expect(fromQuery(q, keys, "space_")).toEqual(st("x", { tag: ["s"] }, "all"));
+    expect(withOffset(q, 100, "space_")).toMatchObject({ space_offset: "100", tag: "page" });
   });
   it("round-trips", () => {
-    const s = st("a b", { tag: ["x", "y"] });
+    const s = st("a b", { tag: ["x", "y"] }, "all");
     expect(fromQuery(toQuery({}, keys, s), keys)).toEqual(s);
+  });
+  it("reads the page, a malformed value as the default", () => {
+    expect(pageFromQuery({ offset: "100", limit: "20" })).toEqual({ offset: 100, limit: 20 });
+    expect(pageFromQuery({ offset: "-1", limit: "9999" })).toEqual(page);
+    expect(pageFromQuery({ space_offset: "50" }, "space_")).toEqual({ offset: 50, limit: 50 });
+    expect(withOffset({ offset: "50", q: "x" }, 0)).toEqual({ q: "x" });
+  });
+});
+
+describe("request parameters", () => {
+  const keys = ["tag", "scope"];
+  it("sends the filter under the server's names, defaults left out", () => {
+    expect(toParams(keys, st(""), page)).toEqual({});
+    expect(toParams(keys, st(" crm ", { tag: ["a", "b"], scope: ["space"] }, "all"), { offset: 50, limit: 20 })).toEqual({
+      q: "crm",
+      tag: ["a", "b"],
+      scope: ["space"],
+      tag_mode: "all",
+      offset: "50",
+      limit: "20",
+    });
+    // `all` without a tag selected narrows nothing.
+    expect(toParams(keys, st("", {}, "all"), page)).toEqual({});
+  });
+  it("strips a prefix: the URL's space_ keys are the request's plain ones", () => {
+    const query = { tag: "personal-only", space_q: "ci", space_tag: ["a", "b"], space_tag_mode: "all", space_offset: "50" };
+    const params = toParams(keys, fromQuery(query, keys, "space_"), pageFromQuery(query, "space_"));
+    expect(params).toEqual({ q: "ci", tag: ["a", "b"], tag_mode: "all", offset: "50" });
   });
 });

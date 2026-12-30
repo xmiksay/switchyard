@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
-import { useServicesStore } from "@/stores/services";
+import { servicesApi } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
@@ -8,18 +7,12 @@ import { scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import type { Column } from "@/lib/table";
 import type { ServiceView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useServicesStore();
-onMounted(() => store.fetchList());
-
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: ServiceView) => [r.slug, r.base_url],
+const { filter, rows } = useListFilter((p, o) => servicesApi.page(p, o), {
   facets: [useTagFacet<ServiceView>(), scopeFacet<ServiceView>(), versionFacet<ServiceView>()],
 });
 
@@ -45,16 +38,15 @@ function rowTo(row: ServiceView): string {
     </template>
   </PageHeader>
 
-  <LoadingState v-if="store.loading" label="loading services" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState
-    v-else-if="store.items.length === 0"
-    title="no services defined"
-    hint="Services are the upstream APIs an api_call points at. Import a pack or add one to get started."
-  >
-    <RouterLink to="/services/new" :class="writeButtonClass">new service</RouterLink>
-  </EmptyState>
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading services">
+    <template #empty>
+      <EmptyState
+        title="no services defined"
+        hint="Services are the upstream APIs an api_call points at. Import a pack or add one to get started."
+      >
+        <RouterLink to="/services/new" :class="writeButtonClass">new service</RouterLink>
+      </EmptyState>
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

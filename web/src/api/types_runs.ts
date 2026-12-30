@@ -228,14 +228,6 @@ export interface AgentRunInputs extends RunInputsBase {
 
 export type RunInputs = CommandRunInputs | AgentRunInputs;
 
-export interface RunFilterParams {
-  endpoint?: string;
-  status?: RunStatus;
-  outcome?: RunOutcome;
-  limit?: number;
-  offset?: number;
-}
-
 /** One line of a command run's live output (`GET /api/runs/{id}/output`, Fáze 6), masked. */
 export interface RunOutputLine {
   seq: number;

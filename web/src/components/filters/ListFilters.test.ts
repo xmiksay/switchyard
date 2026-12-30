@@ -2,12 +2,13 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { computed, defineComponent, h } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defineComponent, h } from "vue";
 import { tagsApi } from "@/api";
-import type { Tag } from "@/api";
-import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet } from "@/lib/facets";
+import type { ListParams, Page, ReadOpts, Tag } from "@/api";
+import { TYPING_DEBOUNCE_MS, useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { enumFacet } from "@/lib/facets";
+import { invalidateLists, resetFreshness } from "@/lib/freshness";
 import ListFilters from "./ListFilters.vue";
 
 interface Row {
@@ -21,22 +22,48 @@ const TAGS: Tag[] = [
   { slug: "mail", name: "Mail", description: "", color: null },
 ];
 
-function harness(rows: Row[]) {
+type Read = (params: ListParams, opts: ReadOpts) => Promise<Page<Row>>;
+
+/** A server over `rows`: tag (any/all), kind and q, then the window. */
+function server(rows: Row[]): Read {
+  return async (p) => {
+    const tags = ([] as string[]).concat(p.tag ?? []);
+    const kinds = ([] as string[]).concat(p.kind ?? []);
+    const hit = rows.filter(
+      (r) =>
+        (!tags.length || (p.tag_mode === "all" ? tags.every((t) => r.tags.includes(t)) : tags.some((t) => r.tags.includes(t)))) &&
+        (!kinds.length || kinds.includes(r.kind)) &&
+        (!p.q || r.slug.includes(p.q as string)),
+    );
+    const offset = Number(p.offset ?? 0);
+    const limit = Number(p.limit ?? 50);
+    return { items: hit.slice(offset, offset + limit), total: hit.length, offset, limit };
+  };
+}
+
+function harness(read: Read, prefix?: string) {
   return defineComponent({
     setup() {
-      const { filter, rows: shown } = useListFilter(computed(() => rows), {
-        text: (r: Row) => [r.slug],
-        facets: [useTagFacet<Row>(), fieldFacet<Row>("kind", "kind", (r) => r.kind)],
+      const { filter, rows } = useListFilter(read, {
+        facets: [useTagFacet<Row>(), enumFacet<Row>("kind", "kind", ["x", "y"])],
+        prefix,
       });
-      return () => h(ListFilters, { filter: filter.value }, () => h("ul", shown.value.map((r) => h("li", { class: "row" }, r.slug))));
+      return () =>
+        h(
+          ListFilters,
+          { filter: filter.value },
+          {
+            default: () => h("ul", rows.value.map((r) => h("li", { class: "row" }, r.slug))),
+            empty: () => h("p", { class: "empty" }, "no rows at all"),
+          },
+        );
     },
   });
 }
 
-async function mountWith(rows: Row[], url = "/list") {
+async function mountWith(read: Read, url = "/list", prefix?: string) {
   vi.spyOn(tagsApi, "list").mockResolvedValue(TAGS);
-  const comp = harness(rows);
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/list", component: comp }] });
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/list", component: harness(read, prefix) }] });
   await router.push(url);
   const wrapper = mount({ template: "<RouterView />" }, { global: { plugins: [createPinia(), router] } });
   await flushPromises();
@@ -46,39 +73,116 @@ async function mountWith(rows: Row[], url = "/list") {
 const few: Row[] = [
   { slug: "a", kind: "x", tags: ["crm"] },
   { slug: "b", kind: "y", tags: ["mail", "unknown"] },
-  { slug: "c", kind: "x", tags: [] },
+  { slug: "c", kind: "x", tags: ["crm", "mail"] },
 ];
+const shown = (w: Awaited<ReturnType<typeof mountWith>>["wrapper"]) => w.findAll("li.row").map((l) => l.text());
+const button = (w: Awaited<ReturnType<typeof mountWith>>["wrapper"], text: string) => w.findAll("button").find((b) => b.text() === text)!;
 
+beforeEach(() => resetFreshness());
 afterEach(() => vi.restoreAllMocks());
 
 describe("ListFilters", () => {
-  it("shows chips for a short list and filters through the URL", async () => {
-    const { wrapper, router } = await mountWith(few);
+  it("reads the page the URL asks for and filters through the URL", async () => {
+    const read = vi.fn(server(few));
+    const { wrapper, router } = await mountWith(read);
+    expect(read).toHaveBeenCalledWith({}, { background: false });
     expect(wrapper.findAll("fieldset")).toHaveLength(0);
-    // The unknown tag slug is no filter value.
+    // Tag values come from the tag store; the unknown slug is no filter value.
     expect(wrapper.text()).not.toContain("unknown");
-    const crm = wrapper.findAll("button").find((b) => b.text() === "CRM");
-    await crm!.trigger("click");
+    expect(wrapper.find(".list-total").text()).toBe("3 total");
+    await button(wrapper, "CRM").trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ tag: "crm" });
-    expect(wrapper.findAll("li.row").map((l) => l.text())).toEqual(["a"]);
+    expect(read).toHaveBeenLastCalledWith({ tag: ["crm"] }, { background: false });
+    expect(shown(wrapper)).toEqual(["a", "c"]);
+    expect(wrapper.find(".list-total").text()).toBe("2 matching");
   });
 
-  it("reads the state from the URL and shows the no-match line", async () => {
-    const { wrapper } = await mountWith(few, "/list?kind=x&q=zzz");
-    expect(wrapper.findAll("li.row")).toHaveLength(0);
+  it("shows the no-match line, and the empty slot only for a list with no row at all", async () => {
+    const { wrapper } = await mountWith(server(few), "/list?kind=x&q=zzz");
+    expect(shown(wrapper)).toHaveLength(0);
     expect(wrapper.text()).toContain("nothing matches the filter");
+    const empty = await mountWith(server([]));
+    expect(empty.wrapper.find("p.empty").exists()).toBe(true);
   });
 
-  it("shows facets with counts for a long list", async () => {
-    const many = Array.from({ length: 13 }, (_, i) => ({ slug: `r${i}`, kind: i < 10 ? "x" : "y", tags: i < 4 ? ["crm"] : [] }));
-    const { wrapper } = await mountWith(many, "/list?tag=crm");
-    const sets = wrapper.findAll("fieldset");
-    expect(sets).toHaveLength(2);
-    // Kind counts only the rows tagged crm; the tag facet ignores its own selection.
-    const counts = (i: number) => sets[i].findAll("label").map((l) => l.text().replace(/\s+/g, ""));
-    expect(counts(1)).toEqual(["x4", "y0"]);
-    expect(counts(0)).toEqual(["CRM4"]);
-    expect(wrapper.findAll("li.row")).toHaveLength(4);
+  it("switches the tag mode once two tags are picked", async () => {
+    const read = vi.fn(server(few));
+    const { wrapper, router } = await mountWith(read, "/list?tag=crm&tag=mail");
+    expect(shown(wrapper)).toEqual(["a", "b", "c"]);
+    await button(wrapper, "all").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ tag: ["crm", "mail"], tag_mode: "all" });
+    expect(read).toHaveBeenLastCalledWith({ tag: ["crm", "mail"], tag_mode: "all" }, { background: false });
+    expect(shown(wrapper)).toEqual(["c"]);
+  });
+
+  it("pages by the total, and a filter change goes back to the first page", async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({ slug: `r${i}`, kind: i < 60 ? "x" : "y", tags: [] }));
+    const read = vi.fn(server(many));
+    const { wrapper, router } = await mountWith(read);
+    expect(wrapper.findAll("fieldset")).toHaveLength(2); // a long list: the faceted panel
+    expect(wrapper.text()).toContain("1–50 of 120");
+    await button(wrapper, "next").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ offset: "50" });
+    expect(read).toHaveBeenLastCalledWith({ offset: "50" }, { background: false });
+    expect(wrapper.text()).toContain("51–100 of 120");
+    await wrapper.findAll("fieldset")[1]!.find("input[type=checkbox]").setValue(true);
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ kind: "x" });
+    expect(wrapper.text()).toContain("1–50 of 60");
+  });
+
+  it("sends typing once it pauses", async () => {
+    const read = vi.fn(server(few));
+    const { wrapper, router } = await mountWith(read);
+    const box = wrapper.find("input[type=search]");
+    await box.setValue("a");
+    await box.setValue("ab");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ q: "ab" });
+    expect(read).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, TYPING_DEBOUNCE_MS + 50));
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenLastCalledWith({ q: "ab" }, { background: false });
+  });
+
+  it("strips its prefix from the request and leaves other keys alone", async () => {
+    const read = vi.fn(server(few));
+    const { router } = await mountWith(read, "/list?tag=mail&space_tag=crm&space_offset=0", "space_");
+    expect(read).toHaveBeenCalledWith({ tag: ["crm"] }, { background: false });
+    expect(router.currentRoute.value.query.tag).toBe("mail");
+  });
+
+  it("re-reads quietly on a write, and an older read never overwrites a newer one", async () => {
+    const answers: Array<(p: Page<Row>) => void> = [];
+    const read = vi.fn<Read>(() => new Promise((r) => answers.push(r)));
+    const { wrapper, router } = await mountWith(read);
+    answers[0]!({ items: [few[0]!], total: 1, offset: 0, limit: 50 });
+    await flushPromises();
+    expect(shown(wrapper)).toEqual(["a"]);
+
+    invalidateLists();
+    expect(read).toHaveBeenLastCalledWith({}, { background: true });
+    // A filter change overtakes the refresh in flight.
+    await router.push({ query: { kind: "y" } });
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(3);
+    answers[2]!({ items: [few[1]!], total: 1, offset: 0, limit: 50 });
+    answers[1]!({ items: [few[0]!, few[2]!], total: 2, offset: 0, limit: 50 });
+    await flushPromises();
+    expect(shown(wrapper)).toEqual(["b"]);
+
+    // A write while a load is in flight is read again once that load is done.
+    await router.push({ query: { kind: "x" } });
+    await flushPromises();
+    invalidateLists();
+    expect(read).toHaveBeenCalledTimes(4);
+    answers[3]!({ items: [few[0]!], total: 1, offset: 0, limit: 50 });
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(read).toHaveBeenLastCalledWith({ kind: ["x"] }, { background: true });
   });
 });

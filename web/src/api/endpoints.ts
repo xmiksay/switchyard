@@ -1,11 +1,12 @@
 // `GET/POST/PUT/DELETE /api/endpoints[/{slug}]` and `GET /api/endpoints/{slug}/plan` — mirrors
 // `src/server/api/endpoints.rs`.
 import { api, writePath } from "./client";
+import { listing } from "./pages";
 import type { ReadOpts, WriteOpts } from "./client";
 import type { Creatable, EndpointView, PackEndpoint, PlanView } from "./types";
 
 export const endpointsApi = {
-  list: (opts?: ReadOpts): Promise<EndpointView[]> => api.get("/api/endpoints", opts),
+  ...listing<EndpointView>("/api/endpoints"),
   get: (slug: string): Promise<EndpointView> => api.get(`/api/endpoints/${encodeURIComponent(slug)}`),
   // Seam for the next agent.
   create: (slug: string, def: Creatable<PackEndpoint>, opts?: WriteOpts): Promise<EndpointView> =>

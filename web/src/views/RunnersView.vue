@@ -10,22 +10,19 @@ import { useSessionStore } from "@/stores/session";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet } from "@/lib/facets";
+import { enumFacet, scopeFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import FormField from "@/components/form/FormField.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
-import { useViewLoad } from "@/composables/useViewLoad";
 import { invalidateLists } from "@/lib/freshness";
 
 const session = useSessionStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
-const runners = ref<RunnerView[]>([]);
 const errors = ref<string[]>([]);
 const showForm = ref(false);
 const name = ref("");
@@ -34,22 +31,16 @@ const labels = ref("");
 const registered = ref<RunnerRegistered | null>(null);
 const busy = ref<string | null>(null);
 
-const { loading, load } = useViewLoad((o) => runnersApi.list(o), (v) => (runners.value = v), {
-  loading: true,
-  onError: (e) => (errors.value = errorMessages(e)),
-});
-
 function runnerState(r: RunnerView): string {
   return r.revoked ? "revoked" : r.online ? "online" : "offline";
 }
 
-const { filter, rows } = useListFilter(computed(() => runners.value), {
-  text: (r: RunnerView) => [r.name, r.hostname ?? "", ...r.labels],
+const { filter, rows } = useListFilter((p, o) => runnersApi.page(p, o), {
   facets: [
     useTagFacet<RunnerView>(),
     scopeFacet<RunnerView>(),
-    fieldFacet<RunnerView>("kind", "kind", (r) => r.kind),
-    fieldFacet<RunnerView>("state", "state", runnerState),
+    enumFacet<RunnerView>("kind", "kind", ["daemon", "k8s"]),
+    enumFacet<RunnerView>("state", "state", ["online", "offline", "revoked"]),
   ],
 });
 
@@ -69,7 +60,6 @@ async function register(): Promise<void> {
     name.value = "";
     labels.value = "";
     invalidateLists();
-    await load();
   } catch (e) {
     errors.value = errorMessages(e);
   }
@@ -81,7 +71,6 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
   try {
     await (what === "revoke" ? runnersApi.revoke(r.id) : runnersApi.remove(r.id));
     invalidateLists();
-    await load();
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {
@@ -129,9 +118,10 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
     </form>
   </DetailSection>
 
-  <LoadingState v-if="loading" label="loading runners" />
-  <EmptyState v-else-if="!runners.length" title="no runners" hint="Commands wait for a runner until their queue ttl." />
-  <ListFilters v-else :filter="filter" placeholder="filter by name, label or host…">
+  <ListFilters :filter="filter" placeholder="filter by name, label or host…" label="loading runners">
+    <template #empty>
+      <EmptyState title="no runners" hint="Commands wait for a runner until their queue ttl." />
+    </template>
   <table class="w-full text-left text-xs">
     <thead class="text-ink-faint">
       <tr>
@@ -164,7 +154,7 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
           {{ r.token_prefix ? `${r.token_prefix}…` : "" }}
           <span v-if="r.token_expires_at"> until {{ r.token_expires_at.slice(0, 10) }}</span>
         </td>
-        <td><TagEditor kind="runner" :object-key="r.id" :tags="r.tags" :item="r" @saved="load(true)" /></td>
+        <td><TagEditor kind="runner" :object-key="r.id" :tags="r.tags" :item="r" /></td>
         <td class="flex gap-2 py-1">
           <template v-if="mayManage(r)">
             <ConfirmButton v-if="!r.revoked" label="revoke" :pending="busy === r.id" @confirm="act(r, 'revoke')" />

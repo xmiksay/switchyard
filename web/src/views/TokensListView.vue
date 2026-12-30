@@ -4,17 +4,14 @@
 // visible — only one of "generating" and "just generated, not yet acknowledged" can be true at a
 // time, and the reveal panel owns the plaintext for exactly as long as it's mounted.
 import { computed, onMounted, ref } from "vue";
-import type { TokenView } from "@/api";
+import { tokensApi, type TokenView } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { tokenFilterOptions } from "@/lib/tokenFilter";
+import { tokenFacets } from "@/lib/tokenFilter";
 import type { TokenCreateResponse } from "@/api";
-import { useTokensStore } from "@/stores/tokens";
 import { useEndpointsStore } from "@/stores/endpoints";
 import PageHeader from "@/components/PageHeader.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import TokenGenerateForm from "@/components/tokens/TokenGenerateForm.vue";
 import TokenRevealPanel from "@/components/tokens/TokenRevealPanel.vue";
@@ -24,18 +21,14 @@ import SpaceTokensPanel from "@/components/tokens/SpaceTokensPanel.vue";
 import { useSessionStore } from "@/stores/session";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useTokensStore();
 const session = useSessionStore();
 // The server decides; this only hides a section a non-admin could not use.
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
 const endpoints = useEndpointsStore();
-onMounted(() => {
-  store.fetchList();
-  endpoints.fetchList();
-});
+onMounted(() => endpoints.fetchList());
 
-const personal = computed(() => store.items.filter((t) => t.scope !== "space"));
-const { filter, rows } = useListFilter(personal, tokenFilterOptions(useTagFacet<TokenView>()));
+// Your own tokens (`scope=personal`); the space panel below reads the space's.
+const { filter, rows } = useListFilter((p, o) => tokensApi.personal.page(p, o), { facets: tokenFacets(useTagFacet<TokenView>()) });
 
 const showForm = ref(false);
 const revealed = ref<TokenCreateResponse | null>(null);
@@ -77,14 +70,10 @@ function dismissReveal(): void {
     <TokenUsageHint :endpoints="[]" :all-slugs="allSlugs" />
   </DetailSection>
 
-  <LoadingState v-if="store.loading" label="loading tokens" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState
-    v-else-if="personal.length === 0"
-    title="no tokens yet"
-    hint="Generate one above to let an MCP client authenticate as you."
-  />
-  <ListFilters v-else :filter="filter" placeholder="filter by label, prefix or endpoint…">
+  <ListFilters :filter="filter" placeholder="filter by label, prefix or endpoint…" label="loading tokens">
+    <template #empty>
+      <EmptyState title="no tokens yet" hint="Generate one above to let an MCP client authenticate as you." />
+    </template>
     <TokenTable :tokens="rows" />
   </ListFilters>
 

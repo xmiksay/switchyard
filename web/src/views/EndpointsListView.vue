@@ -1,28 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
-import { useEndpointsStore } from "@/stores/endpoints";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { ACCESS, enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { accessTone } from "@/lib/tone";
 import type { Column } from "@/lib/table";
-import type { EndpointView } from "@/api";
+import { endpointsApi, type EndpointView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const store = useEndpointsStore();
-onMounted(() => store.fetchList());
-
-const { filter, rows } = useListFilter(computed(() => store.items), {
-  text: (r: EndpointView) => [r.slug, r.instructions ?? ""],
-  facets: [useTagFacet<EndpointView>(), scopeFacet<EndpointView>(), versionFacet<EndpointView>(), fieldFacet<EndpointView>("enabled", "enabled", (r) => (r.enabled ? "enabled" : "disabled")), fieldFacet<EndpointView>("ceiling", "write ceiling", (r) => r.write_ceiling)],
+const { filter, rows } = useListFilter((p, o) => endpointsApi.page(p, o), {
+  facets: [useTagFacet<EndpointView>(), scopeFacet<EndpointView>(), versionFacet<EndpointView>(), enumFacet<EndpointView>("enabled", "enabled", ["enabled", "disabled"]), enumFacet<EndpointView>("ceiling", "write ceiling", ACCESS)],
 });
 
 const columns: Column[] = [
@@ -49,16 +41,15 @@ function rowTo(row: EndpointView): string {
     </template>
   </PageHeader>
 
-  <LoadingState v-if="store.loading" label="loading endpoints" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState
-    v-else-if="store.items.length === 0"
-    title="no endpoints defined"
-    hint="An endpoint lists instances, scripts, commands, skills and nested endpoints and exposes them as tools at /mcp/{slug}."
-  >
-    <RouterLink to="/endpoints/new" :class="writeButtonClass">new endpoint</RouterLink>
-  </EmptyState>
-  <ListFilters v-else :filter="filter">
+  <ListFilters :filter="filter" label="loading endpoints">
+    <template #empty>
+      <EmptyState
+        title="no endpoints defined"
+        hint="An endpoint lists instances, scripts, commands, skills and nested endpoints and exposes them as tools at /mcp/{slug}."
+      >
+        <RouterLink to="/endpoints/new" :class="writeButtonClass">new endpoint</RouterLink>
+      </EmptyState>
+    </template>
   <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.slug" :row-to="rowTo">
     <template #cell-slug="{ row }">
       <span class="font-medium text-ink">{{ row.slug }}</span>

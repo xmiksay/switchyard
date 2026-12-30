@@ -17,7 +17,7 @@ import StatusPill from "@/components/StatusPill.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ListFilters from "@/components/filters/ListFilters.vue";
-import { useListFilter } from "@/composables/useListFilter";
+import { useLocalFilter } from "@/composables/useListFilter";
 import { fieldFacet, scopeFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
 import { BUCKET_LABELS, KIND_LABELS, bucketAt, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey as key } from "@/lib/expiring";
@@ -33,7 +33,7 @@ const items = computed(() => (store.report?.items ?? []).map((i) => ({ ...i, buc
 const errors = ref<string[]>([]);
 const busy = ref<string | null>(null);
 
-const { filter, rows } = useListFilter(items, {
+const { filter, rows } = useLocalFilter(items, {
   text: (i: ExpiringItem) => [i.name, i.id],
   facets: [
     fieldFacet<ExpiringItem>("due", "due", (i) => BUCKET_LABELS[i.bucket]),
