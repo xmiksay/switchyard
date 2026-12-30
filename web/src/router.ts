@@ -206,6 +206,16 @@ const routes: RouteRecordRaw[] = [
     props: true,
   },
 
+  {
+    path: '/errors',
+    component: () => import('@/views/ErrorsView.vue'),
+    children: [
+      { path: '', name: 'errors', redirect: { name: 'errors-state' } },
+      { path: 'state', name: 'errors-state', component: () => import('@/views/ErrorsStateView.vue') },
+      { path: 'events', name: 'errors-events', component: () => import('@/views/ErrorsEventsView.vue') },
+    ],
+  },
+
   { path: '/state', name: 'state', component: () => import('@/views/StateView.vue') },
   { path: '/state/entry', name: 'state-entry', component: () => import('@/views/StateEntryView.vue') },
 

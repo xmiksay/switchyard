@@ -39,3 +39,5 @@ export { expiringApi } from "./expiring";
 export type * from "./expiring";
 export { stateApi, entryPath } from "./state";
 export type * from "./state";
+export { errorsApi } from "./errors";
+export type * from "./errors";

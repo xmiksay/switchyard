@@ -2,6 +2,7 @@
 // control is a convenience, never a control.
 import { ApiError } from "@/api";
 import type { MeView, StateAddr, StatePartitionView } from "@/api";
+import { sortFromQuery as listSort, type SortSpec, type Sorting } from "./listSort";
 
 /** The server's TTL ceiling (`script::state::MAX_TTL_MS`, 100 years). */
 export const MAX_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000;
@@ -104,15 +105,10 @@ export function choiceTtl(c: TtlChoice): { ttl: number | null } | { error: strin
 /** The listing's sort fields (`docs/lists.md`); `namespace` (then key) ascending is the default. */
 export const STATE_SORTS = ["namespace", "key", "updated_at", "expires_at", "version"] as const;
 export type StateSort = (typeof STATE_SORTS)[number];
+export const STATE_SORT: SortSpec<StateSort> = { sorts: STATE_SORTS, sort: "namespace", order: "asc" };
 
 /** The sort a route query asks for — `sort` and `order`, a malformed value read as the default —
  * and the parameters it sends (defaults left out). */
-export function sortFromQuery(query: Record<string, unknown>): { sort: StateSort; order: "asc" | "desc"; params: Record<string, string> } {
-  const raw = queryString(query.sort);
-  const sort = (STATE_SORTS as readonly string[]).includes(raw) ? (raw as StateSort) : "namespace";
-  const order = queryString(query.order) === "desc" ? "desc" : "asc";
-  const params: Record<string, string> = {};
-  if (sort !== "namespace") params.sort = sort;
-  if (order === "desc") params.order = "desc";
-  return { sort, order, params };
+export function sortFromQuery(query: Record<string, unknown>): Sorting<StateSort> {
+  return listSort(query, STATE_SORT);
 }

@@ -36,6 +36,7 @@ mod m0021_tag_plugins_vars;
 mod m0022_oauth_code_family;
 mod m0023_oauth_tokens_user_family;
 mod m0024_state_changes;
+mod m0025_error_indexes;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -69,6 +70,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0022_oauth_code_family::Migration),
             Box::new(m0023_oauth_tokens_user_family::Migration),
             Box::new(m0024_state_changes::Migration),
+            Box::new(m0025_error_indexes::Migration),
         ]
     }
 }

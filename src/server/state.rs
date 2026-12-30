@@ -57,6 +57,8 @@ pub struct AppState {
     pub commands: Arc<dyn crate::exec::JobExecutor>,
     /// The k8s pool (Fáze 9): `None` without `SY_K8S_NAMESPACE` (or before [`Self::with_k8s`]).
     pub k8s: Option<Arc<crate::k8s::K8s>>,
+    /// The Errors section's broken definitions per scope, generation-guarded (#67).
+    pub error_state: Arc<super::api::errors_state::ErrorStateCache>,
     /// The leader lock this process holds (`serve`); `None` where nothing serves (tests).
     pub leader: Option<Arc<crate::db::Leader>>,
     /// Ends `serve` gracefully, as SIGTERM would — the leader lock was lost.
@@ -137,6 +139,7 @@ impl AppState {
             hub,
             commands,
             k8s: None,
+            error_state: Arc::default(),
             leader: None,
             shutdown: Arc::default(),
         })

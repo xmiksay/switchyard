@@ -31,6 +31,8 @@ mod endpoint;
 mod endpoint_aliases;
 mod endpoint_budgets;
 mod endpoint_ids;
+mod error_events;
+mod error_events_sql;
 mod external_app;
 mod firing;
 mod grant;
@@ -92,6 +94,10 @@ pub(crate) use conn::Writes;
 pub use conn::{Conn, TxConn};
 pub use delivery::{DeliveryRecord, DeliveryStatus, DeliveryStore, NewDelivery};
 pub use endpoint::EndpointStore;
+pub use error_events::{
+    DELIVERY_FAILED, ErrorEvent, ErrorEventFilter, ErrorEventKind, ErrorEventStore, FIRING_FAILED,
+    RUN_FAILED, RunOwners,
+};
 pub use external_app::ExternalAppStore;
 pub use firing::{FiringRecord, FiringStatus, Tick};
 pub use grant::{GrantRecord, GrantStore, NewGrant};

@@ -285,6 +285,8 @@ async fn every_list_answers_the_envelope() -> Result<()> {
         "/api/grants",
         "/api/changes",
         "/api/runs",
+        "/api/errors/state",
+        "/api/errors/events",
     ] {
         let (status, page) = admin(&w.h, Method::GET, path, None).await;
         assert_eq!(status, StatusCode::OK, "{path}: {page:?}");

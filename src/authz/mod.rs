@@ -14,6 +14,10 @@
 //! - **Script state** a person browses ([`can_read_state`], issue #81): the space's every
 //!   member reads and `admin` writes; a personal partition is its owner's alone (no `admin`
 //!   read); a draft layer is its draft's author's and `admin`'s alone, to read and to write.
+//! - **The expiry report and the Errors section** ([`lists_expiry`], [`lists_errors`]) are
+//!   to-do lists: the caller's own personal items and the space's to `admin`, never another
+//!   user's; failed runs ([`lists_error_runs`]) the space's and the caller's own, narrowed by
+//!   the run log's visibility.
 //! - **The CLI** (no user) may do everything: it already holds the database and every key.
 //!
 //! The account gate (`member`, `disabled_at`, snapshot TTL) is not here: it runs before a
@@ -21,6 +25,7 @@
 
 mod agents;
 pub mod drafts;
+mod errors;
 mod expiry;
 mod perms;
 mod plugins;
@@ -39,6 +44,7 @@ pub use drafts::{
     can_write_external_app, draft_call, may_run_unapproved_application, may_run_unapproved_command,
     may_test_command,
 };
+pub use errors::{lists_error_runs, lists_errors};
 pub use expiry::lists_expiry;
 pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};

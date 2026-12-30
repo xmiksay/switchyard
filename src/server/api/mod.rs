@@ -36,6 +36,10 @@ mod draft_run;
 pub(crate) mod drafts;
 pub(crate) mod dto;
 pub(crate) mod endpoints;
+mod errors;
+pub(crate) mod errors_state;
+mod errors_tags;
+mod errors_view;
 mod expiring;
 mod expiring_view;
 pub(crate) mod external_apps;
@@ -110,6 +114,7 @@ pub fn router() -> Router<AppState> {
         .merge(runs::router())
         .merge(tokens::router())
         .merge(expiring::router())
+        .merge(errors::router())
         .merge(packs::router())
         .merge(changes::router())
         .merge(hooks::router())

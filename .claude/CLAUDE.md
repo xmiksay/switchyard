@@ -337,6 +337,14 @@ only, no `admin` read; draft layer: author/`admin` read and write). Edits go thr
 script path's locked write (`store::state_admin`) and append a value-free audit row to
 `state_changes` (m0024) in the same transaction; a `hash` entry's value is never returned.
 
+**The Errors section (#67)** is `GET /api/errors/state|events|count` (`api::errors`): broken **state** computed live and gone once fixed
+(endpoints/commands/agents that fail to plan and broken instances — cached per scope and `definitions_generation`, `ErrorStateCache` —,
+triggers with `problems`, runners offline — a runner refused for an old protocol is only offline, a known gap: nothing records the refusal) and failure **events**
+read from `runs` (`failed`/`timed_out`/`interrupted`/`expired`, not `cancelled`), `schedule_firings` (`refused`/`missed`) and `hook_deliveries`
+(`failed`/`refused`) — `store::ErrorEventStore`, m0025 partial indexes, gone with `SY_RETENTION_DAYS`; nothing to acknowledge. Both are #64 lists;
+`count` = `{state, events}` for the nav badge. Whose: `authz::lists_errors` (own personal, the space's to `admin`, never another user's) and, for runs,
+`authz::lists_error_runs` narrowed by `access::run_visibility`. A new kind of broken state (#65) is a `StateKind` plus a source in `errors_state::collect`.
+
 **Sharing is via packs.** Export/import is a CLI pair (`switchyard export --endpoint <slug>`,
 `import --space|--user <email|id> <pack>`) and an HTTP pair (`GET /api/endpoints/{slug}/pack`,
 `POST /api/packs/import?scope=`) over the same `pack::{export_endpoint,validate,import}`. A pack
@@ -415,7 +423,7 @@ deployment manifests live here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from`, #52 `m0018_declared_access`, #51 `m0019_run_inputs`, #53 `m0020_tag_store` + `m0021_tag_plugins_vars`, #73 `m0022_oauth_code_family`, #66 `m0023_oauth_tokens_user_family`, #81 `m0024_state_changes` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from`, #52 `m0018_declared_access`, #51 `m0019_run_inputs`, #53 `m0020_tag_store` + `m0021_tag_plugins_vars`, #73 `m0022_oauth_code_family`, #66 `m0023_oauth_tokens_user_family`, #81 `m0024_state_changes`, #67 `m0025_error_indexes` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

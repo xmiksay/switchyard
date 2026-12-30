@@ -1,0 +1,69 @@
+<script setup lang="ts">
+// Errors › state (#67): objects broken now — endpoints, commands and agents that fail to plan,
+// instances whose service is gone, triggers with problems, runners offline. Each links to its own
+// page, where it is repaired; once fixed it leaves the list by itself. Filtered, sorted and paged
+// by the server (#64).
+import { errorsApi, type ErrorStateItem } from "@/api";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import ListSort from "@/components/filters/ListSort.vue";
+import DataTable from "@/components/DataTable.vue";
+import EmptyState from "@/components/EmptyState.vue";
+import ScopeBadge from "@/components/ScopeBadge.vue";
+import StatusPill from "@/components/StatusPill.vue";
+import TagChips from "@/components/tags/TagChips.vue";
+import { useListFilter, useTagFacet } from "@/composables/useListFilter";
+import { useListSort } from "@/composables/useListSort";
+import { enumFacet, scopeFacet } from "@/lib/facets";
+import { formatDateTime } from "@/lib/format";
+import { CODE_LABELS, codeTone, STATE_CODES, STATE_KINDS, STATE_SORT, stateLink } from "@/lib/errors";
+import type { Column } from "@/lib/table";
+
+const { sorting, set: setSort } = useListSort(STATE_SORT);
+const { filter, rows } = useListFilter((p, o) => errorsApi.state(p, o), {
+  facets: [
+    useTagFacet<ErrorStateItem>(),
+    enumFacet<ErrorStateItem>("kind", "kind", STATE_KINDS),
+    scopeFacet<ErrorStateItem>(),
+    enumFacet<ErrorStateItem>("code", "problem", STATE_CODES, (c) => CODE_LABELS[c as ErrorStateItem["code"]]),
+  ],
+  params: () => sorting.value.params,
+});
+
+const columns: Column[] = [
+  { key: "name", label: "name" },
+  { key: "kind", label: "kind" },
+  { key: "scope", label: "scope" },
+  { key: "code", label: "problem" },
+  { key: "since", label: "since" },
+  { key: "tags", label: "tags" },
+];
+</script>
+
+<template>
+  <ListFilters :filter="filter" placeholder="filter by name or message…" label="loading broken state">
+    <template #empty>
+      <EmptyState title="nothing is broken" hint="Every endpoint, command and agent plans, every instance has its service, every trigger is fine and every runner is connected." />
+    </template>
+    <ListSort id="errors-state-sort" :sorts="STATE_SORT.sorts" :sort="sorting.sort" :order="sorting.order" @set="setSort" />
+    <DataTable :columns="columns" :rows="rows" :row-key="(r) => `${r.kind}:${r.key}`">
+      <template #cell-name="{ row }">
+        <RouterLink :to="stateLink(row)" class="font-mono text-read hover:underline">{{ row.name }}</RouterLink>
+      </template>
+      <template #cell-scope="{ row }">
+        <ScopeBadge :item="row" />
+      </template>
+      <template #cell-code="{ row }">
+        <div class="flex flex-col gap-1">
+          <StatusPill :label="CODE_LABELS[row.code]" :tone="codeTone(row.code)" class="self-start" />
+          <span class="text-xs break-words text-ink-dim">{{ row.message }}</span>
+        </div>
+      </template>
+      <template #cell-since="{ row }">
+        <span class="text-xs text-ink-dim">{{ row.since ? formatDateTime(row.since) : "—" }}</span>
+      </template>
+      <template #cell-tags="{ row }">
+        <TagChips :tags="row.tags" />
+      </template>
+    </DataTable>
+  </ListFilters>
+</template>

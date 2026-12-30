@@ -103,6 +103,8 @@ Sort fields marked *default* (with the default order).
 | change sets (`/api/changes`) — no `tag` | every entry's slug and kind | `kind` (object kinds; re-pinned dependents left out), `change` (created\|modified\|deleted\|repinned), `author` (a user id or `none`), `plugin` (a plugin slug or `none`); a set matches a value when any entry carries it | `updated_at` (its newest entry) *desc* |
 | script state (`/api/state`, `state.list`, #81) — no `tag`; `partition` (`space` default \| `personal` \| `draft:<version id>`, one value) picks the rows first | namespace, key | `namespace`, `mode` (value\|hash), `origin` (own\|inherited) | `namespace` *asc* (then key), `key`, `updated_at`, `expires_at`, `version` |
 | runs (`/api/runs`, `run.list`) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own), `endpoint`, `status`, `outcome` | `created_at` *desc* |
+| broken state (`/api/errors/state`, #67) — `tag` per object kind | kind, name, code, message | `kind` (endpoint\|command\|agent\|instance\|hook\|schedule\|runner), `scope`, `code` (plan_failed\|service_deleted\|trigger_problems\|offline) | `kind` *asc* (then name), `name`, `since` |
+| failures (`/api/errors/events`, #67) — no `tag`; SQL per table, merged | a run's endpoint, target, tool, status and error kinds/messages; a firing's schedule, status, error; a delivery's hook, status, error, event type, delivery id | `kind` (run\|firing\|delivery), `scope`, `status` (failed\|timed_out\|interrupted\|expired\|refused\|missed) | `at` *desc* |
 
 A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes any value;
 `none` matches a row without one.
@@ -114,6 +116,8 @@ A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes 
 - **Hook deliveries** (`/api/hooks/{slug}/deliveries?limit=`) and **agent sessions**
   (`/api/agents/{slug}/sessions?limit=`) are newest-first histories with a `limit` only, not
   filtered lists; they keep their bare arrays.
+- **`GET /api/errors/count`** (#67) is the nav badge, `{state, events}` — each the total of its
+  list without parameters.
 - **`GET /api/state/partitions`** (#81) is the partition picker's short list, `{max_keys, partitions}`.
 - **`/api/plugins/presets`**, **`/api/versions/{kind}/{slug}`** (one object's history) and a
   change set's detail are not lists of objects.

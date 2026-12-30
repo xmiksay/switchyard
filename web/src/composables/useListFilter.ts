@@ -69,6 +69,8 @@ export interface ListFilterOptions<T> {
   facets: readonly FacetDef<T>[];
   /** Namespaces the query keys when one page holds two filtered lists (`space_q`, `space_tag`). */
   prefix?: string;
+  /** More request parameters from the route (a sort, `useListSort`): a change reloads the page. */
+  params?: () => ListParams;
 }
 
 /** The query half both variants share: the state, and the navigation that changes it. */
@@ -98,7 +100,7 @@ function useQueryState<T>(opts: ListFilterOptions<T>) {
 /** A server-paged list: `read` gets the request of the query's filter and page. */
 export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => Promise<Page<T>>, opts: ListFilterOptions<T>) {
   const { route, keys, state, page, actions } = useQueryState(opts);
-  const params = computed(() => toParams(keys, state.value, page.value));
+  const params = computed(() => ({ ...toParams(keys, state.value, page.value), ...opts.params?.() }));
 
   const rows = shallowRef<T[]>([]);
   const total = shallowRef(0);

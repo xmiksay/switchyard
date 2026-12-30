@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // The one nav every view must be reachable from — the brief's own gate against orphan routes.
-// It holds the expiry report (#66) for the app's life, so its badges refresh like every cached
-// list: on each write and when the tab comes back.
+// It holds the expiry report (#66) and the errors count (#67) for the app's life, so its badges
+// refresh like every cached list: on each write and when the tab comes back.
+import { useErrorsStore } from "@/stores/errors";
 import { useExpiringStore } from "@/stores/expiring";
 import { toneClasses } from "@/lib/tone";
 
 const expiring = useExpiringStore();
 void expiring.fetch();
+const errors = useErrorsStore();
+void errors.fetch();
 
 const badgeClass = "border px-1 text-[10px] leading-4 tabular-nums";
 
@@ -45,6 +48,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
     items: [
       { to: "/changes", label: "changes" },
       { to: "/runs", label: "runs" },
+      { to: "/errors", label: "errors" },
       { to: "/state", label: "state" },
     ],
   },
@@ -81,6 +85,11 @@ const groups: { heading: string; items: NavItem[] }[] = [
       >
         <span class="flex items-center gap-1">
           <span class="mr-auto">{{ item.label }}</span>
+          <span
+            v-if="item.to === '/errors' && errors.badge > 0"
+            :class="[badgeClass, toneClasses('error')]"
+            :title="`${errors.counts.state} broken, ${errors.counts.events} failed`"
+          >{{ errors.badge }}<span class="sr-only"> errors</span></span>
           <template v-if="item.to === '/expiring'">
             <span
               v-if="expiring.badges.week > 0"

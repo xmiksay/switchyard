@@ -92,6 +92,10 @@ impl Stores {
     pub fn delivery(&self) -> DeliveryStore {
         DeliveryStore::new(self.db.clone())
     }
+
+    pub fn error_events(&self) -> super::ErrorEventStore {
+        super::ErrorEventStore::new(self.db.clone())
+    }
 }
 
 impl<C: Conn> Stores<C> {
