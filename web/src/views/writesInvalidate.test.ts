@@ -59,7 +59,10 @@ describe("writes outside a store invalidate the cached lists", () => {
     vi.spyOn(endpointsApi, "list").mockResolvedValue([]);
     vi.spyOn(tagsApi, "list").mockResolvedValue([]);
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("a Changes decision", async () => {
     const detail = { set_hash: "h1", entries: [], tools: [], error: null, four_eyes: false } as unknown as ChangeSetDetail;
@@ -164,6 +167,11 @@ describe("writes outside a store invalidate the cached lists", () => {
   });
 
   it("a revoke on the Expiring page, after its confirmation", async () => {
+    // A frozen browser clock: the page carries the report's `now` forward by the time elapsed
+    // since it arrived, and the item expires exactly 48 hours out — a millisecond's drift
+    // between the read and the render would read "in 47 hours".
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-01-10T00:00:00Z"));
     const report: ExpiryReport = {
       now: "2026-01-10T00:00:00Z",
       counts: { expired: 0, week: 1, month: 0 },
