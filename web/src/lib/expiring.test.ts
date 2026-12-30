@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExpiringItem } from "@/api";
-import { badgeCounts, bucketAt, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey } from "./expiring";
+import { bucketAt, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey } from "./expiring";
 
 const item = (over: Partial<ExpiringItem>): ExpiringItem => ({
   kind: "service_token",
@@ -10,13 +10,6 @@ const item = (over: Partial<ExpiringItem>): ExpiringItem => ({
   expires_at: "2026-01-10T00:00:00Z",
   bucket: "week",
   ...over,
-});
-
-describe("expiry badges", () => {
-  it("count what already expired in both, everything listed in the 30-day one", () => {
-    expect(badgeCounts({ expired: 1, week: 2, month: 4 })).toEqual({ week: 3, month: 7 });
-    expect(badgeCounts({ expired: 0, week: 0, month: 0 })).toEqual({ week: 0, month: 0 });
-  });
 });
 
 describe("relative expiry", () => {
@@ -73,7 +66,8 @@ describe("expiry tone", () => {
 describe("expiry actions", () => {
   it("links each kind to its own page", () => {
     expect(renewLinks(item({}))[0]?.to).toEqual({ name: "tokens" });
-    expect(renewLinks(item({ kind: "runner" }))[0]?.to).toEqual({ name: "runners" });
+    expect(renewLinks(item({ kind: "runner" }))[0]).toEqual({ to: { name: "runners" }, label: "reconnect or re-register" });
+    expect(renewLinks(item({ kind: "runner", bucket: "expired" }))[0]?.label).toBe("re-register");
     expect(renewLinks(item({ kind: "mcp_client" }))[0]?.to).toEqual({ name: "mcp-clients" });
     const auth = renewLinks(item({ kind: "authorization", id: "crm", authorization_kind: "token", draft: false }));
     expect(auth).toEqual([{ to: { name: "authorization-edit", params: { slug: "crm" } }, label: "new credential" }]);

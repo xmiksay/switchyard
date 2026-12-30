@@ -3,19 +3,24 @@
 // refreshes like every cached list (#47) — on every write's `invalidateLists` (a token mint or
 // revoke, an authorization's new credential, …) and when the tab comes back — and the page's
 // mount re-reads it.
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { defineStore } from "pinia";
 import { authorizationsApi, expiringApi, grantsApi, runnersApi, tokensApi } from "@/api";
 import type { ExpiringItem, ExpiryReport } from "@/api";
 import { invalidateLists, registerList } from "@/lib/freshness";
-import { badgeCounts } from "@/lib/expiring";
 import { cachedValue } from "./cachedValue";
 
 export const useExpiringStore = defineStore("expiring", () => {
   const report = cachedValue<ExpiryReport | null>((o) => expiringApi.get(o), null);
   registerList("expiring", report.invalidate);
 
-  const badges = computed(() => (report.data.value ? badgeCounts(report.data.value.counts) : { week: 0, month: 0 }));
+  /** The browser's clock when the report arrived, so its `now` can be carried forward from then
+   * (`useServerClock`) however long it sat in the cache. */
+  const receivedAt = ref(0);
+  watch(report.data, () => (receivedAt.value = Date.now()), { flush: "sync" });
+
+  // The server's numbers as is: it alone knows which MCP clients the 30-day badge leaves out.
+  const badges = computed(() => report.data.value?.badge ?? { week: 0, month: 0 });
 
   /** Through each kind's own route; every cached list (this report too) then refreshes. */
   async function revoke(item: ExpiringItem): Promise<void> {
@@ -40,6 +45,7 @@ export const useExpiringStore = defineStore("expiring", () => {
 
   return {
     report: report.data,
+    receivedAt,
     loaded: report.loaded,
     loading: report.loading,
     error: report.error,

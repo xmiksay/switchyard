@@ -26,9 +26,18 @@ export interface ExpiringItem {
   grant_id?: string;
 }
 
+/** The nav badges, cumulative: `week` = expired + within 7 days; `month` = that plus within 30
+ * days, except MCP clients not yet within 7 (a live client's token family always ends within 30). */
+export interface ExpiryBadge {
+  week: number;
+  month: number;
+}
+
 export interface ExpiryReport {
   now: string;
+  /** Items per bucket, every kind. */
   counts: Record<ExpiryBucket, number>;
+  badge: ExpiryBadge;
   /** Soonest first. */
   items: ExpiringItem[];
 }

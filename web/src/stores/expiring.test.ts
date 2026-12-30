@@ -8,7 +8,12 @@ import { useExpiringStore } from "./expiring";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-const report = (counts: ExpiryReport["counts"]): ExpiryReport => ({ now: "2026-01-10T00:00:00Z", counts, items: [] });
+const report = (badge: ExpiryReport["badge"], counts: ExpiryReport["counts"] = { expired: 0, week: 0, month: 0 }): ExpiryReport => ({
+  now: "2026-01-10T00:00:00Z",
+  counts,
+  badge,
+  items: [],
+});
 const item = (over: Partial<ExpiringItem>): ExpiringItem => ({
   kind: "service_token",
   id: "t1",
@@ -29,8 +34,8 @@ describe("expiring store", () => {
   it("feeds the badges and refreshes on a write and on the tab's return", async () => {
     const get = vi
       .spyOn(expiringApi, "get")
-      .mockResolvedValueOnce(report({ expired: 1, week: 1, month: 2 }))
-      .mockResolvedValue(report({ expired: 0, week: 1, month: 2 }));
+      .mockResolvedValueOnce(report({ week: 2, month: 4 }))
+      .mockResolvedValue(report({ week: 1, month: 3 }));
     vi.spyOn(tokensApi, "revoke").mockResolvedValue(undefined);
     const store = useExpiringStore();
     expect(store.badges).toEqual({ week: 0, month: 0 });
@@ -50,8 +55,24 @@ describe("expiring store", () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
+  it("shows the server's badge as is, not a sum of its counts", async () => {
+    // An MCP client in `month` is counted but left out of the 30-day badge by the server.
+    vi.spyOn(expiringApi, "get").mockResolvedValue(report({ week: 1, month: 2 }, { expired: 0, week: 1, month: 2 }));
+    const store = useExpiringStore();
+    await held(() => store.fetch());
+    expect(store.badges).toEqual({ week: 1, month: 2 });
+  });
+
+  it("records when the report arrived", async () => {
+    vi.spyOn(expiringApi, "get").mockResolvedValue(report({ week: 0, month: 0 }));
+    vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const store = useExpiringStore();
+    await held(() => store.fetch());
+    expect(store.receivedAt).toBe(1_000);
+  });
+
   it("revokes each kind through its own route", async () => {
-    vi.spyOn(expiringApi, "get").mockResolvedValue(report({ expired: 0, week: 0, month: 0 }));
+    vi.spyOn(expiringApi, "get").mockResolvedValue(report({ week: 0, month: 0 }));
     vi.spyOn(tokensApi, "revoke").mockResolvedValue(undefined);
     vi.spyOn(authorizationsApi, "revoke").mockResolvedValue({} as AuthorizationView);
     vi.spyOn(runnersApi, "revoke").mockResolvedValue(undefined);

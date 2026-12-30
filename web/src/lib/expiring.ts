@@ -1,14 +1,8 @@
-// The pure half of the Expiring page and its nav badges (#66): what a bucket looks like, how far
+// The pure half of the Expiring page (#66): what a bucket looks like, how far
 // off an expiry is, and where each kind is renewed. Revoking lives in `stores/expiring`.
 import type { RouteLocationRaw } from "vue-router";
-import type { ExpiringItem, ExpiringKind, ExpiryBucket, ExpiryReport } from "@/api";
+import type { ExpiringItem, ExpiringKind, ExpiryBucket } from "@/api";
 import type { Tone } from "./tone";
-
-/** The nav badges: "< 7 days" counts what already expired too, "< 30 days" everything listed. */
-export function badgeCounts(counts: ExpiryReport["counts"]): { week: number; month: number } {
-  const week = counts.expired + counts.week;
-  return { week, month: week + counts.month };
-}
 
 export const BUCKET_LABELS: Record<ExpiryBucket, string> = {
   expired: "expired",
@@ -88,7 +82,8 @@ export function renewLinks(item: ExpiringItem): RenewLink[] {
       return [{ to: edit, label: item.authorization_kind === "token" ? "new credential" : "edit" }];
     }
     case "runner":
-      return [{ to: { name: "runners" }, label: "re-register" }];
+      // Listed only while not connected: connecting renews a live token, an expired one is gone.
+      return [{ to: { name: "runners" }, label: item.bucket === "expired" ? "re-register" : "reconnect or re-register" }];
     case "mcp_client":
       return [{ to: { name: "mcp-clients" }, label: "delegation" }];
   }

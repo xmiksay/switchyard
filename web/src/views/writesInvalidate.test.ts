@@ -167,6 +167,7 @@ describe("writes outside a store invalidate the cached lists", () => {
     const report: ExpiryReport = {
       now: "2026-01-10T00:00:00Z",
       counts: { expired: 0, week: 1, month: 0 },
+      badge: { week: 1, month: 1 },
       items: [{ kind: "runner", id: "r1", name: "b1", scope: "personal", expires_at: "2026-01-12T00:00:00Z", bucket: "week" }],
     };
     const get = vi.spyOn(expiringApi, "get").mockResolvedValue(report);

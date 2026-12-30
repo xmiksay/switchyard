@@ -181,21 +181,28 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
 - **Expiring items have one page and two nav badges, nothing else** (#66). `stores/expiring` caches
   `GET /api/expiring` (one `cachedValue`, registered as a list, so every `invalidateLists` and the
   tab's return refresh it); `components/NavSidebar` fetches it in setup and holds it for the app's
-  life, so the badges need no fetch of their own: "< 7 days" (`error` tone) = expired + week,
-  "< 30 days" (`partial`) = everything listed, each hidden at zero (`lib/expiring::badgeCounts`).
-  `views/ExpiringView` (nav "expiring") lists what the server sends — no client-side visibility
-  rule — filtered by `due` (bucket), `kind` and `scope`; each row shows the expiry relative to the
-  server's clock and as a date, highlighted by bucket. That clock is the report's `now` plus the
-  time since the read (`composables/useServerClock`, ticking every 30 s while the page is mounted —
-  no polling, reads stay #47's), and each row's bucket is re-derived from it by the server's rule
+  life, so the badges need no fetch of their own and show the server's `badge` as is: "< 7 days"
+  (`error` tone) = `badge.week` (expired + within 7 days), "< 30 days" (`partial`) = `badge.month`
+  (that plus within 30 days, except MCP clients, which count only within 7 days or expired — a
+  client's token family lives at most 30 days, so a live one is always within 30), each hidden at
+  zero. `views/ExpiringView` (nav "expiring") lists what the server sends — no client-side
+  visibility rule — filtered by `due` (bucket), `kind` and `scope`: runners only while not
+  connected (a connected one renews its own token; the row offers "reconnect or re-register",
+  an expired one "re-register"), and an expired item until retention would remove it
+  (`SY_RETENTION_DAYS` after it expired; `0` = for good) — an expired runner until it is revoked
+  or deleted. Each row shows the expiry relative to the server's clock and as a date, highlighted
+  by bucket. That clock is the report's `now` plus the time since the report arrived (the store's
+  `receivedAt`, so a report the nav read long ago, or a mount whose re-read fails, still gives the
+  server's current time; `composables/useServerClock`, ticking every 30 s while the page is
+  mounted — no polling, reads stay #47's), and each row's bucket is re-derived from it by the server's rule
   (`lib/expiring::bucketAt`), so an open page moves rows on as they expire (the nav badges keep the
-  report's counts until the next read). A row is keyed by kind,
+  report's badge until the next read). A row is keyed by kind,
   id and grant (`rowKey`: one MCP client may have several grants). Each row links to its kind's own
   page to renew (tokens, the authorization's edit form — a draft also `/changes` —, runners,
   delegation) and revokes through its kind's own route after `ConfirmButton` (none for a draft or
   an MCP client without a grant). An MCP client's connection lives at most 30 days and renews on
-  each sign-in, so every active one sits in `month`: it is counted, but its row stays neutral and
-  says so. Runner register/revoke/delete and an MCP grant's revoke now `invalidateLists` too, so the
+  each sign-in, so every active one sits in `month`: it is listed, but not counted in the
+  "< 30 days" badge, and its row stays neutral and says so. Runner register/revoke/delete and an MCP grant's revoke now `invalidateLists` too, so the
   badges follow writes made on those pages.
 - **The run log's filter is server-side, its state in the URL too** (`lib/runsQuery`):
   `?endpoint=<slug>&status=<run status>&offset=<n>` (a key at its default is left out; an unknown

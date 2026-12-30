@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from "@vue/test-utils";
-import { createPinia } from "pinia";
+import { createPinia, setActivePinia } from "pinia";
+import type { Pinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expiringApi, grantsApi } from "@/api";
 import type { ExpiringItem, ExpiryReport } from "@/api";
 import { TICK_MS } from "@/composables/useServerClock";
+import { useExpiringStore } from "@/stores/expiring";
+import { held } from "@/test/held";
 import ExpiringView from "./ExpiringView.vue";
 
 const NOW = "2026-01-10T12:00:00Z";
@@ -21,9 +24,16 @@ const client = (grant: string, expires_at: string): ExpiringItem => ({
   grant_id: grant,
 });
 
-async function mountView(items: ExpiringItem[]) {
-  const report: ExpiryReport = { now: NOW, counts: { expired: 0, week: items.length, month: 0 }, items };
-  vi.spyOn(expiringApi, "get").mockResolvedValue(report);
+const reportOf = (items: ExpiringItem[]): ExpiryReport => ({
+  now: NOW,
+  counts: { expired: 0, week: items.length, month: 0 },
+  badge: { week: items.length, month: items.length },
+  items,
+});
+
+/** `pinia` given: the report is already in it (and the mount's read is mocked by the caller). */
+async function mountView(items: ExpiringItem[], pinia?: Pinia) {
+  if (!pinia) vi.spyOn(expiringApi, "get").mockResolvedValue(reportOf(items));
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -37,7 +47,7 @@ async function mountView(items: ExpiringItem[]) {
     ],
   });
   await router.push("/expiring");
-  const w = mount(ExpiringView, { global: { plugins: [router, createPinia()] } });
+  const w = mount(ExpiringView, { global: { plugins: [router, pinia ?? createPinia()] } });
   await flushPromises();
   return w;
 }
@@ -82,5 +92,22 @@ describe("ExpiringView", () => {
 
     w.unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("carries a cached report's `now` forward from when it arrived, even if the mount's read fails", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(Date.parse(NOW));
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    // The nav read the report; the page opens an hour later and its own read fails.
+    const get = vi.spyOn(expiringApi, "get").mockResolvedValueOnce(reportOf([client("g1", "2026-01-10T14:00:00Z")]));
+    await held(() => useExpiringStore().fetch());
+    vi.setSystemTime(Date.parse(NOW) + HOUR);
+    get.mockRejectedValue(new Error("offline"));
+
+    const w = await mountView([], pinia);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(w.find("tbody tr").text()).toContain("in 1 hour");
+    w.unmount();
   });
 });

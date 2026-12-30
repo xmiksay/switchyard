@@ -27,7 +27,7 @@ import type { Column } from "@/lib/table";
 const store = useExpiringStore();
 onMounted(() => void store.fetch());
 
-const now = useServerClock(() => store.report?.now);
+const now = useServerClock(() => (store.report ? { serverNow: store.report.now, receivedAt: store.receivedAt } : undefined));
 // Each row in its bucket at the ticking `now`, so its pill, highlight and `due` facet move on too.
 const items = computed(() => (store.report?.items ?? []).map((i) => ({ ...i, bucket: bucketAt(i.expires_at, now.value) })));
 const errors = ref<string[]>([]);
