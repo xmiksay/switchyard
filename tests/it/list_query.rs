@@ -244,6 +244,17 @@ async fn a_bad_parameter_is_a_400_that_says_why() -> Result<()> {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
     let (status, _) = as_cookie(&w.h, &w.alice, Method::GET, "/api/runs?q=x", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // An offset beyond a Postgres `bigint` is refused while parsing, not by the database.
+    let (status, body) = as_cookie(
+        &w.h,
+        &w.alice,
+        Method::GET,
+        "/api/runs?offset=18446744073709551615",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+    assert!(body.to_string().contains("at most"), "{body:?}");
     let (status, _) = as_cookie(&w.h, &w.alice, Method::GET, "/api/tags?tag=crm", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     w.h.db.teardown().await

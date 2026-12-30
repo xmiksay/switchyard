@@ -26,7 +26,8 @@ pub fn router() -> Router<AppState> {
 
 #[derive(Debug, Serialize)]
 pub struct GrantView {
-    pub(crate) id: Uuid,
+    /// The grant's UUID as text (the same JSON as a `Uuid`): `q` searches it.
+    pub(crate) id: String,
     pub(crate) kind: String,
     pub(crate) client_name: Option<String>,
     pub(crate) created_at: DateTime<Utc>,
@@ -59,7 +60,7 @@ async fn list(
             None => None,
         };
         out.push(GrantView {
-            id: g.id,
+            id: g.id.to_string(),
             kind: g.kind,
             client_name,
             created_at: g.created_at,

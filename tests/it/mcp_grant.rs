@@ -357,3 +357,35 @@ async fn consent_for_someone_elses_endpoint_shows_no_downstreams() -> Result<()>
     );
     d.db.teardown().await
 }
+
+/// #64: `q` on the MCP clients list searches the grant id as well as the client name, so an old
+/// `?q=<grant id>` link still finds its grant.
+#[tokio::test]
+async fn the_grant_list_finds_a_grant_by_its_id() -> Result<()> {
+    let d = setup().await?;
+    let alice = login_as(&d.router, &d.idp, "alice", &["member"])
+        .await
+        .expect("login");
+    oauth_token(&d.router, &d.idp.base_url, &alice, None).await;
+    oauth_token(&d.router, &d.idp.base_url, &alice, None).await;
+    let (_, all) = call(&d.router, &alice, Method::GET, "/api/grants", None).await;
+    assert_eq!(all["total"], json!(2), "{all}");
+    let id = all["items"][1]["id"].as_str().expect("id").to_owned();
+    for q in [id.clone(), id[..8].to_uppercase()] {
+        let path = format!("/api/grants?q={q}");
+        let (status, page) = call(&d.router, &alice, Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["total"], json!(1), "{q}: {page}");
+        assert_eq!(page["items"][0]["id"], json!(id), "{q}: {page}");
+    }
+    let (_, none) = call(
+        &d.router,
+        &alice,
+        Method::GET,
+        "/api/grants?q=ffffffff-0",
+        None,
+    )
+    .await;
+    assert_eq!(none["total"], json!(0), "{none}");
+    d.db.teardown().await
+}

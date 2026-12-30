@@ -101,6 +101,15 @@ fn number(key: &str, v: &str) -> Result<u64, ApiError> {
         .map_err(|_| bad(format!("{key} {v:?}: expected a non-negative integer")))
 }
 
+/// An offset fits a Postgres `bigint` (`i64`): a larger one is a `400`, never a SQL error.
+fn offset(key: &str, v: &str) -> Result<u64, ApiError> {
+    let n = number(key, v)?;
+    if i64::try_from(n).is_err() {
+        return Err(bad(format!("{key} {v:?}: at most {}", i64::MAX)));
+    }
+    Ok(n)
+}
+
 fn one_of<'a>(key: &str, v: &str, allowed: &[&'a str]) -> Result<&'a str, ApiError> {
     allowed.iter().find(|a| **a == v).copied().ok_or_else(|| {
         bad(format!(
@@ -149,7 +158,7 @@ impl ListQuery {
                         _ => Order::Desc,
                     }
                 }
-                "offset" => q.offset = number(&key, &value)?,
+                "offset" => q.offset = offset(&key, &value)?,
                 "limit" => q.limit = number(&key, &value)?.min(MAX_LIMIT),
                 _ => {
                     let facet = spec.facets.iter().find(|f| f.key == key).ok_or_else(|| {
@@ -326,6 +335,14 @@ mod tests {
         assert!(message(raw("tag_mode=most").unwrap_err()).contains("any|all"));
         assert!(message(raw("offset=-1").unwrap_err()).contains("non-negative"));
         assert!(message(raw("limit=x").unwrap_err()).contains("non-negative"));
+        let huge = message(raw("offset=18446744073709551615").unwrap_err());
+        assert!(huge.contains("at most 9223372036854775807"), "{huge}");
+        assert_eq!(
+            raw("offset=9223372036854775807").unwrap().offset,
+            i64::MAX as u64
+        );
+        let args = ListQuery::from_args(&SPEC, &json!({"offset": u64::MAX}));
+        assert!(message(args.unwrap_err()).contains("at most"));
         let unknown = message(raw("colour=red").unwrap_err());
         assert!(unknown.contains("\"colour\"") && unknown.contains("service"));
         let untagged = message(ListQuery::from_raw(&UNTAGGED, Some("tag=a")).unwrap_err());

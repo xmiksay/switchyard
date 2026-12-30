@@ -99,7 +99,7 @@ Sort fields marked *default* (with the default order).
 | variables (`/api/vars`, `var.list`) | name | `scope` | `scope` *asc* (then name), `name`, `updated_at` |
 | plugins (`/api/plugins`) | slug, description | `installed` (`installed`\|`not installed`), `pending` (pending\|none) | `slug` *asc* |
 | tags (`/api/tags`, `tag.list`) — no `tag` | slug, name, description | `colour` (own\|default) | `slug` *asc*, `name` |
-| MCP grants (`/api/grants`) — no `tag` | client name | `kind` (`mcp`, the only one), `client` (`unknown client` without a name), `refreshed` (refreshed\|never) | `created_at` *desc*, `last_refreshed_at`, `client` |
+| MCP grants (`/api/grants`) — no `tag` | client name, grant id | `kind` (`mcp`, the only one), `client` (`unknown client` without a name), `refreshed` (refreshed\|never) | `created_at` *desc*, `last_refreshed_at`, `client` |
 | change sets (`/api/changes`) — no `tag` | every entry's slug and kind | `kind` (object kinds; re-pinned dependents left out), `change` (created\|modified\|deleted\|repinned), `author` (a user id or `none`), `plugin` (a plugin slug or `none`); a set matches a value when any entry carries it | `updated_at` (its newest entry) *desc* |
 | runs (`/api/runs`, `run.list`) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own), `endpoint`, `status`, `outcome` | `created_at` *desc* |
 

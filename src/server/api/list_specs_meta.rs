@@ -102,7 +102,7 @@ impl Listed for GrantView {
         default_order: Order::Desc,
     };
     fn text(&self) -> Vec<&str> {
-        vec![client_name(self)]
+        vec![client_name(self), self.id.as_str()]
     }
     fn facet(&self, key: &str) -> Vec<String> {
         match key {
@@ -121,7 +121,7 @@ impl Listed for GrantView {
         }
     }
     fn id(&self) -> String {
-        self.id.to_string()
+        self.id.clone()
     }
 }
 
