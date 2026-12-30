@@ -231,7 +231,7 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `since`) and **events** (`views/ErrorsEventsView`, `GET /api/errors/events`: what failed — a run
   links to itself, a firing to its schedule, a delivery to its hook, each also to its run; facets
   `kind`, `scope`, `status`; newest or oldest first), both `useListFilter` lists with the sort in
-  the URL (`composables/useListSort`, `components/filters/ListSort`, shared with the State page).
+  the URL (`composables/useListSort`, `components/filters/ListSort`; the State page keeps its own, #81).
   `stores/errors` caches `GET /api/errors/count`; the nav holds it like the expiry report, so its
   badge (`state + events`, hidden at zero) refreshes on every write and the tab's return, and
   opening the section re-reads it — no polling. The server decides whose items are listed.
