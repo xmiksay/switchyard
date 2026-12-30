@@ -37,6 +37,8 @@ pub struct Harness {
     pub admin_cookie: String,
     pub admin_id: uuid::Uuid,
     pub mcp_token: String,
+    /// The router's state, for what a test drives beside HTTP (e.g. `state.hub`).
+    pub state: AppState,
 }
 
 impl Harness {
@@ -53,6 +55,11 @@ impl Harness {
 }
 
 pub async fn setup() -> Result<Harness> {
+    setup_with(&[]).await
+}
+
+/// [`setup`] with extra environment for its `Config` (e.g. `SY_RETENTION_DAYS`).
+pub async fn setup_with(env: &[(&str, &str)]) -> Result<Harness> {
     let db = ScratchDb::create().await?;
     db.migrate_up().await?;
     let stores = Stores::for_tests(db.conn.clone());
@@ -93,7 +100,10 @@ pub async fn setup() -> Result<Harness> {
         "SY_ALLOW_LOOPBACK_UPSTREAM" => Some("1".to_owned()),
         // The harness users are password accounts, inert with password login off.
         "SY_PASSWORD_LOGIN" => Some("true".to_owned()),
-        _ => None,
+        _ => env
+            .iter()
+            .find(|(name, _)| *name == k)
+            .map(|(_, v)| (*v).to_owned()),
     })?;
     let state = AppState::new(
         db.conn.clone(),
@@ -101,7 +111,7 @@ pub async fn setup() -> Result<Harness> {
         Arc::new(loopback_pool()),
         Arc::new(PlanCache::new()),
     )?;
-    let router = build_router(state);
+    let router = build_router(state.clone());
 
     Ok(Harness {
         db,
@@ -110,6 +120,7 @@ pub async fn setup() -> Result<Harness> {
         admin_cookie,
         admin_id: admin.id,
         mcp_token: mcp_minted.plaintext,
+        state,
     })
 }
 

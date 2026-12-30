@@ -300,7 +300,6 @@ fn to_model(row: runners::Model) -> Result<Runner, StoreError> {
         labels,
         token_prefix: row.token_prefix,
         token_expires_at: row.token_expires_at.map(|d| d.with_timezone(&Utc)),
-        pending_token_expires_at: row.pending_token_expires_at.map(|d| d.with_timezone(&Utc)),
         revoked_at: row.revoked_at.map(|d| d.with_timezone(&Utc)),
         created_at: row.created_at.with_timezone(&Utc),
         last_seen_at: row.last_seen_at.map(|d| d.with_timezone(&Utc)),

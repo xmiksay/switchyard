@@ -104,9 +104,6 @@ pub struct Runner {
     /// The first characters of its token, so a human can tell tokens apart.
     pub token_prefix: String,
     pub token_expires_at: Option<DateTime<Utc>>,
-    /// A renewed token's expiry while the runner has not acked it (`token_ack` lost): that token
-    /// is already valid beside the current one.
-    pub pending_token_expires_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub last_seen_at: Option<DateTime<Utc>>,
@@ -123,51 +120,11 @@ impl Runner {
     pub fn usable(&self, now: DateTime<Utc>) -> bool {
         self.revoked_at.is_none() && self.token_expires_at.is_none_or(|e| e > now)
     }
-
-    /// When the runner can no longer sign in: the later of its token's and a renewed, not yet
-    /// acked token's expiry; `None` when its token never expires.
-    pub fn token_valid_until(&self) -> Option<DateTime<Utc>> {
-        let current = self.token_expires_at?;
-        Some(
-            self.pending_token_expires_at
-                .map_or(current, |p| p.max(current)),
-        )
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_pending_renewal_extends_the_token() {
-        let now = Utc::now();
-        let later = now + chrono::Duration::days(30);
-        let runner = |current, pending| Runner {
-            id: Uuid::nil(),
-            name: "r".into(),
-            scope: crate::model::Scope::Space,
-            labels: BTreeSet::new(),
-            token_prefix: String::new(),
-            token_expires_at: current,
-            pending_token_expires_at: pending,
-            revoked_at: None,
-            created_at: now,
-            last_seen_at: None,
-            last_hello: None,
-            k8s: false,
-        };
-        assert_eq!(runner(Some(now), None).token_valid_until(), Some(now));
-        assert_eq!(
-            runner(Some(now), Some(later)).token_valid_until(),
-            Some(later)
-        );
-        assert_eq!(
-            runner(Some(later), Some(now)).token_valid_until(),
-            Some(later)
-        );
-        assert_eq!(runner(None, Some(later)).token_valid_until(), None);
-    }
 
     #[test]
     fn images_are_checked() {

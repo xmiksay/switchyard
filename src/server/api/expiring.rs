@@ -6,13 +6,16 @@
 //!
 //! **Whose items** is `authz::lists_expiry`: the caller's own personal items, and the space's to
 //! an `admin` — never another user's, not even to an admin. Items without an expiry and revoked
-//! ones are not listed (they no longer expire); an MCP connection that expired more than
-//! `HORIZON_DAYS` ago is not either (`OauthStore::connections`).
+//! ones are not listed (they no longer expire), nor is a runner connected to the hub (it renews
+//! its own token). An expired item stays listed for `SY_RETENTION_DAYS` after it expired
+//! ([`expired_cutoff`]) — retention purges none of these rows except an MCP grant ~1 h after its
+//! last token (`SessionStore::purge_idle_mcp`), so the window stands in for it; an expired
+//! runner stays until it is revoked or deleted.
 
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::authz;
@@ -20,7 +23,7 @@ use crate::model::{Runner, Scope, ScopeKind};
 use crate::server::state::AppState;
 use crate::store::{AuthorizationExpiry, OauthConnection, ServiceTokenRecord};
 
-use super::expiring_view::{ExpiringItem, ExpiryReport, HORIZON_DAYS, ItemKind};
+use super::expiring_view::{ExpiringItem, ExpiryReport, ItemKind, expired_cutoff};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -52,7 +55,11 @@ async fn report(
         },
     )?;
     items.extend(personal);
-    Ok(Json(ExpiryReport::new(now, items)))
+    Ok(Json(ExpiryReport::new(
+        now,
+        items,
+        state.cfg.retention_days,
+    )))
 }
 
 async fn space_items(state: &AppState, now: DateTime<Utc>) -> Result<Vec<ExpiringItem>, ApiError> {
@@ -77,7 +84,7 @@ async fn space_items(state: &AppState, now: DateTime<Utc>) -> Result<Vec<Expirin
         &mut out,
     );
     authorizations_into(authorizations, now, &mut out);
-    runners_into(runners, now, &mut out);
+    runners_into(state, runners, now, &mut out);
     Ok(out)
 }
 
@@ -88,7 +95,7 @@ async fn personal_items(
 ) -> Result<Vec<ExpiringItem>, ApiError> {
     let ttl_days = i32::try_from(crate::server::oauth::ABSOLUTE_FAMILY_TTL_DAYS)
         .map_err(|_| ApiError::Internal)?;
-    let expired_since = now - Duration::days(HORIZON_DAYS);
+    let expired_since = expired_cutoff(now, state.cfg.retention_days);
     let stores = state.stores();
     let (token_store, authorization_store, runner_store, oauth_store) = (
         stores.service_token(),
@@ -112,7 +119,7 @@ async fn personal_items(
         &mut out,
     );
     authorizations_into(authorizations, now, &mut out);
-    runners_into(runners, now, &mut out);
+    runners_into(state, runners, now, &mut out);
     connections_into(connections, now, &mut out);
     Ok(out)
 }
@@ -162,9 +169,20 @@ fn authorizations_into(
     }
 }
 
-fn runners_into(runners: Vec<Runner>, now: DateTime<Utc>, out: &mut Vec<ExpiringItem>) {
-    for r in runners.into_iter().filter(|r| r.revoked_at.is_none()) {
-        if let Some(expires_at) = r.token_valid_until() {
+/// Only runners not connected to the hub: a connected one renews its token over the
+/// connection, so nobody has to act on it.
+fn runners_into(
+    state: &AppState,
+    runners: Vec<Runner>,
+    now: DateTime<Utc>,
+    out: &mut Vec<ExpiringItem>,
+) {
+    let offline = |r: &Runner| !state.hub.status(r.id).0;
+    for r in runners
+        .into_iter()
+        .filter(|r| r.revoked_at.is_none() && offline(r))
+    {
+        if let Some(expires_at) = r.token_expires_at {
             out.extend(ExpiringItem::new(
                 ItemKind::Runner,
                 r.id.to_string(),

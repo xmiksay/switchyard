@@ -1,7 +1,8 @@
 //! `GET /api/expiring` (#66): a user sees their own expiring tokens, authorizations, runners and
 //! MCP clients, an `admin` the space's too — never another user's, not even an admin. Already
 //! expired is listed, beyond 30 days, without an expiry or revoked is not, and no item carries a
-//! secret.
+//! secret. The edges (badges, runners' connection, the retention window) are in
+//! `expiring_limits`.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -55,7 +56,12 @@ pub(crate) fn set(pairs: &[(&str, &str)]) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-async fn token(h: &Harness, owner: Uuid, label: &str, days: Option<i64>) -> Result<Uuid> {
+pub(crate) async fn token(
+    h: &Harness,
+    owner: Uuid,
+    label: &str,
+    days: Option<i64>,
+) -> Result<Uuid> {
     let expires_at = days.map(|d| Utc::now() + chrono::Duration::days(d));
     let minted = h
         .stores
@@ -204,6 +210,7 @@ async fn each_caller_sees_only_their_own_and_admin_the_space() -> Result<()> {
         "{mine:#}"
     );
     assert_eq!(mine["counts"], json!({"expired": 1, "week": 1, "month": 2}));
+    assert_eq!(mine["badge"], json!({"week": 2, "month": 4}));
     assert_eq!(mine["items"][0]["name"], "a-expired", "soonest first");
     assert_eq!(item(&mine, "a-expired")["bucket"], "expired");
     assert_eq!(item(&mine, "a-soon")["bucket"], "week");
@@ -345,6 +352,10 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
     assert_eq!(live["scope"], "personal");
     let expired = item(&mine, "old-client");
     assert_eq!(expired["bucket"], "expired");
+    // A live MCP client is always due within 30 days: the `month` badge counts it only within 7
+    // days, an expired one in both.
+    assert_eq!(mine["counts"], json!({"expired": 1, "week": 0, "month": 1}));
+    assert_eq!(mine["badge"], json!({"week": 1, "month": 1}));
     assert!(expired.get("grant_id").is_none());
     assert!(!mine.to_string().contains("SECRET"));
 

@@ -332,8 +332,8 @@ slug taken in another scope is a conflict — there is no shadowing.
 
 **Self-service tokens.** A resolved, unrevoked, unexpired token may call tools (no `scopes`).
 `/api/tokens` (and `switchyard token mint/list/revoke`) mint/list/revoke a user's own, with
-per-endpoint grants (`service_token_endpoints`; empty = every endpoint) or `control_plane`, never both. `GET /api/expiring` (#66) reports what expires within 30 days or has expired —
-the caller's own items, the space's to an `admin`, never another user's (`authz::lists_expiry`). `restricted` is a real
+per-endpoint grants (`service_token_endpoints`; empty = every endpoint) or `control_plane`, never both. `GET /api/expiring` (#66) reports what expires within 30 days or has expired (kept for
+`SY_RETENTION_DAYS`; runners only while not connected, until revoked) — the caller's own items, the space's to an `admin`, never another user's (`authz::lists_expiry`). `restricted` is a real
 column — inferring it from "has grants" would *widen* a token whose one granted endpoint is deleted.
 
 The admin JSON API is `server::api`, the endpoint HTTP API `server::api::v1` (every refusal the
