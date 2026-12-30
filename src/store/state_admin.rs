@@ -13,7 +13,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::model::{
-    StateChangeOp, StateMode, StatePartition, StateRow, StateTtl, StateWrite, StateWriteOutcome,
+    StateChangeOp, StateDeleteOutcome, StateMode, StatePartition, StateRow, StateTtl, StateWrite,
+    StateWriteOutcome,
 };
 
 use super::state::StateStore;
@@ -198,11 +199,16 @@ impl StateStore {
         .await
     }
 
-    /// A person's deletion; `true` when a live entry was removed (only then is it logged — and
-    /// in a draft layer only then is a tombstone written).
-    pub async fn delete_by(&self, at: StateEdit<'_>) -> Result<bool, StoreError> {
+    /// A person's deletion; only a removed live entry is logged (and in a draft layer only then
+    /// is a tombstone written). `expected` makes it a compare-and-delete.
+    pub async fn delete_by(
+        &self,
+        at: StateEdit<'_>,
+        expected: Option<i64>,
+    ) -> Result<StateDeleteOutcome, StoreError> {
         let audit = at.audit(StateChangeOp::Delete);
-        self.delete_with(at.part, at.namespace, at.key, audit).await
+        self.delete_with(at.part, at.namespace, at.key, audit, expected)
+            .await
     }
 
     /// A person's new expiry for the live entry, keeping its mode and value (a `hash` entry its

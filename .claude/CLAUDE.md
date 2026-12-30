@@ -330,10 +330,10 @@ go through `versioning::content::same_content`, which ignores a pre-#53 version'
 `version`, the SPA's #53 field facets, `sort`/`order`, `offset`/`limit` (50, ≤ 500) →
 `{items, total, offset, limit}`, applied after visibility only — [`lists.md`](../docs/lists.md).
 
-**Script state is browsable (#81):** `/api/state` + MCP `state.list|get|set|delete`
+**Script state is browsable (#81):** `/api/state` + MCP `state.list|get|set|ttl|delete`
 (`api::script_state`; `partition=space|personal|draft:<version>`), rights in
 `authz::can_read_state`/`can_write_state` (space: members read, `admin` writes; personal: owner
-only, no `admin` read; draft layer: members read, author/`admin` write). Edits go through the
+only, no `admin` read; draft layer: author/`admin` read and write). Edits go through the
 script path's locked write (`store::state_admin`) and append a value-free audit row to
 `state_changes` (m0024) in the same transaction; a `hash` entry's value is never returned.
 

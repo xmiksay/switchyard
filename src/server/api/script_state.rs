@@ -11,10 +11,12 @@
 //!   only if absent).
 //! - `PATCH /api/state/entry` — `{ttl_ms}`, required (`null`: no expiry), `expected_version`
 //!   optional.
-//! - `DELETE /api/state/entry` — `204`.
+//! - `DELETE /api/state/entry` — `204`; `expected_version` (query parameter, optional) makes it a
+//!   compare-and-delete.
 //!
-//! An entry comes back with `writable` (the caller may change its partition). An edit of a draft
-//! layer whose version was decided meanwhile is `404`, like a missing partition.
+//! A stale `expected_version` is `409`, a negative one `422`. An entry comes back with
+//! `writable` (the caller may change its partition). An edit of a draft layer whose version was
+//! decided meanwhile is `404`, like a missing partition.
 //!
 //! Rights are [`crate::authz::can_read_state`] / `can_write_state`; every write goes through the
 //! store's locked write path and is audited without its value (`StateStore::set_by`, m0024).
@@ -27,8 +29,8 @@ use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::model::{StateTtl, StateWrite, StateWriteOutcome};
-use crate::script::state::{MAX_TTL_MS, StateOp, WriteOpts, validate};
+use crate::model::{StateDeleteOutcome, StateTtl, StateWrite, StateWriteOutcome};
+use crate::script::state::{StateOp, WriteOpts, expected_in_range, ttl_in_range, validate};
 use crate::server::state::AppState;
 use crate::store::StateEdit;
 
@@ -91,6 +93,13 @@ pub(crate) struct StateRetime {
     pub expected_version: Option<i64>,
 }
 
+/// `DELETE /api/state/entry`'s guard, a query parameter beside the address.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(crate) struct StateDelete {
+    #[serde(default)]
+    pub expected_version: Option<i64>,
+}
+
 fn entry_missing(a: &EntryAddr) -> ApiError {
     ApiError::NotFound(format!(
         "state entry {:?}/{:?} not found",
@@ -143,12 +152,18 @@ async fn read(state: &AppState, r: &Resolved, a: &EntryAddr) -> Result<StateEntr
 }
 
 fn check_ttl(ttl: Option<i64>) -> Result<(), ApiError> {
-    match ttl {
-        Some(t) if !(1..=MAX_TTL_MS).contains(&t) => Err(ApiError::Unprocessable(vec![format!(
-            "ttl_ms must be positive and at most {MAX_TTL_MS}"
-        )])),
-        _ => Ok(()),
-    }
+    ttl.map_or(Ok(()), ttl_in_range)
+        .map_err(|m| ApiError::Unprocessable(vec![m]))
+}
+
+fn check_expected(expected: Option<i64>) -> Result<(), ApiError> {
+    expected
+        .map_or(Ok(()), expected_in_range)
+        .map_err(|m| ApiError::Unprocessable(vec![m]))
+}
+
+fn conflict() -> ApiError {
+    ApiError::Conflict("the entry changed since expected_version; read it again".into())
 }
 
 /// The script path's own checks (name lengths, value size, TTL range) for a person's write; a
@@ -187,9 +202,7 @@ fn edit<'a>(caller: &Caller, r: &Resolved, a: &'a EntryAddr) -> StateEdit<'a> {
 fn written(state: &AppState, out: StateWriteOutcome) -> Result<(), ApiError> {
     match out {
         StateWriteOutcome::Written(_) => Ok(()),
-        StateWriteOutcome::VersionMismatch => Err(ApiError::Conflict(
-            "the entry changed since expected_version; read it again".into(),
-        )),
+        StateWriteOutcome::VersionMismatch => Err(conflict()),
         StateWriteOutcome::KeyLimit => Err(ApiError::Unprocessable(vec![format!(
             "state holds the maximum of {} keys (SY_STATE_MAX_KEYS)",
             state.cfg.state.max_keys
@@ -221,11 +234,7 @@ pub(crate) async fn set_as(
         StateTtl::Keep => None,
     };
     check_write(state, a, &write, checked)?;
-    if body.expected_version.is_some_and(|v| v < 0) {
-        return Err(ApiError::Unprocessable(vec![
-            "expected_version must be 0 or a version".into(),
-        ]));
-    }
+    check_expected(body.expected_version)?;
     let out = state
         .stores()
         .state()
@@ -254,6 +263,7 @@ pub(crate) async fn retime_as(
         ApiError::Unprocessable(vec!["ttl_ms is required; null removes the expiry".into()])
     })?;
     check_ttl(ttl)?;
+    check_expected(body.expected_version)?;
     let out = state
         .stores()
         .state()
@@ -274,16 +284,22 @@ pub(crate) async fn delete_as(
     state: &AppState,
     caller: &Caller,
     a: &EntryAddr,
+    guard: StateDelete,
 ) -> Result<(), ApiError> {
     let r = resolve(state, caller, a.partition.as_deref()).await?;
     r.check_writable(caller)?;
-    let gone = state
+    check_expected(guard.expected_version)?;
+    let out = state
         .stores()
         .state()
-        .delete_by(edit(caller, &r, a))
+        .delete_by(edit(caller, &r, a), guard.expected_version)
         .await
         .map_err(edit_err(&r))?;
-    if gone { Ok(()) } else { Err(entry_missing(a)) }
+    match out {
+        StateDeleteOutcome::Deleted => Ok(()),
+        StateDeleteOutcome::Missing => Err(entry_missing(a)),
+        StateDeleteOutcome::VersionMismatch => Err(conflict()),
+    }
 }
 
 async fn list(
@@ -332,8 +348,9 @@ async fn remove(
     State(state): State<AppState>,
     caller: Caller,
     Query(a): Query<EntryAddr>,
+    Query(guard): Query<StateDelete>,
 ) -> Result<StatusCode, ApiError> {
-    delete_as(&state, &caller, &a).await?;
+    delete_as(&state, &caller, &a, guard).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

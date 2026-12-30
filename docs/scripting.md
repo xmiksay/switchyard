@@ -257,14 +257,18 @@ State is data, not a definition: it is neither versioned nor part of a pack.
 ### Browsing and editing state (issue #81)
 
 A person reads and fixes what scripts stored through `/api/state` (the SPA's session) and the MCP
-control plane's `state.list` / `state.get` / `state.set` / `state.delete`, with the same rights:
+control plane's `state.list` / `state.get` / `state.set` / `state.ttl` / `state.delete`, with the
+same rights:
 
 | Partition (`partition=`) | Who reads | Who changes |
 |---|---|---|
 | `space` (default) | every `member` | `admin` |
 | `personal` — the caller's own | its owner | its owner |
-| `draft:<version id>` — a pending version's draft layer | every `member` | the draft's author, `admin` |
+| `draft:<version id>` — a pending version's draft layer | the draft's author, `admin` | the draft's author, `admin` |
 
+A draft layer is not readable by every member who reads the draft: a draft run may store what it
+fetched with its author's delegated credentials. A draft written from the CLI (no author) is
+`admin`'s alone; other members' draft layers are not listed in the partitions either.
 Nobody names another user's personal partition — an `admin` does not read it either; a partition
 the caller may not read (or a version that is not pending) is `404` (MCP: a "not found" tool
 error). Reading a space partition a caller may not change is `403` on a write.
@@ -276,12 +280,14 @@ error). Reading a space partition a caller may not change is `403` on a write.
 | `GET /api/state/entry?partition=…&namespace=…&key=…` | One entry: the row above plus `partition`, `writable` (the caller may change its partition) and, for a `value` entry only, `value`. |
 | `PUT /api/state/entry?…` | Body `{"value": <JSON>}` or `{"hash": "<plaintext>"}` (stored as argon2id), optional `ttl_ms` (absent: keep the entry's expiry, read under the write's lock; `null`: none; else 1 ms – 100 years) and `expected_version` (compare-and-swap; `0`: only if absent). Answers the entry. |
 | `PATCH /api/state/entry?…` | Body `{"ttl_ms": <ms> \| null}` — **required** (absent: `422`; `null` removes the expiry) —, optional `expected_version`: re-times the entry, keeping its value (a `hash` entry its hash). |
-| `DELETE /api/state/entry?…` | `204`; in a draft layer the key is hidden from the layer only; a key the partition does not see is `404` and changes nothing. |
+| `DELETE /api/state/entry?…[&expected_version=N]` | `204`; `expected_version` (query parameter, optional) makes it a compare-and-delete (`0`: only if absent — a live entry is `409`); in a draft layer the key is hidden from the layer only; a key the partition does not see is `404` and changes nothing. |
 
 A **`hash` entry never shows its value** — not in a list, a read, a write's answer, an error or the
 audit; it can only be replaced or deleted. Writes are checked like a script's (`422`: name
-lengths, `SY_STATE_MAX_VALUE_BYTES`, the TTL range, `SY_STATE_MAX_KEYS`); a stale
-`expected_version` is `409`. Every human write gives the entry a new version through the same
+lengths, `SY_STATE_MAX_VALUE_BYTES`, the TTL range, `SY_STATE_MAX_KEYS`, a negative
+`expected_version`); a stale `expected_version` is `409` (`PUT`, `PATCH`, `DELETE` alike). MCP
+`state.ttl` is `PATCH` (`ttl_ms` required) — the way to re-time a `hash` entry without knowing its
+value; `state.delete` takes `expected_version` too. Every human write gives the entry a new version through the same
 locked path a script's `state_set` takes, so a running script's `state_cas` with the version it
 read before fails. In a draft layer, a write or re-time of an entry read through from the space
 copies it into the layer — the space's state never changes, and the copy is a new key of the

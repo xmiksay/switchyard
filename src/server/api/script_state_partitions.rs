@@ -1,7 +1,7 @@
 //! `GET /api/state/partitions` (issue #81): the state partitions a caller may pick — the space,
-//! its own personal one, and every draft layer that holds state or may (a pending script or
-//! command, what a draft run writes from) — each with its own key count and whether the caller
-//! may change it.
+//! its own personal one, and every draft layer it may read (its own drafts; `admin`: all) that
+//! holds state or may (a pending script or command, what a draft run writes from) — each with its
+//! own key count and whether the caller may change it.
 
 use crate::authz;
 use crate::model::{ObjectKind, Scope};

@@ -162,5 +162,6 @@ async fn list_input_schemas_document_the_contract() -> Result<()> {
     assert!(runs.get("q").is_none() && runs.get("tag").is_none());
     assert!(runs["status"].to_string().contains("dispatched"));
     assert!(schema("tag.list").get("tag").is_none());
+    assert_eq!(schema("state.list")["partition"]["type"], json!("string"));
     h.db.teardown().await
 }

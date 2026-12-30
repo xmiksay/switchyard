@@ -235,8 +235,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
 - **Script state is browsed per partition and edited at the version it was read** (#81,
   [`scripting.md`](scripting.md#browsing-and-editing-state-issue-81)). `views/StateView` (nav
   "state") picks a partition from `GET /api/state/partitions` — space, "personal (yours)", and each
-  draft layer labelled by the object it drafts and its author (`lib/state::partitionLabel`) — kept
-  in the URL as `?partition=` (left out for `space`; picking another one drops the filter, since
+  of the caller's own draft layers (an `admin`'s: every one; another user's is a plain `404`, so a
+  listed draft layer is always writable) labelled by the object it drafts and its author
+  (`lib/state::partitionLabel`) — kept in the URL as `?partition=` (left out for `space`; picking another one drops the filter, since
   namespaces differ). `components/state/StateKeyList` (keyed by partition) is a #64 list: `q`, the
   `namespace` facet (offered from the shown page), `mode`, and `origin` in a draft layer, plus a
   sort select (`sort`, `order` in the URL, `lib/state::sortFromQuery`; a sort change goes back to
@@ -246,8 +247,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   only where the partition is `writable`, `components/state/StateEntryEdit` — the value in
   `CodeEditor` (YAML or JSON), or "replace secret" (a password field, cleared once sent) for a
   `hash` entry, the TTL (no expiry / an amount of a unit, `PATCH`) and delete (`ConfirmButton`).
-  Every edit sends `expected_version` = the version the page loaded; a `409` shows "changed
-  meanwhile — reload" instead of the server's text, and reload resets the forms. "add key"
+  Every edit — value, secret, TTL and delete (a query parameter on `DELETE`) — sends
+  `expected_version` = the version the page loaded; a `409` shows "changed meanwhile — reload"
+  instead of the server's text and keeps the entry shown, and reload resets the forms. "add key"
   (`StateNewKeyForm`) sends `expected_version: 0`, so an existing key is refused, not overwritten.
 - **A write body is built field by field where the server refuses unknown fields**
   (`deny_unknown_fields`: instances, authorizations, external apps, variables, plugin apply): a

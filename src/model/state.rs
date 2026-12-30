@@ -94,6 +94,17 @@ pub enum StateWriteOutcome {
     KeyLimit,
 }
 
+/// The result of a person's deletion (issue #81).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateDeleteOutcome {
+    /// A live entry was removed (in a draft layer: hidden).
+    Deleted,
+    /// No live entry under that key.
+    Missing,
+    /// The live entry's version did not match `expected_version` (`0`: the key exists).
+    VersionMismatch,
+}
+
 /// The result of a `compare`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateCompareOutcome {

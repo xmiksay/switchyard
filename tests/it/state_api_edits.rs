@@ -1,6 +1,6 @@
 //! `/api/state` edits and listing (issue #81): the key limit holds for a person as for a script,
-//! the TTL can be set, kept and cleared, values are checked like a script's, and the list takes
-//! the #64 contract.
+//! the TTL can be set, kept and cleared, values are checked like a script's, the list takes the
+//! #64 contract, and a human edit's new version beats a stale `state_cas` or `expected_version`.
 
 use crate::api_support;
 use crate::state_api::{draft_layer, entry};
@@ -123,6 +123,15 @@ async fn writes_are_checked_like_a_scripts() -> Result<()> {
         let (status, resp) = admin(&h, Method::PUT, &path, Some(body.clone())).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {resp:?}");
     }
+    // A re-time is checked alike.
+    let (status, resp) = admin(
+        &h,
+        Method::PATCH,
+        &entry("space", "ns", "k"),
+        Some(json!({"ttl_ms": 1000, "expected_version": -1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{resp:?}");
     // `null` is a value like any other; an unknown field is refused.
     let (status, null) = admin(
         &h,
@@ -248,5 +257,74 @@ async fn a_draft_layer_edits_its_own_copy_never_the_space() -> Result<()> {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = admin(&h, Method::GET, &space, None).await;
     assert_eq!(status, StatusCode::OK);
+    h.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_human_write_bumps_the_version_so_a_stale_cas_fails() -> Result<()> {
+    let h = setup().await?;
+    let state = h.stores.state();
+    let scope = switchyard::model::Scope::Space;
+    let write = |v| switchyard::model::StateWrite::Value(json!(v));
+    let mut version = match state.set(scope, "ns", "k", write(1), None, 100).await? {
+        switchyard::model::StateWriteOutcome::Written(v) => v,
+        other => anyhow::bail!("{other:?}"),
+    };
+    let at = entry("space", "ns", "k");
+    let edits = [
+        (Method::PUT, Some(json!({"value": 2}))),
+        (Method::PATCH, Some(json!({"ttl_ms": 60_000}))),
+    ];
+    for (method, body) in edits {
+        let (status, after) = admin(&h, method.clone(), &at, body).await;
+        assert_eq!(status, StatusCode::OK, "{after:?}");
+        assert!(after["version"].as_i64().context("version")? > version);
+        // What a script's `state_cas` calls, with the version it read before the human edit.
+        let stale = state
+            .cas(scope, "ns", "k", version, write(9), None, 100)
+            .await?;
+        assert_eq!(
+            stale,
+            switchyard::model::StateWriteOutcome::VersionMismatch,
+            "{method}"
+        );
+        version = after["version"].as_i64().context("version")?;
+    }
+    // The UI's own compare-and-swap: a stale expected_version is a 409 and writes nothing.
+    let (status, _) = admin(
+        &h,
+        Method::PUT,
+        &at,
+        Some(json!({"value": 5, "expected_version": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, ok) = admin(
+        &h,
+        Method::PUT,
+        &at,
+        Some(json!({"value": 5, "expected_version": version})),
+    )
+    .await;
+    assert_eq!((status, &ok["value"]), (StatusCode::OK, &json!(5)));
+    // A deletion leaves a script nothing to swap; a stale expected_version deletes nothing.
+    let v = ok["version"].as_i64().context("version")?;
+    for (stale, want) in [
+        (v - 1, StatusCode::CONFLICT),
+        (-1, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let guarded = format!("{at}&expected_version={stale}");
+        let (status, _) = admin(&h, Method::DELETE, &guarded, None).await;
+        assert_eq!(status, want, "{stale}");
+    }
+    let (status, _) = admin(&h, Method::GET, &at, None).await;
+    assert_eq!(status, StatusCode::OK, "still there");
+    let guarded = format!("{at}&expected_version={v}");
+    let (status, _) = admin(&h, Method::DELETE, &guarded, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let stale = state.cas(scope, "ns", "k", v, write(9), None, 100).await?;
+    assert_eq!(stale, switchyard::model::StateWriteOutcome::VersionMismatch);
+    let (status, _) = admin(&h, Method::DELETE, &at, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     h.db.teardown().await
 }

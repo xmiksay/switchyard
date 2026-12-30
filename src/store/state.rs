@@ -23,8 +23,8 @@
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 
 use crate::model::{
-    StateCompareOutcome, StateEntry, StateMode, StatePartition, StateTtl, StateWrite,
-    StateWriteOutcome,
+    StateCompareOutcome, StateDeleteOutcome, StateEntry, StateMode, StatePartition, StateTtl,
+    StateWrite, StateWriteOutcome,
 };
 
 use super::state_admin::{Audit, record};
@@ -122,31 +122,48 @@ impl StateStore {
         namespace: &str,
         key: &str,
     ) -> Result<bool, StoreError> {
-        self.delete_with(part.into(), namespace, key, None).await
+        let out = self
+            .delete_with(part.into(), namespace, key, None, None)
+            .await?;
+        Ok(out == StateDeleteOutcome::Deleted)
     }
 
     /// [`Self::delete`], recording a person's deletion of a live entry in the same transaction.
     /// A person (`audit`) deletes from a draft layer only a live key, and only while the layer's
     /// version is pending ([`StoreError::NotFound`] otherwise); a script's tombstone is written
-    /// either way.
+    /// either way. `expected` (a person's compare-and-delete) is checked under the lock.
     pub(super) async fn delete_with(
         &self,
         part: StatePartition,
         namespace: &str,
         key: &str,
         audit: Option<Audit>,
-    ) -> Result<bool, StoreError> {
+        expected: Option<i64>,
+    ) -> Result<StateDeleteOutcome, StoreError> {
         let ctx = "state::delete";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, part.scope, ctx).await?;
         if audit.is_some() {
             layer_alive(&txn, part, ctx).await?;
         }
+        if let Some(e) = expected {
+            let (version, live) = version_of(&txn, part, namespace, key).await?;
+            if !Guard::Expect(e).allows(version, live) {
+                return Ok(StateDeleteOutcome::VersionMismatch);
+            }
+        }
+        let outcome = |live: bool| {
+            if live {
+                StateDeleteOutcome::Deleted
+            } else {
+                StateDeleteOutcome::Missing
+            }
+        };
         if part.layer.is_some() {
             let (_, live) = version_of(&txn, part, namespace, key).await?;
             if !live && audit.is_some() {
                 // Nothing to hide: dropping `txn` rolls back, no tombstone, no audit row.
-                return Ok(false);
+                return Ok(StateDeleteOutcome::Missing);
             }
             txn.execute(stmt(
                 "INSERT INTO state_entries \
@@ -167,7 +184,7 @@ impl StateStore {
                 record(&txn, part, namespace, key, a, None).await?;
             }
             txn.commit().await.map_err(db_err(ctx))?;
-            return Ok(live);
+            return Ok(outcome(live));
         }
         let row = txn
             .query_one(stmt(
@@ -191,7 +208,7 @@ impl StateStore {
             record(&txn, part, namespace, key, a, None).await?;
         }
         txn.commit().await.map_err(db_err(ctx))?;
-        Ok(live > 0)
+        Ok(outcome(live > 0))
     }
 
     /// `state_compare`: verifies `candidate` against a live `hash` entry.

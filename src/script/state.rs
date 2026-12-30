@@ -287,12 +287,8 @@ pub fn validate(op: &StateOp, limits: &StateLimits) -> Result<(), Value> {
     if let Some(WriteOpts {
         ttl_ms: Some(ttl), ..
     }) = opts
-        && !(1..=MAX_TTL_MS).contains(ttl)
     {
-        return Err(invalid(format!(
-            "ttl must be positive and at most {} seconds",
-            MAX_TTL_MS / 1000
-        )));
+        ttl_in_range(*ttl).map_err(invalid)?;
     }
     if let StateOp::Set { value, opts, .. } | StateOp::Cas { value, opts, .. } = op
         && opts.mode == StateMode::Hash
@@ -300,14 +296,31 @@ pub fn validate(op: &StateOp, limits: &StateLimits) -> Result<(), Value> {
     {
         return Err(invalid("a hash-mode value must be a string".to_owned()));
     }
-    if let StateOp::Cas { expected, .. } = op
-        && *expected < 0
-    {
-        return Err(invalid(
-            "expected_version must be 0 or a version".to_owned(),
-        ));
+    if let StateOp::Cas { expected, .. } = op {
+        expected_in_range(*expected).map_err(invalid)?;
     }
     Ok(())
+}
+
+/// A TTL's range, for a script's write and a person's (issue #81) alike.
+pub fn ttl_in_range(ttl_ms: i64) -> Result<(), String> {
+    if (1..=MAX_TTL_MS).contains(&ttl_ms) {
+        Ok(())
+    } else {
+        Err(format!(
+            "ttl must be positive and at most {} seconds",
+            MAX_TTL_MS / 1000
+        ))
+    }
+}
+
+/// An `expected_version`'s range: `0` (absent) or a version.
+pub fn expected_in_range(expected: i64) -> Result<(), String> {
+    if expected < 0 {
+        Err("expected_version must be 0 or a version".to_owned())
+    } else {
+        Ok(())
+    }
 }
 
 /// A value is measured as its JSON encoding — what the `jsonb` column receives.

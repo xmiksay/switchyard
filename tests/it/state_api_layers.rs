@@ -104,7 +104,7 @@ async fn a_decided_versions_layer_is_gone_for_reads_and_edits() -> Result<()> {
     assert!(matches!(set, Err(StoreError::NotFound)), "{set:?}");
     let retime = state.retime_by(at, None, 100, None).await;
     assert!(matches!(retime, Err(StoreError::NotFound)), "{retime:?}");
-    let delete = state.delete_by(at).await;
+    let delete = state.delete_by(at, None).await;
     assert!(matches!(delete, Err(StoreError::NotFound)), "{delete:?}");
     // Nothing of either layer survives its decision.
     let left = count(

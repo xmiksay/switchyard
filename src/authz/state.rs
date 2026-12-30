@@ -1,9 +1,10 @@
 //! Script state browsed and edited by a person (issue #81): who reads and who changes which
 //! partition. The space's state: every `member` reads, `admin` writes. A personal partition: its
 //! owner only — an `admin` does not read another user's values. A draft layer (the state draft
-//! runs of a pending version write): read like the draft — every `member` — and written by the
-//! draft's author and `admin`. A partition the caller may not read is answered as missing; one it
-//! reads but may not write is `Forbidden`.
+//! runs of a pending version write): its draft's author and `admin` alone, read and write — not
+//! every member who reads the draft, because a draft run may store what it fetched with its
+//! author's delegated credentials. A partition the caller may not read is answered as missing;
+//! one it reads but may not write is `Forbidden`.
 
 use uuid::Uuid;
 
@@ -24,8 +25,14 @@ pub enum StateRealm {
 pub fn can_read_state(caller: &Principal, realm: StateRealm) -> Result<(), Denied> {
     let ok = match realm {
         _ if caller.is_cli() => true,
-        StateRealm::Space | StateRealm::Draft { .. } => caller.perms.has(Role::Member),
+        StateRealm::Space => caller.perms.has(Role::Member),
         StateRealm::Personal(owner) => caller.user_id() == Some(owner),
+        // A draft run may store data fetched with its author's delegated credentials, so the
+        // layer is no more readable than the author's own personal state, plus `admin`
+        // (who decides the draft). A CLI-authored draft (`None`) is `admin`'s alone.
+        StateRealm::Draft { author } => {
+            caller.is_admin() || (caller.user_id().is_some() && caller.user_id() == author)
+        }
     };
     if ok { Ok(()) } else { Err(Denied::NotFound) }
 }
@@ -35,10 +42,7 @@ pub fn can_write_state(caller: &Principal, realm: StateRealm) -> Result<(), Deni
     can_read_state(caller, realm)?;
     let ok = match realm {
         StateRealm::Space => caller.is_admin(),
-        StateRealm::Personal(_) => true,
-        StateRealm::Draft { author } => {
-            caller.is_admin() || (caller.user_id().is_some() && caller.user_id() == author)
-        }
+        StateRealm::Personal(_) | StateRealm::Draft { .. } => true,
     };
     if ok { Ok(()) } else { Err(Denied::Forbidden) }
 }
@@ -83,20 +87,26 @@ mod tests {
         assert_eq!(can_write_state(&admin, mine), Err(Denied::NotFound));
         assert_eq!(can_read_state(&drafter, mine), Err(Denied::NotFound));
 
-        // A draft layer: members read; its author and admin write.
-        assert_eq!(can_read_state(&member, draft), Ok(()));
-        assert_eq!(can_write_state(&member, draft), Err(Denied::Forbidden));
-        assert_eq!(can_write_state(&editor, draft), Err(Denied::Forbidden));
+        // A draft layer: its author and admin read and write; to anyone else it does not exist.
+        for other in [&member, &editor, &outsider] {
+            assert_eq!(can_read_state(other, draft), Err(Denied::NotFound));
+            assert_eq!(can_write_state(other, draft), Err(Denied::NotFound));
+        }
+        assert_eq!(can_read_state(&drafter, draft), Ok(()));
         assert_eq!(can_write_state(&drafter, draft), Ok(()));
+        assert_eq!(can_read_state(&admin, draft), Ok(()));
         assert_eq!(can_write_state(&admin, draft), Ok(()));
-        assert_eq!(can_write_state(&outsider, draft), Err(Denied::NotFound));
-        assert_eq!(can_write_state(&drafter, cli_draft), Err(Denied::Forbidden));
+        // A CLI-authored draft: admin alone.
+        assert_eq!(can_read_state(&drafter, cli_draft), Err(Denied::NotFound));
+        assert_eq!(can_write_state(&drafter, cli_draft), Err(Denied::NotFound));
+        assert_eq!(can_read_state(&admin, cli_draft), Ok(()));
         assert_eq!(can_write_state(&admin, cli_draft), Ok(()));
 
         // The CLI holds the database anyway.
         let cli = Principal::cli();
         assert_eq!(can_write_state(&cli, StateRealm::Personal(other)), Ok(()));
         assert_eq!(can_write_state(&cli, space), Ok(()));
+        assert_eq!(can_read_state(&cli, draft), Ok(()));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! `/api/state` (issue #81): who reads and writes which partition — the space (members read,
-//! `admin` writes), a personal one (its owner alone), a draft layer (members read, its author
-//! and `admin` write) — someone else's answered as missing, a `hash` entry's value never shown,
+//! `admin` writes), a personal one (its owner alone), a draft layer (its author and `admin`
+//! alone) — someone else's answered as missing, a `hash` entry's value never shown,
 //! and every human change audited without its value.
 
 use crate::api_support;
@@ -111,7 +111,7 @@ async fn the_rights_matrix_over_space_personal_and_draft_partitions() -> Result<
     let (_, theirs) = admin(&h, Method::GET, "/api/state?partition=personal", None).await;
     assert_eq!(theirs["total"], 0);
 
-    // A draft layer: members read it, its author and admin write it.
+    // A draft layer: its author and admin read and write it; to anyone else it is missing.
     let layer = draft_layer(&h, &drafter, "drafted").await?;
     let (status, w) = with_cookie(
         &h,
@@ -129,30 +129,34 @@ async fn the_rights_matrix_over_space_personal_and_draft_partitions() -> Result<
     let (status, _) = admin(&h, Method::PUT, &entry(&layer, "ns", "d"), put(json!(2))).await;
     assert_eq!(status, StatusCode::OK, "so does an admin");
     let (status, got) =
-        with_cookie(&h, &member, Method::GET, &entry(&layer, "ns", "d"), None).await;
+        with_cookie(&h, &drafter, Method::GET, &entry(&layer, "ns", "d"), None).await;
     assert_eq!((status, &got["value"]), (StatusCode::OK, &json!(2)));
+    let missing = json!({"error": format!("state partition {layer:?} not found")});
+    let listing = format!("/api/state?partition={layer}");
     for who in [&member, &editor] {
-        let (status, _) = with_cookie(
-            &h,
-            who,
-            Method::PUT,
-            &entry(&layer, "ns", "d"),
-            put(json!(3)),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::FORBIDDEN,
-            "a non-author writes no draft layer"
-        );
-        let (status, _) =
-            with_cookie(&h, who, Method::DELETE, &entry(&layer, "ns", "d"), None).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        for (method, path, body) in [
+            (Method::GET, entry(&layer, "ns", "d"), None),
+            (Method::GET, listing.clone(), None),
+            (Method::PUT, entry(&layer, "ns", "d"), put(json!(3))),
+            (
+                Method::PATCH,
+                entry(&layer, "ns", "d"),
+                Some(json!({"ttl_ms": null})),
+            ),
+            (Method::DELETE, entry(&layer, "ns", "d"), None),
+        ] {
+            let (status, resp) = with_cookie(&h, who, method.clone(), &path, body).await;
+            assert_eq!(
+                (status, &resp),
+                (StatusCode::NOT_FOUND, &missing),
+                "a non-author's {method} {path}"
+            );
+        }
     }
     // The layer reads the space through and marks it; the space never sees the layer.
     let (_, list) = with_cookie(
         &h,
-        &member,
+        &drafter,
         Method::GET,
         &format!("/api/state?partition={layer}"),
         None,
@@ -198,8 +202,19 @@ async fn the_rights_matrix_over_space_personal_and_draft_partitions() -> Result<
     };
     assert_eq!(writable("space"), Some(json!(false)));
     assert_eq!(writable("personal"), Some(json!(true)));
-    assert_eq!(writable(&layer), Some(json!(false)));
+    assert_eq!(
+        writable(&layer),
+        None,
+        "another member's draft layer is not listed"
+    );
     assert!(parts["max_keys"].is_u64());
+    let (_, parts) = with_cookie(&h, &drafter, Method::GET, "/api/state/partitions", None).await;
+    let listed = parts["partitions"].as_array().context("partitions")?;
+    assert!(
+        listed
+            .iter()
+            .any(|p| p["partition"] == json!(layer) && p["writable"] == true)
+    );
 
     // A bearer token never reaches it.
     let (status, _) = bearer(&h, Method::GET, "/api/state", &h.mcp_token, None).await;
@@ -249,64 +264,6 @@ async fn a_hash_entry_never_shows_its_value() -> Result<()> {
             .context("a row")?;
     let hash: String = stored.try_get("", "hash")?;
     assert!(hash.starts_with("$argon2id$") && !hash.contains(secret));
-    h.db.teardown().await
-}
-
-#[tokio::test]
-async fn a_human_write_bumps_the_version_so_a_stale_cas_fails() -> Result<()> {
-    let h = setup().await?;
-    let state = h.stores.state();
-    let scope = switchyard::model::Scope::Space;
-    let write = |v| switchyard::model::StateWrite::Value(json!(v));
-    let mut version = match state.set(scope, "ns", "k", write(1), None, 100).await? {
-        switchyard::model::StateWriteOutcome::Written(v) => v,
-        other => anyhow::bail!("{other:?}"),
-    };
-    let at = entry("space", "ns", "k");
-    let edits = [
-        (Method::PUT, Some(json!({"value": 2}))),
-        (Method::PATCH, Some(json!({"ttl_ms": 60_000}))),
-    ];
-    for (method, body) in edits {
-        let (status, after) = admin(&h, method.clone(), &at, body).await;
-        assert_eq!(status, StatusCode::OK, "{after:?}");
-        assert!(after["version"].as_i64().context("version")? > version);
-        // What a script's `state_cas` calls, with the version it read before the human edit.
-        let stale = state
-            .cas(scope, "ns", "k", version, write(9), None, 100)
-            .await?;
-        assert_eq!(
-            stale,
-            switchyard::model::StateWriteOutcome::VersionMismatch,
-            "{method}"
-        );
-        version = after["version"].as_i64().context("version")?;
-    }
-    // The UI's own compare-and-swap: a stale expected_version is a 409 and writes nothing.
-    let (status, _) = admin(
-        &h,
-        Method::PUT,
-        &at,
-        Some(json!({"value": 5, "expected_version": 1})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    let (status, ok) = admin(
-        &h,
-        Method::PUT,
-        &at,
-        Some(json!({"value": 5, "expected_version": version})),
-    )
-    .await;
-    assert_eq!((status, &ok["value"]), (StatusCode::OK, &json!(5)));
-    // A deletion leaves a script nothing to swap.
-    let (status, _) = admin(&h, Method::DELETE, &at, None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let v = ok["version"].as_i64().context("version")?;
-    let stale = state.cas(scope, "ns", "k", v, write(9), None, 100).await?;
-    assert_eq!(stale, switchyard::model::StateWriteOutcome::VersionMismatch);
-    let (status, _) = admin(&h, Method::DELETE, &at, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
     h.db.teardown().await
 }
 
