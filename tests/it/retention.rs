@@ -172,12 +172,8 @@ async fn batching_terminates_and_deletes_every_eligible_row() -> Result<()> {
         .list(
             &switchyard::store::RunVisibility::All,
             &RunFilter {
-                scope: None,
-                endpoint_slug: None,
-                status: None,
-                outcome: None,
                 limit: 100,
-                offset: 0,
+                ..Default::default()
             },
         )
         .await?;

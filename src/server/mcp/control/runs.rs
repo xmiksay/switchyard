@@ -4,23 +4,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::server::api::convert::parse_slug;
-use crate::server::api::runs::{self, DEFAULT_LIMIT, MAX_LIMIT};
+use crate::server::api::runs;
 use crate::server::identity::Caller;
 use crate::server::state::AppState;
-use crate::store::RunFilter;
 
 use super::ToolOutcome;
-use super::support::{api_error_outcome, outcome_of, parse_args};
-
-#[derive(Deserialize, Default)]
-struct RunListArgs {
-    endpoint: Option<String>,
-    status: Option<String>,
-    outcome: Option<String>,
-    limit: Option<u64>,
-    offset: Option<u64>,
-}
+use super::support::{LIST_RESULT, list_args, list_schema, outcome_of, parse_args};
 
 #[derive(Deserialize)]
 struct RunGetArgs {
@@ -34,30 +23,11 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "run.list",
-            "description": "List your own recent tool runs (both real and api_call.test/\
-                script.test runs), newest last-page-offset first — the audit trail for what \
-                your own tools actually did. Filter by endpoint slug, status (the lifecycle) and/or outcome.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "endpoint": {"type": "string", "description": "Filter to one endpoint slug."},
-                    "status": {
-                        "enum": ["queued", "running", "succeeded", "failed", "timed_out",
-                            "cancelled", "interrupted", "expired"]
-                    },
-                    "outcome": {
-                        "enum": ["ok", "partial", "error", "denied", "budget_exceeded", "timeout"]
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": format!(
-                            "Max rows returned; default {DEFAULT_LIMIT}, capped at {MAX_LIMIT}."
-                        )
-                    },
-                    "offset": {"type": "integer"}
-                },
-                "required": []
-            }
+            "description": format!("List the tool runs you may read (both real and api_call.test/\
+                script.test runs), newest first — the audit trail for what your own tools \
+                actually did. Filter by scope, endpoint slug, status (the lifecycle) and/or \
+                outcome.{LIST_RESULT}"),
+            "inputSchema": list_schema(&runs::SPEC)
         }),
         json!({
             "name": "run.get",
@@ -87,8 +57,8 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "run.list" => match parse_args::<RunListArgs>(args) {
-            Ok(a) => list(state, caller, a).await,
+        "run.list" => match list_args(&runs::SPEC, &args) {
+            Ok(q) => outcome_of(runs::list_visible(state, caller, &q).await),
             Err(o) => o,
         },
         "run.get" => match parse_args::<RunGetArgs>(args) {
@@ -99,30 +69,6 @@ pub(super) async fn dispatch(
         },
         _ => return None,
     })
-}
-
-async fn list(state: &AppState, caller: &Caller, a: RunListArgs) -> ToolOutcome {
-    let endpoint_slug = match a.endpoint.as_deref().map(parse_slug).transpose() {
-        Ok(s) => s,
-        Err(e) => return ToolOutcome::error(format!("invalid endpoint: {e}")),
-    };
-    let status = match a.status.as_deref().map(runs::parse_status).transpose() {
-        Ok(s) => s,
-        Err(e) => return api_error_outcome(e),
-    };
-    let outcome = match a.outcome.as_deref().map(runs::parse_outcome).transpose() {
-        Ok(s) => s,
-        Err(e) => return api_error_outcome(e),
-    };
-    let filter = RunFilter {
-        scope: None,
-        endpoint_slug,
-        status,
-        outcome,
-        limit: a.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
-        offset: a.offset.unwrap_or(0),
-    };
-    outcome_of(runs::list_visible(state, caller, &filter).await)
 }
 
 #[cfg(test)]

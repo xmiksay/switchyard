@@ -6,9 +6,10 @@
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::http::redact_message;
+use crate::server::api::list_query::{DEFAULT_LIMIT, ListQuery, ListSpec, MAX_LIMIT, Order};
 use crate::server::error::ApiError;
 
 use super::ToolOutcome;
@@ -62,4 +63,66 @@ pub(super) fn outcome_of<T: Serialize>(result: Result<T, ApiError>) -> ToolOutco
 #[derive(serde::Deserialize)]
 pub(super) struct SlugArgs {
     pub(super) slug: String,
+}
+
+/// A `*.list` tool's `inputSchema`: the list contract of `/api` (issue #64) as JSON arguments —
+/// `tag` and every facet take a string or an array of them (values ORed, keys ANDed).
+pub(super) fn list_schema(spec: &ListSpec) -> Value {
+    let many = |desc: String, values: Option<&[&str]>| {
+        let one = match values {
+            Some(v) => json!({"type": "string", "enum": v}),
+            None => json!({"type": "string"}),
+        };
+        json!({"description": desc, "anyOf": [one.clone(), {"type": "array", "items": one}]})
+    };
+    let mut props = serde_json::Map::new();
+    if spec.text {
+        props.insert(
+            "q".into(),
+            json!({"type": "string", "description": "Case-insensitive text; every \
+                whitespace-separated term must occur."}),
+        );
+    }
+    if spec.tags {
+        props.insert("tag".into(), many("Tag slugs; see tag_mode.".into(), None));
+        props.insert(
+            "tag_mode".into(),
+            json!({"enum": ["any", "all"], "description": "`any` (default): carries one of \
+                the tags; `all`: carries every one."}),
+        );
+    }
+    for f in spec.facets {
+        props.insert(
+            f.key.into(),
+            many(
+                format!("Filter by {}; several values are alternatives.", f.key),
+                f.values,
+            ),
+        );
+    }
+    props.insert(
+        "sort".into(),
+        json!({"enum": spec.sorts, "description": format!("Default {}.", spec.default_sort)}),
+    );
+    props.insert(
+        "order".into(),
+        json!({"enum": ["asc", "desc"], "description": format!("Default {}.",
+            if spec.default_order == Order::Asc { "asc" } else { "desc" })}),
+    );
+    props.insert("offset".into(), json!({"type": "integer", "minimum": 0}));
+    props.insert(
+        "limit".into(),
+        json!({"type": "integer", "minimum": 0, "description": format!(
+            "Rows per page; default {DEFAULT_LIMIT}, at most {MAX_LIMIT}.")}),
+    );
+    json!({"type": "object", "properties": props, "required": []})
+}
+
+/// What every `*.list` tool's description ends with.
+pub(super) const LIST_RESULT: &str = " Answers {items, total, offset, limit}: one page of \
+    `limit` rows from `offset`, and how many match in all — page on with offset.";
+
+/// A `*.list` tool's arguments, parsed against its list's contract.
+pub(super) fn list_args(spec: &ListSpec, args: &Value) -> Result<ListQuery, ToolOutcome> {
+    ListQuery::from_args(spec, args).map_err(api_error_outcome)
 }

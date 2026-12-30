@@ -8,7 +8,7 @@
 //! Space authorizations are admin-only and change as drafts (`space_bindings`; the credential and
 //! expiry of an approved one change at once). Any change purges the tokens minted for it.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -22,9 +22,11 @@ use crate::model::{
 use crate::secret::Secret;
 use crate::server::state::AppState;
 
-use super::access::{self, Kind, ScopeQuery, ScopeView};
+use super::access::{self, Kind, ScopeView};
 use super::convert::parse_slug;
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -195,15 +197,15 @@ pub(crate) fn from_body(
     })
 }
 
-async fn list_views(
-    State(state): State<AppState>,
-    caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<AuthorizationView>>, ApiError> {
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<Tagged<AuthorizationView>>, ApiError> {
     let mut out = Vec::new();
-    for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+    for scope in access::visible_scopes(state, caller, q.scope_kind()).await? {
         if scope.is_space() {
-            out.extend(super::space_bindings::list_authorizations(&state).await?);
+            out.extend(super::space_bindings::list_authorizations(state).await?);
             continue;
         }
         let items = state
@@ -214,18 +216,16 @@ async fn list_views(
             .map_err(ApiError::from_store)?;
         out.extend(items.iter().map(to_view));
     }
-    Ok(Json(out))
+    page_tagged(state, TagKind::Authorization, q, out, |v| v.slug.clone()).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<Tagged<AuthorizationView>>>, ApiError> {
-    let Json(views) = list_views(State(state.clone()), caller, Query(q)).await?;
-    Ok(Json(
-        tag_all(&state, TagKind::Authorization, views, |v| v.slug.clone()).await?,
-    ))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<AuthorizationView>>>, ApiError> {
+    let q = ListQuery::from_raw(&AuthorizationView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn get_one(

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -22,6 +22,8 @@ use crate::model::{Decision, ObjectKind, Scope, Slug, VersionRecord};
 use crate::server::state::AppState;
 use crate::versioning::{self, ChangeKind, ChangeSet, DecideError};
 
+use super::list_page::{Listed, apply};
+use super::list_query::{ListQuery, Page};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -33,29 +35,29 @@ pub fn router() -> Router<AppState> {
 }
 
 #[derive(Debug, Serialize)]
-struct EntryView {
-    kind: ObjectKind,
-    slug: String,
-    version_id: Uuid,
-    approved_version_id: Option<Uuid>,
-    hash: String,
-    change: ChangeKind,
-    author: Option<Uuid>,
-    updated_at: DateTime<Utc>,
+pub(crate) struct EntryView {
+    pub(crate) kind: ObjectKind,
+    pub(crate) slug: String,
+    pub(crate) version_id: Uuid,
+    pub(crate) approved_version_id: Option<Uuid>,
+    pub(crate) hash: String,
+    pub(crate) change: ChangeKind,
+    pub(crate) author: Option<Uuid>,
+    pub(crate) updated_at: DateTime<Utc>,
     /// Detail only: the approved and the pending content (never a secret).
     #[serde(skip_serializing_if = "Option::is_none")]
-    approved: Option<Value>,
+    pub(crate) approved: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pending: Option<Value>,
+    pub(crate) pending: Option<Value>,
     /// The plugin the version came from (Fáze 5): the approver sees its label.
     #[serde(skip_serializing_if = "Option::is_none")]
-    plugin: Option<PluginTag>,
+    pub(crate) plugin: Option<PluginTag>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct PluginTag {
-    slug: String,
-    version: String,
+pub(crate) struct PluginTag {
+    pub(crate) slug: String,
+    pub(crate) version: String,
 }
 
 type Plugins = BTreeMap<Uuid, PluginTag>;
@@ -81,9 +83,9 @@ async fn plugins(state: &AppState) -> Result<Plugins, ApiError> {
 }
 
 #[derive(Debug, Serialize)]
-struct SetView {
-    set_hash: String,
-    entries: Vec<EntryView>,
+pub(crate) struct SetView {
+    pub(crate) set_hash: String,
+    pub(crate) entries: Vec<EntryView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -146,15 +148,16 @@ fn ensure_member(caller: &Caller) -> Result<(), ApiError> {
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-) -> Result<Json<Vec<SetView>>, ApiError> {
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<SetView>>, ApiError> {
     ensure_member(&caller)?;
+    let q = ListQuery::from_raw(&SetView::SPEC, raw.as_deref())?;
     let sets = versioning::change_sets(&state.stores())
         .await
         .map_err(ApiError::from_store)?;
     let plugins = plugins(&state).await?;
-    Ok(Json(
-        sets.iter().map(|s| set_view(s, false, &plugins)).collect(),
-    ))
+    let views = sets.iter().map(|s| set_view(s, false, &plugins)).collect();
+    Ok(Json(apply(&q, views)))
 }
 
 async fn load(state: &AppState, version_id: Uuid) -> Result<ChangeSet, ApiError> {

@@ -36,7 +36,8 @@ async fn tag(
 
 /// The `tags` of the row keyed `key` (by `slug`, else `id`) in a list response.
 fn row_tags(list: &Value, key: &str) -> Value {
-    list.as_array()
+    list["items"]
+        .as_array()
         .and_then(|rows| {
             rows.iter()
                 .find(|r| r["slug"] == json!(key) || r["id"] == json!(key))
@@ -75,7 +76,7 @@ async fn the_store_is_admins_and_every_member_reads_it() -> Result<()> {
         let (_, cookie) = h.cookie_for(perms).await?;
         let (status, list) = as_cookie(&h, &cookie, Method::GET, "/api/tags", None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(list[0]["slug"], json!("prod"));
+        assert_eq!(list["items"][0]["slug"], json!("prod"));
         let body = Some(json!({"slug": "mine"}));
         let made = as_cookie(&h, &cookie, Method::POST, "/api/tags", body).await;
         assert_eq!(made.0, StatusCode::FORBIDDEN, "{perms:?}");
@@ -147,7 +148,7 @@ async fn an_editor_tags_a_space_object_at_once_and_unknown_slugs_drop() -> Resul
     assert_eq!(body, json!({"tags": ["crm"]}));
     // No draft: the retag is no change of the definition.
     let (_, changes) = admin(&h, Method::GET, "/api/changes", None).await;
-    assert_eq!(changes, json!([]));
+    assert_eq!(changes["items"], json!([]));
     let (_, one) = admin(&h, Method::GET, "/api/services/svc-tagged", None).await;
     assert_eq!(one["tags"], json!(["crm"]));
     let (_, list) = admin(&h, Method::GET, "/api/services", None).await;

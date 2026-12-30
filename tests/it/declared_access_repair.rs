@@ -68,7 +68,7 @@ async fn drafts_repair_one_script_at_a_time_and_approve_together() -> Result<()>
         .json(Method::GET, "/api/changes", None, Some(&approver), None)
         .await;
     assert_eq!(status, StatusCode::OK, "{sets:?}");
-    let sets = sets.as_array().cloned().unwrap_or_default();
+    let sets = sets["items"].as_array().cloned().unwrap_or_default();
     assert_eq!(sets.len(), 1, "one change set: {sets:?}");
     let slugs: Vec<&str> = sets[0]["entries"]
         .as_array()

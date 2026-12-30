@@ -231,12 +231,9 @@ async fn idp_refusals_are_typed_and_a_service_token_never_falls_back() -> Result
     .await;
     assert!(status.is_success(), "{}", String::from_utf8_lossy(&bytes));
     let filter = switchyard::store::RunFilter {
-        scope: None,
-        endpoint_slug: Some("ep-err".parse()?),
-        status: None,
-        outcome: None,
+        endpoint_slugs: vec!["ep-err".parse()?],
         limit: 10,
-        offset: 0,
+        ..Default::default()
     };
     let runs = d
         .state

@@ -23,17 +23,17 @@ pub struct Installed {
 
 #[derive(Debug, Serialize)]
 pub struct PluginSummary {
-    slug: String,
-    description: String,
+    pub(crate) slug: String,
+    pub(crate) description: String,
     /// The catalog's version; `None` when the plugin is no longer in the binary.
-    available_version: Option<String>,
-    installed: Option<Installed>,
+    pub(crate) available_version: Option<String>,
+    pub(crate) installed: Option<Installed>,
     /// Drafts of its objects waiting for approval.
-    pending_changes: usize,
+    pub(crate) pending_changes: usize,
     /// `token` configs without a value.
-    missing_config: BTreeSet<String>,
+    pub(crate) missing_config: BTreeSet<String>,
     /// Its tags (#53); only an installed plugin carries any.
-    tags: Vec<String>,
+    pub(crate) tags: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

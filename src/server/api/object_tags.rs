@@ -37,18 +37,7 @@ pub struct Tagged<V> {
     pub tags: Vec<String>,
 }
 
-/// Every view of `kind` with its tags; `key` names the object a view shows.
-pub(crate) async fn tag_all<V>(
-    state: &AppState,
-    kind: TagKind,
-    views: Vec<V>,
-    key: impl Fn(&V) -> String,
-) -> Result<Vec<Tagged<V>>, ApiError> {
-    let keyed = views.into_iter().map(|v| (key(&v), v)).collect();
-    tag_keyed(state, kind, keyed).await
-}
-
-/// [`tag_all`] for views that do not carry their own key (a variable's names its owner).
+/// Views keyed by the object each shows, with their tags (`super::list_page` tags a page's rows).
 pub(crate) async fn tag_keyed<V>(
     state: &AppState,
     kind: TagKind,

@@ -4,7 +4,7 @@
 //! space-only — a hook is `admin`'s and changes at once; an enabled hook must check (`422`) and
 //! have a secret.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
@@ -17,7 +17,9 @@ use crate::secret::Secret;
 use crate::server::state::AppState;
 use crate::store::HookWrite;
 
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::triggers::{self, Proposed, TriggerHead};
 use super::{ApiError, Caller};
 
@@ -50,12 +52,12 @@ pub struct HookBody {
 #[derive(Debug, Serialize)]
 pub struct HookView {
     #[serde(flatten)]
-    head: TriggerHead,
-    verify: Verify,
-    limits: HookLimits,
-    has_secret: bool,
+    pub(crate) head: TriggerHead,
+    pub(crate) verify: Verify,
+    pub(crate) limits: HookLimits,
+    pub(crate) has_secret: bool,
     /// Where senders deliver.
-    url: String,
+    pub(crate) url: String,
 }
 
 fn view(state: &AppState, h: &HookDef) -> HookView {
@@ -109,28 +111,29 @@ pub(crate) async fn managed(
     Ok(hook)
 }
 
-async fn list_views(
-    State(state): State<AppState>,
-    caller: Caller,
-) -> Result<Json<Vec<HookView>>, ApiError> {
-    triggers::read(&caller, "")?;
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<Tagged<HookView>>, ApiError> {
+    triggers::read(caller, "")?;
     let hooks = state
         .stores()
         .hook()
         .all()
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(hooks.iter().map(|h| view(&state, h)).collect()))
+    let views = hooks.iter().map(|h| view(state, h)).collect();
+    page_tagged(state, TagKind::Hook, q, views, |v| v.head.slug.clone()).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-) -> Result<Json<Vec<Tagged<HookView>>>, ApiError> {
-    let Json(views) = list_views(State(state.clone()), caller).await?;
-    Ok(Json(
-        tag_all(&state, TagKind::Hook, views, |v| v.head.slug.clone()).await?,
-    ))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<HookView>>>, ApiError> {
+    let q = ListQuery::from_raw(&HookView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn get_one(

@@ -67,8 +67,12 @@ async fn a_consented_client_delegates_through_its_own_grant_until_revoked() -> R
     // The grant is the client's own, listed and sealed.
     let (status, grants) = call(&d.router, &alice, Method::GET, "/api/grants?kind=mcp", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(grants.as_array().map(Vec::len), Some(1), "{grants}");
-    assert_eq!(grants[0]["client_name"], json!("claude"));
+    assert_eq!(
+        grants["items"].as_array().map(Vec::len),
+        Some(1),
+        "{grants}"
+    );
+    assert_eq!(grants["items"][0]["client_name"], json!("claude"));
 
     // The OAuth token delegates as Alice through the MCP grant.
     let (status, body) = mcp_call(&d.router, &token, "ep-obo", "whoami-crm-obo").await;
@@ -122,7 +126,7 @@ async fn a_consented_client_delegates_through_its_own_grant_until_revoked() -> R
     );
 
     // Revoking the grant ends the client's tokens at once.
-    let id = grants[0]["id"].as_str().expect("id");
+    let id = grants["items"][0]["id"].as_str().expect("id");
     let (status, _) = call(
         &d.router,
         &alice,
@@ -176,7 +180,7 @@ async fn login_required_retries_interactively_and_a_foreign_subject_is_denied() 
     assert!(matches!(outcome, Outcome::Error(ref e) if e == "access_denied"));
     let (_, grants) = call(&d.router, &alice, Method::GET, "/api/grants?kind=mcp", None).await;
     assert_eq!(
-        grants.as_array().map(Vec::len),
+        grants["items"].as_array().map(Vec::len),
         Some(1),
         "only the first client's grant"
     );

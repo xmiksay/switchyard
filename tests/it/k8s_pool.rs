@@ -31,7 +31,7 @@ async fn admin(
 async fn the_pool_is_listed_kept_and_revoked_like_a_runner() -> Result<()> {
     let k = k8s_support::world(1, Knobs::default(), vec![boxed("nap", &["sleep 30"])]).await?;
     let (_, list) = admin(&k, Method::GET, "/api/runners?scope=space", None).await;
-    let pool = list
+    let pool = list["items"]
         .as_array()
         .and_then(|l| l.iter().find(|r| r["kind"] == json!("k8s")))
         .cloned()

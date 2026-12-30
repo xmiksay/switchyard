@@ -40,7 +40,7 @@ async fn a_personal_command_round_trips() -> Result<()> {
     assert!(stored.is_some(), "saved at once");
 
     let (_, list) = call(&w, &tok, "command.list", json!({})).await;
-    let slugs: Vec<&str> = list
+    let slugs: Vec<&str> = list["items"]
         .as_array()
         .context("a list")?
         .iter()
@@ -163,7 +163,7 @@ async fn tests_follow_the_api_rules_and_variables_stay_masked() -> Result<()> {
 
     // Names only, never a value.
     let (_, vars) = call(&w, &member, "var.list", json!({})).await;
-    assert_eq!(vars[0]["name"], json!("TOKEN"), "{vars:?}");
+    assert_eq!(vars["items"][0]["name"], json!("TOKEN"), "{vars:?}");
     assert!(!vars.to_string().contains(TOKEN));
     w.db.teardown().await
 }

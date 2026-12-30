@@ -26,10 +26,13 @@ async fn run(h: &Harness, scope: Scope, initiator: Uuid, endpoint: &str) -> Resu
         .await?)
 }
 
+/// The ids of a run page — whose total (issue #64) counts exactly the runs the caller may read.
 fn ids(body: &Value) -> BTreeSet<String> {
-    body.as_array()
-        .unwrap_or_else(|| panic!("expected an array, got {body:?}"))
-        .iter()
+    let rows = body["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected a page, got {body:?}"));
+    assert_eq!(body["total"].as_u64(), Some(rows.len() as u64), "{body:?}");
+    rows.iter()
         .map(|r| r["id"].as_str().expect("run id").to_owned())
         .collect()
 }

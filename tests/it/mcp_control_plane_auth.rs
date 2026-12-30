@@ -225,7 +225,7 @@ async fn definitions_belong_to_their_owner_and_are_invisible_to_another_owner() 
     )
     .await;
     assert_eq!(
-        tool_json(&list),
+        tool_json(&list)["items"],
         json!([]),
         "another owner must never see this owner's services"
     );

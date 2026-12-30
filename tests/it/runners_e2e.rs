@@ -233,14 +233,17 @@ async fn revoking_a_busy_runner_interrupts_its_run() -> Result<()> {
                 None,
             )
             .await;
-        if list[0]["active_leases"] == json!(1) || std::time::Instant::now() > until {
+        if list["items"][0]["active_leases"] == json!(1) || std::time::Instant::now() > until {
             break list;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    let id = list[0]["id"].as_str().unwrap_or_default().to_owned();
-    assert_eq!(list[0]["online"], json!(true), "{list:?}");
-    assert_eq!(list[0]["active_leases"], json!(1), "{list:?}");
+    let id = list["items"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(list["items"][0]["online"], json!(true), "{list:?}");
+    assert_eq!(list["items"][0]["active_leases"], json!(1), "{list:?}");
     let (status, _) = w
         .json(
             Method::POST,

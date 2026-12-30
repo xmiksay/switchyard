@@ -11,7 +11,10 @@ use crate::server::state::AppState;
 
 use super::ToolOutcome;
 use super::schema::{slug_schema, with_slug};
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, outcome_of, parse_args};
+use crate::server::api::dto::ServiceView;
+use crate::server::api::list_page::Listed;
 
 fn pack_service_schema() -> Value {
     json!({
@@ -54,8 +57,8 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "service.list",
-            "description": "List every service you own.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+            "description": format!("List every service you own.{LIST_RESULT}"),
+            "inputSchema": list_schema(&<ServiceView as Listed>::SPEC)
         }),
         json!({
             "name": "service.get",
@@ -98,7 +101,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "service.list" => outcome_of(services::list_visible(state, caller, None).await),
+        "service.list" => match list_args(&<ServiceView as Listed>::SPEC, &args) {
+            Ok(q) => outcome_of(services::list_visible(state, caller, &q).await),
+            Err(o) => o,
+        },
         "service.get" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(services::get_visible(state, caller, &a.slug).await),
             Err(o) => o,

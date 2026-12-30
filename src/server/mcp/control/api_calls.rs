@@ -19,7 +19,10 @@ use super::ToolOutcome;
 use super::schema::{
     pagination_schema, params_array_schema, projection_schema, slug_schema, with_slug,
 };
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, api_error_outcome, outcome_of, parse_args};
+use crate::server::api::dto::ApiCallView;
+use crate::server::api::list_page::Listed;
 
 fn pack_api_call_schema() -> Value {
     json!({
@@ -86,8 +89,8 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "api_call.list",
-            "description": "List every api_call you own.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+            "description": format!("List every api_call you own.{LIST_RESULT}"),
+            "inputSchema": list_schema(&<ApiCallView as Listed>::SPEC)
         }),
         json!({
             "name": "api_call.get",
@@ -164,7 +167,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "api_call.list" => outcome_of(api_calls::list_visible(state, caller, None).await),
+        "api_call.list" => match list_args(&<ApiCallView as Listed>::SPEC, &args) {
+            Ok(q) => outcome_of(api_calls::list_visible(state, caller, &q).await),
+            Err(o) => o,
+        },
         "api_call.get" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(api_calls::get_visible(state, caller, &a.slug).await),
             Err(o) => o,

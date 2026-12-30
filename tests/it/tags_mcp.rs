@@ -27,7 +27,7 @@ async fn the_control_plane_manages_and_assigns_tags_with_api_rights() -> Result<
     assert_eq!(made["color"], json!("#00aa00"));
     let (err, list) = call(&w, &member, "tag.list", json!({})).await;
     assert!(!err);
-    assert_eq!(list[0]["slug"], json!("ops"));
+    assert_eq!(list["items"][0]["slug"], json!("ops"));
 
     let script = json!({"slug": "m-script", "source": "1", "output_schema": {}});
     let (err, made) = call(&w, &member, "script.create", script).await;
@@ -40,7 +40,7 @@ async fn the_control_plane_manages_and_assigns_tags_with_api_rights() -> Result<
     assert!(!err, "{set}");
     assert_eq!(set, json!({"tags": ["ops"]}));
     let (_, scripts) = call(&w, &member, "script.list", json!({})).await;
-    let row = scripts
+    let row = scripts["items"]
         .as_array()
         .and_then(|rows| rows.iter().find(|r| r["slug"] == json!("m-script")))
         .cloned()

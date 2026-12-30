@@ -24,7 +24,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
@@ -35,7 +35,9 @@ use crate::server::state::AppState;
 use crate::store::ServiceTokenRecord;
 
 use super::convert::parse_slug;
-use super::object_tags::{Tagged, tag_all};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::Tagged;
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -72,25 +74,20 @@ struct TokenMinted {
     control_plane: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct TokenQuery {
-    scope: Option<crate::model::ScopeKind>,
-}
-
 #[derive(Debug, Serialize)]
-struct TokenView {
-    id: Uuid,
+pub(crate) struct TokenView {
+    pub(crate) id: Uuid,
     /// `space` for a space system token, else `personal`.
-    scope: &'static str,
-    issued_by: Option<Uuid>,
-    token_prefix: String,
-    label: String,
-    created_at: String,
-    last_used_at: Option<String>,
-    expires_at: Option<String>,
-    revoked_at: Option<String>,
-    endpoints: Vec<String>,
-    control_plane: bool,
+    pub(crate) scope: &'static str,
+    pub(crate) issued_by: Option<Uuid>,
+    pub(crate) token_prefix: String,
+    pub(crate) label: String,
+    pub(crate) created_at: String,
+    pub(crate) last_used_at: Option<String>,
+    pub(crate) expires_at: Option<String>,
+    pub(crate) revoked_at: Option<String>,
+    pub(crate) endpoints: Vec<String>,
+    pub(crate) control_plane: bool,
 }
 
 fn rfc3339(t: DateTime<Utc>) -> String {
@@ -213,31 +210,40 @@ fn space_admin(caller: &Caller) -> Result<Uuid, ApiError> {
     }
 }
 
-async fn list_views(
-    State(state): State<AppState>,
-    caller: Caller,
-    axum::extract::Query(q): axum::extract::Query<TokenQuery>,
-) -> Result<Json<Vec<TokenView>>, ApiError> {
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<Tagged<TokenView>>, ApiError> {
     let store = state.stores().service_token();
-    let tokens = if q.scope == Some(crate::model::ScopeKind::Space) {
-        space_admin(&caller)?;
+    // `scope` picks the panel: the space's tokens (admin) or the caller's own (the default).
+    let space = match q.values("scope") {
+        Some(s) if s.len() > 1 => {
+            return Err(ApiError::BadRequest(
+                "scope: tokens are listed for one scope at a time".into(),
+            ));
+        }
+        Some(s) => s.contains("space"),
+        None => false,
+    };
+    let tokens = if space {
+        space_admin(caller)?;
         store.list_space().await
     } else {
         store.list_for_owner(caller.id()).await
     }
     .map_err(ApiError::from_store)?;
-    Ok(Json(tokens.into_iter().map(to_view).collect()))
+    let views = tokens.into_iter().map(to_view).collect();
+    page_tagged(state, TagKind::Token, q, views, |v| v.id.to_string()).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    axum::extract::Query(q): axum::extract::Query<TokenQuery>,
-) -> Result<Json<Vec<Tagged<TokenView>>>, ApiError> {
-    let Json(views) = list_views(State(state.clone()), caller, axum::extract::Query(q)).await?;
-    Ok(Json(
-        tag_all(&state, TagKind::Token, views, |v| v.id.to_string()).await?,
-    ))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<TokenView>>>, ApiError> {
+    let q = ListQuery::from_raw(&TokenView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn revoke(

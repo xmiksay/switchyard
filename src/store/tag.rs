@@ -149,6 +149,39 @@ impl<C: Conn> TagStore<C> {
         Ok(out)
     }
 
+    /// The keys of every object of `kind` carrying any of `slugs` (`all`: every one of them) —
+    /// issue #64's tag filter. It reads across scopes: the caller intersects it with the rows it
+    /// may see, so a key here never reaches a response on its own.
+    pub async fn keys_tagged(
+        &self,
+        kind: TagKind,
+        slugs: &BTreeSet<String>,
+        all: bool,
+    ) -> Result<BTreeSet<String>, StoreError> {
+        let ctx = "tag::keys_tagged";
+        if slugs.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let need = if all { slugs.len() as i64 } else { 1 };
+        let rows = self
+            .db
+            .query_all(stmt(
+                "SELECT o.object_key FROM object_tags o JOIN tags t ON t.id = o.tag_id \
+                 WHERE o.kind = $1 AND t.slug = ANY($2::text[]) \
+                 GROUP BY o.object_key HAVING count(DISTINCT t.slug) >= $3",
+                vec![
+                    kind.as_str().into(),
+                    slugs.iter().cloned().collect::<Vec<_>>().into(),
+                    need.into(),
+                ],
+            ))
+            .await
+            .map_err(db_err(ctx))?;
+        rows.iter()
+            .map(|r| r.try_get("", "object_key").map_err(db_err(ctx)))
+            .collect()
+    }
+
     /// The tag slugs one object carries (sorted).
     pub async fn of_object(&self, kind: TagKind, key: &str) -> Result<Vec<String>, StoreError> {
         of_object_on(&self.db, kind, key).await

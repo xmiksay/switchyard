@@ -3,7 +3,7 @@
 //! versioned). Deleting a tag blocks nothing: its assignments go with it. Which tags an object
 //! carries is [`super::object_tags`].
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -15,6 +15,8 @@ use crate::server::state::AppState;
 use crate::store::StoreError;
 
 use super::convert::parse_slug;
+use super::list_page::{Listed, apply};
+use super::list_query::{ListQuery, Page};
 use super::{ApiError, Caller};
 
 const MAX_NAME: usize = 64;
@@ -129,14 +131,14 @@ fn store_err(slug: &str) -> impl Fn(StoreError) -> ApiError + '_ {
 
 // The functions below are shared with the MCP control plane's `tag.*` tools.
 
-pub(crate) async fn list_all(state: &AppState) -> Result<Vec<TagView>, ApiError> {
+pub(crate) async fn list_all(state: &AppState, q: &ListQuery) -> Result<Page<TagView>, ApiError> {
     let tags = state
         .stores()
         .tag()
         .list()
         .await
         .map_err(ApiError::from_store)?;
-    Ok(tags.into_iter().map(view).collect())
+    Ok(apply(q, tags.into_iter().map(view).collect()))
 }
 
 pub(crate) async fn create_as(
@@ -191,8 +193,10 @@ pub(crate) async fn delete_as(
 async fn list(
     State(state): State<AppState>,
     _caller: Caller,
-) -> Result<Json<Vec<TagView>>, ApiError> {
-    Ok(Json(list_all(&state).await?))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<TagView>>, ApiError> {
+    let q = ListQuery::from_raw(&TagView::SPEC, raw.as_deref())?;
+    Ok(Json(list_all(&state, &q).await?))
 }
 
 async fn get_one(

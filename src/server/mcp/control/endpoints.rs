@@ -14,7 +14,10 @@ use crate::server::state::AppState;
 
 use super::ToolOutcome;
 use super::schema::{budgets_schema, slug_schema, with_slug};
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, outcome_of, parse_args};
+use crate::server::api::dto::EndpointView;
+use crate::server::api::list_page::Listed;
 
 fn pack_endpoint_schema() -> Value {
     json!({
@@ -70,8 +73,8 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "endpoint.list",
-            "description": "List every endpoint you own.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+            "description": format!("List every endpoint you own.{LIST_RESULT}"),
+            "inputSchema": list_schema(&<EndpointView as Listed>::SPEC)
         }),
         json!({
             "name": "endpoint.get",
@@ -131,7 +134,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "endpoint.list" => outcome_of(endpoints::list_visible(state, caller, None).await),
+        "endpoint.list" => match list_args(&<EndpointView as Listed>::SPEC, &args) {
+            Ok(q) => outcome_of(endpoints::list_visible(state, caller, &q).await),
+            Err(o) => o,
+        },
         "endpoint.get" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(endpoints::get_visible(state, caller, &a.slug).await),
             Err(o) => o,

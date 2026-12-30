@@ -158,7 +158,7 @@ async fn execution_start_round_trips_and_the_detail_route_exposes_the_full_recor
     // The list route still leaves the large snapshot off — deliberately, not an oversight.
     let (status, list) = admin(&h, Method::GET, "/api/runs?endpoint=ep-detail", None).await;
     assert_eq!(status, StatusCode::OK);
-    let list = list.as_array().expect("list array");
+    let list = list["items"].as_array().expect("list array");
     assert_eq!(list.len(), 1);
     assert!(
         list[0].get("definition_snapshot").is_none(),

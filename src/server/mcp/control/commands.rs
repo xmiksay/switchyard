@@ -17,8 +17,11 @@ use super::schema_exec::{
     command_params_schema, output_schema_schema, runner_schema, setup_schema, state_schema,
     vars_schema, wait_schema,
 };
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, api_error_outcome, outcome_of, parse_args};
 use super::{ToolOutcome, deleted, pending_run, wait_of};
+use crate::server::api::dto::CommandView;
+use crate::server::api::list_page::Listed;
 
 fn pack_command_schema() -> Value {
     json!({
@@ -105,9 +108,9 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "command.list",
-            "description": "List the space's commands (a draft shows its pending version) and \
-                your own personal ones.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+            "description": format!("List the space's commands (a draft shows its pending version) and \
+                your own personal ones.{LIST_RESULT}"),
+            "inputSchema": list_schema(&<CommandView as Listed>::SPEC)
         }),
         json!({
             "name": "command.get",
@@ -162,7 +165,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "command.list" => outcome_of(commands::list_visible(state, caller, None).await),
+        "command.list" => match list_args(&<CommandView as Listed>::SPEC, &args) {
+            Ok(q) => outcome_of(commands::list_visible(state, caller, &q).await),
+            Err(o) => o,
+        },
         "command.get" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(commands::get_visible(state, caller, &a.slug).await),
             Err(o) => o,

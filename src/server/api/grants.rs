@@ -4,16 +4,18 @@
 //! tokens away, and forgets every token minted from it. Never another user's grant: a foreign id
 //! is "not found".
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::server::state::AppState;
 
+use super::list_page::{Listed, apply};
+use super::list_query::{ListQuery, Page};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -22,30 +24,23 @@ pub fn router() -> Router<AppState> {
         .route("/grants/{id}", delete(revoke))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct GrantQuery {
-    #[serde(default)]
-    kind: Option<String>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct GrantView {
-    id: Uuid,
-    kind: String,
-    client_name: Option<String>,
-    created_at: DateTime<Utc>,
-    last_refreshed_at: Option<DateTime<Utc>>,
+    pub(crate) id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) client_name: Option<String>,
+    pub(crate) created_at: DateTime<Utc>,
+    pub(crate) last_refreshed_at: Option<DateTime<Utc>>,
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<GrantQuery>,
-) -> Result<Json<Vec<GrantView>>, ApiError> {
-    let kind = q.kind.as_deref().unwrap_or("mcp");
-    if kind != "mcp" {
-        return Err(ApiError::BadRequest("only kind=mcp is listed".into()));
-    }
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<GrantView>>, ApiError> {
+    // `kind` takes only `mcp`, the one kind listed (anything else is `400`).
+    let q = ListQuery::from_raw(&GrantView::SPEC, raw.as_deref())?;
+    let kind = "mcp";
     let stores = state.stores();
     let mut out = Vec::new();
     for g in stores
@@ -71,7 +66,7 @@ async fn list(
             last_refreshed_at: g.last_refreshed_at,
         });
     }
-    Ok(Json(out))
+    Ok(Json(apply(&q, out)))
 }
 
 async fn revoke(

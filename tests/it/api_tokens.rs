@@ -30,7 +30,7 @@ async fn mint_list_and_revoke_roundtrip() -> Result<()> {
 
     let (status, listed) = admin(&h, Method::GET, "/api/tokens", None).await;
     assert_eq!(status, StatusCode::OK);
-    let rows = listed.as_array().expect("array response");
+    let rows = listed["items"].as_array().expect("array response");
     let row = rows
         .iter()
         .find(|r| r["id"] == json!(id))
@@ -47,7 +47,7 @@ async fn mint_list_and_revoke_roundtrip() -> Result<()> {
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     let (_, listed) = admin(&h, Method::GET, "/api/tokens", None).await;
-    let row = listed
+    let row = listed["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -97,7 +97,7 @@ async fn a_control_plane_token_with_endpoint_grants_is_refused() -> Result<()> {
         "{resp:?}"
     );
     let (_, listed) = admin(&h, Method::GET, "/api/tokens", None).await;
-    assert_eq!(listed, json!([]), "nothing was minted");
+    assert_eq!(listed["items"], json!([]), "nothing was minted");
 
     let body = json!({"label": "cp", "expires_in_days": 30, "control_plane": true});
     let (status, minted) = admin(&h, Method::POST, "/api/tokens", Some(body)).await;
@@ -164,7 +164,7 @@ async fn a_user_cannot_see_or_revoke_another_users_token() -> Result<()> {
         .await?;
 
     let (_, listed) = admin(&h, Method::GET, "/api/tokens", None).await;
-    let rows = listed.as_array().expect("array response");
+    let rows = listed["items"].as_array().expect("array response");
     assert!(
         !rows
             .iter()

@@ -122,7 +122,7 @@ async fn space_variables_are_admins_and_personal_ones_their_owners() -> Result<(
 
     // Bob sees the space's names, not the admin's personal ones, and sets his own.
     let (_, list) = with_cookie(&h, &member, Method::GET, "/api/vars", None).await;
-    let names: Vec<&str> = list
+    let names: Vec<&str> = list["items"]
         .as_array()
         .context("a list")?
         .iter()

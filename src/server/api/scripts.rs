@@ -1,6 +1,6 @@
 //! `GET/POST/PUT/DELETE /api/scripts[/{slug}]` and `POST /api/scripts/{slug}/test`.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -12,11 +12,13 @@ use crate::model::{Scope, ScopeKind, ScriptDef};
 use crate::pack::PackScript;
 use crate::server::state::AppState;
 
-use super::access::{self, Kind, ScopeQuery};
+use super::access::{self, Kind};
 use super::convert::parse_slug;
 use super::convert::{script_from_pack, script_to_pack};
 use super::dto::{ScriptCreate, ScriptView};
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::test_run::{ScriptTestResult, run_script_test};
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
@@ -126,17 +128,17 @@ async fn delete_for_owner(state: &AppState, scope: Scope, slug: String) -> Resul
 pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
-    filter: Option<ScopeKind>,
-) -> Result<Vec<Tagged<ScriptView>>, ApiError> {
+    q: &ListQuery,
+) -> Result<Page<Tagged<ScriptView>>, ApiError> {
     let mut out = Vec::new();
-    for scope in access::visible_scopes(state, caller, filter).await? {
+    for scope in access::visible_scopes(state, caller, q.scope_kind()).await? {
         if scope.is_space() {
             out.extend(super::space::list_scripts(state).await?);
         } else {
             out.extend(list_for_owner(state, scope).await?);
         }
     }
-    tag_all(state, TagKind::Script, out, |v| v.slug.clone()).await
+    page_tagged(state, TagKind::Script, q, out, |v| v.slug.clone()).await
 }
 
 async fn get_view(state: &AppState, caller: &Caller, slug: &str) -> Result<ScriptView, ApiError> {
@@ -199,9 +201,10 @@ pub(crate) async fn delete_as(
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<Tagged<ScriptView>>>, ApiError> {
-    Ok(Json(list_visible(&state, &caller, q.scope).await?))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<ScriptView>>>, ApiError> {
+    let q = ListQuery::from_raw(&<ScriptView as Listed>::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn get_one(

@@ -6,7 +6,7 @@
 //! A personal instance whose service was deleted reads back `"service": null, "broken": true`;
 //! its owner deletes it or repairs it with a `PUT` naming a service.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -16,9 +16,11 @@ use crate::model::TagKind;
 use crate::model::{Instance, Origin, Scope, ScopeKind, Slug};
 use crate::server::state::AppState;
 
-use super::access::{self, Kind, ScopeQuery, ScopeView};
+use super::access::{self, Kind, ScopeView};
 use super::convert::{parse_origin, parse_slug};
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -129,15 +131,15 @@ async fn from_body(
     })
 }
 
-async fn list_views(
-    State(state): State<AppState>,
-    caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<InstanceView>>, ApiError> {
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<Tagged<InstanceView>>, ApiError> {
     let mut out = Vec::new();
-    for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+    for scope in access::visible_scopes(state, caller, q.scope_kind()).await? {
         if scope.is_space() {
-            out.extend(super::space_bindings::list_instances(&state).await?);
+            out.extend(super::space_bindings::list_instances(state).await?);
             continue;
         }
         let items = state
@@ -148,18 +150,16 @@ async fn list_views(
             .map_err(ApiError::from_store)?;
         out.extend(items.iter().map(to_view));
     }
-    Ok(Json(out))
+    page_tagged(state, TagKind::Instance, q, out, |v| v.slug.clone()).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<Tagged<InstanceView>>>, ApiError> {
-    let Json(views) = list_views(State(state.clone()), caller, Query(q)).await?;
-    Ok(Json(
-        tag_all(&state, TagKind::Instance, views, |v| v.slug.clone()).await?,
-    ))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<InstanceView>>>, ApiError> {
+    let q = ListQuery::from_raw(&InstanceView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn get_one(

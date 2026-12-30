@@ -17,7 +17,10 @@ use crate::server::state::AppState;
 
 use super::ToolOutcome;
 use super::schema::slug_schema;
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, outcome_of, parse_args};
+use crate::server::api::list_page::Listed;
+use crate::server::api::tags::TagView;
 
 #[derive(Deserialize)]
 struct UpdateArgs {
@@ -62,10 +65,10 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "tag.list",
-            "description": "List the tag store: {slug, name, description, color}. Tags are \
+            "description": format!("List the tag store: {{slug, name, description, color}}. Tags are \
                 labels for orientation in the UI only — they select nothing and are no part \
-                of any definition.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+                of any definition.{LIST_RESULT}"),
+            "inputSchema": list_schema(&TagView::SPEC)
         }),
         json!({
             "name": "tag.create",
@@ -118,7 +121,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "tag.list" => outcome_of(tags::list_all(state).await),
+        "tag.list" => match list_args(&TagView::SPEC, &args) {
+            Ok(q) => outcome_of(tags::list_all(state, &q).await),
+            Err(o) => o,
+        },
         "tag.create" => match parse_args::<TagCreate>(args) {
             Ok(a) => outcome_of(tags::create_as(state, caller, a).await),
             Err(o) => o,

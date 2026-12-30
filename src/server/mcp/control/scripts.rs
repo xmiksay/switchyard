@@ -13,7 +13,10 @@ use crate::server::state::AppState;
 
 use super::ToolOutcome;
 use super::schema::{access_schema, budgets_schema, params_array_schema, slug_schema, with_slug};
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, api_error_outcome, outcome_of, parse_args};
+use crate::server::api::dto::ScriptView;
+use crate::server::api::list_page::Listed;
 
 fn pack_script_schema() -> Value {
     json!({
@@ -100,8 +103,8 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "script.list",
-            "description": "List every script you own.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+            "description": format!("List every script you own.{LIST_RESULT}"),
+            "inputSchema": list_schema(&<ScriptView as Listed>::SPEC)
         }),
         json!({
             "name": "script.get",
@@ -177,7 +180,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "script.list" => outcome_of(scripts::list_visible(state, caller, None).await),
+        "script.list" => match list_args(&<ScriptView as Listed>::SPEC, &args) {
+            Ok(q) => outcome_of(scripts::list_visible(state, caller, &q).await),
+            Err(o) => o,
+        },
         "script.get" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(scripts::get_visible(state, caller, &a.slug).await),
             Err(o) => o,

@@ -3,7 +3,7 @@
 //! /api/schedules/preview?cron=&tz=` (roadmap Fáze 3). Not versioned, like hooks: a space
 //! schedule is `admin`'s; an enabled one must check (`422`) and gets its next due time on save.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -19,7 +19,9 @@ use crate::server::triggers::scheduler::start;
 use crate::store::{FiringRecord, FiringStatus, RunOutcome, RunState, ScheduleWrite};
 use crate::trigger::cron;
 
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::triggers::{self, Proposed, TriggerHead};
 use super::{ApiError, Caller};
 
@@ -60,11 +62,11 @@ fn utc() -> String {
 #[derive(Debug, Serialize)]
 pub struct ScheduleView {
     #[serde(flatten)]
-    head: TriggerHead,
-    args: Value,
-    cron: String,
-    timezone: String,
-    next_run_at: Option<String>,
+    pub(crate) head: TriggerHead,
+    pub(crate) args: Value,
+    pub(crate) cron: String,
+    pub(crate) timezone: String,
+    pub(crate) next_run_at: Option<String>,
 }
 
 fn view(s: &ScheduleDef) -> ScheduleView {
@@ -108,28 +110,29 @@ async fn managed(state: &AppState, caller: &Caller, slug: &str) -> Result<Schedu
     Ok(s)
 }
 
-async fn list_views(
-    State(state): State<AppState>,
-    caller: Caller,
-) -> Result<Json<Vec<ScheduleView>>, ApiError> {
-    triggers::read(&caller, "")?;
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<Tagged<ScheduleView>>, ApiError> {
+    triggers::read(caller, "")?;
     let found = state
         .stores()
         .schedule()
         .all()
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(found.iter().map(view).collect()))
+    let views = found.iter().map(view).collect();
+    page_tagged(state, TagKind::Schedule, q, views, |v| v.head.slug.clone()).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-) -> Result<Json<Vec<Tagged<ScheduleView>>>, ApiError> {
-    let Json(views) = list_views(State(state.clone()), caller).await?;
-    Ok(Json(
-        tag_all(&state, TagKind::Schedule, views, |v| v.head.slug.clone()).await?,
-    ))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<ScheduleView>>>, ApiError> {
+    let q = ListQuery::from_raw(&ScheduleView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn get_one(

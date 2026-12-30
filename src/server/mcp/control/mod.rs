@@ -158,13 +158,13 @@ async fn dispatch(
     if let Some(o) = agents::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
-    if let Some(o) = vars::dispatch(state, caller, name).await {
+    if let Some(o) = vars::dispatch(state, caller, name, &args).await {
         return Some(o);
     }
     if let Some(o) = endpoints::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
-    if let Some(o) = instances::dispatch(state, caller, name).await {
+    if let Some(o) = instances::dispatch(state, caller, name, &args).await {
         return Some(o);
     }
     if let Some(o) = tags::dispatch(state, caller, name, args.clone()).await {

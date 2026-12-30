@@ -189,11 +189,11 @@ async fn the_approval_screen_is_session_only_and_checks_role_and_hash() -> Resul
 
     let (status, sets) = as_cookie(&h, &member, Method::GET, "/api/changes", None).await;
     assert_eq!(status, StatusCode::OK, "every member reads the drafts");
-    let version = sets[0]["entries"][0]["version_id"]
+    let version = sets["items"][0]["entries"][0]["version_id"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let hash = sets[0]["set_hash"].clone();
+    let hash = sets["items"][0]["set_hash"].clone();
     let (status, detail) = as_cookie(
         &h,
         &member,

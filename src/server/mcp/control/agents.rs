@@ -19,8 +19,11 @@ use super::schema_exec::{
     command_params_schema, output_schema_schema, runner_schema, setup_schema, vars_schema,
     wait_schema,
 };
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, outcome_of, parse_args};
 use super::{ToolOutcome, deleted, wait_of};
+use crate::server::api::dto::AgentView;
+use crate::server::api::list_page::Listed;
 
 fn agent_schema() -> Value {
     let text = |d: &str| json!({"type": "string", "description": d});
@@ -134,9 +137,9 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "agent.list",
-            "description": "List the space's agents (a draft shows its pending version) and \
-                your own personal ones.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+            "description": format!("List the space's agents (a draft shows its pending version) and \
+                your own personal ones.{LIST_RESULT}"),
+            "inputSchema": list_schema(&<AgentView as Listed>::SPEC)
         }),
         json!({
             "name": "agent.get",
@@ -195,7 +198,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "agent.list" => outcome_of(agents::list_visible(state, caller, None).await),
+        "agent.list" => match list_args(&<AgentView as Listed>::SPEC, &args) {
+            Ok(q) => outcome_of(agents::list_visible(state, caller, &q).await),
+            Err(o) => o,
+        },
         "agent.get" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(agents::get_visible(state, caller, &a.slug).await),
             Err(o) => o,

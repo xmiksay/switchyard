@@ -275,15 +275,17 @@ pub struct RunCall {
     pub response_body: Option<Value>,
 }
 
-/// Narrows a [`RunSummary`] listing. `None` on any field means "no opinion" (no filter on that
-/// axis); `limit`/`offset` always apply.
-#[derive(Debug, Clone)]
+/// Narrows a [`RunSummary`] listing (issue #64): an empty list on an axis means "no opinion",
+/// several values are alternatives (OR), the axes combine with AND; `limit`/`offset` always apply.
+#[derive(Debug, Clone, Default)]
 pub struct RunFilter {
     /// Only runs in this scope.
     pub scope: Option<Scope>,
-    pub endpoint_slug: Option<Slug>,
-    pub status: Option<RunState>,
-    pub outcome: Option<RunOutcome>,
+    pub endpoint_slugs: Vec<Slug>,
+    pub statuses: Vec<RunState>,
+    pub outcomes: Vec<RunOutcome>,
+    /// Oldest first; the default is newest first. Ties go by id either way.
+    pub oldest_first: bool,
     pub limit: u64,
     pub offset: u64,
 }

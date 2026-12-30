@@ -37,7 +37,8 @@ async fn tag(
 
 /// The row of `list` whose `field` is `value`.
 fn row<'a>(list: &'a Value, field: &str, value: &str) -> Result<&'a Value> {
-    list.as_array()
+    list["items"]
+        .as_array()
         .and_then(|rows| rows.iter().find(|r| r[field] == json!(value)))
         .with_context(|| format!("no {field} {value} in {list:?}"))
 }

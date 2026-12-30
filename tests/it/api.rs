@@ -136,7 +136,8 @@ async fn runs_list_is_empty_before_anything_ran_and_a_missing_run_id_is_404() ->
 
     let (status, body) = admin(&h, Method::GET, "/api/runs?endpoint=ep-api-read", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body.as_array().unwrap().len(), 0);
+    assert_eq!(body["items"].as_array().unwrap().len(), 0);
+    assert_eq!(body["total"], serde_json::json!(0));
 
     let random_id = uuid::Uuid::new_v4();
     let (status, _) = admin(&h, Method::GET, &format!("/api/runs/{random_id}"), None).await;

@@ -60,9 +60,9 @@ fn space_script(slug: &str, source: &str) -> Value {
 
 /// Decides every open change set (`approve`, `reject` or `discard`) as the admin.
 async fn decide_all(h: &Harness, decision: &str) {
-    let (status, sets) = admin(h, Method::GET, "/api/changes", None).await;
+    let (status, sets) = admin(h, Method::GET, "/api/changes?limit=500", None).await;
     assert_eq!(status, StatusCode::OK, "{sets:?}");
-    for set in sets.as_array().cloned().unwrap_or_default() {
+    for set in sets["items"].as_array().cloned().unwrap_or_default() {
         let version = set["entries"][0]["version_id"].as_str().expect("a version");
         let (status, resp) = admin(
             h,
@@ -199,7 +199,7 @@ async fn an_id_key_is_stored_canonical() -> Result<()> {
     assert_eq!(tags_of(&h, TagKind::Token, &id).await?, ["t"]);
     assert!(tags_of(&h, TagKind::Token, &shouted).await?.is_empty());
     let (_, list) = admin(&h, Method::GET, "/api/tokens", None).await;
-    let row = list
+    let row = list["items"]
         .as_array()
         .and_then(|rows| rows.iter().find(|r| r["id"] == json!(id)))
         .context("the token's row")?;

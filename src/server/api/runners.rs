@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -22,8 +22,10 @@ use crate::model::TagKind;
 use crate::model::{Runner, Scope, ScopeKind};
 use crate::server::state::AppState;
 
-use super::access::{self, ScopeQuery};
-use super::object_tags::{Tagged, tag_all};
+use super::access;
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::Tagged;
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -35,23 +37,23 @@ pub fn router() -> Router<AppState> {
 
 #[derive(Debug, Serialize)]
 pub struct RunnerView {
-    id: Uuid,
-    name: String,
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
     /// `daemon` or `k8s` (the pool, Fáze 9).
-    kind: &'static str,
-    scope: ScopeKind,
-    owner_id: Option<Uuid>,
-    labels: BTreeSet<String>,
-    online: bool,
-    active_leases: usize,
-    last_seen_at: Option<DateTime<Utc>>,
-    runner_version: Option<String>,
-    hostname: Option<String>,
-    token_expires_at: Option<DateTime<Utc>>,
-    revoked: bool,
+    pub(crate) kind: &'static str,
+    pub(crate) scope: ScopeKind,
+    pub(crate) owner_id: Option<Uuid>,
+    pub(crate) labels: BTreeSet<String>,
+    pub(crate) online: bool,
+    pub(crate) active_leases: usize,
+    pub(crate) last_seen_at: Option<DateTime<Utc>>,
+    pub(crate) runner_version: Option<String>,
+    pub(crate) hostname: Option<String>,
+    pub(crate) token_expires_at: Option<DateTime<Utc>>,
+    pub(crate) revoked: bool,
     /// Only for its manager or an `admin`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    token_prefix: Option<String>,
+    pub(crate) token_prefix: Option<String>,
 }
 
 fn view(state: &AppState, caller: &Caller, r: Runner) -> RunnerView {
@@ -97,13 +99,13 @@ fn check(name: &str, labels: &BTreeSet<String>) -> Result<(), ApiError> {
     }
 }
 
-async fn list_views(
-    State(state): State<AppState>,
-    caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<RunnerView>>, ApiError> {
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<Tagged<RunnerView>>, ApiError> {
     let mut out = Vec::new();
-    for scope in access::visible_scopes(&state, &caller, q.scope).await? {
+    for scope in access::visible_scopes(state, caller, q.scope_kind()).await? {
         if authz::can_read_runner(&caller.principal, &scope).is_err() {
             continue;
         }
@@ -113,20 +115,18 @@ async fn list_views(
             .list(scope)
             .await
             .map_err(ApiError::from_store)?;
-        out.extend(runners.into_iter().map(|r| view(&state, &caller, r)));
+        out.extend(runners.into_iter().map(|r| view(state, caller, r)));
     }
-    Ok(Json(out))
+    page_tagged(state, TagKind::Runner, q, out, |v| v.id.to_string()).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<Tagged<RunnerView>>>, ApiError> {
-    let Json(views) = list_views(State(state.clone()), caller, Query(q)).await?;
-    Ok(Json(
-        tag_all(&state, TagKind::Runner, views, |v| v.id.to_string()).await?,
-    ))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<RunnerView>>>, ApiError> {
+    let q = ListQuery::from_raw(&RunnerView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 #[derive(Debug, Deserialize)]

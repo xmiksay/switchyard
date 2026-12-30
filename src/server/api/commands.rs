@@ -8,7 +8,7 @@
 //! once, and runs only on the owner's own runners. Every command names its runners
 //! (`runner: {labels}`, mandatory): the server never runs a process itself (Rozhodnutí 6/O1).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -18,10 +18,12 @@ use crate::model::{ObjectKind, Scope, ScopeKind};
 use crate::pack::PackCommand;
 use crate::server::state::AppState;
 
-use super::access::{self, Kind, ScopeQuery};
+use super::access::{self, Kind};
 use super::convert::parse_slug;
 use super::dto::{CommandCreate, CommandView};
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
 
@@ -88,10 +90,10 @@ async fn put_personal(
 pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
-    filter: Option<ScopeKind>,
-) -> Result<Vec<Tagged<CommandView>>, ApiError> {
+    q: &ListQuery,
+) -> Result<Page<Tagged<CommandView>>, ApiError> {
     let mut out = Vec::new();
-    for scope in access::visible_scopes(state, caller, filter).await? {
+    for scope in access::visible_scopes(state, caller, q.scope_kind()).await? {
         if scope.is_space() {
             out.extend(super::space::list_commands(state).await?);
         } else {
@@ -104,7 +106,7 @@ pub(crate) async fn list_visible(
             out.extend(all.iter().map(view));
         }
     }
-    tag_all(state, TagKind::Command, out, |v| v.slug.clone()).await
+    page_tagged(state, TagKind::Command, q, out, |v| v.slug.clone()).await
 }
 
 async fn get_view(state: &AppState, caller: &Caller, slug: &str) -> Result<CommandView, ApiError> {
@@ -194,9 +196,10 @@ pub(crate) async fn delete_as(
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<Tagged<CommandView>>>, ApiError> {
-    Ok(Json(list_visible(&state, &caller, q.scope).await?))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<CommandView>>>, ApiError> {
+    let q = ListQuery::from_raw(&<CommandView as Listed>::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn get_one(

@@ -11,8 +11,11 @@ use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::schema::{slug_schema, with_slug};
+use super::support::{LIST_RESULT, list_args, list_schema};
 use super::support::{SlugArgs, outcome_of, parse_args};
 use super::{ToolOutcome, deleted};
+use crate::server::api::dto::SkillView;
+use crate::server::api::list_page::Listed;
 
 fn skill_schema() -> Value {
     json!({
@@ -49,9 +52,9 @@ pub(super) fn descriptors() -> Vec<Value> {
     vec![
         json!({
             "name": "skill.list",
-            "description": "List the space's skills (a draft shows its pending version) and \
-                your own personal ones.",
-            "inputSchema": {"type": "object", "properties": {}, "required": []}
+            "description": format!("List the space's skills (a draft shows its pending version) and \
+                your own personal ones.{LIST_RESULT}"),
+            "inputSchema": list_schema(&<SkillView as Listed>::SPEC)
         }),
         json!({
             "name": "skill.get",
@@ -86,7 +89,10 @@ pub(super) async fn dispatch(
     args: Value,
 ) -> Option<ToolOutcome> {
     Some(match name {
-        "skill.list" => outcome_of(skills::list_visible(state, caller, None).await),
+        "skill.list" => match list_args(&<SkillView as Listed>::SPEC, &args) {
+            Ok(q) => outcome_of(skills::list_visible(state, caller, &q).await),
+            Err(o) => o,
+        },
         "skill.get" => match parse_args::<SlugArgs>(args) {
             Ok(a) => outcome_of(skills::get_visible(state, caller, &a.slug).await),
             Err(o) => o,

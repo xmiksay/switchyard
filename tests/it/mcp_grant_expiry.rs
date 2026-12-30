@@ -36,6 +36,10 @@ async fn a_round_returning_after_the_consent_request_expired_is_denied() -> Resu
         "{outcome:?}"
     );
     let (_, grants) = call(&d.router, &alice, Method::GET, "/api/grants?kind=mcp", None).await;
-    assert_eq!(grants.as_array().map(Vec::len), Some(0), "{grants}");
+    assert_eq!(
+        grants["items"].as_array().map(Vec::len),
+        Some(0),
+        "{grants}"
+    );
     d.db.teardown().await
 }

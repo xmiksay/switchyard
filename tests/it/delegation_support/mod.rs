@@ -75,9 +75,16 @@ impl D {
     /// Approves every open change set as `cookie` (an approver or admin) through the approval
     /// screen's routes — the space changes only that way (roadmap 2c).
     pub async fn approve_all(&self, cookie: &str) {
-        let (status, sets) = call(&self.router, cookie, Method::GET, "/api/changes", None).await;
+        let (status, sets) = call(
+            &self.router,
+            cookie,
+            Method::GET,
+            "/api/changes?limit=500",
+            None,
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{sets:?}");
-        for set in sets.as_array().cloned().unwrap_or_default() {
+        for set in sets["items"].as_array().cloned().unwrap_or_default() {
             let version = set["entries"][0]["version_id"].as_str().expect("version");
             let (status, resp) = call(
                 &self.router,

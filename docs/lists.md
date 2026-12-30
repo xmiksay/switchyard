@@ -1,0 +1,122 @@
+# Lists: filter, sort and paging (#64)
+
+Every list the server answers is filtered, sorted and paged **on the server**, under one
+contract for the admin API (`/api/*`), the endpoint API (`/api/v1/*`) and the MCP control
+plane's `*.list` tools. The SPA's #53 URL keys are the parameter names, so a list's URL query
+can be passed through as is.
+
+Code: `server::api::list_query` (the contract: `ListSpec`, `ListQuery`, `Page`),
+`server::api::list_page` (applying it: the `Listed` trait, `apply`, the SQL tag filter),
+`server::api::list_specs` / `list_specs_ops` (what each list accepts),
+`store::TagStore::keys_tagged`, `store::RunStore::{list, count}`; MCP:
+`server::mcp::control::support::{list_schema, list_args}`.
+
+## Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Case-insensitive text: whitespace-separated terms, **every** term must occur in one of the list's text fields (below). Not on the run log (`400`). |
+| `tag` | A tag slug; repeat it (`?tag=a&tag=b`). Taggable lists only (`400` elsewhere). |
+| `tag_mode` | `any` (default — carries one of the tags, #53's OR) or `all` (carries every one; a slug the store does not hold then matches nothing). |
+| `scope` | `space` \| `personal`. For a definition list a single value narrows `access::visible_scopes` itself, so an admin's `scope=personal` keeps its old meaning: every user's personal objects. |
+| `version` | `pending` (a space object with a draft) \| `approved` (a space object without one). A personal object is neither. |
+| `kind` and the field facets | Per list, below. |
+| `sort` | One of the list's sort fields (unknown → `400`). |
+| `order` | `asc` \| `desc`; the default is the list's. |
+| `offset` | Rows to skip, default `0`. |
+| `limit` | Rows per page, default **50**, capped at **500** (a larger value answers `limit: 500`). `0` returns only the total. |
+
+A key repeats per value; values of one key are alternatives (OR), keys combine (AND). An empty
+value (`tag=`) is ignored. A key the list does not take, a value an enum facet does not have, a
+non-numeric `offset`/`limit`, an unknown `sort` or `order` is `400 {"error": "…"}` naming what
+it expected — like `?status=` on runs always was.
+
+**MCP**: the same names as JSON arguments; `tag` and every facet take a string or an array of
+strings (`{"tag": ["a", "b"], "tag_mode": "all", "limit": 10}`); numbers and booleans are read
+as their text. Each `*.list` tool's `inputSchema` is generated from the list's contract
+(`list_schema`) and documents every key, its enum values and the sort fields. A bad argument is
+a tool error (`isError: true`) with the same message.
+
+## Response
+
+```json
+{"items": [ … ], "total": 123, "offset": 0, "limit": 50}
+```
+
+`items` is one page; `total` counts every row matching the filter that the caller may read — no
+per-facet counts. The same envelope on every paged `/api` list, every `/api/v1` list and every
+MCP `*.list` result. **Breaking change (#64):** these lists answered a bare array before
+(`GET /api/runs` and `run.list` included).
+
+## Sorting
+
+Every list has a default sort and order and a fixed set of sort fields. Rows that tie on the
+sort field are ordered by the row's identity (slug, id, set hash) ascending, so consecutive pages
+never overlap or skip. Text compares byte-wise; a time sorts as RFC 3339 UTC; a missing value
+sorts first ascending.
+
+## Authorization
+
+Unchanged. A list first composes the rows the caller may read — `access::visible_scopes` for
+definitions, `access::run_visibility` for runs, the role check of hooks, schedules, plugins and
+changes, the caller's own tokens and grants — and only then filters, counts and pages. The tag
+filter's SQL (`keys_tagged`) reads across scopes, but its keys are only intersected with the
+visible rows, so neither a page nor `total` can reveal another user's object, however well a tag
+or `q` matches it.
+
+## Where it runs
+
+- **SQL**: the run log — filter, `ORDER BY created_at, id`, `OFFSET`/`LIMIT` and a `COUNT(*)`
+  under the same `WHERE`, the visibility predicate included (`store::run_list`). The **tag
+  filter** of every taggable list (`TagStore::keys_tagged`: `GROUP BY object_key HAVING
+  count(DISTINCT slug) >= 1 | n`). A row's `tags` are read for the page's rows only.
+- **In memory, after visibility**: text, facets, sort and window of every other list
+  (`list_page::apply`). A space list is its approved rows overlaid with pending versions
+  (`versioning::objects`), and several lists carry computed fields (an instance's `broken`, a
+  trigger's `state`, a runner's `online` from the hub, a token's `expired`, a plugin's catalog
+  entry), so no one query holds them; these lists are bounded by what one space holds.
+
+## The lists
+
+Sort fields marked *default* (with the default order).
+
+| List (`/api` route, MCP tool) | `q` searches | Facets (besides `tag`) | Sort fields |
+|---|---|---|---|
+| services (`/api/services`, `service.list`) | slug, base URL | `scope`, `version` | `scope` *asc*, `slug` |
+| api_calls (`/api/api_calls`, `api_call.list`) | slug, service, path template, description | `scope`, `version`, `service`, `method`, `access` (read\|write) | `scope` *asc*, `slug`, `service` |
+| instances (`/api/instances`, `instance.list`) | slug, service, authorization, bound origin | `scope`, `version`, `service` (`broken` for a broken one), `authorization` (`none`) | `scope` *asc*, `slug`, `service` |
+| authorizations (`/api/authorizations`, `authorization.list`) | slug, app, kind | `scope`, `version`, `kind` (delegated\|app\|token), `status` (active\|expired\|revoked) | `scope` *asc*, `slug`, `kind`, `expires_at` |
+| external apps (`/api/external_apps`) | slug, issuer, client id | `scope`, `version`, `client_auth` (secret\|federated) | `scope` *asc*, `slug`, `issuer` |
+| scripts (`/api/scripts`, `script.list`) | slug, description, instances | `scope`, `version`, `access` | `scope` *asc*, `slug` |
+| commands (`/api/commands`, `command.list`) | slug, description, script lines | `scope`, `version`, `access` | `scope` *asc*, `slug` |
+| endpoints (`/api/endpoints`, `endpoint.list`) | slug, instructions | `scope`, `version`, `enabled` (enabled\|disabled), `ceiling` (read\|write) | `scope` *asc*, `slug` |
+| agents (`/api/agents`, `agent.list`) | slug, model, description | `scope`, `version`, `mode` (oneshot\|session), `model` | `scope` *asc*, `slug`, `model` |
+| skills (`/api/skills`, `skill.list`) | slug, description | `scope`, `version` | `scope` *asc*, `slug` |
+| hooks (`/api/hooks`) | slug, script, description | `state` (enabled\|disabled\|broken), `verify` (hmac\|token) | `slug` *asc*, `created_at`, `updated_at` |
+| schedules (`/api/schedules`) | slug, script, description, cron | `state`, `timezone` | `slug` *asc*, `next_run_at`, `created_at`, `updated_at` |
+| runners (`/api/runners`) | name, hostname, labels | `scope`, `kind` (daemon\|k8s), `state` (online\|offline\|revoked) | `scope` *asc* (then name), `name`, `last_seen_at` |
+| tokens (`/api/tokens`) | label, prefix, endpoints | `scope` (picks the panel: `space` = the space tokens, admin; otherwise the caller's own; one value at a time), `state` (live\|expired\|revoked), `reach` (`control plane`\|`tools only`) | `created_at` *desc*, `label`, `expires_at`, `last_used_at` |
+| variables (`/api/vars`, `var.list`) | name | `scope` | `scope` *asc* (then name), `name`, `updated_at` |
+| plugins (`/api/plugins`) | slug, description | `installed` (`installed`\|`not installed`), `pending` (pending\|none) | `slug` *asc* |
+| tags (`/api/tags`, `tag.list`) — no `tag` | slug, name, description | `colour` (own\|default) | `slug` *asc*, `name` |
+| MCP grants (`/api/grants`) — no `tag` | client name | `kind` (`mcp`, the only one), `client` (`unknown client` without a name), `refreshed` (refreshed\|never) | `created_at` *desc*, `last_refreshed_at`, `client` |
+| change sets (`/api/changes`) — no `tag` | every entry's slug and kind | `kind` (object kinds; re-pinned dependents left out), `change` (created\|modified\|deleted\|repinned), `author` (a user id or `none`), `plugin` (a plugin slug or `none`); a set matches a value when any entry carries it | `updated_at` (its newest entry) *desc* |
+| runs (`/api/runs`, `run.list`) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own), `endpoint`, `status`, `outcome` | `created_at` *desc* |
+
+A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes any value;
+`none` matches a row without one.
+
+## Not paged
+
+- **`GET /api/expiring`** (#66) is one report whose `counts` and `badge` the navigation needs
+  whole; it keeps its shape.
+- **Hook deliveries** (`/api/hooks/{slug}/deliveries?limit=`) and **agent sessions**
+  (`/api/agents/{slug}/sessions?limit=`) are newest-first histories with a `limit` only, not
+  filtered lists; they keep their bare arrays.
+- **`/api/plugins/presets`**, **`/api/versions/{kind}/{slug}`** (one object's history) and a
+  change set's detail are not lists of objects.
+- **`/api/v1`** has no list route today (only `runs/{id}`, agents, sessions and tool calls), so
+  its OpenAPI is unchanged; a list it gains takes this contract and documents it there.
+
+A client that needs a whole list (a picker, a cache of every tag) pages with `limit=500` until
+`offset + items.length >= total`.

@@ -7,7 +7,7 @@
 //! (`space_bindings`). A personal one is refused with `403`, and the database refuses it too
 //! (`ck_external_apps_space_only`).
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -20,7 +20,9 @@ use crate::server::state::AppState;
 
 use super::access::{self, Kind, ScopeView};
 use super::convert::parse_url;
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -111,26 +113,27 @@ fn space() -> ScopeKind {
     ScopeKind::Space
 }
 
-async fn list_views(
-    State(state): State<AppState>,
-    caller: Caller,
-) -> Result<Json<Vec<ExternalAppView>>, ApiError> {
-    if !crate::authz::can_read(&caller.principal, &Scope::Space) {
-        return Ok(Json(Vec::new()));
-    }
-    Ok(Json(
-        super::space_bindings::list_external_apps(&state).await?,
-    ))
+pub(crate) async fn list_visible(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<Tagged<ExternalAppView>>, ApiError> {
+    // Space-only: whoever cannot read the space sees an empty list.
+    let apps = if crate::authz::can_read(&caller.principal, &Scope::Space) {
+        super::space_bindings::list_external_apps(state).await?
+    } else {
+        Vec::new()
+    };
+    page_tagged(state, TagKind::ExternalApp, q, apps, |v| v.slug.clone()).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-) -> Result<Json<Vec<Tagged<ExternalAppView>>>, ApiError> {
-    let Json(views) = list_views(State(state.clone()), caller).await?;
-    Ok(Json(
-        tag_all(&state, TagKind::ExternalApp, views, |v| v.slug.clone()).await?,
-    ))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<ExternalAppView>>>, ApiError> {
+    let q = ListQuery::from_raw(&ExternalAppView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 async fn get_one(

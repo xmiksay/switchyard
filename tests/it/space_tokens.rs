@@ -73,8 +73,8 @@ async fn only_an_admin_mints_a_space_token_and_only_a_well_formed_one() -> Resul
             None,
         )
         .await;
-    assert_eq!(listed[0]["id"], json!(id));
-    assert_eq!(listed[0]["scope"], json!("space"));
+    assert_eq!(listed["items"][0]["id"], json!(id));
+    assert_eq!(listed["items"][0]["scope"], json!("space"));
     assert_eq!(
         w.json(
             Method::GET,

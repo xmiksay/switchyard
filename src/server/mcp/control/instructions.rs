@@ -92,7 +92,9 @@ change to its params, projection or the service it targets.
 A definition lives in your personal space (the default) or in the shared space. `*.create` \
 takes `scope` (`personal` | `space`); an `editor` or `admin` may write the space, and that write \
 is only a draft (a pending version) — an approver approves it in the UI; nothing here approves. \
-`*.list`/`*.get` show the space plus your own personal definitions. Slugs are unique across \
+`*.list`/`*.get` show the space plus your own personal definitions; a `*.list` answers one \
+page (`{items, total, offset, limit}`, 50 rows by default, at most 500) and takes `q`, `tag`, \
+`scope`, `version`, `sort`, `offset` and `limit` (see its input schema). Slugs are unique across \
 every scope, so a slug someone else already uses is refused. A definition references only \
 definitions (and scope variables) in its own scope.
 ";

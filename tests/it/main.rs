@@ -103,6 +103,8 @@ mod k8s_rest;
 mod k8s_support;
 mod label_guard;
 mod leader;
+mod list_query;
+mod list_query_mcp;
 mod mcp;
 mod mcp_authz;
 mod mcp_control_plane;

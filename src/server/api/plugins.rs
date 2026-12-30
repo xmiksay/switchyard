@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -24,6 +24,8 @@ use crate::plugin::{self, ApplyInput, PluginError, SecretInput, catalog};
 use crate::secret::Secret;
 use crate::server::state::AppState;
 
+use super::list_page::{self, Listed, tagged_keys};
+use super::list_query::{ListQuery, Page};
 use super::plugins_views::{self as views, PluginDetail, PluginSummary};
 use super::{ApiError, Caller};
 
@@ -54,9 +56,16 @@ fn parse(slug: &str) -> Result<Slug, ApiError> {
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-) -> Result<Json<Vec<PluginSummary>>, ApiError> {
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<PluginSummary>>, ApiError> {
     read(&caller)?;
-    Ok(Json(views::summaries(&state).await?))
+    let q = ListQuery::from_raw(&PluginSummary::SPEC, raw.as_deref())?;
+    let keep = tagged_keys(&state, crate::model::TagKind::Plugin, &q).await?;
+    let mut all = views::summaries(&state).await?;
+    if let Some(keep) = keep {
+        all.retain(|p| keep.contains(&p.slug));
+    }
+    Ok(Json(list_page::apply(&q, all)))
 }
 
 #[derive(Debug, Serialize)]

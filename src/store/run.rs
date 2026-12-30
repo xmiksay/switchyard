@@ -7,7 +7,7 @@ use chrono::{DateTime, Duration, Utc};
 use sea_orm::sea_query::{Alias, Expr, Func, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
+    EntityTrait, QueryFilter, QueryOrder, Set, Statement, TransactionTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -17,10 +17,8 @@ use crate::entity::{run_calls, runs};
 use super::run_codec::{
     caller_kind_to_str, channel_to_str, outcome_to_str, state_to_str, target_kind_to_str,
 };
-use super::run_rows::{
-    call_to_model, detail_to_model, insert_call, summary_to_model, without_inputs,
-};
-use super::{StoreError, db_err, in_scope};
+use super::run_rows::{call_to_model, detail_to_model, insert_call, without_inputs};
+use super::{StoreError, db_err};
 
 pub use super::run_types::{
     NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunChannel, RunDetail, RunFilter,
@@ -208,39 +206,6 @@ impl RunStore {
             .map(call_to_model)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Some((detail_to_model(row)?, calls)))
-    }
-
-    /// `server::api`'s `GET /api/runs`: an optional endpoint/status filter plus offset paging —
-    /// [`Self::list_for_endpoint`] alone can't express either, and neither is a rule this crate's
-    /// admin UI can do without once the run log has more than a page's worth of history.
-    pub async fn list(
-        &self,
-        visibility: &RunVisibility,
-        filter: &RunFilter,
-    ) -> Result<Vec<RunSummary>, StoreError> {
-        let mut query: Select<runs::Entity> =
-            runs::Entity::find().filter(visibility_cond(visibility));
-        if let Some(scope) = filter.scope {
-            query = query.filter(in_scope(runs::Column::OwnerId, scope));
-        }
-        if let Some(slug) = &filter.endpoint_slug {
-            query = query.filter(runs::Column::EndpointSlug.eq(slug.as_str()));
-        }
-        if let Some(status) = filter.status {
-            query = query.filter(runs::Column::Status.eq(state_to_str(status)));
-        }
-        if let Some(outcome) = filter.outcome {
-            query = query.filter(runs::Column::Outcome.eq(outcome_to_str(outcome)));
-        }
-        let rows = query
-            .order_by_desc(runs::Column::CreatedAt)
-            .limit(filter.limit)
-            .offset(filter.offset)
-            .into_partial_model()
-            .all(&self.db)
-            .await
-            .map_err(db_err("run::list"))?;
-        rows.into_iter().map(summary_to_model).collect()
     }
 
     /// Deletes `runs` older than `retention_days`, in batches of at most `batch_size` rows,

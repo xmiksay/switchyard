@@ -7,7 +7,7 @@
 //! so one macro writes both route sets — and the caller functions (`list_visible`, `get_visible`,
 //! `create_as`, `update_as`, `delete_as`) the MCP control plane shares (Fáze 12).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -17,10 +17,12 @@ use crate::model::{ObjectKind, Scope, ScopeKind, TagKind};
 use crate::server::state::AppState;
 use crate::versioning::content::Content;
 
-use super::access::{self, Kind, ScopeQuery, ScopeView};
+use super::access::{self, Kind, ScopeView};
 use super::convert::parse_slug;
 use super::dto::{AgentCreate, AgentView, SkillCreate, SkillView};
-use super::object_tags::{Tagged, tag_all, tag_one};
+use super::list_page::{Listed, page_tagged};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::validate_write::{PendingChange, validate_change};
 use super::{ApiError, Caller};
 
@@ -117,10 +119,10 @@ macro_rules! spec_routes {
             pub(crate) async fn list_visible(
                 state: &AppState,
                 caller: &Caller,
-                filter: Option<ScopeKind>,
-            ) -> Result<Vec<Tagged<$view>>, ApiError> {
+                q: &ListQuery,
+            ) -> Result<Page<Tagged<$view>>, ApiError> {
                 let mut out = Vec::new();
-                for scope in access::visible_scopes(state, caller, filter).await? {
+                for scope in access::visible_scopes(state, caller, q.scope_kind()).await? {
                     if scope.is_space() {
                         let all = super::super::space::shown_all(state, ObjectKind::$kind).await?;
                         out.extend(
@@ -137,7 +139,7 @@ macro_rules! spec_routes {
                         out.extend(all.iter().map(view));
                     }
                 }
-                tag_all(state, TagKind::$kind, out, |v| v.slug.clone()).await
+                page_tagged(state, TagKind::$kind, q, out, |v| v.slug.clone()).await
             }
 
             pub(crate) async fn get_visible(
@@ -223,9 +225,10 @@ macro_rules! spec_routes {
             pub(crate) async fn list(
                 State(state): State<AppState>,
                 caller: Caller,
-                Query(q): Query<ScopeQuery>,
-            ) -> Result<Json<Vec<Tagged<$view>>>, ApiError> {
-                Ok(Json(list_visible(&state, &caller, q.scope).await?))
+                RawQuery(raw): RawQuery,
+            ) -> Result<Json<Page<Tagged<$view>>>, ApiError> {
+                let q = ListQuery::from_raw(&<$view as Listed>::SPEC, raw.as_deref())?;
+                Ok(Json(list_visible(&state, &caller, &q).await?))
             }
 
             pub(crate) async fn get_one(

@@ -325,6 +325,11 @@ draft-only definition's when its draft is withdrawn, discarded or rejected
 statement; `store::tag_backing`). A list reads only its rows' tags (`TagStore::of_keys`). The "unchanged content" checks
 go through `versioning::content::same_content`, which ignores a pre-#53 version's `tags`.
 
+**Lists (#64)** filter, sort and page on the server under one contract (`api::list_query`,
+`api::list_page`; `/api`, `/api/v1`, MCP `*.list`): `q`, `tag` + `tag_mode=any|all`, `scope`,
+`version`, the SPA's #53 field facets, `sort`/`order`, `offset`/`limit` (50, ≤ 500) →
+`{items, total, offset, limit}`, applied after visibility only — [`lists.md`](../docs/lists.md).
+
 **Sharing is via packs.** Export/import is a CLI pair (`switchyard export --endpoint <slug>`,
 `import --space|--user <email|id> <pack>`) and an HTTP pair (`GET /api/endpoints/{slug}/pack`,
 `POST /api/packs/import?scope=`) over the same `pack::{export_endpoint,validate,import}`. A pack

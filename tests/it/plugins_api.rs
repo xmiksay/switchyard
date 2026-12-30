@@ -32,14 +32,14 @@ async fn members_read_and_only_an_admin_changes() -> Result<()> {
     let (_, member) = w.cookie(&["member"]).await?;
     let (status, list) = call(&w, Method::GET, "/api/plugins", &member, None).await;
     assert_eq!(status, StatusCode::OK);
-    let names: Vec<&str> = list
+    let names: Vec<&str> = list["items"]
         .as_array()
         .expect("a list")
         .iter()
         .filter_map(|p| p["slug"].as_str())
         .collect();
     assert_eq!(names, ["github", "gitlab", "slack", "telegram"]);
-    assert!(list[0]["installed"].is_null());
+    assert!(list["items"][0]["installed"].is_null());
     let (status, presets) = call(&w, Method::GET, "/api/plugins/presets", &member, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -105,7 +105,7 @@ async fn preview_install_detail_and_uninstall_never_show_the_token() -> Result<(
     assert_eq!(report["missing"], json!([]));
     let mut seen = vec![preview, report];
     let (_, list) = call(&w, Method::GET, "/api/plugins", &admin, None).await;
-    let github = list.as_array().expect("list")[0].clone();
+    let github = list["items"].as_array().expect("list")[0].clone();
     assert_eq!(github["installed"]["version"], "1.2.0");
     assert!(github["pending_changes"].as_u64().unwrap_or_default() > 0);
     seen.push(list);
@@ -124,7 +124,7 @@ async fn preview_install_detail_and_uninstall_never_show_the_token() -> Result<(
 
     // The approval screen labels every entry with the plugin.
     let (_, sets) = call(&w, Method::GET, "/api/changes", &admin, None).await;
-    let entries = sets[0]["entries"].as_array().expect("entries");
+    let entries = sets["items"][0]["entries"].as_array().expect("entries");
     assert!(
         entries
             .iter()

@@ -6,7 +6,7 @@
 //! ([`list_visible`]). A row carries its `tags` (#53; set by `PUT /api/object_tags/var/
 //! {space|personal}:NAME`).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
@@ -20,7 +20,9 @@ use crate::secret::Secret;
 use crate::server::state::AppState;
 
 use super::access::ScopeQuery;
-use super::object_tags::{Tagged, tag_keyed, tag_one};
+use super::list_page::{Listed, page_keyed};
+use super::list_query::{ListQuery, Page};
+use super::object_tags::{Tagged, tag_one};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -31,12 +33,12 @@ pub fn router() -> Router<AppState> {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct VarView {
-    name: String,
-    scope: ScopeKind,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    pub(crate) name: String,
+    pub(crate) scope: ScopeKind,
+    pub(crate) created_at: DateTime<Utc>,
+    pub(crate) updated_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    updated_by: Option<Uuid>,
+    pub(crate) updated_by: Option<Uuid>,
 }
 
 fn view(v: ScopeVar) -> VarView {
@@ -55,8 +57,9 @@ fn view(v: ScopeVar) -> VarView {
 pub(crate) async fn list_visible(
     state: &AppState,
     caller: &Caller,
-    filter: Option<ScopeKind>,
-) -> Result<Vec<Tagged<VarView>>, ApiError> {
+    q: &ListQuery,
+) -> Result<Page<Tagged<VarView>>, ApiError> {
+    let filter = q.scope_kind();
     let mut scopes = Vec::new();
     if filter != Some(ScopeKind::Personal) {
         scopes.push(Scope::Space);
@@ -82,15 +85,16 @@ pub(crate) async fn list_visible(
                 .map(|v| (var_key(&v.scope, &v.name), view(v))),
         );
     }
-    tag_keyed(state, TagKind::Var, out).await
+    page_keyed(state, TagKind::Var, q, out).await
 }
 
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
-    Query(q): Query<ScopeQuery>,
-) -> Result<Json<Vec<Tagged<VarView>>>, ApiError> {
-    Ok(Json(list_visible(&state, &caller, q.scope).await?))
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Page<Tagged<VarView>>>, ApiError> {
+    let q = ListQuery::from_raw(&VarView::SPEC, raw.as_deref())?;
+    Ok(Json(list_visible(&state, &caller, &q).await?))
 }
 
 /// The scope `?scope=` names, if the caller may write its variables; anything else is `404`

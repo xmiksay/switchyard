@@ -185,7 +185,7 @@ async fn reviewers_read_their_endpoints_runs_and_the_children_under_them() -> Re
     let (_, list) = w
         .json(Method::GET, "/api/runs", None, Some(&review_b), None)
         .await;
-    let ids: Vec<&str> = list
+    let ids: Vec<&str> = list["items"]
         .as_array()
         .map(|l| l.iter().filter_map(|r| r["id"].as_str()).collect())
         .unwrap_or_default();

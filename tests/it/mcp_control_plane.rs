@@ -111,7 +111,7 @@ async fn a_control_token_can_list_and_create_and_the_result_becomes_callable() -
         call_tool(1, "service.list", json!({})),
     )
     .await;
-    assert_eq!(tool_json(&list_before), json!([]));
+    assert_eq!(tool_json(&list_before)["items"], json!([]));
 
     let created = rpc(
         &h.router,
