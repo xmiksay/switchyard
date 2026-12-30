@@ -116,6 +116,7 @@ async fn list_tools_take_the_api_contract() -> Result<()> {
         "skill.list",
         "tag.list",
         "var.list",
+        "state.list",
         "run.list",
     ] {
         let (err, page) = call(&h, &token, tool, json!({"limit": 5})).await;

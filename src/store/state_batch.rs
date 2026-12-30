@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::model::{StateMode, StatePartition, StateWriteOutcome};
 
 use super::state::StateStore;
-use super::state_sql::{Guard, LIVE, address, lock_owner, stmt, version_of};
+use super::state_sql::{Guard, address, lock_owner, own_keys, stmt, version_of};
 use super::{StoreError, db_err};
 
 pub(super) struct Upsert<'a> {
@@ -36,24 +36,8 @@ pub(super) async fn write_in(
     if !u.guard.allows(old_version, live) {
         return Ok(StateWriteOutcome::VersionMismatch);
     }
-    if !live {
-        let count = txn
-            .query_one(stmt(
-                &format!(
-                    "SELECT count(*) AS n FROM state_entries WHERE owner_id IS NOT DISTINCT FROM $1 \
-                     AND layer IS NOT DISTINCT FROM $2 AND mode <> 'tombstone' AND {LIVE}"
-                ),
-                vec![owner.scope.owner_id().into(), owner.layer.into()],
-            ))
-            .await
-            .map_err(db_err(ctx))?;
-        let n: i64 = match count {
-            Some(r) => r.try_get("", "n").map_err(db_err(ctx))?,
-            None => 0,
-        };
-        if u64::try_from(n).unwrap_or(u64::MAX) >= u.max_keys {
-            return Ok(StateWriteOutcome::KeyLimit);
-        }
+    if !live && own_keys(txn, owner).await? >= u.max_keys {
+        return Ok(StateWriteOutcome::KeyLimit);
     }
     let row = txn
         .query_one(stmt(

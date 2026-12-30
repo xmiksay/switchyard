@@ -62,6 +62,9 @@ mod rejection;
 mod replay;
 pub(crate) mod runs;
 mod schedules;
+pub(crate) mod script_state;
+mod script_state_partitions;
+pub(crate) mod script_state_views;
 pub(crate) mod scripts;
 pub(crate) mod services;
 mod space;
@@ -98,6 +101,7 @@ pub fn router() -> Router<AppState> {
         .merge(agent_sessions::router())
         .merge(runners::router())
         .merge(vars::router())
+        .merge(script_state::router())
         .merge(runs_output::router())
         .merge(endpoints::router())
         .merge(tags::router())

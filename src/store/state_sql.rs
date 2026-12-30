@@ -123,6 +123,30 @@ pub(super) async fn version_of<C: ConnectionTrait>(
     }
 }
 
+/// The live keys a partition holds itself — what `SY_STATE_MAX_KEYS` counts: a layer counts its
+/// own rows only, never the scope's it reads through, nor its tombstones.
+pub(super) async fn own_keys<C: ConnectionTrait>(
+    conn: &C,
+    p: StatePartition,
+) -> Result<u64, StoreError> {
+    let ctx = "state::own_keys";
+    let row = conn
+        .query_one(stmt(
+            &format!(
+                "SELECT count(*) AS n FROM state_entries WHERE owner_id IS NOT DISTINCT FROM $1 \
+                 AND layer IS NOT DISTINCT FROM $2 AND mode <> 'tombstone' AND {LIVE}"
+            ),
+            vec![p.scope.owner_id().into(), p.layer.into()],
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    let n: i64 = match row {
+        Some(r) => r.try_get("", "n").map_err(db_err(ctx))?,
+        None => 0,
+    };
+    Ok(u64::try_from(n).unwrap_or(u64::MAX))
+}
+
 pub(super) fn hash_secret(plain: &str) -> Result<String, StoreError> {
     Argon2::default()
         .hash_password(plain.as_bytes())

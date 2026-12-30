@@ -53,8 +53,8 @@ pub use service::Service;
 pub use setup::{CheckoutStep, GitRef, RunStep, SetupStep, StateDecl};
 pub use slug::{Slug, SlugError};
 pub use state::{
-    StateCompareOutcome, StateEntry, StateLimits, StateMode, StatePartition, StateWrite,
-    StateWriteOutcome,
+    StateChangeOp, StateCompareOutcome, StateEntry, StateLimits, StateMode, StatePartition,
+    StateRow, StateWrite, StateWriteOutcome,
 };
 pub use tag::{TagColor, TagColorError, TagDef, TagKind, var_key};
 pub use trigger::{HookDef, HookLimits, Preset, ScheduleDef, TriggerKind, TriggerTarget, Verify};

@@ -232,6 +232,23 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   next page exists and shows "a–b of total"); the endpoint and status selects and the prev/next
   buttons only navigate, each a `router.push` (a filter change goes back to offset 0). It has no
   text box, so nothing there is a `router.replace`.
+- **Script state is browsed per partition and edited at the version it was read** (#81,
+  [`scripting.md`](scripting.md#browsing-and-editing-state-issue-81)). `views/StateView` (nav
+  "state") picks a partition from `GET /api/state/partitions` — space, "personal (yours)", and each
+  draft layer labelled by the object it drafts and its author (`lib/state::partitionLabel`) — kept
+  in the URL as `?partition=` (left out for `space`; picking another one drops the filter, since
+  namespaces differ). `components/state/StateKeyList` (keyed by partition) is a #64 list: `q`, the
+  `namespace` facet (offered from the shown page), `mode`, and `origin` in a draft layer, plus a
+  sort select (`sort`, `order` in the URL, `lib/state::sortFromQuery`; a sort change goes back to
+  the first page); an inherited key is marked. A row opens `views/StateEntryView`
+  (`/state/entry?partition=&namespace=&key=` — free text, so never path segments): metadata, the
+  value in `DataViewer` (a `value` entry only; a `hash` entry shows that it is never shown) and,
+  only where the partition is `writable`, `components/state/StateEntryEdit` — the value in
+  `CodeEditor` (YAML or JSON), or "replace secret" (a password field, cleared once sent) for a
+  `hash` entry, the TTL (no expiry / an amount of a unit, `PATCH`) and delete (`ConfirmButton`).
+  Every edit sends `expected_version` = the version the page loaded; a `409` shows "changed
+  meanwhile — reload" instead of the server's text, and reload resets the forms. "add key"
+  (`StateNewKeyForm`) sends `expected_version: 0`, so an existing key is refused, not overwritten.
 - **A write body is built field by field where the server refuses unknown fields**
   (`deny_unknown_fields`: instances, authorizations, external apps, variables, plugin apply): a
   form never spreads a fetched view (with its `slug`, `scope`, `tags`, `broken`, …) into the body —

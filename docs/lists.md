@@ -101,6 +101,7 @@ Sort fields marked *default* (with the default order).
 | tags (`/api/tags`, `tag.list`) — no `tag` | slug, name, description | `colour` (own\|default) | `slug` *asc*, `name` |
 | MCP grants (`/api/grants`) — no `tag` | client name, grant id | `kind` (`mcp`, the only one), `client` (`unknown client` without a name), `refreshed` (refreshed\|never) | `created_at` *desc*, `last_refreshed_at`, `client` |
 | change sets (`/api/changes`) — no `tag` | every entry's slug and kind | `kind` (object kinds; re-pinned dependents left out), `change` (created\|modified\|deleted\|repinned), `author` (a user id or `none`), `plugin` (a plugin slug or `none`); a set matches a value when any entry carries it | `updated_at` (its newest entry) *desc* |
+| script state (`/api/state`, `state.list`, #81) — no `tag`; `partition` (`space` default \| `personal` \| `draft:<version id>`, one value) picks the rows first | namespace, key | `namespace`, `mode` (value\|hash), `origin` (own\|inherited) | `namespace` *asc* (then key), `key`, `updated_at`, `expires_at`, `version` |
 | runs (`/api/runs`, `run.list`) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own), `endpoint`, `status`, `outcome` | `created_at` *desc* |
 
 A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes any value;
@@ -113,6 +114,7 @@ A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes 
 - **Hook deliveries** (`/api/hooks/{slug}/deliveries?limit=`) and **agent sessions**
   (`/api/agents/{slug}/sessions?limit=`) are newest-first histories with a `limit` only, not
   filtered lists; they keep their bare arrays.
+- **`GET /api/state/partitions`** (#81) is the partition picker's short list, `{max_keys, partitions}`.
 - **`/api/plugins/presets`**, **`/api/versions/{kind}/{slug}`** (one object's history) and a
   change set's detail are not lists of objects.
 - **`/api/v1`** has no list route today (only `runs/{id}`, agents, sessions and tool calls), so

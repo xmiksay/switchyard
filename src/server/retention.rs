@@ -1,5 +1,5 @@
-//! Background data-retention sweep: deletes `runs`, finished hook deliveries and schedule
-//! firings older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
+//! Background data-retention sweep: deletes `runs`, finished hook deliveries, schedule
+//! firings and the audit of human state changes (`state_changes`) older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
 //! automatically, see `RunStore::purge_expired`'s own doc) and purges
 //! expired `sessions` and their grants via `SessionStore::purge_expired`, orphaned `session`
 //! grants via `SessionStore::purge_orphaned_grants`, and expired script state entries via
@@ -112,7 +112,8 @@ pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
     }
 }
 
-/// Deletes finished hook deliveries and schedule firings older than `days` (`0`: keep). A
+/// Deletes finished hook deliveries, schedule firings and the audit rows of human state changes
+/// (`state_changes`, issue #81) older than `days` (`0`: keep). A
 /// delivery's id dedupe ends with it, its body fingerprint does not (`hook_seen_bodies`, kept by
 /// `DeliveryStore::purge`); an `hmac` preset with a timestamp refuses an old replay by its window.
 async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
@@ -139,6 +140,14 @@ async fn sweep_triggers(db: &DatabaseConnection, days: u32) {
         Ok(deleted) => tracing::info!(deleted, "retention: purged schedule firings"),
         Err(e) => {
             tracing::error!(error = %e, "retention: failed to purge schedule firings");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
+    }
+    match StateStore::new(db.clone()).purge_changes(before).await {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged state change audit rows"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge state change audit rows");
             crate::observe::sweep_error(crate::observe::Sweep::Retention);
         }
     }

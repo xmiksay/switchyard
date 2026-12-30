@@ -66,6 +66,7 @@ mod service_token_space;
 mod session;
 mod spec_rows;
 mod state;
+mod state_admin;
 mod state_batch;
 mod state_sql;
 mod stores;
@@ -120,6 +121,7 @@ pub use service_token::{
 };
 pub use session::{SessionStore, SessionUser};
 pub use state::StateStore;
+pub use state_admin::StateEdit;
 pub use state_batch::{BatchOutcome, BatchWrite};
 pub use stores::Stores;
 pub use tag::TagStore;

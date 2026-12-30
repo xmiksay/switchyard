@@ -29,6 +29,9 @@
 //! request timeout), then answers `pending`. Their secrets are scope variables named in `vars`:
 //! `var.list` shows names only, and no tool sets a value.
 //!
+//! **Script state (issue #81)**: `state.list|get|set|delete` browse and edit what scripts stored,
+//! with `/api/state`'s rights; a `hash` entry's value is never shown.
+//!
 //! Module layout: [`schema`] (shared `inputSchema` fragments), [`support`] (arg parsing +
 //! [`crate::server::error::ApiError`]-to-[`ToolOutcome`] rendering), [`registry`] (the static
 //! tool descriptor list), then one file per resource — each owns both its tool descriptors and
@@ -47,6 +50,7 @@ mod registry;
 mod runs;
 mod schema;
 mod schema_exec;
+mod script_state;
 mod scripts;
 mod services;
 mod skills;
@@ -168,6 +172,9 @@ async fn dispatch(
         return Some(o);
     }
     if let Some(o) = tags::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = script_state::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
     runs::dispatch(state, caller, name, args).await

@@ -252,8 +252,44 @@ bytes. A refusal is an `Err` with one of these kinds: `invalid_argument`, `value
 `key_limit`, `compare_limit`, `budget_exceeded`, `hash_not_readable`, `not_hash`,
 `state_unavailable` (no database behind the run — unit tests only), `internal`.
 
-State is data, not a definition: it is neither versioned nor part of a pack. There is no UI or API
-for it yet; it arrives with the roles of Fáze 2.
+State is data, not a definition: it is neither versioned nor part of a pack.
+
+### Browsing and editing state (issue #81)
+
+A person reads and fixes what scripts stored through `/api/state` (the SPA's session) and the MCP
+control plane's `state.list` / `state.get` / `state.set` / `state.delete`, with the same rights:
+
+| Partition (`partition=`) | Who reads | Who changes |
+|---|---|---|
+| `space` (default) | every `member` | `admin` |
+| `personal` — the caller's own | its owner | its owner |
+| `draft:<version id>` — a pending version's draft layer | every `member` | the draft's author, `admin` |
+
+Nobody names another user's personal partition — an `admin` does not read it either; a partition
+the caller may not read (or a version that is not pending) is `404` (MCP: a "not found" tool
+error). Reading a space partition a caller may not change is `403` on a write.
+
+| Route | Does |
+|---|---|
+| `GET /api/state/partitions` | `{max_keys, partitions: [{partition, kind: space\|personal\|draft, keys, writable, version_id?, object_kind?, slug?, author?}]}` — draft layers listed: every pending version holding layer rows, plus every pending script and command. Not paged. |
+| `GET /api/state?partition=…` | One partition's keys under the [list contract](lists.md): `{items: [{namespace, key, mode, version, expires_at, updated_at, inherited}], total, offset, limit}` — never a value. `inherited`: a draft layer's read-through entry of the space. |
+| `GET /api/state/entry?partition=…&namespace=…&key=…` | One entry: the row above plus `partition` and, for a `value` entry only, `value`. |
+| `PUT /api/state/entry?…` | Body `{"value": <JSON>}` or `{"hash": "<plaintext>"}` (stored as argon2id), optional `ttl_ms` (absent: keep the entry's expiry; `null`: none; else 1 ms – 100 years) and `expected_version` (compare-and-swap; `0`: only if absent). Answers the entry. |
+| `PATCH /api/state/entry?…` | Body `{"ttl_ms": <ms> \| null}`, optional `expected_version`: re-times the entry, keeping its value (a `hash` entry its hash). |
+| `DELETE /api/state/entry?…` | `204`; in a draft layer the key is hidden from the layer only. |
+
+A **`hash` entry never shows its value** — not in a list, a read, a write's answer, an error or the
+audit; it can only be replaced or deleted. Writes are checked like a script's (`422`: name
+lengths, `SY_STATE_MAX_VALUE_BYTES`, the TTL range, `SY_STATE_MAX_KEYS`); a stale
+`expected_version` is `409`. Every human write gives the entry a new version through the same
+locked path a script's `state_set` takes, so a running script's `state_cas` with the version it
+read before fails. In a draft layer, a write or re-time of an entry read through from the space
+copies it into the layer — the space's state never changes.
+
+**Audit.** Every human change is a row of `state_changes`, written in the change's own
+transaction: who (`actor_id`), when, the partition, namespace, key, operation (`set`, `delete`,
+`ttl`), mode and new version — never the value. A script's own writes are not in it (its run is
+its record). Rows older than `SY_RETENTION_DAYS` are purged.
 
 ## Time: `execution_start()` vs. `now()`
 

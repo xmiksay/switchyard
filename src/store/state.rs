@@ -25,6 +25,7 @@ use crate::model::{
     StateCompareOutcome, StateEntry, StateMode, StatePartition, StateWrite, StateWriteOutcome,
 };
 
+use super::state_admin::{Audit, record};
 use super::state_sql::{
     EFFECTIVE, Guard, LIVE, TOMBSTONE, address, entry_from_row, hash_secret, lock_owner,
     parse_mode, stmt, verify, version_of,
@@ -78,6 +79,7 @@ impl StateStore {
             ttl_ms,
             max_keys,
             Guard::Always,
+            None,
         )
         .await
     }
@@ -96,8 +98,17 @@ impl StateStore {
         max_keys: u64,
     ) -> Result<StateWriteOutcome, StoreError> {
         let guard = Guard::Expect(expected_version);
-        self.write(owner.into(), namespace, key, write, ttl_ms, max_keys, guard)
-            .await
+        self.write(
+            owner.into(),
+            namespace,
+            key,
+            write,
+            ttl_ms,
+            max_keys,
+            guard,
+            None,
+        )
+        .await
     }
 
     /// Removes the entry (live or expired) — in a layer, hides it with a tombstone. `true` when
@@ -108,7 +119,17 @@ impl StateStore {
         namespace: &str,
         key: &str,
     ) -> Result<bool, StoreError> {
-        let part = part.into();
+        self.delete_with(part.into(), namespace, key, None).await
+    }
+
+    /// [`Self::delete`], recording a person's deletion of a live entry in the same transaction.
+    pub(super) async fn delete_with(
+        &self,
+        part: StatePartition,
+        namespace: &str,
+        key: &str,
+        audit: Option<Audit>,
+    ) -> Result<bool, StoreError> {
         let ctx = "state::delete";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, part.scope, ctx).await?;
@@ -129,6 +150,9 @@ impl StateStore {
             ))
             .await
             .map_err(db_err(ctx))?;
+            if live && let Some(a) = audit {
+                record(&txn, part, namespace, key, a, None).await?;
+            }
             txn.commit().await.map_err(db_err(ctx))?;
             return Ok(live);
         }
@@ -148,6 +172,11 @@ impl StateStore {
             Some(r) => r.try_get("", "live").map_err(db_err(ctx))?,
             None => 0,
         };
+        if live > 0
+            && let Some(a) = audit
+        {
+            record(&txn, part, namespace, key, a, None).await?;
+        }
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(live > 0)
     }
@@ -205,8 +234,10 @@ impl StateStore {
         Ok(res.rows_affected())
     }
 
+    /// The one write path of `set`, `cas` and a person's edit (`audit`: recorded in the write's
+    /// transaction, so no change goes unlogged and no log names a change that did not happen).
     #[allow(clippy::too_many_arguments)]
-    async fn write(
+    pub(super) async fn write(
         &self,
         owner: StatePartition,
         namespace: &str,
@@ -215,6 +246,7 @@ impl StateStore {
         ttl_ms: Option<i64>,
         max_keys: u64,
         guard: Guard,
+        audit: Option<Audit>,
     ) -> Result<StateWriteOutcome, StoreError> {
         let mode = write.mode();
         let (value, hash) = match write {
@@ -254,7 +286,11 @@ impl StateStore {
             },
         )
         .await?;
-        if let StateWriteOutcome::Written(_) = row {
+        if let StateWriteOutcome::Written(version) = row {
+            if let Some(a) = audit {
+                let at = (mode, version);
+                record(&txn, owner, namespace, key, a, Some(at)).await?;
+            }
             txn.commit().await.map_err(db_err(ctx))?;
         }
         Ok(row)

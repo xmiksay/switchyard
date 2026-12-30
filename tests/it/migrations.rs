@@ -46,6 +46,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "run_calls",
     "service_token_endpoints",
     "state_entries",
+    "state_changes",
     "commands",
     "command_params",
     "script_commands",

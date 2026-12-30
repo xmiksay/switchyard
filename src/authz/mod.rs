@@ -11,6 +11,9 @@
 //! - **Personal objects:** the owner does everything and claims never apply. `admin` may read
 //!   another user's metadata and runs (never secrets, never write, never call); every other
 //!   caller is told the object does not exist.
+//! - **Script state** a person browses ([`can_read_state`], issue #81): the space's every
+//!   member reads and `admin` writes; a personal partition is its owner's alone (no `admin`
+//!   read); a draft layer is read like the draft and written by its author and `admin`.
 //! - **The CLI** (no user) may do everything: it already holds the database and every key.
 //!
 //! The account gate (`member`, `disabled_at`, snapshot TTL) is not here: it runs before a
@@ -23,6 +26,7 @@ mod perms;
 mod plugins;
 mod runners;
 pub mod scope_rules;
+mod state;
 mod tags;
 mod triggers;
 mod vars;
@@ -39,6 +43,7 @@ pub use expiry::lists_expiry;
 pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};
 pub use runners::{can_manage_runner, can_read_runner, sees_token_prefix};
+pub use state::{StateRealm, can_read_state, can_write_state};
 pub use tags::{TagRule, can_manage_tags, can_tag};
 pub use triggers::{can_manage_trigger, can_read_trigger};
 pub use vars::{can_read_vars, can_write_vars};

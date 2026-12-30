@@ -3,6 +3,7 @@
 //! per entry for compare-and-swap, and two modes — `value` (readable JSON) and `hash` (an argon2id
 //! hash that can only be written and compared, never read back).
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -112,6 +113,40 @@ impl Default for StateLimits {
             max_value_bytes: 64 * 1024,
             max_keys: 10_000,
             max_compares: 10,
+        }
+    }
+}
+
+/// One entry as a person browsing state sees it (issue #81): its address, metadata and — only
+/// for a `value` entry read by itself — its value. A `hash` entry's `value` is always `None`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StateRow {
+    pub namespace: String,
+    pub key: String,
+    pub mode: StateMode,
+    pub value: Option<Value>,
+    pub version: i64,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+    /// In a draft layer: the entry is the scope's, read through (the layer holds no row of its
+    /// own for it). Always `false` outside a layer.
+    pub inherited: bool,
+}
+
+/// What a person did to an entry — the `op` of its audit row (`state_changes`, m0024).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateChangeOp {
+    Set,
+    Delete,
+    Ttl,
+}
+
+impl StateChangeOp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Set => "set",
+            Self::Delete => "delete",
+            Self::Ttl => "ttl",
         }
     }
 }
