@@ -45,6 +45,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
     items: [
       { to: "/changes", label: "changes" },
       { to: "/runs", label: "runs" },
+      { to: "/state", label: "state" },
     ],
   },
   {

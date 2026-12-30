@@ -98,6 +98,7 @@ export const api = {
   get: <T>(path: string, opts?: ReadOpts): Promise<T> => request<T>("GET", path, undefined, opts),
   post: <T>(path: string, body?: unknown): Promise<T> => request<T>("POST", path, body),
   put: <T>(path: string, body?: unknown): Promise<T> => request<T>("PUT", path, body),
+  patch: <T>(path: string, body?: unknown): Promise<T> => request<T>("PATCH", path, body),
   delete: <T = void>(path: string): Promise<T> => request<T>("DELETE", path),
 };
 
