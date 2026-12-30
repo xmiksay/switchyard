@@ -11,11 +11,13 @@
 //!   only if absent).
 //! - `PATCH /api/state/entry` — `{ttl_ms}`, required (`null`: no expiry), `expected_version`
 //!   optional.
-//! - `DELETE /api/state/entry` — `204`; `expected_version` (query parameter, optional) makes it a
-//!   compare-and-delete.
+//! - `DELETE /api/state/entry` — `204`; `expected_version` (query parameter, optional, `≥ 1`)
+//!   makes it a compare-and-delete; a missing key is `404` whatever it says.
 //!
-//! A stale `expected_version` is `409`, a negative one `422`. An entry comes back with
-//! `writable` (the caller may change its partition). An edit of a draft layer whose version was
+//! A stale `expected_version` is `409`, a negative one (or a delete's `0`) `422`. Every route
+//! refuses an unknown query parameter (`400`, like the list contract) or body field (`422`): a
+//! misspelled `partition` must never fall back to the space. An entry comes back with `writable`
+//! (the caller may change its partition). An edit of a draft layer whose version was
 //! decided meanwhile is `404`, like a missing partition.
 //!
 //! Rights are [`crate::authz::can_read_state`] / `can_write_state`; every write goes through the
@@ -26,7 +28,6 @@ use axum::extract::{Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::model::{StateDeleteOutcome, StateTtl, StateWrite, StateWriteOutcome};
@@ -36,6 +37,8 @@ use crate::store::StateEdit;
 
 use super::list_page::{Listed, apply};
 use super::list_query::{ListQuery, Page};
+use super::script_state_args::NoParams;
+pub(crate) use super::script_state_args::{EntryAddr, StateDelete, StateRetime, StateSet, present};
 use super::script_state_partitions::partitions_as;
 use super::script_state_views::{
     PartitionsView, Resolved, StateEntryView, StateKeyView, edit_err, resolve,
@@ -50,54 +53,6 @@ pub fn router() -> Router<AppState> {
             "/state/entry",
             get(get_entry).put(set).patch(retime).delete(remove),
         )
-}
-
-/// An entry's address.
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct EntryAddr {
-    #[serde(default)]
-    pub partition: Option<String>,
-    pub namespace: String,
-    pub key: String,
-}
-
-/// A present JSON `null` is `Some(Null)` / `Some(None)`, not "absent".
-pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
-}
-
-/// `PUT /api/state/entry`'s body.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct StateSet {
-    #[serde(default, deserialize_with = "present")]
-    pub value: Option<Value>,
-    #[serde(default)]
-    pub hash: Option<String>,
-    #[serde(default, deserialize_with = "present")]
-    pub ttl_ms: Option<Option<i64>>,
-    #[serde(default)]
-    pub expected_version: Option<i64>,
-}
-
-/// `PATCH /api/state/entry`'s body. `ttl_ms` is required: absent is refused, not read as
-/// "no expiry".
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct StateRetime {
-    #[serde(default, deserialize_with = "present")]
-    pub ttl_ms: Option<Option<i64>>,
-    #[serde(default)]
-    pub expected_version: Option<i64>,
-}
-
-/// `DELETE /api/state/entry`'s guard, a query parameter beside the address.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub(crate) struct StateDelete {
-    #[serde(default)]
-    pub expected_version: Option<i64>,
 }
 
 fn entry_missing(a: &EntryAddr) -> ApiError {
@@ -283,16 +238,22 @@ pub(crate) async fn retime_as(
 pub(crate) async fn delete_as(
     state: &AppState,
     caller: &Caller,
-    a: &EntryAddr,
-    guard: StateDelete,
+    d: &StateDelete,
 ) -> Result<(), ApiError> {
+    let a = &d.addr();
     let r = resolve(state, caller, a.partition.as_deref()).await?;
     r.check_writable(caller)?;
-    check_expected(guard.expected_version)?;
+    check_expected(d.expected_version)?;
+    if d.expected_version == Some(0) {
+        return Err(ApiError::Unprocessable(vec![
+            "expected_version 0 (only if absent) means nothing for a delete; give the entry's version"
+                .into(),
+        ]));
+    }
     let out = state
         .stores()
         .state()
-        .delete_by(edit(caller, &r, a), guard.expected_version)
+        .delete_by(edit(caller, &r, a), d.expected_version)
         .await
         .map_err(edit_err(&r))?;
     match out {
@@ -314,6 +275,7 @@ async fn list(
 async fn partitions(
     State(state): State<AppState>,
     caller: Caller,
+    Query(NoParams {}): Query<NoParams>,
 ) -> Result<Json<PartitionsView>, ApiError> {
     Ok(Json(partitions_as(&state, &caller).await?))
 }
@@ -347,28 +309,8 @@ async fn retime(
 async fn remove(
     State(state): State<AppState>,
     caller: Caller,
-    Query(a): Query<EntryAddr>,
-    Query(guard): Query<StateDelete>,
+    Query(d): Query<StateDelete>,
 ) -> Result<StatusCode, ApiError> {
-    delete_as(&state, &caller, &a, guard).await?;
+    delete_as(&state, &caller, &d).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_retime_tells_an_absent_ttl_from_a_null_one() {
-        let parse = |v: Value| serde_json::from_value::<StateRetime>(v).map(|r| r.ttl_ms);
-        assert_eq!(parse(serde_json::json!({})).ok(), Some(None));
-        assert_eq!(
-            parse(serde_json::json!({"ttl_ms": null})).ok(),
-            Some(Some(None))
-        );
-        assert_eq!(
-            parse(serde_json::json!({"ttl_ms": 5})).ok(),
-            Some(Some(Some(5)))
-        );
-    }
 }

@@ -13,7 +13,7 @@
 //!   caller is told the object does not exist.
 //! - **Script state** a person browses ([`can_read_state`], issue #81): the space's every
 //!   member reads and `admin` writes; a personal partition is its owner's alone (no `admin`
-//!   read); a draft layer is read like the draft and written by its author and `admin`.
+//!   read); a draft layer is its draft's author's and `admin`'s alone, to read and to write.
 //! - **The CLI** (no user) may do everything: it already holds the database and every key.
 //!
 //! The account gate (`member`, `disabled_at`, snapshot TTL) is not here: it runs before a

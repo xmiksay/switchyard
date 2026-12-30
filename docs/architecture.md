@@ -313,7 +313,7 @@ draft run read through to the space's state while its writes and deletions (`tom
 in the layer, across runs of the same version, until the version is decided.
 
 **People browse and edit state** (issue #81) through `/api/state` and the control plane's
-`state.list|get|set|ttl|delete` (`server::api::script_state`, `script_state_views`,
+`state.list|get|set|ttl|delete` (`server::api::script_state`, `script_state_views`, `script_state_args`,
 `script_state_partitions`; `store::state_admin`, `state_layers`). A partition is named `space`, `personal` (the
 caller's own) or `draft:<version id>`; `authz::can_read_state` / `can_write_state` decide it (space:
 members read, `admin` writes; personal: the owner only, no `admin` read; a draft layer: the

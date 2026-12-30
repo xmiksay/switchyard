@@ -48,17 +48,6 @@ struct TtlArgs {
     expected_version: Option<i64>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeleteArgs {
-    #[serde(default)]
-    partition: Option<String>,
-    namespace: String,
-    key: String,
-    #[serde(default)]
-    expected_version: Option<i64>,
-}
-
 const PARTITION: &str = "space (default), personal (your own) or draft:<version id> (a pending \
     version's draft layer).";
 
@@ -138,7 +127,7 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "state.delete",
             "description": "Delete one state entry (in a draft layer: hide it from the layer).",
-            "inputSchema": address(&[("expected_version", expected_version("delete"))])
+            "inputSchema": address(&[("expected_version", json!({"type": "integer",                 "minimum": 1, "description": "Compare-and-delete: only if the entry's version                 is this."}))])
         }),
     ]
 }
@@ -190,22 +179,12 @@ pub(super) async fn dispatch(
             }
             Err(o) => o,
         },
-        "state.delete" => match parse_args::<DeleteArgs>(args) {
-            Ok(d) => {
-                let a = EntryAddr {
-                    partition: d.partition,
-                    namespace: d.namespace,
-                    key: d.key,
-                };
-                let guard = StateDelete {
-                    expected_version: d.expected_version,
-                };
-                outcome_of(
-                    script_state::delete_as(state, caller, &a, guard)
-                        .await
-                        .map(|()| json!({"deleted": true})),
-                )
-            }
+        "state.delete" => match parse_args::<StateDelete>(args) {
+            Ok(d) => outcome_of(
+                script_state::delete_as(state, caller, &d)
+                    .await
+                    .map(|()| json!({"deleted": true})),
+            ),
             Err(o) => o,
         },
         _ => return None,

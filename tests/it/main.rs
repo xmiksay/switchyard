@@ -175,6 +175,7 @@ mod state_api_layers;
 mod state_layer;
 mod state_mcp;
 mod state_store;
+mod state_strict;
 mod store;
 mod store_api_call_description;
 mod store_oidc_identity;

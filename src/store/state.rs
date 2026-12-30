@@ -148,6 +148,10 @@ impl StateStore {
         }
         if let Some(e) = expected {
             let (version, live) = version_of(&txn, part, namespace, key).await?;
+            // A missing key is `Missing` whatever the guard says: nothing to compare against.
+            if !live {
+                return Ok(StateDeleteOutcome::Missing);
+            }
             if !Guard::Expect(e).allows(version, live) {
                 return Ok(StateDeleteOutcome::VersionMismatch);
             }
