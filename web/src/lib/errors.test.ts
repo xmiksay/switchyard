@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { ErrorEventItem, ErrorStateItem } from "@/api";
-import { CODE_LABELS, codeTone, eventContext, eventLinks, STATE_CODES, stateLink, STATE_KINDS } from "./errors";
+import {
+  BADGE_KINDS,
+  badgeLink,
+  badgeTitle,
+  CODE_LABELS,
+  codeTone,
+  eventContext,
+  eventLinks,
+  EVENT_TARGETS,
+  noErrors,
+  STATE_CODES,
+  stateLink,
+  STATE_KINDS,
+} from "./errors";
 
 const state = (kind: ErrorStateItem["kind"]): ErrorStateItem => ({
   kind,
@@ -60,5 +73,16 @@ describe("errors", () => {
     expect(eventContext(event({ channel: "test" }))).toBe("test");
     expect(eventContext(event({ kind: "delivery", event_type: "issues" }))).toBe("issues");
     expect(eventContext(event({ kind: "firing" }))).toBe("");
+  });
+
+  it("start every badge kind at zero; the target facet leaves out the kinds that never fail an event", () => {
+    expect(noErrors()).toEqual({ kinds: Object.fromEntries(BADGE_KINDS.map((k) => [k, { state: 0, events: 0 }])), state: 0, events: 0 });
+    expect(BADGE_KINDS.filter((k) => !EVENT_TARGETS.includes(k))).toEqual(["instance", "runner"]);
+  });
+
+  it("link a badge to its kind's failures, or to what is broken when nothing failed", () => {
+    expect(badgeLink("script", { state: 1, events: 2 })).toEqual({ path: "/errors/events", query: { target: "script" } });
+    expect(badgeLink("runner", { state: 1, events: 0 })).toEqual({ path: "/errors/state", query: { kind: "runner" } });
+    expect(badgeTitle({ state: 1, events: 2 })).toBe("1 broken, 2 failed");
   });
 });

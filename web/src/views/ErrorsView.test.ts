@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { errorsApi, tagsApi } from "@/api";
 import type { ErrorEventItem, ErrorStateItem } from "@/api";
+import { errorCounts } from "@/test/errorCounts";
 import ErrorsView from "./ErrorsView.vue";
 import ErrorsStateView from "./ErrorsStateView.vue";
 import ErrorsEventsView from "./ErrorsEventsView.vue";
@@ -37,7 +38,7 @@ const page = <T>(items: T[]) => ({ items, total: items.length, offset: 0, limit:
 
 async function mountAt(url: string, state: ErrorStateItem[] = [], events: ErrorEventItem[] = []) {
   vi.spyOn(tagsApi, "list").mockResolvedValue([{ slug: "prod", name: "prod", description: "", color: null }]);
-  const count = vi.spyOn(errorsApi, "count").mockResolvedValue({ state: state.length, events: events.length });
+  const count = vi.spyOn(errorsApi, "count").mockResolvedValue(errorCounts(state.length, events.length));
   const stateRead = vi.spyOn(errorsApi, "state").mockResolvedValue(page(state));
   const eventsRead = vi.spyOn(errorsApi, "events").mockResolvedValue(page(events));
   const stub = { template: "<div />" };
@@ -134,9 +135,9 @@ describe("Errors › events", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("sends the URL's filter and page, never a tag", async () => {
-    const { eventsRead } = await mountAt("/errors/events?q=sync&tag=prod&kind=run&kind=firing&scope=personal&status=missed&order=asc&offset=50");
+    const { eventsRead } = await mountAt("/errors/events?q=sync&tag=prod&kind=run&kind=firing&target=script&target=hook&scope=personal&status=missed&order=asc&offset=50");
     expect(eventsRead).toHaveBeenLastCalledWith(
-      { q: "sync", kind: ["run", "firing"], scope: ["personal"], status: ["missed"], order: "asc", offset: "50" },
+      { q: "sync", kind: ["run", "firing"], target: ["script", "hook"], scope: ["personal"], status: ["missed"], order: "asc", offset: "50" },
       expect.anything(),
     );
   });
@@ -160,5 +161,15 @@ describe("Errors › events", () => {
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ order: "asc" });
     expect(eventsRead).toHaveBeenLastCalledWith({ order: "asc" }, expect.anything());
+  });
+
+  it("offers the target facet over the kinds that fail events, and filters by it", async () => {
+    const { w, router, eventsRead } = await mountAt("/errors/events?offset=50", [], [failed({})]);
+    const group = w.find("[role='group'][aria-label='target']");
+    expect(group.findAll("button").map((b) => b.text())).toEqual(["endpoint", "script", "command", "agent", "hook", "schedule"]);
+    await group.findAll("button").find((b) => b.text() === "script")!.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ target: "script" });
+    expect(eventsRead).toHaveBeenLastCalledWith({ target: ["script"] }, expect.anything());
   });
 });

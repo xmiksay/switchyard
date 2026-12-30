@@ -104,7 +104,7 @@ Sort fields marked *default* (with the default order).
 | script state (`/api/state`, `state.list`, #81) — no `tag`; `partition` (`space` default \| `personal` \| `draft:<version id>`, one value) picks the rows first | namespace, key | `namespace`, `mode` (value\|hash), `origin` (own\|inherited) | `namespace` *asc* (then key), `key`, `updated_at`, `expires_at`, `version` |
 | runs (`/api/runs`, `run.list`) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own), `endpoint`, `status`, `outcome` | `created_at` *desc* |
 | broken state (`/api/errors/state`, #67) — `tag` per object kind | kind, name, code, message | `kind` (endpoint\|command\|agent\|instance\|hook\|schedule\|runner), `scope`, `code` (plan_failed\|service_deleted\|trigger_problems\|offline\|token_expired) | `kind` *asc* (then name), `name`, `since` |
-| failures (`/api/errors/events`, #67) — no `tag`; one `UNION ALL` paged in SQL | a run's endpoint, target, tool, status and error kinds/messages; a firing's schedule, status, error; a delivery's hook, status, error, event type, delivery id | `kind` (run\|firing\|delivery), `scope`, `status` (failed\|timed_out\|interrupted\|expired\|refused\|missed) | `at` *desc* |
+| failures (`/api/errors/events`, #67) — no `tag`; one `UNION ALL` paged in SQL | a run's endpoint, target, tool, status and error kinds/messages; a firing's schedule, status, error; a delivery's hook, status, error, event type, delivery id | `kind` (run\|firing\|delivery), `scope`, `status` (failed\|timed_out\|interrupted\|expired\|refused\|missed), `target` — the badge kind an event counts on (endpoint\|script\|command\|agent\|instance\|hook\|schedule\|runner; a run by its `target_kind`, `api_call` and nested `endpoint` → endpoint; a firing → schedule; a delivery → hook; instance and runner match none) | `at` *desc* |
 
 A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes any value;
 `none` matches a row without one.
@@ -116,8 +116,14 @@ A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes 
 - **Hook deliveries** (`/api/hooks/{slug}/deliveries?limit=`) and **agent sessions**
   (`/api/agents/{slug}/sessions?limit=`) are newest-first histories with a `limit` only, not
   filtered lists; they keep their bare arrays.
-- **`GET /api/errors/count`** (#67) is the nav badge, `{state, events}` — each the total of its
-  list without parameters.
+- **`GET /api/errors/count`** (#67) is the nav badges,
+  `{kinds: {<kind>: {state, events}}, state, events}`: `kinds` holds every badge kind
+  (endpoint, script, command, agent, instance, hook, schedule, runner — zeros included,
+  key-sorted), a kind's `state` its broken items (the state list's `kind`) and its `events` its
+  failures (the events list's `target`); `state` and `events` are each the total of its list
+  without parameters. Every item and event counts on exactly one kind, so the kinds add up to
+  the totals today — but the totals are the lists' own and stay the reference should a mapping
+  ever differ. Grouped counts (`GROUP BY runs.target_kind`), not a query per kind.
 - **`GET /api/state/partitions`** (#81) is the partition picker's short list, `{max_keys, partitions}`.
 - **`/api/plugins/presets`**, **`/api/versions/{kind}/{slug}`** (one object's history) and a
   change set's detail are not lists of objects.

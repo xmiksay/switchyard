@@ -224,17 +224,28 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   each sign-in, so every active one sits in `month`: it is listed, but not counted in the
   "< 30 days" badge, and its row stays neutral and says so. Runner register/revoke/delete and an MCP grant's revoke now `invalidateLists` too, so the
   badges follow writes made on those pages.
-- **Errors is one nav entry with two pages and one badge, nothing to dismiss** (#67).
+- **Errors is one nav entry with two pages, a badge per section, nothing to dismiss** (#67).
   `views/ErrorsView` (nav "errors", `/errors` → `/errors/state`) holds the tabs **state**
   (`views/ErrorsStateView`, `GET /api/errors/state`: what is broken now — each row links to its
   object's page, `lib/errors::stateLink`; facets `tag`, `kind`, `scope`, `code`; sort `kind`/`name`/
   `since`) and **events** (`views/ErrorsEventsView`, `GET /api/errors/events`: what failed — a run
   links to itself, a firing to its schedule, a delivery to its hook, each also to its run; facets
-  `kind`, `scope`, `status`; newest or oldest first), both `useListFilter` lists with the sort in
-  the URL (`composables/useListSort`, `components/filters/ListSort`; the State page keeps its own, #81).
+  `kind`, `target` (the kind a badge counts the event on — `lib/errors::EVENT_TARGETS`, without
+  instance and runner, which never fail an event), `scope`, `status`; newest or oldest first), both
+  `useListFilter` lists with the sort in the URL (`composables/useListSort`,
+  `components/filters/ListSort`; the State page keeps its own, #81).
   `stores/errors` caches `GET /api/errors/count`; the nav holds it like the expiry report, so its
-  badge (`state + events`, hidden at zero) refreshes on every write and the tab's return, and
-  opening the section re-reads it — no polling. The server decides whose items are listed.
+  badges refresh on every write and the tab's return, and opening the section re-reads it — no
+  polling. **Each section whose objects can break or fail** — endpoints, scripts, commands, agents,
+  instances, hooks, schedules, runners (`NavItem.errors`) — **has its own badge**: that kind's
+  `state + events` (`stores/errors::kindBadges`), error tone, hidden at zero, titled "N broken, M
+  failed". The badge is a link of its own, laid over the row beside the section's link (an `<a>`
+  cannot hold another), so the label still opens the section and the badge opens the Errors page
+  filtered to the kind (`lib/errors::badgeLink`): `/errors/events?target=<kind>` when the kind has
+  failed events, else `/errors/state?kind=<kind>`. The **Errors item keeps the total** badge
+  (`state + events`, the tabs' counts, not a link of its own): the sections are spread over three
+  nav groups, so one number says at a glance that anything is wrong. The server decides whose
+  items are listed.
 - **The run log's filter is server-side, its state in the URL too** (`lib/runsQuery`):
   `?endpoint=<slug>&status=<run status>&offset=<n>` (a key at its default is left out; an unknown
   status or a malformed offset reads as the default; other keys are kept). `views/RunsView` reads

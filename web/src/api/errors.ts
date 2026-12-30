@@ -1,6 +1,6 @@
 // The Errors section (#67) — mirrors `src/server/api/errors_view.rs`: `GET /api/errors/state`
 // (what is broken now, gone once fixed), `GET /api/errors/events` (what failed, gone with
-// `SY_RETENTION_DAYS`) and `GET /api/errors/count` (the nav badge). Read-only, nothing to
+// `SY_RETENTION_DAYS`) and `GET /api/errors/count` (the nav badges, per kind). Read-only, nothing to
 // acknowledge; the server decides whose items are listed.
 import { api } from "./client";
 import type { ReadOpts } from "./client";
@@ -51,8 +51,18 @@ export interface ErrorEventItem {
   event_type?: string;
 }
 
-/** Each the total of its unfiltered list. */
+/** The object kinds a badge counts on (`ErrorTarget` on the server); also the events list's `target` facet. */
+export type ErrorBadgeKind = "endpoint" | "script" | "command" | "agent" | "instance" | "hook" | "schedule" | "runner";
+
+/** One kind's badge: its broken state items and its failed events. */
+export interface ErrorKindCount {
+  state: number;
+  events: number;
+}
+
+/** `state` and `events` are each the total of its unfiltered list; `kinds` holds every badge kind (zeros included). */
 export interface ErrorCounts {
+  kinds: Record<ErrorBadgeKind, ErrorKindCount>;
   state: number;
   events: number;
 }

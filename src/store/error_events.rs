@@ -24,6 +24,7 @@ use crate::entity::{hook_deliveries, runs, schedule_firings};
 use crate::model::Scope;
 
 use super::error_events_sql::{DELIVERY_SUBJECT, FIRING_SUBJECT};
+use super::error_events_target::ErrorTarget;
 use super::{RunVisibility, StoreError, db_err};
 
 /// A run that ended in one of these failed (a cancel is someone's decision, not a failure).
@@ -81,6 +82,8 @@ pub struct ErrorEventFilter {
     pub triggers: bool,
     /// Empty: every kind.
     pub kinds: BTreeSet<ErrorEventKind>,
+    /// Empty: every target (the badge kind an event counts on, [`ErrorTarget`]).
+    pub targets: BTreeSet<ErrorTarget>,
     /// Empty: every failed status of each source.
     pub statuses: BTreeSet<String>,
     /// Lower-cased; every one must occur in one of the event's text fields.
@@ -90,7 +93,7 @@ pub struct ErrorEventFilter {
 
 #[derive(Clone)]
 pub struct ErrorEventStore {
-    db: DatabaseConnection,
+    pub(super) db: DatabaseConnection,
 }
 
 #[derive(FromQueryResult)]
@@ -131,7 +134,7 @@ const KINDS: [ErrorEventKind; 3] = [
     ErrorEventKind::Delivery,
 ];
 
-async fn count_of<E>(db: &DatabaseConnection, q: Option<Select<E>>) -> Result<u64, DbErr>
+pub(super) async fn count_of<E>(db: &DatabaseConnection, q: Option<Select<E>>) -> Result<u64, DbErr>
 where
     E: EntityTrait,
     E::Model: Sync,

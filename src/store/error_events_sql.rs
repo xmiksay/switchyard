@@ -12,12 +12,24 @@ use crate::entity::{hook_deliveries, runs, schedule_firings};
 use super::error_events::{
     DELIVERY_FAILED, ErrorEventFilter, ErrorEventKind, FIRING_FAILED, RUN_FAILED, RunOwners,
 };
+use super::error_events_target::ErrorTarget;
 use super::run::visibility_cond;
 
 pub(super) const FIRING_SUBJECT: &str =
     "(SELECT s.slug FROM schedules s WHERE s.id = schedule_firings.schedule_id)";
 pub(super) const DELIVERY_SUBJECT: &str =
     "(SELECT h.slug FROM hooks h WHERE h.id = hook_deliveries.hook_id)";
+/// Neither a test run, a draft run, nor a run under one (a test's nested child, the agent its
+/// script started): trying something out is not an error (#67 round 3). The literal SQL matches
+/// m0025's `ix_runs_failed` predicate, so the index still applies. The walk up `parent_run_id`
+/// is correlated, so it only climbs from the failed rows the index already narrowed to.
+const NOT_A_TRY: &str = "runs.channel <> 'test' AND NOT runs.draft AND NOT EXISTS ( \
+     WITH RECURSIVE up(id, parent_run_id, channel, draft) AS ( \
+       SELECT p.id, p.parent_run_id, p.channel, p.draft FROM runs p \
+        WHERE p.id = runs.parent_run_id \
+       UNION SELECT p.id, p.parent_run_id, p.channel, p.draft FROM runs p \
+        JOIN up ON p.id = up.parent_run_id) \
+     SELECT 1 FROM up WHERE up.channel = 'test' OR up.draft)";
 const RUN_TEXT: &str = "concat_ws(' ', runs.endpoint_slug, runs.target_slug, runs.tool_name, \
      runs.status, jsonb_path_query_array(runs.errors, 'lax $.**.kind')::text, \
      jsonb_path_query_array(runs.errors, 'lax $.**.message')::text)";
@@ -127,14 +139,33 @@ impl ErrorEventFilter {
         self.kinds.is_empty() || self.kinds.contains(&kind)
     }
 
+    fn wants_target(&self, target: ErrorTarget) -> bool {
+        self.targets.is_empty() || self.targets.contains(&target)
+    }
+
+    /// The `runs.target_kind`s the `target` filter keeps; `None` when it keeps none.
+    fn run_target_kinds(&self) -> Option<Vec<&'static str>> {
+        let kinds: Vec<&'static str> = ErrorTarget::ALL
+            .into_iter()
+            .filter(|t| self.wants_target(*t))
+            .flat_map(|t| t.run_target_kinds().iter().copied())
+            .collect();
+        (!kinds.is_empty()).then_some(kinds)
+    }
+
     pub(super) fn runs(&self) -> Option<Select<runs::Entity>> {
         if !self.wants(ErrorEventKind::Run) {
             return None;
         }
         let (visibility, owners) = self.runs.as_ref()?;
         let failed = statuses(&RUN_FAILED, &self.statuses)?;
-        let cond = Condition::all()
+        let mut cond = Condition::all()
             .add(runs::Column::Status.is_in(failed))
+            .add(Expr::cust(NOT_A_TRY));
+        if !self.targets.is_empty() {
+            cond = cond.add(runs::Column::TargetKind.is_in(self.run_target_kinds()?));
+        }
+        let cond = cond
             .add(owners_cond(owners)?)
             .add(visibility_cond(visibility))
             .add(text_cond(RUN_TEXT, &self.terms));
@@ -142,7 +173,10 @@ impl ErrorEventFilter {
     }
 
     pub(super) fn firings(&self) -> Option<Select<schedule_firings::Entity>> {
-        if !self.triggers || !self.wants(ErrorEventKind::Firing) {
+        if !self.triggers
+            || !self.wants(ErrorEventKind::Firing)
+            || !self.wants_target(ErrorTarget::Schedule)
+        {
             return None;
         }
         let failed = statuses(&FIRING_FAILED, &self.statuses)?;
@@ -156,7 +190,10 @@ impl ErrorEventFilter {
     }
 
     pub(super) fn deliveries(&self) -> Option<Select<hook_deliveries::Entity>> {
-        if !self.triggers || !self.wants(ErrorEventKind::Delivery) {
+        if !self.triggers
+            || !self.wants(ErrorEventKind::Delivery)
+            || !self.wants_target(ErrorTarget::Hook)
+        {
             return None;
         }
         let failed = statuses(&DELIVERY_FAILED, &self.statuses)?;

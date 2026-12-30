@@ -1,6 +1,8 @@
 //! m0025 — the Errors section (#67) reads failures out of the tables that already record them;
 //! these partial indexes keep its badge count and its newest-first pages to the failed rows
-//! alone, however many succeeded. Strictly additive.
+//! alone, however many succeeded — and the runs one to those that are not a test or a draft
+//! (`store::error_events_sql`'s `NOT_A_TRY` repeats its predicate, so the planner can use it).
+//! Strictly additive.
 
 use sea_orm_migration::prelude::*;
 
@@ -16,7 +18,8 @@ impl MigrationName for Migration {
 
 const UP: &[&str] = &[
     "CREATE INDEX ix_runs_failed ON runs (created_at)
-        WHERE status IN ('failed', 'timed_out', 'interrupted', 'expired')",
+        WHERE status IN ('failed', 'timed_out', 'interrupted', 'expired')
+          AND channel <> 'test' AND NOT draft",
     "CREATE INDEX ix_schedule_firings_failed ON schedule_firings (fired_at)
         WHERE status IN ('refused', 'missed')",
     "CREATE INDEX ix_hook_deliveries_failed ON hook_deliveries (received_at)

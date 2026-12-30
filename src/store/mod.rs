@@ -33,6 +33,7 @@ mod endpoint_budgets;
 mod endpoint_ids;
 mod error_events;
 mod error_events_sql;
+mod error_events_target;
 mod external_app;
 mod firing;
 mod grant;
@@ -98,6 +99,7 @@ pub use error_events::{
     DELIVERY_FAILED, ErrorEvent, ErrorEventFilter, ErrorEventKind, ErrorEventStore, FIRING_FAILED,
     RUN_FAILED, RunOwners,
 };
+pub use error_events_target::ErrorTarget;
 pub use external_app::ExternalAppStore;
 pub use firing::{FiringRecord, FiringStatus, Tick};
 pub use grant::{GrantRecord, GrantStore, NewGrant};

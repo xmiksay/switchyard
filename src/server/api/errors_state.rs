@@ -1,7 +1,8 @@
 //! The broken-state half of the Errors section (#67), computed live and never stored, so an
 //! item is gone the moment its object is fixed: definitions that fail to plan and broken
 //! instances (per scope, cached per `meta.definitions_generation` — the badge asks on every
-//! page), enabled triggers with stored `problems` and runners that are not connected or whose
+//! page; only a live change moves it, an approval or a personal write, never a pending space
+//! draft, so saving a draft re-plans nothing), enabled triggers with stored `problems` and runners that are not connected or whose
 //! token expired (read each time: a few rows and the hub). Whose scopes is
 //! `authz::lists_errors`.
 
@@ -9,12 +10,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
-use futures::future::join_all;
 
 use crate::authz;
 use crate::model::{EndpointItem, Runner, Scope, ScopeKind};
 use crate::resolve::ResolveError;
 use crate::server::state::AppState;
+use crate::store::ErrorTarget;
 
 use super::errors_view::{StateCode, StateItem, StateKind};
 use super::{ApiError, Caller};
@@ -23,7 +24,7 @@ type Entries = BTreeMap<Scope, (u64, Arc<Vec<StateItem>>)>;
 
 /// One scope's definition problems, valid for one generation. Like `resolve::PlanCache`, a
 /// build runs outside the lock; two requests racing past a bump both build, and either result
-/// is right.
+/// is right — but a slow build of an older generation never replaces a newer one ([`keep`]).
 #[derive(Default)]
 pub struct ErrorStateCache {
     entries: Mutex<Entries>,
@@ -54,13 +55,21 @@ impl ErrorStateCache {
             return Ok(Arc::clone(items));
         }
         let items = Arc::new(definitions(state, scope).await?);
-        let mut entries = self.lock();
-        // An older generation's entry is never read again: drop it, so the cache holds at most
-        // the current generation's scopes.
-        entries.retain(|_, (g, _)| *g >= generation);
-        entries.insert(scope, (generation, Arc::clone(&items)));
+        keep(&mut self.lock(), scope, generation, Arc::clone(&items));
         Ok(items)
     }
+}
+
+/// Caches `items`, built at `generation`, for `scope` — unless a newer generation's entry is
+/// already there (a request that read the counter after a bump finished first). An older
+/// generation's entry is never read again: drop it, so the cache holds at most the newest
+/// generation's scopes.
+fn keep(entries: &mut Entries, scope: Scope, generation: u64, items: Arc<Vec<StateItem>>) {
+    entries.retain(|_, (g, _)| *g >= generation);
+    if entries.get(&scope).is_some_and(|(g, _)| *g > generation) {
+        return;
+    }
+    entries.insert(scope, (generation, items));
 }
 
 /// A plan failure as an item; the store failing is the request's error, not the object's.
@@ -103,15 +112,11 @@ async fn definitions(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, A
         instance.list(scope),
     )
     .map_err(ApiError::from_store)?;
+    // One plan at a time: the list is rebuilt only after a live change, and a fan-out over
+    // every definition of a scope would hold that many connections at once.
     let mut out = Vec::new();
-    let plans = join_all(
-        endpoints
-            .iter()
-            .map(|e| state.plans.get_or_build(&stores, scope, &e.slug)),
-    )
-    .await;
-    for (e, plan) in endpoints.iter().zip(plans) {
-        if let Err(err) = plan {
+    for e in &endpoints {
+        if let Err(err) = state.plans.get_or_build(&stores, scope, &e.slug).await {
             out.push(plan_failed(
                 StateKind::Endpoint,
                 scope,
@@ -120,18 +125,9 @@ async fn definitions(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, A
             )?);
         }
     }
-    let items: Vec<EndpointItem> = commands
-        .iter()
-        .map(|c| EndpointItem::Command(c.slug.clone()))
-        .collect();
-    let plans = join_all(
-        items
-            .iter()
-            .map(|item| crate::resolve::build_package_plan(&stores, scope, item)),
-    )
-    .await;
-    for (c, plan) in commands.iter().zip(plans) {
-        if let Err(err) = plan {
+    for c in &commands {
+        let item = EndpointItem::Command(c.slug.clone());
+        if let Err(err) = crate::resolve::build_package_plan(&stores, scope, &item).await {
             out.push(plan_failed(
                 StateKind::Command,
                 scope,
@@ -140,14 +136,8 @@ async fn definitions(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, A
             )?);
         }
     }
-    let plans = join_all(
-        agents
-            .iter()
-            .map(|a| crate::resolve::agent::agent_package(&stores, scope, &a.slug)),
-    )
-    .await;
-    for (a, plan) in agents.iter().zip(plans) {
-        if let Err(err) = plan {
+    for a in &agents {
+        if let Err(err) = crate::resolve::agent::agent_package(&stores, scope, &a.slug).await {
             out.push(plan_failed(StateKind::Agent, scope, a.slug.as_str(), err)?);
         }
     }
@@ -245,8 +235,13 @@ pub(super) struct Collected {
 }
 
 impl Collected {
-    pub(super) fn len(&self) -> usize {
-        self.definitions.iter().map(|d| d.len()).sum::<usize>() + self.rest.len()
+    /// The badge kind of every item, without cloning the cached ones.
+    pub(super) fn targets(&self) -> impl Iterator<Item = ErrorTarget> + '_ {
+        self.definitions
+            .iter()
+            .flat_map(|d| d.iter())
+            .chain(&self.rest)
+            .map(|i| i.kind.target())
     }
 
     pub(super) fn into_items(self) -> Vec<StateItem> {
@@ -284,4 +279,48 @@ pub(super) async fn collect(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(n: usize) -> Arc<Vec<StateItem>> {
+        let item = |i: usize| {
+            StateItem::new(
+                StateKind::Endpoint,
+                Scope::Space,
+                format!("e{i}"),
+                format!("e{i}"),
+                StateCode::PlanFailed,
+                String::new(),
+            )
+        };
+        Arc::new((0..n).map(item).collect())
+    }
+
+    fn generations(entries: &Entries) -> Vec<(Scope, u64, usize)> {
+        entries
+            .iter()
+            .map(|(s, (g, i))| (*s, *g, i.len()))
+            .collect()
+    }
+
+    #[test]
+    fn an_older_build_never_replaces_a_newer_one() {
+        let user = Scope::User(uuid::Uuid::from_u128(1));
+        let mut entries = Entries::new();
+        keep(&mut entries, Scope::Space, 5, items(1));
+        // A request that read generation 4 before the bump finishes last: dropped.
+        keep(&mut entries, Scope::Space, 4, items(2));
+        assert_eq!(generations(&entries), [(Scope::Space, 5, 1)]);
+        // An older build of another scope is still cached; a newer one evicts it.
+        keep(&mut entries, user, 4, items(3));
+        assert_eq!(generations(&entries), [(Scope::Space, 5, 1), (user, 4, 3)]);
+        keep(&mut entries, Scope::Space, 6, items(4));
+        assert_eq!(generations(&entries), [(Scope::Space, 6, 4)]);
+        // The same generation built twice: either result is right, the last one stays.
+        keep(&mut entries, Scope::Space, 6, items(5));
+        assert_eq!(generations(&entries), [(Scope::Space, 6, 5)]);
+    }
 }

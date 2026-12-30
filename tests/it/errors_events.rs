@@ -65,7 +65,7 @@ fn order(page: &Value) -> Vec<String> {
         .collect()
 }
 
-async fn triggers(h: &Harness) -> Result<()> {
+pub(crate) async fn triggers(h: &Harness) -> Result<()> {
     let hook = h
         .stores
         .hook()

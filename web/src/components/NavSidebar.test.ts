@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { errorsApi, expiringApi } from "@/api";
 import type { ErrorCounts, ExpiringItem, ExpiryReport } from "@/api";
+import { errorCounts } from "@/test/errorCounts";
 import NavSidebar from "./NavSidebar.vue";
 
 const item = (kind: ExpiringItem["kind"], bucket: ExpiringItem["bucket"]): ExpiringItem => ({
@@ -18,7 +19,7 @@ const item = (kind: ExpiringItem["kind"], bucket: ExpiringItem["bucket"]): Expir
 
 const emptyReport: ExpiryReport = { now: "2026-01-10T00:00:00Z", counts: { expired: 0, week: 0, month: 0 }, badge: { week: 0, month: 0 }, items: [] };
 
-async function mountNav(report: ExpiryReport, counts: ErrorCounts = { state: 0, events: 0 }) {
+async function mountNav(report: ExpiryReport, counts: ErrorCounts = errorCounts()) {
   vi.spyOn(expiringApi, "get").mockResolvedValue(report);
   vi.spyOn(errorsApi, "count").mockResolvedValue(counts);
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:any(.*)", component: { template: "<div />" } }] });
@@ -57,14 +58,51 @@ describe("NavSidebar's expiry badges", () => {
   });
 });
 
-describe("NavSidebar's errors badge", () => {
+describe("NavSidebar's errors badges", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("shows state plus events from the count", async () => {
-    const w = await mountNav(emptyReport, { state: 2, events: 3 });
+  it("the Errors item shows the total of state and events", async () => {
+    const w = await mountNav(emptyReport, errorCounts(2, 3));
     const badge = w.find("a[href='/errors']").findAll("span[title]");
     expect(badge.map((b) => b.text())).toEqual(["5 errors"]);
     expect(badge[0]!.attributes("title")).toBe("2 broken, 3 failed");
+  });
+
+  it("each section shows its kind's state plus events, linked to the filtered Errors page", async () => {
+    const counts = errorCounts(3, 6, {
+      endpoint: { state: 1, events: 2 },
+      script: { state: 0, events: 4 },
+      instance: { state: 1, events: 0 },
+      runner: { state: 1, events: 0 },
+    });
+    const w = await mountNav(emptyReport, counts);
+    const badges = w.findAll("a[title]").map((a) => [a.attributes("href"), a.text(), a.attributes("title")]);
+    expect(badges).toEqual([
+      ["/errors/state?kind=instance", "1 errors", "1 broken, 0 failed"],
+      ["/errors/events?target=script", "4 errors", "0 broken, 4 failed"],
+      ["/errors/events?target=endpoint", "3 errors", "1 broken, 2 failed"],
+      ["/errors/state?kind=runner", "1 errors", "1 broken, 0 failed"],
+    ]);
+    // The badge is a sibling of the section's own link, so the label still opens the section.
+    expect(w.find("a[href='/endpoints']").find("a").exists()).toBe(false);
+    expect(w.find("a[href='/endpoints']").text()).toBe("endpoints");
+  });
+
+  it("hides a section's badge at zero, and shows none on sections without a kind", async () => {
+    const w = await mountNav(emptyReport, errorCounts(0, 1, { hook: { state: 0, events: 1 } }));
+    expect(w.findAll("a[title]").map((a) => a.attributes("href"))).toEqual(["/errors/events?target=hook"]);
+  });
+
+  it("a badge's click opens the filtered Errors page, not the section", async () => {
+    vi.spyOn(expiringApi, "get").mockResolvedValue(emptyReport);
+    vi.spyOn(errorsApi, "count").mockResolvedValue(errorCounts(0, 2, { agent: { state: 0, events: 2 } }));
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:any(.*)", component: { template: "<div />" } }] });
+    await router.push("/");
+    const w = mount(NavSidebar, { global: { plugins: [router, createPinia()] } });
+    await flushPromises();
+    await w.find("a[href='/errors/events?target=agent']").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/errors/events?target=agent");
   });
 
   it("hides at zero", async () => {
@@ -75,7 +113,7 @@ describe("NavSidebar's errors badge", () => {
 
   it("stays active on either errors page", async () => {
     vi.spyOn(expiringApi, "get").mockResolvedValue(emptyReport);
-    vi.spyOn(errorsApi, "count").mockResolvedValue({ state: 0, events: 0 });
+    vi.spyOn(errorsApi, "count").mockResolvedValue(errorCounts());
     const stub = { template: "<div />" };
     const router = createRouter({
       history: createMemoryHistory(),

@@ -1,7 +1,17 @@
 // The pure half of the Errors section (#67): labels, tones, sorts and where each item links to.
 // Whose items are listed is the server's decision; nothing here filters.
 import type { RouteLocationRaw } from "vue-router";
-import type { ErrorEventItem, ErrorEventKind, ErrorEventStatus, ErrorStateCode, ErrorStateItem, ErrorStateKind } from "@/api";
+import type {
+  ErrorBadgeKind,
+  ErrorCounts,
+  ErrorEventItem,
+  ErrorEventKind,
+  ErrorEventStatus,
+  ErrorKindCount,
+  ErrorStateCode,
+  ErrorStateItem,
+  ErrorStateKind,
+} from "@/api";
 import type { SortSpec } from "./listSort";
 import type { Tone } from "./tone";
 
@@ -9,6 +19,27 @@ export const STATE_KINDS: readonly ErrorStateKind[] = ["endpoint", "command", "a
 export const STATE_CODES: readonly ErrorStateCode[] = ["plan_failed", "service_deleted", "trigger_problems", "offline", "token_expired"];
 export const EVENT_KINDS: readonly ErrorEventKind[] = ["run", "firing", "delivery"];
 export const EVENT_STATUSES: readonly ErrorEventStatus[] = ["failed", "timed_out", "interrupted", "expired", "refused", "missed"];
+
+/** The kinds a nav badge counts on, in `GET /api/errors/count`'s `kinds`. */
+export const BADGE_KINDS: readonly ErrorBadgeKind[] = ["endpoint", "script", "command", "agent", "instance", "hook", "schedule", "runner"];
+/** The events list's `target` facet: instances and runners only break, they never fail an event. */
+export const EVENT_TARGETS: readonly ErrorBadgeKind[] = ["endpoint", "script", "command", "agent", "hook", "schedule"];
+
+/** The counts before the first read: every kind at zero, like the server's answer with nothing wrong. */
+export function noErrors(): ErrorCounts {
+  const kinds = Object.fromEntries(BADGE_KINDS.map((k) => [k, { state: 0, events: 0 }])) as Record<ErrorBadgeKind, ErrorKindCount>;
+  return { kinds, state: 0, events: 0 };
+}
+
+/** A nav badge opens the Errors page filtered to its kind: the failures when it has any (they
+ * are what changes), else what is broken. */
+export function badgeLink(kind: ErrorBadgeKind, count: ErrorKindCount): RouteLocationRaw {
+  return count.events > 0 ? { path: "/errors/events", query: { target: kind } } : { path: "/errors/state", query: { kind } };
+}
+
+export function badgeTitle(count: ErrorKindCount): string {
+  return `${count.state} broken, ${count.events} failed`;
+}
 
 export const CODE_LABELS: Record<ErrorStateCode, string> = {
   plan_failed: "fails to plan",

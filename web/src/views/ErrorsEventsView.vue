@@ -2,7 +2,8 @@
 // Errors › events (#67): what failed — runs (not cancelled ones), refused or missed schedule
 // firings, failed or refused hook deliveries. A run links to its detail; a firing to its schedule
 // and a delivery to its hook, each also to the run it started. They leave the list with
-// retention (`SY_RETENTION_DAYS`). Filtered, sorted (by time only) and paged by the server (#64).
+// retention (`SY_RETENTION_DAYS`). Filtered, sorted (by time only) and paged by the server (#64);
+// `target` is the kind a nav badge counts the event on, so a badge lands here filtered by it.
 import { errorsApi, type ErrorEventItem } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import ListSort from "@/components/filters/ListSort.vue";
@@ -14,13 +15,14 @@ import { useListFilter } from "@/composables/useListFilter";
 import { useListSort } from "@/composables/useListSort";
 import { enumFacet, scopeFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
-import { EVENT_KIND_LABELS, EVENT_KINDS, EVENT_STATUSES, EVENTS_SORT, eventContext, eventLinks, eventTone } from "@/lib/errors";
+import { EVENT_KIND_LABELS, EVENT_KINDS, EVENT_STATUSES, EVENT_TARGETS, EVENTS_SORT, eventContext, eventLinks, eventTone } from "@/lib/errors";
 import type { Column } from "@/lib/table";
 
 const { sorting, set: setSort } = useListSort(EVENTS_SORT);
 const { filter, rows } = useListFilter((p, o) => errorsApi.events(p, o), {
   facets: [
     enumFacet<ErrorEventItem>("kind", "kind", EVENT_KINDS, (k) => EVENT_KIND_LABELS[k as ErrorEventItem["kind"]]),
+    enumFacet<ErrorEventItem>("target", "target", EVENT_TARGETS),
     scopeFacet<ErrorEventItem>(),
     enumFacet<ErrorEventItem>("status", "status", EVENT_STATUSES),
   ],

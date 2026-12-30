@@ -10,7 +10,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::model::{Scope, TagKind};
-use crate::store::{ErrorEvent, ErrorEventKind};
+use crate::store::{ErrorEvent, ErrorEventKind, ErrorTarget};
 
 use super::access::ScopeView;
 use super::list_page::{Listed, scope_str};
@@ -46,6 +46,19 @@ impl StateKind {
 
     pub fn as_str(self) -> &'static str {
         Self::ALL[self as usize]
+    }
+
+    /// The badge kind it counts on (`GET /api/errors/count`).
+    pub fn target(self) -> ErrorTarget {
+        match self {
+            Self::Endpoint => ErrorTarget::Endpoint,
+            Self::Command => ErrorTarget::Command,
+            Self::Agent => ErrorTarget::Agent,
+            Self::Instance => ErrorTarget::Instance,
+            Self::Hook => ErrorTarget::Hook,
+            Self::Schedule => ErrorTarget::Schedule,
+            Self::Runner => ErrorTarget::Runner,
+        }
     }
 
     /// The tag kind whose `object_tags` key [`StateItem::key`] is.
@@ -183,6 +196,7 @@ pub const EVENTS_SPEC: ListSpec = ListSpec {
         Facet::of("kind", &EVENT_KINDS),
         SCOPE,
         Facet::of("status", &EVENT_STATUSES),
+        Facet::of("target", &ErrorTarget::NAMES),
     ],
     sorts: &["at"],
     default_sort: "at",
@@ -355,6 +369,11 @@ mod tests {
         .enumerate()
         {
             assert_eq!(json!(k), json!(StateKind::ALL[i]));
+            assert_eq!(
+                k.target().as_str(),
+                k.as_str(),
+                "a state kind is its badge kind"
+            );
         }
         for c in [
             StateCode::PlanFailed,

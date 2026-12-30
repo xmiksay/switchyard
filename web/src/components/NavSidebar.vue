@@ -1,9 +1,13 @@
 <script setup lang="ts">
 // The one nav every view must be reachable from — the brief's own gate against orphan routes.
 // It holds the expiry report (#66) and the errors count (#67) for the app's life, so its badges
-// refresh like every cached list: on each write and when the tab comes back.
+// refresh like every cached list: on each write and when the tab comes back. A section's errors
+// badge is a link of its own to the filtered Errors page, laid over its row rather than inside
+// the row's link (an `<a>` cannot hold another), so the label still opens the section.
+import type { ErrorBadgeKind } from "@/api";
 import { useErrorsStore } from "@/stores/errors";
 import { useExpiringStore } from "@/stores/expiring";
+import { badgeLink, badgeTitle } from "@/lib/errors";
 import { toneClasses } from "@/lib/tone";
 
 const expiring = useExpiringStore();
@@ -16,22 +20,26 @@ const badgeClass = "border px-1 text-[10px] leading-4 tabular-nums";
 interface NavItem {
   to: string;
   label: string;
+  /** The errors badge's kind, for a section whose objects can break or fail (#67). */
+  errors?: ErrorBadgeKind;
 }
+
+const kindBadge = (item: NavItem): number => (item.errors ? errors.kindBadges[item.errors] : 0);
 
 const groups: { heading: string; items: NavItem[] }[] = [
   {
     heading: "definitions",
     items: [
       { to: "/services", label: "services" },
-      { to: "/instances", label: "instances" },
+      { to: "/instances", label: "instances", errors: "instance" },
       { to: "/authorizations", label: "authorizations" },
       { to: "/external-apps", label: "external apps" },
       { to: "/api-calls", label: "api calls" },
-      { to: "/scripts", label: "scripts" },
-      { to: "/commands", label: "commands" },
-      { to: "/agents", label: "agents" },
+      { to: "/scripts", label: "scripts", errors: "script" },
+      { to: "/commands", label: "commands", errors: "command" },
+      { to: "/agents", label: "agents", errors: "agent" },
       { to: "/skills", label: "skills" },
-      { to: "/endpoints", label: "endpoints" },
+      { to: "/endpoints", label: "endpoints", errors: "endpoint" },
       { to: "/plugins", label: "plugins" },
       { to: "/tags", label: "tags" },
     ],
@@ -39,8 +47,8 @@ const groups: { heading: string; items: NavItem[] }[] = [
   {
     heading: "triggers",
     items: [
-      { to: "/hooks", label: "hooks" },
-      { to: "/schedules", label: "schedules" },
+      { to: "/hooks", label: "hooks", errors: "hook" },
+      { to: "/schedules", label: "schedules", errors: "schedule" },
     ],
   },
   {
@@ -57,7 +65,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
     items: [
       { to: "/tokens", label: "tokens" },
       { to: "/expiring", label: "expiring" },
-      { to: "/runners", label: "runners" },
+      { to: "/runners", label: "runners", errors: "runner" },
       { to: "/vars", label: "variables" },
       { to: "/mcp-clients", label: "delegation" },
     ],
@@ -76,34 +84,40 @@ const groups: { heading: string; items: NavItem[] }[] = [
     </RouterLink>
     <div v-for="group in groups" :key="group.heading" class="flex flex-col gap-1">
       <div class="px-1 text-[10px] tracking-[0.2em] text-ink-faint uppercase">{{ group.heading }}</div>
-      <RouterLink
-        v-for="item in group.items"
-        :key="item.to"
-        :to="item.to"
-        class="px-2 py-1.5 text-sm text-ink-dim hover:bg-surface-raised hover:text-ink"
-        active-class="!bg-surface-raised !text-read"
-      >
-        <span class="flex items-center gap-1">
-          <span class="mr-auto">{{ item.label }}</span>
-          <span
-            v-if="item.to === '/errors' && errors.badge > 0"
-            :class="[badgeClass, toneClasses('error')]"
-            :title="`${errors.counts.state} broken, ${errors.counts.events} failed`"
-          >{{ errors.badge }}<span class="sr-only"> errors</span></span>
-          <template v-if="item.to === '/expiring'">
+      <div v-for="item in group.items" :key="item.to" class="relative">
+        <RouterLink
+          :to="item.to"
+          class="block px-2 py-1.5 text-sm text-ink-dim hover:bg-surface-raised hover:text-ink"
+          active-class="!bg-surface-raised !text-read"
+        >
+          <span class="flex items-center gap-1">
+            <span class="mr-auto">{{ item.label }}</span>
             <span
-              v-if="expiring.badges.week > 0"
+              v-if="item.to === '/errors' && errors.badge > 0"
               :class="[badgeClass, toneClasses('error')]"
-              :title="`${expiring.badges.week} expired or expiring within 7 days`"
-            >{{ expiring.badges.week }}<span class="sr-only"> within 7 days</span></span>
-            <span
-              v-if="expiring.badges.month > 0"
-              :class="[badgeClass, toneClasses('partial')]"
-              :title="`${expiring.badges.month} expired or expiring within 30 days`"
-            >{{ expiring.badges.month }}<span class="sr-only"> within 30 days</span></span>
-          </template>
-        </span>
-      </RouterLink>
+              :title="badgeTitle(errors.counts)"
+            >{{ errors.badge }}<span class="sr-only"> errors</span></span>
+            <template v-if="item.to === '/expiring'">
+              <span
+                v-if="expiring.badges.week > 0"
+                :class="[badgeClass, toneClasses('error')]"
+                :title="`${expiring.badges.week} expired or expiring within 7 days`"
+              >{{ expiring.badges.week }}<span class="sr-only"> within 7 days</span></span>
+              <span
+                v-if="expiring.badges.month > 0"
+                :class="[badgeClass, toneClasses('partial')]"
+                :title="`${expiring.badges.month} expired or expiring within 30 days`"
+              >{{ expiring.badges.month }}<span class="sr-only"> within 30 days</span></span>
+            </template>
+          </span>
+        </RouterLink>
+        <RouterLink
+          v-if="item.errors && kindBadge(item) > 0"
+          :to="badgeLink(item.errors, errors.counts.kinds[item.errors])"
+          :class="[badgeClass, toneClasses('error'), 'absolute top-1/2 right-2 -translate-y-1/2 hover:underline']"
+          :title="badgeTitle(errors.counts.kinds[item.errors])"
+        >{{ kindBadge(item) }}<span class="sr-only"> errors</span></RouterLink>
+      </div>
     </div>
   </nav>
 </template>
