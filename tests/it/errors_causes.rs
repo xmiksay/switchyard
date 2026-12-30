@@ -1,21 +1,26 @@
 //! What the Errors section (#67) names as a failed run's cause, and what it leaves out: a run's
 //! own failure is a run-level entry of `runs.errors` that wins over a call the script tolerated
-//! (`api_try`), and a test session stays a test however it is continued.
+//! (`api_try`), and a session started by a test (an agent's, or a test script's `agent()`) stays
+//! a test however it is continued.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use switchyard::model::Budgets;
+use switchyard::model::{Budgets, EndpointItem, Scope};
+use switchyard::store::RunChannel;
 
 use crate::agent_support::{self, session};
 use crate::api_script_errors::seed;
 use crate::api_support::{bearer, setup};
+use crate::common::versions;
 use crate::errors_state::get;
 use crate::fixture::{Behavior, Fixture};
-use crate::nested_support::World;
+use crate::nested_support::{World, slug};
+use crate::trigger_support;
 
 #[tokio::test]
 async fn a_failed_script_shows_its_own_error_not_a_tolerated_call() -> Result<()> {
@@ -75,8 +80,7 @@ async fn a_failed_script_shows_its_own_error_not_a_tolerated_call() -> Result<()
     h.db.teardown().await
 }
 
-/// Starts `chatty` (a test when `test`), ends it, loses its workspace and continues it: the
-/// continuation fails `session_gone`. Its run.
+/// Starts `chatty` (a test when `test`) and fails its continuation ([`fail_continuation`]).
 async fn failed_continuation(w: &World, test: bool) -> Result<Value> {
     let id = if test {
         let (status, body) = w
@@ -96,14 +100,20 @@ async fn failed_continuation(w: &World, test: bool) -> Result<Value> {
     } else {
         session::start(w, &w.admin_cookie, "turn", "").await?
     };
-    session::wait(w, &id, session::turns(1)).await?;
-    session::stop(w, &w.admin_cookie, &id).await;
-    session::wait(w, &id, session::ended).await?;
-    std::fs::remove_dir_all(session::workspace(&id).context("the session's workspace")?)?;
-    let (status, sent) = session::send(w, &w.admin_cookie, &id, "hello?").await;
+    fail_continuation(w, &id).await
+}
+
+/// Waits for session `id`'s first turn, ends it, loses its workspace and continues it from the
+/// UI: the continuation fails `session_gone`. Its run.
+async fn fail_continuation(w: &World, id: &str) -> Result<Value> {
+    session::wait(w, id, session::turns(1)).await?;
+    session::stop(w, &w.admin_cookie, id).await;
+    session::wait(w, id, session::ended).await?;
+    std::fs::remove_dir_all(session::workspace(id).context("the session's workspace")?)?;
+    let (status, sent) = session::send(w, &w.admin_cookie, id, "hello?").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{sent:?}");
     let next = sent["run_id"].as_str().context("run_id")?.to_owned();
-    let v = session::wait(w, &id, |v| {
+    let v = session::wait(w, id, |v| {
         session::ended(v) && v["current_run_id"] == json!(next)
     })
     .await?;
@@ -126,15 +136,8 @@ async fn events(w: &World) -> Value {
     page
 }
 
-#[tokio::test]
-async fn a_continued_test_session_is_still_a_test() -> Result<()> {
-    let w = agent_support::world().await?;
-    let run = failed_continuation(&w, true).await?;
-    assert_eq!(run["status"], json!("failed"), "{run:#}");
-    assert_eq!(run["channel"], json!("test"), "{run:#}");
-    let page = events(&w).await;
-    assert_eq!(page["total"], json!(0), "{page:#}");
-    let (_, count) = w
+async fn count(w: &World) -> Value {
+    let (status, count) = w
         .json(
             Method::GET,
             "/api/errors/count",
@@ -143,15 +146,96 @@ async fn a_continued_test_session_is_still_a_test() -> Result<()> {
             None,
         )
         .await;
+    assert_eq!(status, StatusCode::OK, "{count:?}");
+    count
+}
+
+/// `run` failed and is no error: not listed, not counted.
+async fn assert_no_error(w: &World, run: &Value) {
+    assert_eq!(run["status"], json!("failed"), "{run:#}");
+    let page = events(w).await;
+    assert_eq!(page["total"], json!(0), "{page:#}");
+    let count = count(w).await;
     assert_eq!(count["events"], json!(0), "{count:#}");
+    assert_eq!(count["kinds"]["agent"]["events"], json!(0), "{count:#}");
+}
+
+/// `run` is listed once with `code`, and counted: the badges count what the list holds.
+async fn assert_one_error(w: &World, run: &Value, code: &str) {
+    let page = events(w).await;
+    let listed = page["items"].as_array().into_iter().flatten();
+    let listed: Vec<&Value> = listed.filter(|e| e["run_id"] == run["id"]).collect();
+    assert_eq!(listed.len(), 1, "{page:#}");
+    assert_eq!(listed[0]["code"], json!(code), "{page:#}");
+    let count = count(w).await;
+    assert_eq!(count["events"], page["total"], "{count:#}");
+    assert_eq!(
+        count["kinds"]["agent"]["events"], page["total"],
+        "{count:#}"
+    );
+}
+
+#[tokio::test]
+async fn a_continued_test_session_is_still_a_test() -> Result<()> {
+    let w = agent_support::world().await?;
+    let run = failed_continuation(&w, true).await?;
+    // The continuation keeps its sender's channel; its session's first run makes it a try.
+    assert_eq!(run["channel"], json!("http"), "{run:#}");
+    assert_no_error(&w, &run).await;
 
     // The same failure in a session that is no test is an error.
     let run = failed_continuation(&w, false).await?;
     assert_eq!(run["channel"], json!("http"), "{run:#}");
-    let page = events(&w).await;
-    let listed = page["items"].as_array().into_iter().flatten();
-    let listed: Vec<&Value> = listed.filter(|e| e["run_id"] == run["id"]).collect();
-    assert_eq!(listed.len(), 1, "{page:#}");
-    assert_eq!(listed[0]["code"], json!("session_gone"), "{page:#}");
+    assert_one_error(&w, &run, "session_gone").await;
+    w.db.teardown().await
+}
+
+const STARTER: &str = r#"
+agent("chatty", #{ vars: #{ scenario: "turn", extra: "" } }).await
+"#;
+
+/// Runs the space script `starter` on `channel`: its `agent()` starts a `chatty` session. The id.
+async fn start_by_script(w: &World, channel: RunChannel) -> Result<String> {
+    let item = EndpointItem::Script(slug("starter"));
+    let plan = switchyard::resolve::build_package_plan(&w.stores, Scope::Space, &item).await?;
+    let spec = switchyard::runtime::RunSpec {
+        plan: Arc::new(plan),
+        tool: "starter".into(),
+        args: json!({}),
+        who: switchyard::authz::Principal::cli(),
+        caller: switchyard::store::RunCaller {
+            kind: switchyard::store::RunCallerKind::Cli,
+            id: "cli".into(),
+            user_id: None,
+            token_id: None,
+        },
+        delegation: switchyard::credential::Delegation::None,
+        channel,
+        parent: None,
+        trigger: None,
+    };
+    let result = w.state.executor().run(spec).await?;
+    let value = result.value.unwrap_or(Value::Null);
+    Ok(value.as_str().context("a session id")?.to_owned())
+}
+
+#[tokio::test]
+async fn a_session_a_test_script_started_is_a_test() -> Result<()> {
+    let w = agent_support::world().await?;
+    let mut starter = trigger_support::script(Scope::Space, "starter", STARTER, &[], &[]);
+    starter.agents = BTreeSet::from([slug("chatty")]);
+    versions::put(&w.stores, w.admin_id, vec![versions::script(&starter)]).await?;
+
+    // Started by a test run of the script: its first run is the test's child, every
+    // continuation a try.
+    let id = start_by_script(&w, RunChannel::Test).await?;
+    let run = fail_continuation(&w, &id).await?;
+    assert_eq!(run["channel"], json!("http"), "{run:#}");
+    assert_no_error(&w, &run).await;
+
+    // Started by a real run of the same script: the failed continuation is an error.
+    let id = start_by_script(&w, RunChannel::Cli).await?;
+    let run = fail_continuation(&w, &id).await?;
+    assert_one_error(&w, &run, "session_gone").await;
     w.db.teardown().await
 }

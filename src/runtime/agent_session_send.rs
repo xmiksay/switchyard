@@ -206,7 +206,7 @@ pub(super) async fn continue_run(
         who: from.who,
         caller: from.caller,
         delegation: crate::credential::Delegation::None,
-        channel: continuation_channel(&exec, session, from.channel).await?,
+        channel: from.channel,
         parent: None,
         trigger: None,
     };
@@ -239,30 +239,6 @@ pub(super) async fn continue_run(
     }
     runs.launch_started(exec, spec, started);
     Ok(run_id)
-}
-
-/// A continuation's channel: `test` when the session's first run (its id) was a test
-/// (`agent.test`, the UI's test run) — trying an agent out stays a try however it is continued,
-/// so the Errors section (`store::error_events_sql`'s `NOT_A_TRY`, m0025's index) leaves it out;
-/// else the sender's. A draft's session never continues (`AgentSessionStore::post`). Nothing
-/// else keys on a session run's channel: the tester's read of a test run needs
-/// `session_id IS NULL`, and the agent's limits count every run.
-async fn continuation_channel(
-    exec: &Executor,
-    session: &AgentSession,
-    sender: RunChannel,
-) -> Result<RunChannel, SendError> {
-    let first = exec
-        .stores()
-        .run()
-        .channel_of(session.id)
-        .await
-        .map_err(|e| SendError::Internal(e.to_string()))?;
-    Ok(if first == Some(RunChannel::Test) {
-        RunChannel::Test
-    } else {
-        sender
-    })
 }
 
 /// Ends a started run that will never be launched: `failed`, outcome `error`.

@@ -20,13 +20,15 @@ pub(super) const FIRING_SUBJECT: &str =
 pub(super) const DELIVERY_SUBJECT: &str =
     "(SELECT h.slug FROM hooks h WHERE h.id = hook_deliveries.hook_id)";
 /// Neither a test run, a draft run, nor a run under one (a test's nested child, the agent its
-/// script started): trying something out is not an error (#67 round 3). The literal SQL matches
-/// m0025's `ix_runs_failed` predicate, so the index still applies. The walk up `parent_run_id`
-/// is correlated, so it only climbs from the failed rows the index already narrowed to.
+/// script started), nor a run of a session whose first run (its id) is one of those — however
+/// the session is continued: trying something out is not an error (#67 round 3). The literal
+/// SQL starts with m0025's `ix_runs_failed` predicate, so the index still applies. The walk up
+/// `parent_run_id` (seeded with the parent and the session's first run) is correlated, so it
+/// only climbs from the failed rows the index already narrowed to.
 const NOT_A_TRY: &str = "runs.channel <> 'test' AND NOT runs.draft AND NOT EXISTS ( \
      WITH RECURSIVE up(id, parent_run_id, channel, draft) AS ( \
        SELECT p.id, p.parent_run_id, p.channel, p.draft FROM runs p \
-        WHERE p.id = runs.parent_run_id \
+        WHERE p.id IN (runs.parent_run_id, runs.session_id) \
        UNION SELECT p.id, p.parent_run_id, p.channel, p.draft FROM runs p \
         JOIN up ON p.id = up.parent_run_id) \
      SELECT 1 FROM up WHERE up.channel = 'test' OR up.draft)";

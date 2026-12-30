@@ -215,9 +215,15 @@ impl Body {
                 })
                 .unwrap_or(Value::Null),
         };
+        let message = crate::agent::chat::cut_marked(message, MAX_ERROR_MESSAGE_BYTES, TRUNCATED);
         Some(serde_json::json!({"kind": kind, "message": message}))
     }
 }
+
+/// The most bytes of a run-level error's `message` kept in `runs.errors` (its mark included): a
+/// script's `Err` can carry any text, and the Errors list reads and searches it.
+const MAX_ERROR_MESSAGE_BYTES: usize = 64 * 1024;
+const TRUNCATED: &str = "… (truncated)";
 
 /// A script's value against its `output_schema` (Fáze 10, mandatory since Fáze 11): `Some(error)` when it does
 /// not conform — the run fails `output_schema_violation`, like a command's.
@@ -283,5 +289,24 @@ mod tests {
             ..Body::error(RunOutcome::Error, "upstream 500".into())
         };
         assert_eq!(method.run_level_error(), None, "the item already names it");
+    }
+
+    #[test]
+    fn a_run_level_message_is_capped() {
+        let long = Body::error(RunOutcome::Error, "é".repeat(MAX_ERROR_MESSAGE_BYTES));
+        let entry = long.run_level_error().unwrap_or_default();
+        let message = entry["message"].as_str().unwrap_or_default();
+        assert!(
+            message.len() <= MAX_ERROR_MESSAGE_BYTES,
+            "{}",
+            message.len()
+        );
+        assert!(message.ends_with(TRUNCATED));
+        let short = Body::error(RunOutcome::Error, "x".repeat(MAX_ERROR_MESSAGE_BYTES));
+        let entry = short.run_level_error().unwrap_or_default();
+        assert_eq!(
+            entry["message"].as_str().map(str::len),
+            Some(MAX_ERROR_MESSAGE_BYTES)
+        );
     }
 }

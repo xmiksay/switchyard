@@ -192,6 +192,13 @@ Every element `api_many` returns, and everything `api_try` returns:
   | `projection` | The declared projection failed against the actual response. |
   | `budget_exceeded` | Never attempted (the batch's call reservation was refused) or excluded by the post-hoc bytes/pages commit. Carries `axis` (`calls`, `bytes`, `wall_clock`, `pages`). |
 
+A run's `errors[]` holds one such object per failed call (with its `index`) and, when the run
+itself failed for its own reason, one **run-level** entry `{kind, message}` without `index`:
+`kind` is the script's failure kind (`runtime`, …, `output_schema_violation`, `write_not_marked`),
+a job's `exec.error_kind`, or `null`; `message` is what the caller saw, cut at 64 KiB
+(`… (truncated)`). A run whose one api_call failed records only that item
+(`runtime::body::Body::run_level_error`); the Errors section names the run-level entry as the cause.
+
 ## Calling endpoints and commands
 
 `endpoint("crm", "fetch-item", #{ id: id }).await?` calls a tool of an endpoint in the script's
