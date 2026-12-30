@@ -2,8 +2,9 @@
 // The writes of one state entry (#81), shown only where its partition is writable: edit the value
 // (a `value` entry) or replace the secret (a `hash` entry — never shown, so there is nothing to
 // edit), change the TTL, delete. Every write carries the version the page loaded, so one that a
-// script (or another person) wrote meanwhile is refused (409) and the page asks for a reload.
-import { ref, watch } from "vue";
+// script (or another person) wrote meanwhile is refused (409) and the page asks for a reload; one
+// whose entry or draft layer is gone (404) tells the page so.
+import { computed, ref, watch } from "vue";
 import { errorMessages, stateApi } from "@/api";
 import type { StateAddr, StateEntry } from "@/api";
 import DetailSection from "@/components/DetailSection.vue";
@@ -14,15 +15,18 @@ import CodeEditor from "@/components/code/CodeEditor.vue";
 import StateTtlField from "./StateTtlField.vue";
 import { fieldClass, ghostButtonClass, primaryButtonClass, writeButtonClass } from "@/lib/formStyle";
 import { formatStructured, parseStructured, structuredError } from "@/lib/structured";
-import { choiceTtl, isStale, noTtl, STALE_MESSAGE } from "@/lib/state";
+import { choiceTtl, isGone, isStale, noTtl, sameTtl, STALE_MESSAGE, ttlFromExpiry } from "@/lib/state";
 
 const props = defineProps<{ entry: StateEntry; addr: StateAddr }>();
-const emit = defineEmits<{ saved: [StateEntry]; deleted: []; reload: [] }>();
+const emit = defineEmits<{ saved: [StateEntry]; deleted: []; reload: []; gone: [] }>();
 
 const editing = ref(false);
 const text = ref("");
 const secret = ref("");
+// The expiry form starts from the entry's own expiry, and applies only once changed from it.
+const loadedTtl = ref(noTtl());
 const ttl = ref(noTtl());
+const ttlChanged = computed(() => !sameTtl(ttl.value, loadedTtl.value));
 const errors = ref<string[]>([]);
 const stale = ref(false);
 const busy = ref<"value" | "ttl" | "delete" | null>(null);
@@ -33,7 +37,8 @@ watch(
   () => {
     editing.value = false;
     stale.value = false;
-    ttl.value = { ...noTtl(), expires: props.entry.expires_at !== null };
+    loadedTtl.value = ttlFromExpiry(props.entry.expires_at, Date.now());
+    ttl.value = { ...loadedTtl.value };
   },
   { immediate: true },
 );
@@ -44,16 +49,20 @@ function startEdit(): void {
   editing.value = true;
 }
 
-async function run(what: "value" | "ttl" | "delete", write: () => Promise<StateEntry | void>): Promise<void> {
+/** Whether the write went through. */
+async function run(what: "value" | "ttl" | "delete", write: () => Promise<StateEntry | void>): Promise<boolean> {
   errors.value = [];
   busy.value = what;
   try {
     const out = await write();
     if (out) emit("saved", out);
     else emit("deleted");
+    return true;
   } catch (e) {
+    if (isGone(e)) emit("gone");
     stale.value = isStale(e);
     errors.value = stale.value ? [] : errorMessages(e);
+    return false;
   } finally {
     busy.value = null;
   }
@@ -74,8 +83,10 @@ function replaceSecret(): void {
     return;
   }
   const hash = secret.value;
-  secret.value = "";
-  void run("value", () => stateApi.set(props.addr, { hash, expected_version: props.entry.version }));
+  void run("value", () => stateApi.set(props.addr, { hash, expected_version: props.entry.version })).then((ok) => {
+    // A failed replace keeps what was typed, so it can be sent again.
+    if (ok) secret.value = "";
+  });
 }
 
 function retime(): void {
@@ -123,7 +134,7 @@ function retime(): void {
     <DetailSection title="expiry">
       <form class="flex flex-wrap items-center gap-3" @submit.prevent="retime">
         <StateTtlField v-model="ttl" />
-        <button type="submit" :class="primaryButtonClass" :disabled="busy !== null">apply</button>
+        <button type="submit" :class="primaryButtonClass" :disabled="busy !== null || !ttlChanged">apply</button>
       </form>
     </DetailSection>
 

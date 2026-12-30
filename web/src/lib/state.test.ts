@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/api";
 import type { MeView, StatePartitionView } from "@/api";
-import { choiceTtl, entryRoute, isStale, MAX_TTL_MS, partitionLabel, sortFromQuery, ttlMs } from "./state";
+import { choiceTtl, entryRoute, isGone, isStale, MAX_TTL_MS, noTtl, partitionLabel, partitionName, sameTtl, sortFromQuery, ttlFromExpiry, ttlMs } from "./state";
 
 const me = { id: "11111111-aaaa-bbbb-cccc-000000000000" } as MeView;
 const draft = (author?: string): StatePartitionView => ({
@@ -53,5 +53,26 @@ describe("state helpers", () => {
     expect(isStale(new ApiError(409, ["changed"]))).toBe(true);
     expect(isStale(new ApiError(422, ["bad"]))).toBe(false);
     expect(isStale(new Error("x"))).toBe(false);
+  });
+
+  it("prefill an expiry form from what remains, in the largest unit that holds it closely", () => {
+    const now = Date.parse("2026-01-01T00:00:00Z");
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    expect(ttlFromExpiry(null, now)).toEqual(noTtl());
+    expect(ttlFromExpiry(at(30 * 86_400_000 - 5_000), now)).toEqual({ expires: true, amount: "30", unit: "d" });
+    expect(ttlFromExpiry(at(90 * 60_000), now)).toEqual({ expires: true, amount: "90", unit: "min" });
+    expect(ttlFromExpiry(at(2 * 3_600_000 + 30_000), now)).toEqual({ expires: true, amount: "2", unit: "h" });
+    expect(ttlFromExpiry(at(-5_000), now)).toEqual({ expires: true, amount: "1", unit: "s" });
+    expect(sameTtl(noTtl(), { expires: false, amount: "7", unit: "d" })).toBe(true);
+    expect(sameTtl({ expires: true, amount: "2", unit: "h" }, { expires: true, amount: " 2", unit: "h" })).toBe(true);
+    expect(sameTtl({ expires: true, amount: "2", unit: "h" }, { expires: true, amount: "2", unit: "d" })).toBe(false);
+  });
+
+  it("name an entry's partition and know a gone one by its 404", () => {
+    expect(partitionName("space")).toBe("space");
+    expect(partitionName("personal")).toBe("personal (yours)");
+    expect(partitionName("draft:0123456789abcdef")).toBe("draft layer · 01234567");
+    expect(isGone(new ApiError(404, ["not found"]))).toBe(true);
+    expect(isGone(new ApiError(409, ["changed"]))).toBe(false);
   });
 });

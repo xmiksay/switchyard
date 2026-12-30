@@ -69,6 +69,31 @@ export interface TtlChoice {
 
 export const noTtl = (): TtlChoice => ({ expires: false, amount: "1", unit: "h" });
 
+/** The form of an entry's current expiry: what remains of it in the largest unit that holds it
+ * closely (within 2 %), so applying it unchanged keeps the expiry roughly where it is — never 0. */
+export function ttlFromExpiry(expiresAt: string | null, now: number): TtlChoice {
+  if (expiresAt === null) return noTtl();
+  const left = Math.max(1_000, Date.parse(expiresAt) - now);
+  const units = [...TTL_UNITS].reverse();
+  const fit =
+    units.find((u) => left >= u.ms && Math.abs(Math.round(left / u.ms) * u.ms - left) <= left * 0.02) ?? TTL_UNITS[0];
+  return { expires: true, amount: String(Math.max(1, Math.round(left / fit.ms))), unit: fit.unit };
+}
+
+export const sameTtl = (a: TtlChoice, b: TtlChoice): boolean =>
+  a.expires === b.expires && (!a.expires || (a.amount.trim() === b.amount.trim() && a.unit === b.unit));
+
+/** A partition named by an entry (`space`, `personal`, `draft:<version id>`) as the page shows it. */
+export function partitionName(partition: string): string {
+  if (partition === "personal") return "personal (yours)";
+  return partition.startsWith("draft:") ? `draft layer · ${partition.slice(6, 14)}` : partition;
+}
+
+/** A refusal because the entry, or its whole draft layer (decided meanwhile), is gone. */
+export function isGone(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404;
+}
+
 /** The `ttl_ms` a choice sends (`null`: no expiry), or why it cannot. */
 export function choiceTtl(c: TtlChoice): { ttl: number | null } | { error: string } {
   if (!c.expires) return { ttl: null };

@@ -29,8 +29,11 @@ const busy = ref(false);
 async function save(): Promise<void> {
   errors.value = [];
   const problems: string[] = [];
-  if (!namespace.value.trim()) problems.push("namespace is required");
-  if (!key.value.trim()) problems.push("key is required");
+  // What is sent is what was checked: surrounding whitespace never becomes part of a name.
+  const ns = namespace.value.trim();
+  const k = key.value.trim();
+  if (!ns) problems.push("namespace is required");
+  if (!k) problems.push("key is required");
   const t = choiceTtl(ttl.value);
   if ("error" in t) problems.push(t.error);
   let content: { value: unknown } | { hash: string } | null = null;
@@ -46,16 +49,16 @@ async function save(): Promise<void> {
     errors.value = problems;
     return;
   }
-  const addr = { partition: props.partition, namespace: namespace.value, key: key.value };
+  const addr = { partition: props.partition, namespace: ns, key: k };
   busy.value = true;
   try {
     await stateApi.set(addr, { ...content, ttl_ms: t.ttl, expected_version: 0 });
+    secret.value = "";
     emit("created", addr);
   } catch (e) {
     errors.value = isStale(e) ? ["this key exists already — open it from the list to change it"] : errorMessages(e);
   } finally {
     busy.value = false;
-    secret.value = "";
   }
 }
 </script>

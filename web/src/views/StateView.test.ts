@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { stateApi } from "@/api";
+import { ApiError, stateApi } from "@/api";
 import type { StateKeyView, StatePartitions } from "@/api";
 import StateView from "./StateView.vue";
 
@@ -73,13 +73,28 @@ describe("StateView", () => {
 
   it("creates a key only if absent (expected_version 0)", async () => {
     const { w } = await mountView("/state?partition=personal");
-    const set = vi.spyOn(stateApi, "set").mockResolvedValue({ ...row, partition: "personal", value: 1 });
+    const set = vi.spyOn(stateApi, "set").mockResolvedValue({ ...row, partition: "personal", writable: true, value: 1 });
     await w.findAll("button").find((b) => b.text() === "add key")!.trigger("click");
-    await w.find("input[aria-label=namespace]").setValue("ns");
-    await w.find("input[aria-label=key]").setValue("k");
+    await w.find("input[aria-label=namespace]").setValue("  ns ");
+    await w.find("input[aria-label=key]").setValue(" k\t");
     await w.find("textarea").setValue("a: 1");
     await w.find("textarea").element.closest("form")!.dispatchEvent(new Event("submit"));
     await flushPromises();
     expect(set).toHaveBeenCalledWith({ partition: "personal", namespace: "ns", key: "k" }, { value: { a: 1 }, ttl_ms: null, expected_version: 0 });
+  });
+
+  it("keeps a new secret after a failed save, surfacing the server's 422", async () => {
+    const { w } = await mountView("/state?partition=personal");
+    const set = vi.spyOn(stateApi, "set").mockRejectedValue(new ApiError(422, ["the partition holds SY_STATE_MAX_KEYS keys already"]));
+    await w.findAll("button").find((b) => b.text() === "add key")!.trigger("click");
+    await w.find("input[aria-label=namespace]").setValue("ns");
+    await w.find("input[aria-label=key]").setValue("k");
+    await w.find("select[aria-label=mode]").setValue("hash");
+    await w.find("input[aria-label=secret]").setValue("hunter2");
+    await w.find("input[aria-label=secret]").element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    expect(set).toHaveBeenCalledWith({ partition: "personal", namespace: "ns", key: "k" }, { hash: "hunter2", ttl_ms: null, expected_version: 0 });
+    expect(w.text()).toContain("SY_STATE_MAX_KEYS");
+    expect((w.find("input[aria-label=secret]").element as HTMLInputElement).value).toBe("hunter2");
   });
 });

@@ -44,6 +44,8 @@ export interface StateKeyView {
 
 export interface StateEntry extends StateKeyView {
   partition: string;
+  /** The caller may change it (presentation only: the server decides). */
+  writable: boolean;
   /** Only in mode `value` (a JSON `null` is a value); a `hash` entry never has one. */
   value?: unknown;
 }
@@ -72,6 +74,7 @@ export const stateApi = {
     readPage<StateKeyView>("/api/state", { ...params, partition }, opts),
   get: (a: StateAddr, opts?: ReadOpts): Promise<StateEntry> => api.get(entryPath(a), opts),
   set: (a: StateAddr, body: StateSetBody): Promise<StateEntry> => api.put(entryPath(a), body),
+  /** `PATCH`: `ttl_ms` is required (`null`: no expiry), so it is always sent. */
   retime: (a: StateAddr, ttl_ms: number | null, expected_version?: number): Promise<StateEntry> =>
     api.patch(entryPath(a), { ttl_ms, expected_version }),
   remove: (a: StateAddr): Promise<void> => api.delete(entryPath(a)),

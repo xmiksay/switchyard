@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // One state entry (#81), named by `?partition=&namespace=&key=`: its metadata, its value (a
-// `value` entry only — a `hash` entry never shows one) and, where the partition is writable, its
-// edits (`StateEntryEdit`).
+// `value` entry only — a `hash` entry never shows one) and, where the entry says it is `writable`,
+// its edits (`StateEntryEdit`). A 404 — the key is gone, or its draft layer was decided — shows
+// that it no longer exists.
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { stateApi } from "@/api";
-import type { StateAddr, StateEntry, StatePartitionView } from "@/api";
-import { useSessionStore } from "@/stores/session";
+import type { StateAddr, StateEntry } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import FieldRow from "@/components/FieldRow.vue";
@@ -19,32 +19,39 @@ import { useViewLoad } from "@/composables/useViewLoad";
 import { formatDateTime } from "@/lib/format";
 import { relativeExpiry } from "@/lib/expiring";
 import { invalidateLists } from "@/lib/freshness";
-import { partitionLabel, queryString } from "@/lib/state";
+import { isGone, partitionName, queryString } from "@/lib/state";
 
 const route = useRoute();
 const router = useRouter();
-const session = useSessionStore();
 const addr = computed<StateAddr>(() => ({
   partition: queryString(route.query.partition) || "space",
   namespace: queryString(route.query.namespace),
   key: queryString(route.query.key),
 }));
 const entry = ref<StateEntry | null>(null);
-const part = ref<StatePartitionView | null>(null);
+const gone = ref(false);
 
 const { error, load } = useViewLoad(
-  (o) => Promise.all([stateApi.get(addr.value, o), stateApi.partitions(o)]),
-  ([e, ps]) => {
+  (o) => stateApi.get(addr.value, o),
+  (e) => {
     entry.value = e;
-    part.value = ps.partitions.find((p) => p.partition === addr.value.partition) ?? null;
+    gone.value = false;
   },
+  { onError: (e) => (gone.value = isGone(e)) },
 );
+
+function lost(): void {
+  gone.value = true;
+  entry.value = null;
+  invalidateLists();
+}
 
 // The view stays mounted across a query change of its path (another entry, back/forward).
 watch(
   () => JSON.stringify(addr.value),
   () => {
     entry.value = null;
+    gone.value = false;
     void load();
   },
 );
@@ -64,12 +71,16 @@ function deleted(): void {
 
 <template>
   <PageHeader :title="`${addr.namespace} / ${addr.key}`" subtitle="script state entry" :back="back" />
-  <ErrorState v-if="error && !entry" :message="error" @retry="load()" />
+  <div v-if="gone" class="border border-border px-3 py-6 text-center text-sm text-ink-dim" data-test="gone">
+    This entry no longer exists — it was deleted, expired, or its draft layer was decided.
+    <RouterLink :to="back.to" class="text-read hover:underline">back to state</RouterLink>
+  </div>
+  <ErrorState v-else-if="error && !entry" :message="error" @retry="load()" />
   <LoadingState v-else-if="!entry" label="loading entry" />
   <div v-else class="flex flex-col gap-6">
     <DetailSection title="entry">
       <dl>
-        <FieldRow label="partition">{{ part ? partitionLabel(part, session.me) : entry.partition }}</FieldRow>
+        <FieldRow label="partition">{{ partitionName(entry.partition) }}</FieldRow>
         <FieldRow label="namespace" mono>{{ entry.namespace }}</FieldRow>
         <FieldRow label="key" mono>{{ entry.key }}</FieldRow>
         <FieldRow label="mode"><StatusPill :label="entry.mode" :tone="entry.mode === 'hash' ? 'partial' : 'neutral'" /></FieldRow>
@@ -90,7 +101,7 @@ function deleted(): void {
       <DataViewer v-else :value="entry.value" null-label="null" />
     </DetailSection>
 
-    <StateEntryEdit v-if="part?.writable" :entry="entry" :addr="addr" @saved="saved" @deleted="deleted" @reload="load()" />
-    <p v-else class="text-xs text-ink-faint">Read-only for you: this partition is changed by {{ part?.kind === "space" ? "an admin" : "its draft's author or an admin" }}.</p>
+    <StateEntryEdit v-if="entry.writable" :entry="entry" :addr="addr" @saved="saved" @deleted="deleted" @reload="load()" @gone="lost" />
+    <p v-else class="text-xs text-ink-faint">Read-only for you: this partition is changed by {{ entry.partition === "space" ? "an admin" : "its draft's author or an admin" }}.</p>
   </div>
 </template>
