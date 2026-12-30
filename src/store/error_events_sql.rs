@@ -1,11 +1,11 @@
 //! The SQL half of `store::error_events` (#67): which rows of `runs`, `schedule_firings` and
-//! `hook_deliveries` an [`ErrorEventFilter`] keeps — split from `error_events.rs` for the line
-//! cap.
+//! `hook_deliveries` an [`ErrorEventFilter`] keeps, and the one query that pages over all three
+//! ([`ErrorEventFilter::page_keys`]) — split from `error_events.rs` for the line cap.
 
 use std::collections::BTreeSet;
 
-use sea_orm::sea_query::Expr;
-use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, Select};
+use sea_orm::sea_query::{Alias, Expr, Order, Query, SelectStatement, UnionType};
+use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, QueryTrait, Select};
 
 use crate::entity::{hook_deliveries, runs, schedule_firings};
 
@@ -53,7 +53,76 @@ fn owners_cond(owners: &RunOwners) -> Option<Condition> {
     (owners.space || owners.user.is_some()).then_some(any)
 }
 
+/// The largest offset Postgres takes (`bigint`); anything past it is past every row anyway.
+pub(super) fn sql_offset(offset: u64) -> u64 {
+    offset.min(i64::MAX.unsigned_abs())
+}
+
+/// One source's page keys: `kind` (the [`ErrorEventKind`] as an int), `id`, `at`.
+fn keys_of<E: EntityTrait>(
+    q: Select<E>,
+    kind: ErrorEventKind,
+    id: E::Column,
+    at: E::Column,
+) -> SelectStatement {
+    q.select_only()
+        .column_as(Expr::cust(format!("{}", kind as i32)), "kind")
+        .column_as(id, "id")
+        .column_as(at, "at")
+        .into_query()
+}
+
 impl ErrorEventFilter {
+    /// The keys of the window `offset..offset + limit`, ordered by `at` (newest first unless
+    /// `oldest_first`) then id, over every source in one `UNION ALL`: Postgres skips the offset
+    /// and only `limit` light rows come back, whatever the offset. `None`: no source applies.
+    pub(super) fn page_keys(&self, offset: u64, limit: u64) -> Option<SelectStatement> {
+        let sources = [
+            self.runs().map(|q| {
+                keys_of(
+                    q,
+                    ErrorEventKind::Run,
+                    runs::Column::Id,
+                    runs::Column::CreatedAt,
+                )
+            }),
+            self.firings().map(|q| {
+                keys_of(
+                    q,
+                    ErrorEventKind::Firing,
+                    schedule_firings::Column::Id,
+                    schedule_firings::Column::FiredAt,
+                )
+            }),
+            self.deliveries().map(|q| {
+                keys_of(
+                    q,
+                    ErrorEventKind::Delivery,
+                    hook_deliveries::Column::Id,
+                    hook_deliveries::Column::ReceivedAt,
+                )
+            }),
+        ];
+        let mut sources = sources.into_iter().flatten();
+        let mut all = sources.next()?;
+        all.unions(sources.map(|s| (UnionType::All, s)));
+        let order = if self.oldest_first {
+            Order::Asc
+        } else {
+            Order::Desc
+        };
+        Some(
+            Query::select()
+                .columns([Alias::new("kind"), Alias::new("id"), Alias::new("at")])
+                .from_subquery(all, Alias::new("e"))
+                .order_by(Alias::new("at"), order)
+                .order_by(Alias::new("id"), Order::Asc)
+                .offset(sql_offset(offset))
+                .limit(limit)
+                .to_owned(),
+        )
+    }
+
     fn wants(&self, kind: ErrorEventKind) -> bool {
         self.kinds.is_empty() || self.kinds.contains(&kind)
     }
@@ -113,6 +182,12 @@ mod tests {
         let missed = BTreeSet::from(["missed".to_owned()]);
         assert_eq!(statuses(&FIRING_FAILED, &missed), Some(vec!["missed"]));
         assert_eq!(statuses(&RUN_FAILED, &missed), None);
+    }
+
+    #[test]
+    fn an_offset_fits_a_bigint() {
+        assert_eq!(sql_offset(7), 7);
+        assert_eq!(sql_offset(u64::MAX), 9_223_372_036_854_775_807);
     }
 
     #[test]

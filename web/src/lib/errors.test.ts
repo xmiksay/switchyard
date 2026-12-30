@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ErrorEventItem, ErrorStateItem } from "@/api";
-import { eventContext, eventLinks, stateLink, STATE_KINDS } from "./errors";
+import { CODE_LABELS, codeTone, eventContext, eventLinks, STATE_CODES, stateLink, STATE_KINDS } from "./errors";
 
 const state = (kind: ErrorStateItem["kind"]): ErrorStateItem => ({
   kind,
@@ -27,6 +27,12 @@ const event = (over: Partial<ErrorEventItem>): ErrorEventItem => ({
 });
 
 describe("errors", () => {
+  it("label every state code, an expired runner token as broken", () => {
+    expect(STATE_CODES.map((c) => CODE_LABELS[c])).toEqual(["fails to plan", "service deleted", "trigger problems", "offline", "token expired"]);
+    expect(codeTone("token_expired")).toBe("error");
+    expect(codeTone("offline")).toBe("partial");
+  });
+
   it("link each broken object to its own page", () => {
     expect(STATE_KINDS.map((k) => stateLink(state(k)))).toEqual([
       { name: "endpoint-detail", params: { slug: "a-endpoint" } },

@@ -1,6 +1,6 @@
 //! `GET /api/errors/state` and `/api/errors/count` (#67), the broken-state half: an endpoint
-//! that fails to plan, a broken instance, a trigger with `problems` and a runner that is not
-//! connected — each listed to its owner, the space's to an
+//! that fails to plan, a broken instance, an enabled trigger with `problems` and a runner that
+//! is not connected or whose token expired — each listed to its owner, the space's to an
 //! `admin`, never another user's, and gone the moment it is fixed. The events half:
 //! `errors_events`.
 
@@ -163,6 +163,17 @@ async fn broken_state_is_listed_to_its_owner_and_gone_once_fixed() -> Result<()>
         .set_problems(schedule.id, &["takes args".to_owned()])
         .await?;
 
+    // Disabled, the triggers' problems refuse nothing yet.
+    state_is(&h, &admin_cookie, &["runner:space-runner"]).await;
+    h.db.conn
+        .execute_unprepared(&format!(
+            "UPDATE hooks SET secret = '\"x\"', enabled = true WHERE id = '{}'; \
+             UPDATE schedules SET enabled = true, next_run_at = now() + interval '1 day' \
+             WHERE id = '{}'",
+            hook.id, schedule.id
+        ))
+        .await?;
+
     let page = state_is(
         &h,
         &a,
@@ -287,5 +298,41 @@ async fn the_state_list_filters_sorts_pages_and_tags() -> Result<()> {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
     }
+    h.db.teardown().await
+}
+
+/// A runner whose token expired is `token_expired`, pointing to the expiry report, not
+/// "not connected" forever.
+#[tokio::test]
+async fn a_runner_with_an_expired_token_says_so() -> Result<()> {
+    let h = setup().await?;
+    let id = runner(&h, "r-expired", Scope::Space, 30).await?;
+    runner(&h, "r-live", Scope::Space, 30).await?;
+    h.db.conn
+        .execute_unprepared(&format!(
+            "UPDATE runners SET token_expires_at = now() - interval '1 hour', \
+             last_seen_at = now() - interval '2 hours' WHERE id = '{id}'"
+        ))
+        .await?;
+    let page = state_is(&h, &h.admin_cookie, &["runner:r-expired", "runner:r-live"]).await;
+    let items = page["items"].as_array().cloned().unwrap_or_default();
+    let by_name = |n: &str| {
+        items
+            .iter()
+            .find(|i| i["name"] == n)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let expired = by_name("r-expired");
+    assert_eq!(expired["code"], "token_expired", "{expired:?}");
+    assert!(
+        expired["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("Expiring")),
+        "{expired:?}"
+    );
+    assert_eq!(by_name("r-live")["code"], "offline");
+    let page = get(&h, &h.admin_cookie, "/api/errors/state?code=token_expired").await;
+    assert_eq!(names(&page), set(&["runner:r-expired"]));
     h.db.teardown().await
 }

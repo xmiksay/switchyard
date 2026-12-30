@@ -8,7 +8,7 @@ import { readPage, type ListParams, type Page } from "./pages";
 import type { ScopeKind } from "./types";
 
 export type ErrorStateKind = "endpoint" | "command" | "agent" | "instance" | "hook" | "schedule" | "runner";
-export type ErrorStateCode = "plan_failed" | "service_deleted" | "trigger_problems" | "offline";
+export type ErrorStateCode = "plan_failed" | "service_deleted" | "trigger_problems" | "offline" | "token_expired";
 
 export interface ErrorStateItem {
   kind: ErrorStateKind;

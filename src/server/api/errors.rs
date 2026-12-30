@@ -41,7 +41,7 @@ async fn state_list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Page<Tagged<StateItem>>>, ApiError> {
     let q = ListQuery::from_raw(&StateItem::SPEC, raw.as_deref())?;
-    let items = collect(&state, &caller, q.scope_kind()).await?;
+    let items = collect(&state, &caller, q.scope_kind()).await?.into_items();
     Ok(Json(page_state(&state, &q, items).await?))
 }
 

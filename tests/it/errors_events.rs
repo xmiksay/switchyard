@@ -316,6 +316,20 @@ async fn the_events_list_filters_sorts_and_pages() -> Result<()> {
     assert_eq!(order(&page), ["the-schedule"]);
     let page = get(&h, &admin_cookie, "/api/errors/events?q=UPSTREAM%20500").await;
     assert_eq!(order(&page), ["the-hook"]);
+    // Past the end, however far: an empty page, never a SQL error.
+    for offset in [6, 1_000_000, i64::MAX.unsigned_abs()] {
+        let page = get(
+            &h,
+            &admin_cookie,
+            &format!("/api/errors/events?offset={offset}&limit=500"),
+        )
+        .await;
+        assert_eq!(page["items"], json!([]), "{offset}");
+        assert_eq!(
+            (page["total"].clone(), page["offset"].clone()),
+            (json!(6), json!(offset))
+        );
+    }
     let page = get(&h, &admin_cookie, "/api/errors/events?limit=0").await;
     assert_eq!(
         (page["total"].clone(), page["items"].clone()),

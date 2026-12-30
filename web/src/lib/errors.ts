@@ -6,7 +6,7 @@ import type { SortSpec } from "./listSort";
 import type { Tone } from "./tone";
 
 export const STATE_KINDS: readonly ErrorStateKind[] = ["endpoint", "command", "agent", "instance", "hook", "schedule", "runner"];
-export const STATE_CODES: readonly ErrorStateCode[] = ["plan_failed", "service_deleted", "trigger_problems", "offline"];
+export const STATE_CODES: readonly ErrorStateCode[] = ["plan_failed", "service_deleted", "trigger_problems", "offline", "token_expired"];
 export const EVENT_KINDS: readonly ErrorEventKind[] = ["run", "firing", "delivery"];
 export const EVENT_STATUSES: readonly ErrorEventStatus[] = ["failed", "timed_out", "interrupted", "expired", "refused", "missed"];
 
@@ -15,6 +15,7 @@ export const CODE_LABELS: Record<ErrorStateCode, string> = {
   service_deleted: "service deleted",
   trigger_problems: "trigger problems",
   offline: "offline",
+  token_expired: "token expired",
 };
 
 export const EVENT_KIND_LABELS: Record<ErrorEventKind, string> = {

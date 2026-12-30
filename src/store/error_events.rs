@@ -3,20 +3,19 @@
 //! (`schedule_firings`) and hook deliveries that ended badly (`hook_deliveries`). Nothing is
 //! stored for the section itself, so an event disappears with its row (`server::retention`).
 //!
-//! Each source is filtered, ordered and counted in SQL (partial indexes of m0025); a page is
-//! the first `offset + limit` rows of each source merged in memory ([`merge`]) — one ordering
-//! (`at`, then id) over three tables, without a `UNION` that would have to re-render the run
-//! log's visibility condition by hand.
+//! Each source is filtered and counted in SQL (partial indexes of m0025); a page is one
+//! `UNION ALL` of the sources' keys `(kind, id, at)` ordered, offset and limited in Postgres
+//! (`ErrorEventFilter::page_keys`), then the page's rows read by id — memory stays one page
+//! however deep the offset.
 
-use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, SimpleExpr};
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, PaginatorTrait, QueryOrder,
-    QuerySelect, Select,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, FromQueryResult,
+    PaginatorTrait, QueryFilter, QuerySelect, Select,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -120,18 +119,27 @@ struct TriggerRow {
     event_type: Option<String>,
 }
 
-fn ordered<E: EntityTrait>(
-    q: Select<E>,
-    at: impl ColumnTrait,
-    id: impl ColumnTrait,
-    oldest_first: bool,
-) -> Select<E> {
-    let q = if oldest_first {
-        q.order_by_asc(at)
-    } else {
-        q.order_by_desc(at)
-    };
-    q.order_by_asc(id)
+#[derive(FromQueryResult)]
+struct KeyRow {
+    kind: i32,
+    id: Uuid,
+}
+
+const KINDS: [ErrorEventKind; 3] = [
+    ErrorEventKind::Run,
+    ErrorEventKind::Firing,
+    ErrorEventKind::Delivery,
+];
+
+async fn count_of<E>(db: &DatabaseConnection, q: Option<Select<E>>) -> Result<u64, DbErr>
+where
+    E: EntityTrait,
+    E::Model: Sync,
+{
+    match q {
+        Some(q) => q.count(db).await,
+        None => Ok(0),
+    }
 }
 
 impl ErrorEventStore {
@@ -141,41 +149,57 @@ impl ErrorEventStore {
 
     /// How many events `filter` keeps.
     pub async fn count(&self, filter: &ErrorEventFilter) -> Result<u64, StoreError> {
-        let err = db_err("error_events::count");
-        let mut total = 0;
-        if let Some(q) = filter.runs() {
-            total += q.count(&self.db).await.map_err(&err)?;
-        }
-        if let Some(q) = filter.firings() {
-            total += q.count(&self.db).await.map_err(&err)?;
-        }
-        if let Some(q) = filter.deliveries() {
-            total += q.count(&self.db).await.map_err(&err)?;
-        }
-        Ok(total)
+        let (runs, firings, deliveries) = tokio::try_join!(
+            count_of(&self.db, filter.runs()),
+            count_of(&self.db, filter.firings()),
+            count_of(&self.db, filter.deliveries()),
+        )
+        .map_err(db_err("error_events::count"))?;
+        Ok(runs + firings + deliveries)
     }
 
     /// The window `offset..offset + limit` of the events `filter` keeps, newest first unless
-    /// `oldest_first`; ties by id.
+    /// `oldest_first`; ties by id. An offset past the last event is an empty page.
     pub async fn page(
         &self,
         filter: &ErrorEventFilter,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ErrorEvent>, StoreError> {
-        if limit == 0 {
+        let err = db_err("error_events::page");
+        let Some(keys) = filter.page_keys(offset, limit).filter(|_| limit > 0) else {
+            return Ok(Vec::new());
+        };
+        let stmt = self.db.get_database_backend().build(&keys);
+        let keys: Vec<(ErrorEventKind, Uuid)> = KeyRow::find_by_statement(stmt)
+            .all(&self.db)
+            .await
+            .map_err(&err)?
+            .into_iter()
+            .filter_map(|k| Some((*KINDS.get(usize::try_from(k.kind).ok()?)?, k.id)))
+            .collect();
+        let ids = |kind| -> Vec<Uuid> {
+            keys.iter()
+                .filter(|(k, _)| *k == kind)
+                .map(|(_, id)| *id)
+                .collect()
+        };
+        let (runs, firings, deliveries) = tokio::try_join!(
+            self.runs(ids(ErrorEventKind::Run)),
+            self.firings(ids(ErrorEventKind::Firing)),
+            self.deliveries(ids(ErrorEventKind::Delivery)),
+        )
+        .map_err(&err)?;
+        let events = [runs, firings, deliveries].into_iter().flatten().collect();
+        Ok(in_key_order(&keys, events))
+    }
+
+    async fn runs(&self, ids: Vec<Uuid>) -> Result<Vec<ErrorEvent>, DbErr> {
+        if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let head = offset.saturating_add(limit);
-        let err = db_err("error_events::page");
-        let mut sources = Vec::new();
-        if let Some(q) = filter.runs() {
-            let rows = ordered(
-                q,
-                runs::Column::CreatedAt,
-                runs::Column::Id,
-                filter.oldest_first,
-            )
+        let rows = runs::Entity::find()
+            .filter(runs::Column::Id.is_in(ids))
             .select_only()
             .columns([
                 runs::Column::Id,
@@ -190,20 +214,18 @@ impl ErrorEventStore {
                 runs::Column::Channel,
                 runs::Column::ParentRunId,
             ])
-            .limit(head)
             .into_model::<RunRow>()
             .all(&self.db)
-            .await
-            .map_err(&err)?;
-            sources.push(rows.into_iter().map(run_event).collect());
+            .await?;
+        Ok(rows.into_iter().map(run_event).collect())
+    }
+
+    async fn firings(&self, ids: Vec<Uuid>) -> Result<Vec<ErrorEvent>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
         }
-        if let Some(q) = filter.firings() {
-            let rows = ordered(
-                q,
-                schedule_firings::Column::FiredAt,
-                schedule_firings::Column::Id,
-                filter.oldest_first,
-            )
+        let rows = schedule_firings::Entity::find()
+            .filter(schedule_firings::Column::Id.is_in(ids))
             .select_only()
             .column(schedule_firings::Column::Id)
             .column_as(schedule_firings::Column::FiredAt, "at")
@@ -212,24 +234,21 @@ impl ErrorEventStore {
             .column(schedule_firings::Column::RunId)
             .column(schedule_firings::Column::Error)
             .column_as(null_text(), "event_type")
-            .limit(head)
             .into_model::<TriggerRow>()
             .all(&self.db)
-            .await
-            .map_err(&err)?;
-            sources.push(
-                rows.into_iter()
-                    .map(|r| trigger_event(ErrorEventKind::Firing, r))
-                    .collect(),
-            );
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| trigger_event(ErrorEventKind::Firing, r))
+            .collect())
+    }
+
+    async fn deliveries(&self, ids: Vec<Uuid>) -> Result<Vec<ErrorEvent>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
         }
-        if let Some(q) = filter.deliveries() {
-            let rows = ordered(
-                q,
-                hook_deliveries::Column::ReceivedAt,
-                hook_deliveries::Column::Id,
-                filter.oldest_first,
-            )
+        let rows = hook_deliveries::Entity::find()
+            .filter(hook_deliveries::Column::Id.is_in(ids))
             .select_only()
             .column(hook_deliveries::Column::Id)
             .column_as(hook_deliveries::Column::ReceivedAt, "at")
@@ -238,21 +257,12 @@ impl ErrorEventStore {
             .column(hook_deliveries::Column::RunId)
             .column(hook_deliveries::Column::Error)
             .column(hook_deliveries::Column::EventType)
-            .limit(head)
             .into_model::<TriggerRow>()
             .all(&self.db)
-            .await
-            .map_err(&err)?;
-            sources.push(
-                rows.into_iter()
-                    .map(|r| trigger_event(ErrorEventKind::Delivery, r))
-                    .collect(),
-            );
-        }
-        Ok(merge(sources, filter.oldest_first)
+            .await?;
+        Ok(rows
             .into_iter()
-            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
-            .take(usize::try_from(limit).unwrap_or(usize::MAX))
+            .map(|r| trigger_event(ErrorEventKind::Delivery, r))
             .collect())
     }
 }
@@ -301,19 +311,12 @@ fn trigger_event(kind: ErrorEventKind, r: TriggerRow) -> ErrorEvent {
     }
 }
 
-/// The sources' rows in one order: `at` (newest first unless `oldest_first`), then id
-/// ascending — the order each source's own query already has.
-fn merge(sources: Vec<Vec<ErrorEvent>>, oldest_first: bool) -> Vec<ErrorEvent> {
-    let mut all: Vec<ErrorEvent> = sources.into_iter().flatten().collect();
-    all.sort_by(|a, b| {
-        let by_at = a.at.cmp(&b.at);
-        let by_at = if oldest_first { by_at } else { by_at.reverse() };
-        match by_at {
-            Ordering::Equal => a.id.cmp(&b.id),
-            other => other,
-        }
-    });
-    all
+/// `events` in the order of `keys` (the page query's); a row deleted between the two queries
+/// is left out.
+fn in_key_order(keys: &[(ErrorEventKind, Uuid)], events: Vec<ErrorEvent>) -> Vec<ErrorEvent> {
+    let mut by_key: BTreeMap<(ErrorEventKind, Uuid), ErrorEvent> =
+        events.into_iter().map(|e| ((e.kind, e.id), e)).collect();
+    keys.iter().filter_map(|k| by_key.remove(k)).collect()
 }
 
 #[cfg(test)]
@@ -343,20 +346,29 @@ mod tests {
     }
 
     #[test]
-    fn merge_orders_by_time_then_id() {
-        let runs = vec![
+    fn a_page_keeps_the_key_order_and_drops_vanished_rows() {
+        let keys = [
+            (ErrorEventKind::Firing, Uuid::from_u128(2)),
+            (ErrorEventKind::Run, Uuid::from_u128(5)),
+            (ErrorEventKind::Run, Uuid::from_u128(7)),
+            (ErrorEventKind::Delivery, Uuid::from_u128(1)),
+        ];
+        let events = vec![
+            event(ErrorEventKind::Delivery, 10, 1),
             event(ErrorEventKind::Run, 30, 5),
-            event(ErrorEventKind::Run, 10, 1),
-        ];
-        let firings = vec![
             event(ErrorEventKind::Firing, 30, 2),
-            event(ErrorEventKind::Firing, 20, 9),
         ];
-        let ids = |v: Vec<ErrorEvent>| v.iter().map(|e| e.id.as_u128()).collect::<Vec<_>>();
-        assert_eq!(
-            ids(merge(vec![runs.clone(), firings.clone()], false)),
-            vec![2, 5, 9, 1]
-        );
-        assert_eq!(ids(merge(vec![runs, firings], true)), vec![1, 9, 2, 5]);
+        let ids: Vec<u128> = in_key_order(&keys, events)
+            .iter()
+            .map(|e| e.id.as_u128())
+            .collect();
+        assert_eq!(ids, vec![2, 5, 1]);
+    }
+
+    #[test]
+    fn kinds_index_by_their_discriminant() {
+        for (i, k) in KINDS.iter().enumerate() {
+            assert_eq!(*k as usize, i);
+        }
     }
 }

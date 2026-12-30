@@ -307,3 +307,10 @@ Všichni klienti jsou veřejní (DCR, `token_endpoint_auth_method: none`) a MCP 
 posílají podle specifikace; klient, který ho vynechával, se musí přihlásit znovu. Migrace m0022
 jen přidá `oauth_codes.family_id` (bez dat): kód i refresh token se vyměňují právě jednou, opakované
 předložení použitého kódu zneplatní tokeny, které z něj vznikly.
+
+## 14. Upgrade na sekci Errors (#67)
+
+**Migrace m0025 staví obyčejné (ne `CONCURRENTLY`) částečné indexy nad `runs`,
+`schedule_firings` a `hook_deliveries`**: po dobu stavby indexu jsou zápisy do té tabulky
+zablokované. Na malé databázi je to okamžik; na velké tabulce `runs` počítej s krátkou pauzou
+zápisů běhů během upgradu (spouštěj ho mimo špičku, nebo předtím promaž staré běhy retencí).

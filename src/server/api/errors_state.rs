@@ -1,11 +1,15 @@
 //! The broken-state half of the Errors section (#67), computed live and never stored, so an
 //! item is gone the moment its object is fixed: definitions that fail to plan and broken
 //! instances (per scope, cached per `meta.definitions_generation` — the badge asks on every
-//! page), triggers with stored `problems` and runners that are not connected (read each time:
-//! a few rows and the hub). Whose scopes is `authz::lists_errors`.
+//! page), enabled triggers with stored `problems` and runners that are not connected or whose
+//! token expired (read each time: a few rows and the hub). Whose scopes is
+//! `authz::lists_errors`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, Utc};
+use futures::future::join_all;
 
 use crate::authz;
 use crate::model::{EndpointItem, Runner, Scope, ScopeKind};
@@ -50,7 +54,11 @@ impl ErrorStateCache {
             return Ok(Arc::clone(items));
         }
         let items = Arc::new(definitions(state, scope).await?);
-        self.lock().insert(scope, (generation, Arc::clone(&items)));
+        let mut entries = self.lock();
+        // An older generation's entry is never read again: drop it, so the cache holds at most
+        // the current generation's scopes.
+        entries.retain(|_, (g, _)| *g >= generation);
+        entries.insert(scope, (generation, Arc::clone(&items)));
         Ok(items)
     }
 }
@@ -82,14 +90,28 @@ fn plan_failed(
 /// `versioning::problems` checks for the space — and every broken instance.
 async fn definitions(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, ApiError> {
     let stores = state.stores();
+    let (endpoint, command, agent, instance) = (
+        stores.endpoint(),
+        stores.command(),
+        stores.agent(),
+        stores.instance(),
+    );
+    let (endpoints, commands, agents, instances) = tokio::try_join!(
+        endpoint.list_all(scope),
+        command.list_all(scope),
+        agent.list_all(scope),
+        instance.list(scope),
+    )
+    .map_err(ApiError::from_store)?;
     let mut out = Vec::new();
-    let endpoints = stores
-        .endpoint()
-        .list_all(scope)
-        .await
-        .map_err(ApiError::from_store)?;
-    for e in endpoints {
-        if let Err(err) = state.plans.get_or_build(&stores, scope, &e.slug).await {
+    let plans = join_all(
+        endpoints
+            .iter()
+            .map(|e| state.plans.get_or_build(&stores, scope, &e.slug)),
+    )
+    .await;
+    for (e, plan) in endpoints.iter().zip(plans) {
+        if let Err(err) = plan {
             out.push(plan_failed(
                 StateKind::Endpoint,
                 scope,
@@ -98,14 +120,18 @@ async fn definitions(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, A
             )?);
         }
     }
-    let commands = stores
-        .command()
-        .list_all(scope)
-        .await
-        .map_err(ApiError::from_store)?;
-    for c in commands {
-        let item = EndpointItem::Command(c.slug.clone());
-        if let Err(err) = crate::resolve::build_package_plan(&stores, scope, &item).await {
+    let items: Vec<EndpointItem> = commands
+        .iter()
+        .map(|c| EndpointItem::Command(c.slug.clone()))
+        .collect();
+    let plans = join_all(
+        items
+            .iter()
+            .map(|item| crate::resolve::build_package_plan(&stores, scope, item)),
+    )
+    .await;
+    for (c, plan) in commands.iter().zip(plans) {
+        if let Err(err) = plan {
             out.push(plan_failed(
                 StateKind::Command,
                 scope,
@@ -114,37 +140,33 @@ async fn definitions(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, A
             )?);
         }
     }
-    let agents = stores
-        .agent()
-        .list_all(scope)
-        .await
-        .map_err(ApiError::from_store)?;
-    for a in agents {
-        if let Err(err) = crate::resolve::agent::agent_package(&stores, scope, &a.slug).await {
+    let plans = join_all(
+        agents
+            .iter()
+            .map(|a| crate::resolve::agent::agent_package(&stores, scope, &a.slug)),
+    )
+    .await;
+    for (a, plan) in agents.iter().zip(plans) {
+        if let Err(err) = plan {
             out.push(plan_failed(StateKind::Agent, scope, a.slug.as_str(), err)?);
         }
     }
-    let instances = stores
-        .instance()
-        .list(scope)
-        .await
-        .map_err(ApiError::from_store)?;
-    for i in instances {
-        if i.is_broken() {
-            out.push(StateItem::new(
-                StateKind::Instance,
-                scope,
-                i.slug.as_str().to_owned(),
-                i.slug.as_str().to_owned(),
-                StateCode::ServiceDeleted,
-                "its service was deleted; repair it with a service or delete it".to_owned(),
-            ));
-        }
+    for i in instances.iter().filter(|i| i.is_broken()) {
+        out.push(StateItem::new(
+            StateKind::Instance,
+            scope,
+            i.slug.as_str().to_owned(),
+            i.slug.as_str().to_owned(),
+            StateCode::ServiceDeleted,
+            "its service was deleted; repair it with a service or delete it".to_owned(),
+        ));
     }
     Ok(out)
 }
 
-/// Space hooks and schedules whose stored `problems` refuse every delivery or firing.
+/// Enabled space hooks and schedules whose stored `problems` refuse every delivery or firing. A
+/// disabled one never fires (a plugin installs its hooks disabled), so its problems are not
+/// an error yet.
 async fn triggers(state: &AppState) -> Result<Vec<StateItem>, ApiError> {
     let stores = state.stores();
     let (hooks, schedules) = (stores.hook(), stores.schedule());
@@ -162,28 +184,34 @@ async fn triggers(state: &AppState) -> Result<Vec<StateItem>, ApiError> {
     };
     let mut out: Vec<StateItem> = hooks
         .iter()
-        .filter(|h| !h.problems.is_empty())
+        .filter(|h| h.enabled && !h.problems.is_empty())
         .map(|h| item(StateKind::Hook, &h.slug, &h.problems))
         .collect();
     out.extend(
         schedules
             .iter()
-            .filter(|s| !s.problems.is_empty())
+            .filter(|s| s.enabled && !s.problems.is_empty())
             .map(|s| item(StateKind::Schedule, &s.slug, &s.problems)),
     );
     Ok(out)
 }
 
 /// The runner as a state item, unless it is connected, revoked, or the pool of a k8s that is
-/// switched off (its row stays, nothing can connect it). Known gap: a runner refused for an old
-/// protocol is only `offline` here — the server records no refused `hello`.
-fn runner_item(state: &AppState, r: Runner) -> Option<StateItem> {
+/// switched off (its row stays, nothing can connect it). One whose token expired cannot connect
+/// until it gets a new one — `token_expired`, not `offline`. Known gap: a runner refused for an
+/// old protocol is only `offline` here — the server records no refused `hello`.
+fn runner_item(state: &AppState, r: Runner, now: DateTime<Utc>) -> Option<StateItem> {
     if r.revoked_at.is_some() || (r.k8s && state.k8s.is_none()) || state.hub.status(r.id).0 {
         return None;
     }
-    let (message, since) = match r.last_seen_at {
-        Some(seen) => ("not connected", seen),
-        None => ("has never connected", r.created_at),
+    let (code, message, since) = match (r.token_expires_at, r.last_seen_at) {
+        (Some(expired), _) if !r.usable(now) => (
+            StateCode::TokenExpired,
+            "its token expired, so it cannot connect; see the expiry report (Expiring)",
+            expired,
+        ),
+        (_, Some(seen)) => (StateCode::Offline, "not connected", seen),
+        (_, None) => (StateCode::Offline, "has never connected", r.created_at),
     };
     Some(StateItem {
         since: Some(since),
@@ -192,7 +220,7 @@ fn runner_item(state: &AppState, r: Runner) -> Option<StateItem> {
             r.scope,
             r.id.to_string(),
             r.name,
-            StateCode::Offline,
+            code,
             message.to_owned(),
         )
     })
@@ -209,32 +237,50 @@ fn scopes(caller: &Caller, only: Option<ScopeKind>) -> Vec<Scope> {
         .collect()
 }
 
+/// What [`collect`] gathers: a scope's cached definitions stay shared until listed.
+#[derive(Default)]
+pub(super) struct Collected {
+    definitions: Vec<Arc<Vec<StateItem>>>,
+    rest: Vec<StateItem>,
+}
+
+impl Collected {
+    pub(super) fn len(&self) -> usize {
+        self.definitions.iter().map(|d| d.len()).sum::<usize>() + self.rest.len()
+    }
+
+    pub(super) fn into_items(self) -> Vec<StateItem> {
+        let mut out: Vec<StateItem> = self
+            .definitions
+            .iter()
+            .flat_map(|d| d.iter().cloned())
+            .collect();
+        out.extend(self.rest);
+        out
+    }
+}
+
 /// Every broken item `caller` is shown in the scopes `only` keeps (`None`: all).
 pub(super) async fn collect(
     state: &AppState,
     caller: &Caller,
     only: Option<ScopeKind>,
-) -> Result<Vec<StateItem>, ApiError> {
-    let mut out = Vec::new();
+) -> Result<Collected, ApiError> {
+    let mut out = Collected::default();
+    let now = Utc::now();
     for scope in scopes(caller, only) {
-        out.extend(
-            state
-                .error_state
-                .definitions(state, scope)
-                .await?
-                .iter()
-                .cloned(),
-        );
+        out.definitions
+            .push(state.error_state.definitions(state, scope).await?);
         let runners = state.stores().runner().list(scope).await;
-        out.extend(
+        out.rest.extend(
             runners
                 .map_err(ApiError::from_store)?
                 .into_iter()
-                .filter_map(|r| runner_item(state, r)),
+                .filter_map(|r| runner_item(state, r, now)),
         );
         // Triggers are space-only (Fáze H).
         if scope == Scope::Space {
-            out.extend(triggers(state).await?);
+            out.rest.extend(triggers(state).await?);
         }
     }
     Ok(out)
