@@ -102,6 +102,6 @@ function deleted(): void {
     </DetailSection>
 
     <StateEntryEdit v-if="entry.writable" :entry="entry" :addr="addr" @saved="saved" @deleted="deleted" @reload="load()" @gone="lost" />
-    <p v-else class="text-xs text-ink-faint">Read-only for you: this partition is changed by {{ entry.partition === "space" ? "an admin" : "its draft's author or an admin" }}.</p>
+    <p v-else class="text-xs text-ink-faint">Read-only for you: the space's state is changed by an admin.</p>
   </div>
 </template>

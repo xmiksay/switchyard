@@ -1,5 +1,6 @@
 // `/api/state` (#81) — mirrors `src/server/api/script_state*.rs`. Script state per partition
-// (`space`, the caller's own `personal`, a pending version's `draft:<id>` layer): a listing never
+// (`space`, the caller's own `personal`, a pending version's `draft:<id>` layer — its author's and
+// `admin`'s only): a listing never
 // carries a value, an entry read carries one only in mode `value` — a `hash` entry is replaced or
 // deleted, never shown. An entry is named by query parameters (free text, never path segments).
 import { api } from "./client";
@@ -77,5 +78,7 @@ export const stateApi = {
   /** `PATCH`: `ttl_ms` is required (`null`: no expiry), so it is always sent. */
   retime: (a: StateAddr, ttl_ms: number | null, expected_version?: number): Promise<StateEntry> =>
     api.patch(entryPath(a), { ttl_ms, expected_version }),
-  remove: (a: StateAddr): Promise<void> => api.delete(entryPath(a)),
+  /** `DELETE`: `expected_version` (a query parameter) makes it a compare-and-delete. */
+  remove: (a: StateAddr, expected_version?: number): Promise<void> =>
+    api.delete(expected_version === undefined ? entryPath(a) : `${entryPath(a)}&expected_version=${expected_version}`),
 };

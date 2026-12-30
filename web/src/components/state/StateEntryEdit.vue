@@ -139,7 +139,7 @@ function retime(): void {
     </DetailSection>
 
     <div>
-      <ConfirmButton label="delete key" :pending="busy === 'delete'" @confirm="run('delete', () => stateApi.remove(addr))" />
+      <ConfirmButton label="delete key" :pending="busy === 'delete'" @confirm="run('delete', () => stateApi.remove(addr, entry.version))" />
     </div>
   </div>
 </template>

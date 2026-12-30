@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Script state (#81): pick a partition — the space, your personal one, a pending version's draft
-// layer — then browse its keys and open one. Values are read one entry at a time; a `hash` entry
+// Script state (#81): pick a partition — the space, your personal one, a draft layer of yours (an
+// admin: every one) — then browse its keys and open one. Values are read one entry at a time; a `hash` entry
 // never shows. Editing is offered where the partition is `writable` (the server decides anyway).
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";

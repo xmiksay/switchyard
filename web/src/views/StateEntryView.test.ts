@@ -66,7 +66,7 @@ describe("StateEntryView", () => {
   it("shows a read-only partition's value without any edit control", async () => {
     const { w, partitions } = await mountView(entry({ writable: false }));
     expect(w.text()).toContain("page");
-    expect(w.text()).toContain("Read-only for you");
+    expect(w.text()).toContain("Read-only for you: the space's state is changed by an admin.");
     expect(buttons(w)).not.toContain("edit value");
     expect(buttons(w)).not.toContain("delete key");
     expect(buttons(w)).not.toContain("apply");
@@ -136,6 +136,27 @@ describe("StateEntryView", () => {
     await w.findAll("button").find((b) => b.text() === "click again to confirm")!.trigger("click");
     await flushPromises();
     expect(w.find("[data-test=gone]").exists()).toBe(true);
+  });
+
+  it("deletes at the loaded version and asks for a reload on a 409, keeping the entry", async () => {
+    const { w } = await mountView(entry());
+    const remove = vi.spyOn(stateApi, "remove").mockRejectedValue(new ApiError(409, ["the entry changed since expected_version; read it again"]));
+    await w.findAll("button").find((b) => b.text() === "delete key")!.trigger("click");
+    await w.findAll("button").find((b) => b.text() === "click again to confirm")!.trigger("click");
+    await flushPromises();
+    expect(remove).toHaveBeenCalledWith(addr, 4);
+    expect(w.find("[role=alert]").text()).toContain(STALE_MESSAGE);
+    expect(w.find("[data-test=gone]").exists()).toBe(false);
+    expect(w.text()).toContain("cursor");
+    expect(buttons(w)).toContain("delete key");
+  });
+
+  it("sends DELETE's expected_version as a query parameter", async () => {
+    const del = vi.spyOn(api, "delete").mockResolvedValue(undefined);
+    await stateApi.remove(addr, 4);
+    await stateApi.remove(addr);
+    expect(del.mock.calls[0]![0]).toBe("/api/state/entry?partition=space&namespace=crm&key=cursor&expected_version=4");
+    expect(del.mock.calls[1]![0]).toBe("/api/state/entry?partition=space&namespace=crm&key=cursor");
   });
 
   it("always sends ttl_ms on PATCH, null for no expiry", async () => {
