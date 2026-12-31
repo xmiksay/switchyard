@@ -1,7 +1,7 @@
 //! The Errors section's follow-ups (#88): a trigger's `review` claim lists that trigger's
 //! failures, a personal write leaves the space's cached broken state alone, and a definition
 //! that breaks a pack rule is listed under its object — never a space one a personal instance
-//! borrows, and beside a plan failure —, a store failure is `check_failed`, and generation
+//! borrows, and beside a plan failure, each row with the object's tags —, a store failure is `check_failed`, and generation
 //! bumps never lose one.
 
 use anyhow::Result;
@@ -211,6 +211,23 @@ async fn a_plan_failure_does_not_hide_a_pack_rule() -> Result<()> {
     );
     let count = get(&h, &alice, "/api/errors/count").await;
     assert_eq!(count["kinds"]["endpoint"]["state"], json!(2), "{count:#}");
+
+    // Both rows of the one endpoint carry its tags.
+    let tag = Some(json!({"slug": "ops"}));
+    let (status, body) = api_support::admin(&h, Method::POST, "/api/tags", tag).await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let assign = Some(json!({"tags": ["ops"]}));
+    let path = "/api/object_tags/endpoint/a-ep";
+    let (status, body) = api_support::with_cookie(&h, &alice, Method::PUT, path, assign).await;
+    assert!(status.is_success(), "{status} {body:?}");
+    let page = get(&h, &alice, "/api/errors/state").await;
+    let tags: Vec<_> = page["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|i| &i["tags"])
+        .collect();
+    assert_eq!(tags, [&json!(["ops"]), &json!(["ops"])], "{page:#}");
     h.db.teardown().await
 }
 

@@ -49,8 +49,10 @@ pub(super) async fn page_state(
         .items
         .into_iter()
         .map(|view| Tagged {
+            // One object can hold several rows (one per problem code): each carries its tags.
             tags: tags
-                .remove(&(view.kind, view.key.clone()))
+                .get(&(view.kind, view.key.clone()))
+                .cloned()
                 .unwrap_or_default(),
             view,
         })

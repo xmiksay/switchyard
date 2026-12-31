@@ -131,10 +131,19 @@ impl Executor {
     }
 }
 
-/// The kind of a nested tool's failure, for its parent's run-level entry (#88): the child's
-/// own — its job's verdict, its script's failure, its first failed call — or how it ended.
+/// The kind of a nested tool's failure, for its parent's run-level entry (#88), in the order
+/// `Body::run_level_error` takes the child's own: its job's verdict, its script's failure — then
+/// how it ended when it was stopped (a timeout or cancel ends the run, whatever calls it
+/// tolerated before), and only then its first failed call.
 fn child_kind(r: &RunResult) -> String {
     let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    let stopped = match r.status {
+        RunState::TimedOut => Some("timeout"),
+        RunState::Cancelled => Some("cancelled"),
+        RunState::Interrupted => Some("interrupted"),
+        RunState::Expired => Some("expired"),
+        _ => None,
+    };
     text(r.exec.as_ref().and_then(|e| e.get("error_kind")))
         .or_else(|| {
             let kind = r
@@ -143,6 +152,7 @@ fn child_kind(r: &RunResult) -> String {
                 .and_then(|f| serde_json::to_value(f.kind).ok());
             text(kind.as_ref())
         })
+        .or_else(|| stopped.map(str::to_owned))
         .or_else(|| {
             let error = r
                 .calls
@@ -150,16 +160,7 @@ fn child_kind(r: &RunResult) -> String {
                 .find_map(|c| super::error_object::of_outcome(&c.outcome));
             text(error.as_ref().and_then(|e| e.get("kind")))
         })
-        .unwrap_or_else(|| {
-            match r.status {
-                RunState::TimedOut => "timeout",
-                RunState::Cancelled => "cancelled",
-                RunState::Interrupted => "interrupted",
-                RunState::Expired => "expired",
-                _ => "nested_failed",
-            }
-            .to_owned()
-        })
+        .unwrap_or_else(|| "nested_failed".to_owned())
 }
 
 /// What a child run is started with.
@@ -330,5 +331,33 @@ mod tests {
         assert_eq!(child_kind(&script), "runtime");
         assert_eq!(child_kind(&result(RunState::TimedOut)), "timeout");
         assert_eq!(child_kind(&result(RunState::Failed)), "nested_failed");
+    }
+
+    #[test]
+    fn a_stopped_child_reports_how_it_ended_over_a_tolerated_call() {
+        let tolerated = || crate::runtime::partial::BatchEntry {
+            index: 0,
+            name: "a".into(),
+            outcome: crate::runtime::partial::ItemOutcome::NotAttempted(
+                crate::runtime::budget::BudgetAxis::Calls,
+            ),
+        };
+        for (status, kind) in [
+            (RunState::TimedOut, "timeout"),
+            (RunState::Cancelled, "cancelled"),
+            (RunState::Interrupted, "interrupted"),
+            (RunState::Expired, "expired"),
+        ] {
+            let r = RunResult {
+                calls: vec![tolerated()],
+                ..result(status)
+            };
+            assert_eq!(child_kind(&r), kind);
+        }
+        let failed = RunResult {
+            calls: vec![tolerated()],
+            ..result(RunState::Failed)
+        };
+        assert_ne!(child_kind(&failed), "nested_failed");
     }
 }

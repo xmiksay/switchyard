@@ -56,8 +56,11 @@ impl MetaStore {
     pub(crate) async fn bump_generation_in<C: ConnectionTrait>(
         conn: &C,
     ) -> Result<u64, StoreError> {
+        // `definitions_generation` first, as a personal bump takes it alone: every transaction
+        // locks the two rows in the same order, so concurrent bumps never deadlock.
+        let generation = bump_counter(conn, DEFINITIONS_GENERATION_KEY).await?;
         bump_counter(conn, SPACE_GENERATION_KEY).await?;
-        bump_counter(conn, DEFINITIONS_GENERATION_KEY).await
+        Ok(generation)
     }
 
     /// Bumps the definitions generation alone: a write that changes nothing the space reads.
