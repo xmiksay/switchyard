@@ -183,7 +183,18 @@ Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je d
    Opakovaný kód zneplatní rodinu tokenů, kterou vydal (`oauth_codes.family_id`, m0022),
    opakovaný či prohraný refresh celou svou rodinu. Pořadí zámků: advisory zámek rodiny →
    uživatel `FOR SHARE` (zakázaný uživatel nedostane nic, `user disable` počká) → grant
-   `FOR KEY SHARE` → řádky. Oba granty vyžadují `client_id` veřejného klienta a cizí odmítnou.
+   `FOR KEY SHARE` → řádky (každá transakce drží nejvýš jeden řádek kódu či tokenu; mazání
+   uživatele či grantu zamkne rodiče dřív než kaskádu, takže cyklus nevznikne). Oba granty
+   vyžadují `client_id` veřejného klienta a cizí odmítnou.
+7. **Expirace a absolutní životnost (#76):** platnost kódu i refresh tokenu se porovnává
+   s časem příkazu (`statement_timestamp()`), ne se začátkem transakce — výměna, která čekala na
+   zámek rodiny či uživatele déle, než token platil, ho odmítne. Rodina starší než 30 dní od
+   prvního vydání (`ABSOLUTE_FAMILY_TTL_DAYS`) je odmítnuta **před** spálením tokenu: nic se
+   nevydá ani neodvolá a další předložení není reuse. **Žádné okno tolerance:** opakovaný refresh
+   téhož tokenu (klient ztratil odpověď nebo poslal požadavek znovu, než první doběhl) je reuse
+   a odvolá celou rodinu — uživatel se přihlásí znovu. Retence (`SY_RETENTION_DAYS`) maže rodinu
+   tokenů jen celou, až žádný její token nebyl použitelný déle než retenci (m0027
+   `ix_oauth_tokens_family`).
 
 ---
 

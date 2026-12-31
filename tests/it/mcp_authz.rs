@@ -272,7 +272,7 @@ async fn a_disabled_users_oauth_token_is_refused_on_mcp() -> Result<()> {
     let issued = h
         .stores
         .oauth()
-        .issue_token(
+        .issue_token_for_tests(
             switchyard::store::TokenGrant {
                 grant_id: None,
                 client_id: client.id,

@@ -38,6 +38,7 @@ mod m0023_oauth_tokens_user_family;
 mod m0024_state_changes;
 pub(crate) mod m0025_error_indexes;
 mod m0026_orphan_state_layers;
+mod m0027_oauth_tokens_family;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -73,6 +74,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0024_state_changes::Migration),
             Box::new(m0025_error_indexes::Migration),
             Box::new(m0026_orphan_state_layers::Migration),
+            Box::new(m0027_oauth_tokens_family::Migration),
         ]
     }
 }

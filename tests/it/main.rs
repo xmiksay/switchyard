@@ -26,6 +26,8 @@ mod idp_grants;
 #[path = "mcp_support/harness.rs"]
 mod mcp_harness;
 mod nested_support;
+#[path = "oauth_support/family.rs"]
+mod oauth_family;
 #[path = "oauth_support/harness.rs"]
 mod oauth_harness;
 mod plugin_support;
@@ -125,6 +127,7 @@ mod migrations;
 mod nested_endpoints;
 mod oauth;
 mod oauth_consent;
+mod oauth_expiry_wait;
 mod oauth_family_lock;
 mod oauth_flow;
 mod oauth_races;
@@ -148,6 +151,7 @@ mod resolve;
 mod resolve_scope;
 mod retention;
 mod retention_mcp_grant;
+mod retention_oauth_tokens;
 mod route_authz;
 mod route_table;
 mod run_audit_calls;
@@ -196,6 +200,7 @@ mod tags_lifecycle;
 mod tags_mcp;
 mod tags_plugins_vars;
 mod tags_upgrade;
+mod test_only_guard;
 mod trigger_check;
 mod vars_api;
 mod versions_api;

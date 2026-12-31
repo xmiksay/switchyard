@@ -217,8 +217,10 @@ async fn reusing_a_rotated_refresh_token_revokes_the_whole_family() -> Result<()
     h.db.teardown().await
 }
 
+/// Issue #76: the absolute lifetime is refused before the burn — the presented token stays as it
+/// was (no successor minted and revoked again), and presenting it again is not reuse.
 #[tokio::test]
-async fn a_family_older_than_the_absolute_ttl_is_refused_and_fully_revoked() -> Result<()> {
+async fn a_family_older_than_the_absolute_ttl_is_refused_without_burning_the_token() -> Result<()> {
     let (h, _access, refresh_token) = setup_with_initial_pair().await?;
 
     // Backdate every row belonging to this token's family so its origin looks 31 days old —
@@ -234,14 +236,27 @@ async fn a_family_older_than_the_absolute_ttl_is_refused_and_fully_revoked() -> 
         ))
         .await?;
 
-    let (status, doc) = refresh(&h, &refresh_token).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(doc["error"], serde_json::json!("invalid_grant"));
-
-    // The family must be dead outright, not merely "this attempt failed" — a second, entirely
-    // fresh presentation of the same (still only known) refresh token must also fail.
-    let (status, _doc) = refresh(&h, &refresh_token).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for attempt in 0..2 {
+        let (status, doc) = refresh(&h, &refresh_token).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "attempt {attempt}");
+        assert_eq!(doc["error"], serde_json::json!("invalid_grant"));
+    }
+    let row =
+        h.db.conn
+            .query_one(Statement::from_string(
+                h.db.conn.get_database_backend(),
+                "SELECT count(*) AS n, bool_or(revoked) AS revoked FROM oauth_tokens",
+            ))
+            .await?
+            .expect("a row");
+    assert_eq!(
+        (
+            row.try_get::<i64>("", "n")?,
+            row.try_get::<bool>("", "revoked")?
+        ),
+        (1, false),
+        "the one pair stays unburned and nothing was minted"
+    );
 
     h.db.teardown().await
 }

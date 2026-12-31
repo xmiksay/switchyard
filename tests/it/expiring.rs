@@ -282,7 +282,7 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
         scope: None,
     };
     let issue = |client_id: Uuid, user_id: Uuid, grant_id: Option<Uuid>| {
-        oauth.issue_token(
+        oauth.issue_token_for_tests(
             TokenGrant {
                 client_id,
                 user_id,
@@ -325,7 +325,7 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
     let killed = issue(gone.id, a, None).await?;
     oauth.revoke_family(killed.family_id).await?;
     oauth
-        .issue_token(
+        .issue_token_for_tests(
             TokenGrant {
                 client_id: no_refresh.id,
                 user_id: a,

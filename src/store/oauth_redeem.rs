@@ -10,8 +10,7 @@
 //! the same transaction as the burn, revokes that pair too.
 //!
 //! **Lock order** — every transaction here takes what it needs of these, in this order, and
-//! never one out of it, so none can wait in a cycle with another or with the deletes that
-//! cascade onto these rows (`user disable`/`delete`, `/api/grants` revoke):
+//! never one out of it:
 //! 1. the token family's advisory lock (`oauth_tokens::lock_family`) — every rotation and
 //!    revocation, so a revocation never runs beside a rotation whose successor its snapshot
 //!    cannot see;
@@ -19,22 +18,36 @@
 //!    token delete) either waits for a redemption in flight, and its delete then sees the new
 //!    pair, or the redemption sees the user disabled and issues nothing;
 //! 3. the MCP grant's row `FOR KEY SHARE` — the lock the new pair's foreign key would take
-//!    anyway, taken before the burned row so a grant revoke (grant, then the cascade onto the
-//!    rows) cannot deadlock with the burn (row, then the insert's key check);
-//! 4. the code or token rows themselves.
+//!    anyway, taken before the burned row: a grant delete (`/api/grants` revoke, the retention
+//!    sweep, a failed IdP refresh) locks the grant, then cascades onto its tokens and codes, so a
+//!    redemption that locked its row first and then met the grant in its insert's key check
+//!    would wait on the delete while the delete waits on that row;
+//! 4. the code or token row itself — one row: a burn names it by its key, and a revocation
+//!    (`oauth_tokens::revoke_family_in`) reaches only the family's one unrevoked row.
+//!
+//! Against the deletes that cascade onto these rows this is why no cycle forms: a delete of the
+//! user or the grant locks that parent row before any child row, and a redemption holds the
+//! parent (steps 2–3) before its one child row, so whichever comes second waits holding no row
+//! the first needs. The bulk deletes that take no parent lock — `user disable`'s token delete
+//! (after `disabled_at`, see step 2) and the retention purge of dead families — meet at most one
+//! row a transaction here holds, and that transaction waits on nothing they hold. Postgres takes
+//! a cascade's row locks in an order of its own choosing, so ordering ours (`ORDER BY id`) would
+//! prove nothing; holding one row at most does. `tests/it/oauth_family_lock` drives the grant
+//! delete into a rotation that holds step 3.
 //!
 //! A code's owner and grant are only known from its row, so [`OauthStore::redeem_code`] reads it
 //! unlocked first (both columns never change); its replay path runs in a transaction of its own
 //! that takes only 1 and 4.
+//!
+//! **Expiry is checked at statement time** (`statement_timestamp()`), never at the transaction's
+//! start (`now()`/`current_timestamp`): a redemption may wait on the family or the user lock past
+//! the moment its code or token expired, and must then refuse it (#76).
 
 use std::time::Duration;
 
 use chrono::Utc;
-use sea_orm::sea_query::{Expr, LockType};
-use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, IsolationLevel,
-    QueryFilter, QuerySelect, TransactionTrait,
-};
+use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
+use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;
 
 use crate::entity::{grants, oauth_codes, oauth_tokens, users};
@@ -42,9 +55,15 @@ use crate::secret::Secret;
 
 use super::oauth::{OauthCode, OauthStore, code_to_model};
 use super::oauth_tokens::{
-    IssuedOauthToken, TokenGrant, insert_token, lock_family, revoke_family_in,
+    ABSOLUTE_FAMILY_TTL_DAYS, IssuedOauthToken, TokenGrant, begin_read_committed, insert_token,
+    lock_family, revoke_family_in,
 };
 use super::{StoreError, db_err, sha256_hex};
+
+/// The time an expiry is compared with — this statement's start, see the module doc.
+fn statement_time() -> SimpleExpr {
+    Expr::cust("statement_timestamp()")
+}
 
 /// What [`OauthStore::redeem_code`] made of a presented code.
 #[derive(Debug)]
@@ -129,7 +148,7 @@ impl OauthStore {
             .col_expr(oauth_codes::Column::FamilyId, Expr::value(family_id))
             .filter(oauth_codes::Column::CodeHash.eq(hash))
             .filter(oauth_codes::Column::Used.eq(false))
-            .filter(Expr::col(oauth_codes::Column::ExpiresAt).gt(Expr::current_timestamp()))
+            .filter(Expr::col(oauth_codes::Column::ExpiresAt).gt(statement_time()))
             .exec_with_returning(&txn)
             .await
             .map_err(db_err(ctx))?;
@@ -170,7 +189,8 @@ impl OauthStore {
     }
 
     /// Rotates a refresh token of `client_id` exactly once. `Ok(None)` for "no such token",
-    /// "another client's", "expired", and a disabled user or revoked grant alike. A **revoked**
+    /// "another client's", "expired", a family past [`ABSOLUTE_FAMILY_TTL_DAYS`], and a disabled
+    /// user or revoked grant alike — none of them burns the token. A **revoked**
     /// token is different, whichever client presents it: it was already rotated away (or its
     /// family killed), so presenting it again is reuse — the whole family is revoked (RFC 9700
     /// §6.1, see `oauth_tokens`' module doc) before `Ok(None)`. The loser of two concurrent
@@ -218,17 +238,25 @@ impl OauthStore {
             .filter(
                 Condition::any()
                     .add(oauth_tokens::Column::RefreshExpiresAt.is_null())
-                    .add(
-                        Expr::col(oauth_tokens::Column::RefreshExpiresAt)
-                            .gt(Expr::current_timestamp()),
-                    ),
+                    .add(Expr::col(oauth_tokens::Column::RefreshExpiresAt).gt(statement_time())),
             )
+            // The family's absolute lifetime, refused before the burn: its first row cannot
+            // change under the family lock, and a too old family keeps the presented token
+            // unburned (no successor to revoke again, no reuse when it is presented again).
+            .filter(Expr::cust_with_values(
+                "(SELECT min(f.created_at) FROM oauth_tokens f WHERE f.family_id = $1) \
+                 > statement_timestamp() - make_interval(days => $2)",
+                [
+                    sea_orm::Value::from(current.family_id),
+                    ABSOLUTE_FAMILY_TTL_DAYS.into(),
+                ],
+            ))
             .exec_with_returning(&txn)
             .await
             .map_err(db_err(ctx))?;
         let issued = match won.into_iter().next() {
             Some(row) => Some(rotate_in(&txn, row).await?),
-            None => None, // expired
+            None => None, // expired, or the family past its absolute lifetime
         };
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(issued)
@@ -263,21 +291,8 @@ async fn hold_owner(
     Ok(grant.is_some())
 }
 
-/// Both redemptions rely on READ COMMITTED's per-statement snapshot: a statement run after
-/// waiting on a lock (the family's, a burned row's) must see what the holder committed — under
-/// REPEATABLE READ it would fail with a serialization error instead. Pinned, not left to the
-/// server's `default_transaction_isolation`.
-pub(super) async fn begin_read_committed(
-    db: &DatabaseConnection,
-    ctx: &'static str,
-) -> Result<DatabaseTransaction, StoreError> {
-    db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-        .await
-        .map_err(db_err(ctx))
-}
-
 /// Issues the successor of the just-burned `row` in its family, carrying each TTL *duration*
-/// forward (never an absolute deadline — `server::oauth::refresh` bounds the family's age).
+/// forward (never an absolute deadline — the burn's filter bounds the family's age).
 async fn rotate_in(
     txn: &DatabaseTransaction,
     row: oauth_tokens::Model,

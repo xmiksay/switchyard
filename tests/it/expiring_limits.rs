@@ -30,7 +30,7 @@ async fn mcp_client(h: &Harness, user: Uuid, name: &str, started_days_ago: i64) 
         )
         .await?;
     let issued = oauth
-        .issue_token(
+        .issue_token_for_tests(
             TokenGrant {
                 client_id: client.id,
                 user_id: user,

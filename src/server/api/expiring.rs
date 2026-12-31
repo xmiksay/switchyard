@@ -93,8 +93,7 @@ async fn personal_items(
     user_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<Vec<ExpiringItem>, ApiError> {
-    let ttl_days = i32::try_from(crate::server::oauth::ABSOLUTE_FAMILY_TTL_DAYS)
-        .map_err(|_| ApiError::Internal)?;
+    let ttl_days = crate::store::ABSOLUTE_FAMILY_TTL_DAYS;
     let expired_since = expired_cutoff(now, state.cfg.retention_days);
     let stores = state.stores();
     let (token_store, authorization_store, runner_store, oauth_store) = (

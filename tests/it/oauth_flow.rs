@@ -97,9 +97,9 @@ async fn full_round_trip_register_authorize_consent_token_and_call_mcp() -> Resu
     let doc: Value = serde_json::from_slice(&body)?;
     assert_eq!(doc["error"], json!("invalid_grant"));
 
-    // Correct verifier: the code is already burned by the failed attempt above (this store's
-    // `consume_code` marks used on read, a stricter single-attempt semantics — see
-    // `server::oauth::token`'s doc), so this must also fail rather than succeed.
+    // Correct verifier: the code is already burned by the failed attempt above
+    // (`OauthStore::redeem_code` burns it before its check runs, a stricter single-attempt
+    // semantics — see `server::oauth::token`'s doc), so this must also fail rather than succeed.
     let right_body = qs(&[
         ("grant_type", "authorization_code"),
         ("code", &code),

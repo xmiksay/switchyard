@@ -163,7 +163,7 @@ async fn off_every_credential_of_a_password_account_is_refused() -> Result<()> {
         .await?;
     let oauth_token = stores
         .oauth()
-        .issue_token(
+        .issue_token_for_tests(
             switchyard::store::TokenGrant {
                 grant_id: None,
                 client_id: client.id,

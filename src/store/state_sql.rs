@@ -89,17 +89,9 @@ pub(super) async fn lock_owner(
     owner: crate::model::Scope,
     ctx: &'static str,
 ) -> Result<(), StoreError> {
-    txn.execute(stmt(
-        "SELECT pg_advisory_xact_lock($1, hashtext($2))",
-        // The space locks on the nil uuid; no user has it.
-        vec![
-            LOCK_CLASS.into(),
-            owner.owner_id().unwrap_or_default().to_string().into(),
-        ],
-    ))
-    .await
-    .map_err(db_err(ctx))?;
-    Ok(())
+    // The space locks on the nil uuid; no user has it.
+    let key = owner.owner_id().unwrap_or_default().to_string();
+    super::advisory::xact_lock(txn, LOCK_CLASS, &key, ctx).await
 }
 
 /// The effective entry's version and whether one is live; `(0, false)` when there is none.

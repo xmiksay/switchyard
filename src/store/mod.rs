@@ -13,6 +13,7 @@
 //! typed `model::` shape here — that conversion, and reporting a malformed value as a typed
 //! [`StoreError::Malformed`] rather than panicking, is this layer's job, not a caller's.
 
+mod advisory;
 mod agent;
 mod agent_session;
 mod agent_session_claim;
@@ -112,7 +113,7 @@ pub use oauth::{
 };
 pub use oauth_connections::OauthConnection;
 pub use oauth_redeem::CodeRedemption;
-pub use oauth_tokens::{IssuedOauthToken, OauthToken, TokenGrant};
+pub use oauth_tokens::{ABSOLUTE_FAMILY_TTL_DAYS, IssuedOauthToken, OauthToken, TokenGrant};
 pub use plugin::{PluginStore, PluginWrite};
 pub use run::{
     NewRun, NewRunCall, RunCall, RunCaller, RunCallerKind, RunChannel, RunDetail, RunFilter,

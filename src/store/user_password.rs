@@ -55,23 +55,46 @@ pub(super) fn check_password(stored: Option<&str>, password: &Secret) -> Result<
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread ran [`dummy_verify`] — the proof a miss goes through it.
-    static DUMMY_RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+/// [`check_password`] on a blocking thread: argon2 takes tens of milliseconds of CPU, which must
+/// not stall a Tokio worker (#76). Owned arguments, since the closure outlives the borrow.
+pub(super) async fn check_password_blocking(
+    stored: Option<String>,
+    password: Secret,
+) -> Result<bool, StoreError> {
+    tokio::task::spawn_blocking(move || check_password(stored.as_deref(), &password))
+        .await
+        .map_err(|e| StoreError::Internal(format!("password verification task failed: {e}")))?
 }
 
-/// [`DUMMY_RUNS`] of the calling thread (`user_tests` checks `verify_password`'s misses).
+/// How many times [`dummy_verify`] ran per password — the proof a miss goes through it. Keyed by
+/// the password, not per thread: the verify runs on a blocking thread, and tests run in parallel.
 #[cfg(test)]
-pub(super) fn dummy_runs() -> u32 {
-    DUMMY_RUNS.with(std::cell::Cell::get)
+static DUMMY_RUNS: std::sync::Mutex<std::collections::BTreeMap<Vec<u8>, u32>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// [`DUMMY_RUNS`] of `password` (`user_tests` checks `verify_password`'s misses).
+#[cfg(test)]
+pub(super) fn dummy_runs(password: &Secret) -> u32 {
+    let runs = DUMMY_RUNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    runs.get(password.expose_for_hashing())
+        .copied()
+        .unwrap_or(0)
 }
 
 /// Runs a full argon2 verify against [`DUMMY_HASH`] on a path that has no account to check, so
 /// "no such user" costs what "wrong password" does. Always `false`.
 fn dummy_verify(password: &Secret) -> bool {
     #[cfg(test)]
-    DUMMY_RUNS.with(|runs| runs.set(runs.get() + 1));
+    {
+        let mut runs = DUMMY_RUNS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *runs
+            .entry(password.expose_for_hashing().to_vec())
+            .or_default() += 1;
+    }
     if let Some(hash) = DUMMY_HASH.as_deref() {
         // The value is a hash this process made, so it parses; the result is discarded either
         // way — only the work matters.
@@ -106,19 +129,38 @@ mod tests {
 
     #[test]
     fn a_miss_runs_the_dummy_verify_and_a_hit_does_not() {
-        let runs = dummy_runs;
-        let before = runs();
-        assert!(!check_password(None, &Secret::for_tests("anything")).unwrap());
-        assert_eq!(runs(), before + 1, "a miss must run the dummy verify");
-
-        let hash = hash_password(&Secret::for_tests("right")).unwrap();
-        assert!(check_password(Some(&hash), &Secret::for_tests("right")).unwrap());
-        assert!(!check_password(Some(&hash), &Secret::for_tests("wrong")).unwrap());
+        let (right, wrong) = (
+            Secret::for_tests("user_password-right"),
+            Secret::for_tests("user_password-wrong"),
+        );
+        let before = dummy_runs(&right);
+        assert!(!check_password(None, &right).unwrap());
         assert_eq!(
-            runs(),
+            dummy_runs(&right),
             before + 1,
+            "a miss must run the dummy verify"
+        );
+
+        let hash = hash_password(&right).unwrap();
+        let wrong_before = dummy_runs(&wrong);
+        assert!(check_password(Some(&hash), &right).unwrap());
+        assert!(!check_password(Some(&hash), &wrong).unwrap());
+        assert_eq!(
+            (dummy_runs(&right), dummy_runs(&wrong)),
+            (before + 1, wrong_before),
             "a real account verifies its own hash only"
         );
+    }
+
+    #[tokio::test]
+    async fn the_blocking_check_answers_like_the_direct_one() {
+        let hash = hash_password(&Secret::for_tests("right")).unwrap();
+        let check = |stored: Option<&str>, pw: &str| {
+            check_password_blocking(stored.map(str::to_owned), Secret::for_tests(pw))
+        };
+        assert!(check(Some(&hash), "right").await.unwrap());
+        assert!(!check(Some(&hash), "wrong").await.unwrap());
+        assert!(!check(None, "right").await.unwrap());
     }
 
     #[test]

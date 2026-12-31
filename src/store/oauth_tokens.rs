@@ -7,27 +7,42 @@
 //! the presented row and issues a fresh pair in the same family; if the *same*
 //! (already-revoked) refresh token is ever presented again — proof someone is replaying a
 //! stolen token — [`OauthStore::revoke_family`] kills every token descended from that
-//! authorization, not just the one being reused.
+//! authorization, not just the one being reused. There is **no grace window**: a client that
+//! retries a refresh while its first attempt is still committing (or whose response was lost)
+//! presents a rotated-away token, and the whole family is revoked — the user signs in again.
+//! Telling such a retry from a thief's replay would need the old token to stay usable for a
+//! while, which is exactly what reuse detection exists to rule out (#76).
+//!
+//! A family is never trimmed row by row: its first row's `created_at` is the start of its
+//! absolute lifetime and a revoked row is what reuse detection recognises. Retention
+//! ([`OauthStore::purge_dead_families`]) deletes a family whole, once none of its tokens could
+//! have been used for `SY_RETENTION_DAYS`.
 
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, IsolationLevel, QueryFilter, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
+use crate::entity::oauth_tokens;
+
 use super::oauth::OauthStore;
-use super::oauth_redeem::begin_read_committed;
 use super::service_token::generate_plaintext;
 use super::state_sql::stmt;
 use super::{StoreError, db_err, sha256_hex};
 
 /// Advisory lock class of a token family (`lock_family`).
 const FAMILY_LOCK_CLASS: i32 = 0x5359_4F46; // "SYOF"
-use crate::entity::oauth_tokens;
+
+/// Hard ceiling on a refresh-token family's lifetime from its first issuance, however often it
+/// rotated since: a rotation carries each row's TTL *duration* forward, never a deadline, so
+/// without it a family rotated before every per-token expiry would live forever. It bounds a
+/// stolen-and-replayed refresh token in time even if reuse detection never fires.
+pub const ABSOLUTE_FAMILY_TTL_DAYS: i32 = 30;
 
 /// A freshly issued (or rotated) pair. Both token strings exist only here — they are never
 /// stored, only their sha256 hashes are. Plain `String`s because the token response (and the
@@ -59,8 +74,7 @@ impl std::fmt::Debug for IssuedOauthToken {
 }
 
 /// Bundles a token's identity fields — kept separate from the TTLs and the `family_id` that
-/// vary by call site, so [`OauthStore::issue_token`]/`insert_token` stay under clippy's
-/// argument-count limit.
+/// vary by call site, so `insert_token` stays under clippy's argument-count limit.
 #[derive(Debug, Clone)]
 pub struct TokenGrant {
     pub client_id: Uuid,
@@ -87,7 +101,11 @@ pub struct OauthToken {
 }
 
 impl OauthStore {
-    pub async fn issue_token(
+    /// Issues a pair in a fresh family straight away — no code, no user or grant check (a
+    /// disabled user gets one too), so only tests call it; every real pair comes from a
+    /// redemption (`oauth_redeem`). `tests/it/test_only_guard` keeps `src/` from calling it.
+    #[doc(hidden)]
+    pub async fn issue_token_for_tests(
         &self,
         grant: TokenGrant,
         access_ttl: Duration,
@@ -120,23 +138,27 @@ impl OauthStore {
         Ok(res.rows_affected)
     }
 
-    /// The `created_at` of the oldest row sharing `family_id` — the family's original
-    /// issuance time. [`rotate_refresh_token`](Self::rotate_refresh_token) only ever carries
-    /// each row's own TTL *duration* forward, never an absolute deadline, so an absolute
-    /// family lifetime (`server::oauth::refresh`) has nothing else to check
-    /// against. `None` only for an unknown `family_id` — never for one that has just rotated,
-    /// since the row inserted by that rotation is itself a family member.
-    pub async fn family_started_at(
-        &self,
-        family_id: Uuid,
-    ) -> Result<Option<chrono::DateTime<Utc>>, StoreError> {
-        let oldest = oauth_tokens::Entity::find()
-            .filter(oauth_tokens::Column::FamilyId.eq(family_id))
-            .order_by_asc(oauth_tokens::Column::CreatedAt)
-            .one(&self.db)
+    /// Retention: deletes every family whose tokens all stopped being usable before `before` —
+    /// the later of its newest access token's expiry and its refresh tokens' end (the newest
+    /// `refresh_expires_at`, cut at the family's absolute lifetime), revoked or not. Whole
+    /// families only, so a family that might still be presented keeps its first row (the start
+    /// of [`ABSOLUTE_FAMILY_TTL_DAYS`]) and its revoked rows (reuse detection); for a purged one,
+    /// "unknown token" is the answer its dead tokens got anyway. No new row can join such a family
+    /// meanwhile: a rotation needs a live refresh token of it.
+    pub async fn purge_dead_families(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
+        let res = self
+            .db
+            .execute(stmt(
+                "DELETE FROM oauth_tokens WHERE family_id IN ( \
+                     SELECT family_id FROM oauth_tokens GROUP BY family_id \
+                     HAVING GREATEST(MAX(access_expires_at), \
+                                     LEAST(COALESCE(MAX(refresh_expires_at), MAX(access_expires_at)), \
+                                           MIN(created_at) + make_interval(days => $2))) < $1)",
+                vec![before.into(), ABSOLUTE_FAMILY_TTL_DAYS.into()],
+            ))
             .await
-            .map_err(db_err("oauth::family_started_at"))?;
-        Ok(oldest.map(|r| r.created_at.with_timezone(&Utc)))
+            .map_err(db_err("oauth::purge_dead_families"))?;
+        Ok(res.rows_affected())
     }
 
     /// `Ok(None)` for "no such token", "revoked" and "expired" alike.
@@ -221,17 +243,31 @@ pub(super) async fn lock_family(
     txn: &DatabaseTransaction,
     family_id: Uuid,
 ) -> Result<(), StoreError> {
-    txn.execute(stmt(
-        "SELECT pg_advisory_xact_lock($1, hashtext($2))",
-        vec![FAMILY_LOCK_CLASS.into(), family_id.to_string().into()],
-    ))
+    super::advisory::xact_lock(
+        txn,
+        FAMILY_LOCK_CLASS,
+        &family_id.to_string(),
+        "oauth::lock_family",
+    )
     .await
-    .map_err(db_err("oauth::lock_family"))?;
-    Ok(())
+}
+
+/// Both redemptions rely on READ COMMITTED's per-statement snapshot: a statement run after
+/// waiting on a lock (the family's, a burned row's) must see what the holder committed — under
+/// REPEATABLE READ it would fail with a serialization error instead. Pinned, not left to the
+/// server's `default_transaction_isolation`.
+pub(super) async fn begin_read_committed(
+    db: &DatabaseConnection,
+    ctx: &'static str,
+) -> Result<DatabaseTransaction, StoreError> {
+    db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+        .await
+        .map_err(db_err(ctx))
 }
 
 /// Revokes every token of `family_id` in one statement, inside a transaction that already holds
-/// [`lock_family`].
+/// [`lock_family`]. A family has at most one unrevoked row (a rotation revokes the presented row
+/// in the transaction that inserts its successor), so this locks at most one row.
 pub(super) async fn revoke_family_in(
     txn: &DatabaseTransaction,
     family_id: Uuid,

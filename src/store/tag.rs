@@ -202,12 +202,7 @@ impl<C: Conn> TagStore<C> {
     ) -> Result<Vec<String>, StoreError> {
         let ctx = "tag::assign";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
-        txn.execute(stmt(
-            "SELECT pg_advisory_xact_lock($1, hashtext($2))",
-            vec![ASSIGN_LOCK_CLASS.into(), format!("{kind}:{key}").into()],
-        ))
-        .await
-        .map_err(db_err(ctx))?;
+        super::advisory::xact_lock(&txn, ASSIGN_LOCK_CLASS, &format!("{kind}:{key}"), ctx).await?;
         tag_backing::lock_object(&txn, kind, key).await?;
         object_tags::Entity::delete_many()
             .filter(object_tags::Column::Kind.eq(kind.as_str()))

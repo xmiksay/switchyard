@@ -24,7 +24,7 @@ use crate::entity::{authorizations, endpoints, external_apps, instances, scripts
 use crate::secret::Secret;
 
 use super::meta::MetaStore;
-use super::user_password::{check_password, hash_password};
+use super::user_password::{check_password_blocking, hash_password};
 use super::{StoreError, db_err, json_string_array, strings_to_json};
 
 #[derive(Debug, Clone)]
@@ -342,8 +342,8 @@ impl UserStore {
         let row = self.get_password_user(email).await?;
         // Every miss — no such account, or one without a hash — goes through `check_password`'s
         // dummy verify; only a match returns the account.
-        let stored = row.as_ref().and_then(|r| r.password_hash.as_deref());
-        if !check_password(stored, password)? {
+        let stored = row.as_ref().and_then(|r| r.password_hash.clone());
+        if !check_password_blocking(stored, password.clone()).await? {
             return Ok(None);
         }
         row.map(to_model).transpose()

@@ -2,7 +2,7 @@
 //! grant), expiring when its newest live refresh-token family does. A family's live row is its
 //! one unrevoked pair (rotation revokes the presented row); it dies at the earlier of that row's
 //! `refresh_expires_at` and the family's absolute lifetime from its first issuance
-//! (`server::oauth::refresh`). Only metadata — never a hash.
+//! (`ABSOLUTE_FAMILY_TTL_DAYS`, `oauth_redeem`). Only metadata — never a hash.
 
 use chrono::{DateTime, FixedOffset, Utc};
 use uuid::Uuid;

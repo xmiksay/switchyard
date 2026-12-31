@@ -1,6 +1,7 @@
 //! Background data-retention sweep: deletes `runs`, finished hook deliveries, schedule
 //! firings and the audit of human state changes (`state_changes`) older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
-//! automatically, see `RunStore::purge_expired`'s own doc) and purges
+//! automatically, see `RunStore::purge_expired`'s own doc) and OAuth token families none of whose
+//! tokens was usable for that long (`OauthStore::purge_dead_families`), and purges
 //! expired `sessions` and their grants via `SessionStore::purge_expired`, orphaned `session`
 //! grants via `SessionStore::purge_orphaned_grants`, and expired script state entries via
 //! `StateStore::purge_expired` (reads already ignore them; this only reclaims the rows). Started by `cli::serve::run` and
@@ -13,7 +14,7 @@ use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 
 use crate::config::Config;
-use crate::store::{RunStore, SessionStore, StateStore};
+use crate::store::{OauthStore, RunStore, SessionStore, StateStore};
 
 /// How often the sweep runs after its first pass. Retention is configured in whole days, so
 /// anything finer than an hour buys no real precision — it would just be idle-DB round trips.
@@ -49,6 +50,7 @@ pub fn spawn(db: DatabaseConnection, cfg: Arc<Config>) -> JoinHandle<()> {
 pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
     sweep_triggers(db, retention_days).await;
     sweep_state_changes(db, retention_days).await;
+    sweep_oauth_tokens(db, retention_days).await;
     match RunStore::new(db.clone())
         .purge_expired(retention_days, RUN_PURGE_BATCH_SIZE)
         .await
@@ -157,6 +159,27 @@ async fn sweep_state_changes(db: &DatabaseConnection, days: u32) {
         Ok(deleted) => tracing::info!(deleted, "retention: purged state change audit rows"),
         Err(e) => {
             tracing::error!(error = %e, "retention: failed to purge state change audit rows");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
+    }
+}
+
+/// Deletes OAuth token families (`oauth_tokens`) whose every token stopped being usable more than
+/// `days` ago (`0`: keep) — whole families, so neither reuse detection nor the absolute lifetime of
+/// a family still in use loses a row; the expiry report (#66) has dropped them by then too.
+async fn sweep_oauth_tokens(db: &DatabaseConnection, days: u32) {
+    if days == 0 {
+        return;
+    }
+    let before = chrono::Utc::now() - chrono::Duration::days(days.into());
+    match OauthStore::new(db.clone())
+        .purge_dead_families(before)
+        .await
+    {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged dead OAuth token families"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge OAuth token families");
             crate::observe::sweep_error(crate::observe::Sweep::Retention);
         }
     }

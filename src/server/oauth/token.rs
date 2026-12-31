@@ -22,7 +22,7 @@ use super::shared::{OAuthError, token_response, verify_pkce_s256};
 /// long too.
 pub const ACCESS_TOKEN_TTL_SECS: u64 = 3600;
 /// Per-token refresh window (sliding: renewed on every rotation). Distinct from
-/// `refresh::ABSOLUTE_FAMILY_TTL`, which does *not* slide.
+/// `store::ABSOLUTE_FAMILY_TTL_DAYS`, which does *not* slide.
 const REFRESH_TOKEN_TTL_DAYS: u64 = 30;
 
 /// The code, its PKCE verifier and the refresh token are credentials: [`Secret`]s from the moment
