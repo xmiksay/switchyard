@@ -64,7 +64,9 @@ pub(in crate::exec) fn read_file(
 
 /// The directory `root/<rel>` as a listing (`None`: it does not exist): each regular file's first
 /// `max` bytes, anything else that is no directory as [`Seen::Other`] (never read). Directories
-/// and names that are not UTF-8 are left out.
+/// and names that are not UTF-8 are left out. An entry its permissions keep from the runner is
+/// [`Seen::Unreadable`] — the tracker refuses it (never a delete), the rest still syncs; any
+/// other error (transient: the next scan retries) fails the listing.
 pub(in crate::exec) fn scan_dir(
     root: &WsRoot,
     rel: &str,
@@ -94,9 +96,11 @@ pub(in crate::exec) fn scan_dir(
                 Ok(Some((data, size))) => Seen::File { data, size },
                 Ok(None) => Seen::Other,
                 Err(Errno::NOENT) => continue,
+                Err(Errno::ACCESS | Errno::PERM) => Seen::Unreadable,
                 Err(e) => return Err(io(e)),
             },
             Ok(Some(_)) => Seen::Other,
+            // `statat` needs only search rights on the directory, which the listing has.
             Err(e) => return Err(format!("listing {}: {e}", w.rel().display())),
         };
         out.insert(name, seen);
@@ -147,6 +151,38 @@ mod tests {
         symlink(dir.0.join("outside"), &mem).unwrap();
         let e = scan_dir(&root, ".claude/memory", 4).unwrap_err();
         assert!(e.contains("symlink pointing outside"), "{e}");
+    }
+
+    #[test]
+    fn an_unreadable_file_is_listed_as_such_and_the_rest_still_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("sy-wsread");
+        let ws = dir.0.join("ws");
+        let mem = ws.join(".claude/memory");
+        std::fs::create_dir_all(&mem).unwrap();
+        std::fs::write(mem.join("a.md"), "# A\n").unwrap();
+        std::fs::write(mem.join("locked.md"), "# L\n").unwrap();
+        std::fs::set_permissions(
+            mem.join("locked.md"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let root = WsRoot {
+            path: ws.clone(),
+            real: None,
+        };
+        let l = scan_dir(&root, ".claude/memory", 10).unwrap().unwrap();
+        assert_eq!(
+            l["a.md"],
+            Seen::File {
+                data: b"# A\n".to_vec(),
+                size: 4
+            }
+        );
+        // Root reads anything: there the file is simply read.
+        if std::fs::read(mem.join("locked.md")).is_err() {
+            assert_eq!(l["locked.md"], Seen::Unreadable);
+        }
     }
 
     #[test]

@@ -248,19 +248,45 @@ fn memory_is_written_with_its_block_and_auto_memory_is_off() {
     );
     assert!(ctx.contains("````markdown\n# Agent memory"), "{ctx}");
     assert!(!ctx.contains("@memory/"), "inlined, never imported: {ctx}");
-    // Memory off (a session's later run): the block and the directory go, auto-memory stays off.
+    // Memory off: nothing of the memory is touched (memory is in the definition, so a run
+    // without it never follows one with it).
     let p = rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
     assert!(p.memory_dir.is_none());
     assert_eq!(p.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
     assert!(p.argv.join(" ").contains("--settings"));
-    assert_eq!(read(".claude/CLAUDE.md"), "# Repo rules\n");
+    assert_eq!(read(".claude/CLAUDE.md"), ctx);
+    assert!(ws.ws().join(".claude/memory/deploy.md").exists());
+}
+
+#[test]
+fn memory_off_never_reads_a_context_file_linked_out() {
+    let dir = TestDir::new("sy-cc");
+    let outside = dir.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("rules.md"), "# Outside\n").unwrap();
+    let rt = ClaudeCode::new(ClaudeConfig {
+        program: "/usr/local/bin/claude".into(),
+        server: "http://127.0.0.1:8080/".parse().unwrap(),
+        config_dir: None,
+        passthrough: BTreeMap::new(),
+    });
+    let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
+    std::fs::create_dir_all(ws.ws().join(".claude")).unwrap();
+    let ctx = ws.ws().join(".claude/CLAUDE.md");
+    std::os::unix::fs::symlink(outside.join("rules.md"), &ctx).unwrap();
+    // A run without memory prepares as before #65: the link is left as it is.
+    let p = rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
+    assert!(p.memory_dir.is_none());
+    assert!(std::fs::symlink_metadata(&ctx).unwrap().is_symlink());
     assert!(!ws.ws().join(".claude/memory").exists());
-    // Without a repo's file, only ours: written, then removed again.
-    std::fs::remove_file(ws.ws().join(".claude/CLAUDE.md")).unwrap();
-    rt.prepare(&j, &ws, BTreeMap::new()).unwrap();
-    assert!(read(".claude/CLAUDE.md").starts_with("<!-- switchyard:memory -->"));
-    rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
-    assert!(!ws.ws().join(".claude/CLAUDE.md").exists());
+    // With memory on, the same link fails the run (the rule for every file the runner writes).
+    let mut j = job();
+    j.memory = Some(memory_job());
+    assert!(rt.prepare(&j, &ws, BTreeMap::new()).is_err());
+    assert_eq!(
+        std::fs::read_to_string(outside.join("rules.md")).unwrap(),
+        "# Outside\n"
+    );
 }
 
 #[test]

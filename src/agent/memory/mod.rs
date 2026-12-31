@@ -9,6 +9,7 @@
 
 pub mod merge;
 pub mod render;
+mod seen;
 pub mod sync;
 
 use serde::{Deserialize, Serialize};

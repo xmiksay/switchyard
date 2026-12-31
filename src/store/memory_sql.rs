@@ -224,6 +224,10 @@ pub(super) async fn log_change(
 
 /// Folds `c` into the file's latest change if that is `run`'s unacknowledged create or update
 /// ([`log_change`]); whether it did.
+///
+/// The folded change moves to a fresh id (the old row is deleted in the same statement): an
+/// acknowledgement by id or `through_id` that a reader sent for the text they saw must never
+/// cover the newer text folded in after it.
 async fn fold_into_latest(
     txn: &impl ConnectionTrait,
     view: &MemoryView,
@@ -241,12 +245,19 @@ async fn fold_into_latest(
     ]);
     let done = txn
         .execute(stmt(
-            "UPDATE agent_memory_changes SET version = $6, h1_after = $7, after = $8, at = now() \
-             WHERE id = (SELECT id FROM agent_memory_changes \
-                         WHERE agent_slug = $1 AND owner_id IS NOT DISTINCT FROM $2 \
-                           AND layer IS NOT DISTINCT FROM $3 AND file = $4 \
-                         ORDER BY id DESC LIMIT 1) \
-               AND run_id = $5 AND acknowledged_at IS NULL AND kind IN ('create', 'update')",
+            "WITH old AS ( \
+                 DELETE FROM agent_memory_changes \
+                 WHERE id = (SELECT id FROM agent_memory_changes \
+                             WHERE agent_slug = $1 AND owner_id IS NOT DISTINCT FROM $2 \
+                               AND layer IS NOT DISTINCT FROM $3 AND file = $4 \
+                             ORDER BY id DESC LIMIT 1) \
+                   AND run_id = $5 AND acknowledged_at IS NULL AND kind IN ('create', 'update') \
+                 RETURNING *) \
+             INSERT INTO agent_memory_changes (scope_kind, owner_id, agent_slug, layer, file, kind, \
+                 version, base_version, run_id, user_id, h1_before, before, h1_after, after, \
+                 before_live) \
+             SELECT scope_kind, owner_id, agent_slug, layer, file, kind, $6, base_version, run_id, \
+                 user_id, h1_before, before, $7, $8, before_live FROM old",
             values,
         ))
         .await

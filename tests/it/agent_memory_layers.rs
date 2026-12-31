@@ -245,3 +245,91 @@ async fn a_takeover_and_the_authors_deletion_empty_the_layer() -> Result<()> {
     );
     h.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_stale_layer_write_never_copies_live_text_into_the_layer() -> Result<()> {
+    let h = api_support::setup().await?;
+    crate::memory_support::space_agent(&h.stores, h.admin_id, "mem", "raw").await?;
+    let v = live("mem");
+    let other = MemoryAuthor::Run(Uuid::new_v4());
+    for file in ["a", "b"] {
+        put(&h.stores, &v, file, None, &md("Live", "v1"), other).await?;
+        // Changed live after the draft run's start: its base 1 is stale.
+        put(
+            &h.stores,
+            &v,
+            file,
+            Some(1),
+            &md("Live", "newer secret"),
+            other,
+        )
+        .await?;
+    }
+    let mut body = serde_json::to_value(spec("raw"))?;
+    body["description"] = json!("changed");
+    let (status, made) = admin(&h, Method::PUT, "/api/agents/mem", Some(body)).await;
+    assert!(status.is_success(), "{made:?}");
+    let layer = MemoryView {
+        layer: Some(DraftLayer {
+            version: pending_version(&h.db.conn, "agent", "mem").await?,
+            author: Some(h.admin_id),
+        }),
+        ..v.clone()
+    };
+    let drafter = MemoryAuthor::Run(Uuid::new_v4());
+    let out = put(
+        &h.stores,
+        &layer,
+        "a",
+        Some(1),
+        &md("Draft", "mine"),
+        drafter,
+    )
+    .await?;
+    assert_eq!(
+        out,
+        MemoryWriteOutcome::Stored {
+            version: 3,
+            conflict: true,
+            content: None
+        },
+        "the incoming side alone, nothing returned"
+    );
+    assert_eq!(
+        delete(&h.stores, &layer, "b", Some(1), drafter).await?,
+        MemoryWriteOutcome::Deleted { version: 3 }
+    );
+    let store = h.stores.memory();
+    let seen: Vec<(String, Option<String>, bool)> = store
+        .snapshot(&layer)
+        .await?
+        .into_iter()
+        .map(|f| (f.file, f.content, f.conflict))
+        .collect();
+    assert_eq!(seen, [("a".to_owned(), Some(md("Draft", "mine")), true)]);
+    for change in crate::memory_support::changes(&h.stores, &layer).await? {
+        let full = store
+            .change(&layer, change.id, false)
+            .await?
+            .expect("logged");
+        assert!(
+            !full.after.unwrap_or_default().contains("newer secret"),
+            "no live text after a layer change"
+        );
+        // The live text stays a `before` a layer-only reader never sees.
+        let hidden = store
+            .change(&layer, change.id, true)
+            .await?
+            .expect("logged");
+        assert_eq!(hidden.before, None);
+    }
+    // The live files are untouched.
+    let live_files: Vec<(String, i64)> = store
+        .snapshot(&v)
+        .await?
+        .into_iter()
+        .map(|f| (f.file, f.version))
+        .collect();
+    assert_eq!(live_files, [("a".to_owned(), 2), ("b".to_owned(), 2)]);
+    h.db.teardown().await
+}

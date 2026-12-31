@@ -1,6 +1,6 @@
 //! The memory store's edges (issue #65): the retention sweep waits for a write's lock, a write
 //! whose row vanished fails instead of acking, a base of version 0 is no file, and a run's
-//! rewrites of one file fold into one unread change.
+//! rewrites of one file fold into one unread change under a fresh id.
 
 use crate::api_support;
 use crate::memory_support::{changes, delete, live, md, put, space_agent};
@@ -153,5 +153,36 @@ async fn a_runs_rewrites_of_one_file_fold_into_one_unread_change() -> Result<()>
         .await?;
     put(&h.stores, &v, "notes", Some(5), &md("N", "again"), r).await?;
     assert_eq!(changes(&h.stores, &v).await?.len(), 4);
+    h.db.teardown().await
+}
+
+#[tokio::test]
+async fn an_ack_of_a_folded_changes_old_id_leaves_the_newer_text_unread() -> Result<()> {
+    let h = api_support::setup().await?;
+    space_agent(&h.stores, h.admin_id, "mem", "raw").await?;
+    let v = live("mem");
+    let r = MemoryAuthor::Run(Uuid::new_v4());
+    put(&h.stores, &v, "notes", None, &md("N", "seen"), r).await?;
+    let seen = changes(&h.stores, &v).await?[0].id;
+    // The reader saw "seen"; the run rewrites it before their acknowledgement lands.
+    put(&h.stores, &v, "notes", Some(1), &md("N", "unseen"), r).await?;
+    let store = h.stores.memory();
+    for scope in [
+        MemoryAckScope::Ids(vec![seen]),
+        MemoryAckScope::Through(seen),
+    ] {
+        store
+            .ack(Scope::Space, &v.agent, &scope, h.admin_id)
+            .await?;
+    }
+    let logged = changes(&h.stores, &v).await?;
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(logged[0].id > seen, "the fold moved to a fresh id");
+    assert!(
+        logged[0].acknowledged_at.is_none(),
+        "the newer text stays unread"
+    );
+    assert_eq!(logged[0].before, None, "the first before is kept");
+    assert_eq!(logged[0].kind, MemoryChangeKind::Create);
     h.db.teardown().await
 }

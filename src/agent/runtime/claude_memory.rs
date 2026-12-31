@@ -9,8 +9,14 @@
 //!   in a fenced block as data. The index is inlined, not `@`-imported — an import's resolution
 //!   in `-p` mode is not relied on, and an agent-written brief must never be followed as one.
 //!   The file's other text (a repo checked out at `.`) is kept; an earlier block is replaced.
-//! - **Memory off:** no directory and no block — a stale one from an earlier run of the session
-//!   is removed.
+//! - **Memory off:** neither `.claude/memory/` nor `.claude/CLAUDE.md` is touched — not even
+//!   read, so a context file the runner may not read (a link out of the workspace, a FIFO) never
+//!   fails a run that has no memory. Memory is part of the agent's definition (its digest), so a
+//!   session's runs never switch it, and no block of an earlier run can be left behind.
+//! - **Memory on:** the context file follows the runner's rule for every workspace file it
+//!   writes (`exec::ws_fs`): a link inside the workspace is used as it is, a link out of it or
+//!   anything but a regular file fails the run (`setup_failed`, naming the path) — the memory's
+//!   instruction never goes into a file the runner did not verify.
 //! - **A repo checked out at `.`** (`.git/` in the workspace): `.claude/memory/` — and
 //!   `.claude/CLAUDE.md` when this run created it — go into the clone's `.git/info/exclude`, so
 //!   they never show in its `git status`. A context file the repo tracks still shows as modified.
@@ -46,8 +52,8 @@ pub(super) fn block(memory: &MemoryJob) -> String {
     )
 }
 
-/// `text` without any switchyard block, with `block` appended (if any).
-pub(super) fn with_block(text: &str, block: Option<&str>) -> String {
+/// `text` without any switchyard block, with `block` appended.
+pub(super) fn with_block(text: &str, block: &str) -> String {
     let mut kept = String::new();
     let mut tail = text;
     while let Some(start) = tail.find(OPEN) {
@@ -67,7 +73,6 @@ pub(super) fn with_block(text: &str, block: Option<&str>) -> String {
     if !rest.is_empty() {
         rest.push('\n');
     }
-    let Some(block) = block else { return rest };
     if !rest.is_empty() {
         rest.push('\n');
     }
@@ -75,22 +80,24 @@ pub(super) fn with_block(text: &str, block: Option<&str>) -> String {
     rest
 }
 
-/// Writes (or, `None`, removes) the run's memory into `ws`; the directory the runner watches.
+/// Writes the run's memory into `ws` (`None`: memory off, nothing touched); the directory the
+/// runner watches.
 pub(super) fn materialize(
     memory: Option<&MemoryJob>,
     ws: &Workspace,
 ) -> Result<Option<String>, String> {
+    let Some(m) = memory else {
+        return Ok(None);
+    };
     // Never a leftover: the directory holds exactly the memory as of this run's start.
     ws.remove_files(".claude", &["memory"])?;
-    if let Some(m) = memory {
-        for (file, f) in &m.files {
-            if !valid_file(file) {
-                return Err(format!("memory file {file:?} is no slug"));
-            }
-            ws.write_file(&format!("{MEMORY_DIR}/{file}.md"), &f.content)?;
+    for (file, f) in &m.files {
+        if !valid_file(file) {
+            return Err(format!("memory file {file:?} is no slug"));
         }
-        ws.write_file(&format!("{MEMORY_DIR}/{INDEX_FILE}"), &m.index)?;
+        ws.write_file(&format!("{MEMORY_DIR}/{file}.md"), &f.content)?;
     }
+    ws.write_file(&format!("{MEMORY_DIR}/{INDEX_FILE}"), &m.index)?;
     let existing = match ws.read_file(CONTEXT_FILE, MAX_CONTEXT_BYTES)? {
         Some((_, size)) if size > MAX_CONTEXT_BYTES => {
             return Err(format!(
@@ -100,25 +107,15 @@ pub(super) fn materialize(
         Some((data, _)) => Some(String::from_utf8_lossy(&data).into_owned()),
         None => None,
     };
-    let block = memory.map(block);
-    let created = existing.is_none() && block.is_some();
-    match (existing, block) {
-        (None, None) => {}
-        (Some(text), None) if !text.contains(OPEN) => {}
-        (Some(text), block) => {
-            let next = with_block(&text, block.as_deref());
-            if next.trim().is_empty() {
-                ws.remove_files(".claude", &["CLAUDE.md"])?;
-            } else {
-                ws.write_file(CONTEXT_FILE, &next)?;
-            }
-        }
-        (None, Some(block)) => ws.write_file(CONTEXT_FILE, &block)?,
-    }
-    if memory.is_some() {
-        exclude_from_git(ws, created);
-    }
-    Ok(memory.map(|_| MEMORY_DIR.to_owned()))
+    let block = block(m);
+    let created = existing.is_none();
+    let next = match existing {
+        Some(text) => with_block(&text, &block),
+        None => block,
+    };
+    ws.write_file(CONTEXT_FILE, &next)?;
+    exclude_from_git(ws, created);
+    Ok(Some(MEMORY_DIR.to_owned()))
 }
 
 /// Adds what this run wrote to a checked-out repo's `.git/info/exclude` (local to the clone,
@@ -170,12 +167,14 @@ mod tests {
     #[test]
     fn the_block_replaces_an_earlier_one_and_keeps_other_text() {
         let b = "<!-- switchyard:memory -->\nnew\n<!-- /switchyard:memory -->\n";
-        assert_eq!(with_block("", Some(b)), b);
-        assert_eq!(with_block("# Repo", Some(b)), format!("# Repo\n\n{b}"));
+        assert_eq!(with_block("", b), b);
+        assert_eq!(with_block("# Repo", b), format!("# Repo\n\n{b}"));
         let old = format!("# Repo\n\n{OPEN}\nold\n{CLOSE}\nafter\n");
-        assert_eq!(with_block(&old, Some(b)), format!("# Repo\n\nafter\n\n{b}"));
-        assert_eq!(with_block(&old, None), "# Repo\n\nafter\n");
-        assert_eq!(with_block(&format!("x\n{OPEN}\nunclosed"), None), "x\n");
+        assert_eq!(with_block(&old, b), format!("# Repo\n\nafter\n\n{b}"));
+        assert_eq!(
+            with_block(&format!("x\n{OPEN}\nunclosed"), b),
+            format!("x\n\n{b}")
+        );
     }
 
     fn job() -> MemoryJob {

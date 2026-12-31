@@ -111,11 +111,12 @@ impl MemoryWatch {
                 } => {
                     let path = format!("{}/{file}.md", self.dir);
                     // Fingerprinted as a listing would (`Seen::sig`); anything but a regular file
-                    // (or an error reading it) is `Seen::Other`, which never matches `expect`.
+                    // (or an error reading it) is `Seen::Other` / `Seen::Unreadable`, which never
+                    // matches `expect`.
                     let now = match ws.read_file(&path, self.tracker.read_limit()) {
                         Ok(None) => None,
                         Ok(Some((data, size))) => Some(Seen::File { data, size }.sig()),
-                        Err(_) => Some(Seen::Other.sig()),
+                        Err(_) => Some(Seen::Unreadable.sig()),
                     };
                     if now != expect {
                         // Written again since: that write goes up next instead.

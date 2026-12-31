@@ -350,7 +350,9 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
   server base 0 bere jako „žádný soubor“ (vytvoření, ne konflikt).
 - **Opakované přepisy jednoho souboru týmž runem** se v logu slévají do jedné změny: `update`
   runu navazující na jeho vlastní nepotvrzený `create`/`update` téhož souboru (žádná jiná změna
-  mezi nimi) přepíše `after`, verzi a čas toho řádku; `before` a `base_version` zůstanou z prvního.
+  mezi nimi) přesune změnu pod **nové id** (starý řádek se smaže) s novým `after`, verzí a časem;
+  `before`, `base_version` a `before_live` zůstanou z prvního. Potvrzení podle starého id nebo
+  `through_id` tak nikdy nepotvrdí text, který čtenář neviděl.
   Konflikt, smazání, cizí změna nebo potvrzení mezi nimi začne nový řádek — log nepřečtených tak
   neroste bez meze, když agent soubor přepisuje ve smyčce.
 - **Kolize (optimistický zámek per soubor):** synchronizace nese soubor, base verzi a obsah.
@@ -383,7 +385,11 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
   current_version}` a nic se nezmění.
 - **Draft/test runy mají vlastní vrstvu** (jako state): draft run čte živé soubory skrz vrstvu
   své verze (`plan.draft.layer`; agent volaný z draftu skriptu používá vrstvu té verze skriptu),
-  řádek vrstvy vyhrává, náhrobek ve vrstvě živý soubor skryje, a píše jen do vrstvy. Změny vrstvy
+  řádek vrstvy vyhrává, náhrobek ve vrstvě živý soubor skryje, a píše jen do vrstvy. Zastaralý
+  zápis runu přes živý soubor, který vrstva prosvítá, do řádku vrstvy **nikdy nezkopíruje živý
+  text** (autor vrstvy živou paměť číst nemusí): stale put ponechá jen příchozí stranu (označenou
+  `conflict`), stale smazání zapíše náhrobek; živý text zůstane jen v `before` změny
+  (`before_live`, vidí ho jen čtenář živé paměti) a živý soubor se nemění. Změny vrstvy
   nejsou nikdy nepřečtené (ani ve filtru `unread=true` logu změn). Vrstva zaniká s každým rozhodnutím o draftu (approve, reject, discard,
   withdraw), s převzetím draftu jiným autorem a se smazáním autora
   (`store::state_layers::drop_layers`); zápis do zaniklé vrstvy se odmítne `layer_gone`. Vrstvu
@@ -421,8 +427,11 @@ Runner (`agent::runtime::claude_memory`, `exec::local_memory`, fáze B):
   a za ní **index vložený přímo, ve fenced bloku** (`markdown`, delší než fence uvnitř indexu)
   uvedeném jako data, ne instrukce. Žádný `@` import — jeho řešení v režimu `-p` se neověřovalo
   a brief napsaný agentem se tak nikdy nesleduje. Jiný text souboru (repo checkoutnuté do `.`)
-  zůstane, starší blok se nahradí; při vypnuté paměti blok i adresář zmizí (soubor jen s naším
-  blokem se smaže). `.claude/CLAUDE.md` jako odkaz ven z workspace run ukončí (`setup_failed`).
+  zůstane, starší blok se nahradí. Při vypnuté paměti se `.claude/memory/` ani `.claude/CLAUDE.md`
+  nedotkne (ani nečte) — paměť je v definici (digest), takže ji runy jedné session nepřepínají.
+  Se zapnutou pamětí platí pravidlo všech souborů, které runner píše (`exec::ws_fs`):
+  `.claude/CLAUDE.md` jako odkaz ven z workspace nebo ne-regulární soubor run ukončí
+  (`setup_failed`, s cestou).
   Je-li ve workspace checkout (`.git/`), přijde `/.claude/memory/` — a `/.claude/CLAUDE.md`, pokud
   ho vytvořil tento run — do `.git/info/exclude` klonu, takže v `git status` nejsou. **Okrajový
   případ:** `.claude/CLAUDE.md`, který repo verzuje, se v `git status` ukáže jako změněný (náš
@@ -441,8 +450,12 @@ Runner (`agent::runtime::claude_memory`, `exec::local_memory`, fáze B):
   v letu nejvýš jedna synchronizace; změna mezitím jde po acku s novou base. Ignoruje se vše,
   co není `*.md`, dot-soubory (`.refused`, dočasné soubory editoru) a podadresáře; změna
   `MEMORY.md` se nikam neposílá (`generated_index`). Lokálně bez cesty na server se odmítne
-  špatný název (`bad_slug`), víc než `max_bytes` (`too_large`) a ne-UTF-8 nebo ne-soubor
-  (`not_text`). Obsah se před odesláním maskuje tajemstvími runu (lease i vlastní executoru).
+  špatný název (`bad_slug`), soubor, který by server odmítl `too_large` (víc než `max_bytes`
+  a zároveň větší než uložený text — zmenšení k limitu server přijme — nebo nad stropem souboru),
+  a ne-UTF-8, ne-soubor nebo soubor, který runner nepřečte (`not_text`; jeden takový soubor
+  synchronizaci ostatních nezastaví a nikdy neznamená smazání). Čte se vždy celý uložený text,
+  i když se sloučení vrátí větší než cokoli předtím. Obsah se před odesláním maskuje tajemstvími
+  runu (lease i vlastní executoru).
 - **Zápis zpět:** vrátí-li ack uložený text odlišný od lokálního (sloučení, maskování,
   ponechaný soubor po zastaralém smazání), runner ho zapíše do souboru — jen dokud soubor
   obsahuje, co se poslalo. Teprve zapsaný text posune base na uloženou verzi; novější zápis

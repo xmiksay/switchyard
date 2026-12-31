@@ -23,6 +23,12 @@
 //! `agent::memory::MAX_STORED_BYTES`): a merge past either keeps only the incoming side, flagged
 //! `conflict` and logged a `conflict` change whose `before` holds the replaced side.
 //!
+//! In a draft layer, a run's stale write over a live file the layer reads through to never copies
+//! that live text into the layer's own row: the layer's author may read the layer but not the
+//! live memory (`Resolved::layer_only`). A stale put keeps the incoming side alone, flagged
+//! `conflict`; a stale delete leaves a tombstone. The live text stays in the change's `before`
+//! (`before_live`), which only a live reader sees, and the live file itself is never touched.
+//!
 //! Only the target file's text is read; the limits take the other files' sizes alone.
 
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -108,7 +114,9 @@ impl MemoryStore {
             }
             None => (None, None),
         };
-        let mut decision = match decide(current.as_ref(), w, masked.as_deref()) {
+        // The file as the view sees it is a live one read through a draft layer.
+        let through = view.layer.is_some() && current.as_ref().is_some_and(|c| !c.in_layer);
+        let mut decision = match decide(current.as_ref(), w, masked.as_deref(), through) {
             Ok(Some(d)) => d,
             Ok(None) => {
                 // Nothing to change: the same content, or a delete of nothing.
@@ -176,8 +184,6 @@ impl MemoryStore {
         let before = current
             .as_ref()
             .and_then(|c| Some((c.h1.as_deref()?, c.content.as_deref()?)));
-        // A layer's write over the live file it reads through to: that text is the live memory's.
-        let before_live = view.layer.is_some() && current.as_ref().is_some_and(|c| !c.in_layer);
         let after = match (h1.as_deref(), decision.content.as_deref()) {
             (Some(h), Some(c)) => Some((h, c)),
             _ => None,
@@ -193,7 +199,8 @@ impl MemoryStore {
                 by: w.by,
                 before,
                 after,
-                before_live,
+                // A layer's write over the live file it reads through to: that text is live.
+                before_live: through,
             },
             ctx,
         )
@@ -279,12 +286,13 @@ fn unchanged(current: Option<&MemoryFile>, sent: Option<&str>) -> MemoryWriteOut
     }
 }
 
-/// What `w` does to `current` (the file as the view sees it). `Ok(None)`: nothing to do;
-/// `Err`: a person's write refused without a change.
+/// What `w` does to `current` (the file as the view sees it; `through`: a live file read through
+/// a draft layer). `Ok(None)`: nothing to do; `Err`: a person's write refused without a change.
 fn decide(
     current: Option<&MemoryFile>,
     w: &MemoryWrite,
     masked: Option<&str>,
+    through: bool,
 ) -> Result<Option<Decision>, MemoryWriteOutcome> {
     let live = current.filter(|c| !c.deleted());
     // A run's own stale version is a fast-forward — except over a conflict: the runner may not
@@ -340,6 +348,14 @@ fn decide(
                     merged: false,
                 }));
             }
+            // Never live text into a layer's row (module doc).
+            // Not a merge: the layer's quota is `max_bytes`, as for a clean write.
+            if through {
+                return Ok(Some(Decision {
+                    merged: false,
+                    ..keep_incoming(new)
+                }));
+            }
             let run = match w.by {
                 MemoryAuthor::Run(r) => r,
                 MemoryAuthor::User(u) => u,
@@ -361,7 +377,7 @@ fn decide(
             }))
         }
         (None, None) => Ok(None),
-        (None, Some(_)) if clean => Ok(Some(Decision {
+        (None, Some(_)) if clean || through => Ok(Some(Decision {
             kind: MemoryChangeKind::Delete,
             content: None,
             conflict: false,

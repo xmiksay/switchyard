@@ -237,7 +237,9 @@ nix as a wake-up, 1 s polling without, an `O_NOFOLLOW` scan diffed by the pure
 `agent::memory::sync::Tracker`), writes acked text back, reports refusals in `.refused` + a stderr
 line and sweeps once more before `finish` (`memory` frames never dropped). `MemoryStore::apply` is one
 locked transaction: a run's stale write **merges** (H1 last write wins, both bodies between
-`<<<<<<< stored` … `>>>>>>> run <id>` markers, flagged `conflict`), a stale delete keeps the file,
+`<<<<<<< stored` … `>>>>>>> run <id>` markers, flagged `conflict`), a stale delete keeps the file
+(in a draft layer over a live file it reads through: the incoming side alone / a tombstone, never
+live text in the layer's row),
 a run never conflicts with itself (same-run fast-forward — never over a file flagged `conflict`,
 where only a put at the current version is clean and the runner moves its base only once a merge
 is written back), a merge is exempt from `max_bytes` up to twice it and within the 1 MiB file cap
