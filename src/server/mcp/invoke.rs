@@ -225,6 +225,7 @@ mod tests {
             calls: Vec::new(),
             usage: Default::default(),
             exec: None,
+            error_kind: None,
         };
         let outcome = run_result_outcome(&result);
         assert!(!outcome.is_error);
@@ -243,6 +244,7 @@ mod tests {
             calls: Vec::new(),
             usage: Default::default(),
             exec: None,
+            error_kind: None,
         };
         let outcome = run_result_outcome(&result);
         assert!(outcome.is_error);

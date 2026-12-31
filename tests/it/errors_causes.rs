@@ -263,3 +263,57 @@ async fn a_nested_tools_parent_run_names_the_childs_error() -> Result<()> {
     assert_eq!(parent["endpoint_slug"], json!("a"), "{parent:#}");
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_nested_scripts_schema_violation_is_its_parents_cause() -> Result<()> {
+    let w = crate::nested_support::world(&[]).await?;
+    let mut bad = crate::nested_support::endpoint_script(Scope::Space, "bad", "b");
+    bad.source = "#{ y: 1 }".into();
+    bad.output_schema = json!({"type": "object", "required": ["x"]});
+    bad.params = Vec::new();
+    bad.endpoints = BTreeSet::new();
+    let c =
+        crate::nested_support::endpoint(Scope::Space, "c", vec![EndpointItem::Script(slug("bad"))]);
+    let d =
+        crate::nested_support::endpoint(Scope::Space, "d", vec![EndpointItem::Endpoint(slug("c"))]);
+    let defs = vec![
+        versions::script(&bad),
+        versions::endpoint(&c),
+        versions::endpoint(&d),
+    ];
+    versions::put(&w.stores, w.admin_id, defs).await?;
+    let (_, token) = w.user_token(&["member", "endpoint.d.call"]).await?;
+    let response = w.call_tool(&token, "d", "bad", json!({})).await;
+    assert_eq!(response["result"]["isError"], json!(true), "{response:?}");
+
+    // The child's own kind, not `runtime` (its script failure's) nor `nested_failed`, is the
+    // parent's cause too (#88).
+    let page = events(&w).await;
+    let items = page["items"].as_array().context("items")?;
+    assert_eq!(items.len(), 2, "{page:#}");
+    for event in items {
+        assert_eq!(event["code"], json!("output_schema_violation"), "{event:#}");
+    }
+    let parent = items
+        .iter()
+        .find(|e| e.get("parent_run_id").is_none_or(Value::is_null))
+        .context("the parent run")?;
+    assert_eq!(parent["endpoint_slug"], json!("d"), "{parent:#}");
+    let run_id = parent["run_id"].as_str().context("run_id")?.parse()?;
+    let (detail, _) = w
+        .stores
+        .run()
+        .get(&switchyard::store::RunVisibility::All, run_id)
+        .await?
+        .context("the parent run")?;
+    let errors = detail.errors.context("errors")?;
+    let run_level: Vec<&Value> = errors
+        .as_array()
+        .context("an array")?
+        .iter()
+        .filter(|e| e.get("index").is_none())
+        .collect();
+    assert_eq!(run_level.len(), 1, "{errors:#?}");
+    assert_eq!(run_level[0]["kind"], json!("output_schema_violation"));
+    w.db.teardown().await
+}

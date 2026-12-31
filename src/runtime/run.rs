@@ -220,6 +220,11 @@ impl Executor {
             }
         };
         let value = body.as_ref().and_then(|b| b.value.clone());
+        let error_kind = extra
+            .as_ref()
+            .and_then(|e| e.get("kind"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let (mut finish, mut rows) = recorder::run_finish(
             status,
             outcome,
@@ -267,6 +272,7 @@ impl Executor {
             calls,
             usage: started.meter.usage(),
             exec: finish.exec,
+            error_kind,
         }
     }
 }

@@ -76,13 +76,21 @@ enum Hello {
     /// At the current protocol: its runner version, hostname, capacity and the leases it still
     /// runs.
     Accepted(String, String, u32, BTreeSet<Uuid>),
-    /// At another protocol (answered `protocol_unsupported` and closed).
+    /// At another protocol: not answered yet — the caller records it first, then
+    /// [`refuse_protocol`], so the runner's refusal is never ahead of its record.
     Refused(u32),
     /// No `hello` in time, or not one (closed).
     Gone,
 }
 
-/// `hello` within [`HELLO_WITHIN`] at the current protocol; anything else is answered and closed.
+/// Answers a `hello` at another protocol `protocol_unsupported` and closes.
+async fn refuse_protocol(sink: &mut Sink, protocol: u32) {
+    let message = format!("protocol {protocol} is not supported; supported: [{PROTOCOL}]");
+    close(sink, ErrorCode::ProtocolUnsupported, 1002, &message).await;
+}
+
+/// `hello` within [`HELLO_WITHIN`] at the current protocol; anything else but another protocol
+/// ([`Hello::Refused`], answered by the caller) is answered and closed.
 async fn hello(sink: &mut Sink, stream: &mut Stream) -> Hello {
     let first = tokio::time::timeout(HELLO_WITHIN, stream.next()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
@@ -100,8 +108,6 @@ async fn hello(sink: &mut Sink, stream: &mut Stream) -> Hello {
         return Hello::Gone;
     };
     if protocol != PROTOCOL {
-        let message = format!("protocol {protocol} is not supported; supported: [{PROTOCOL}]");
-        close(sink, ErrorCode::ProtocolUnsupported, 1002, &message).await;
         return Hello::Refused(protocol);
     }
     Hello::Accepted(runner_version, hostname, capacity, leases)
@@ -139,17 +145,18 @@ pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
         // say why it is not connected (#88). Not while the runner is connected: an old daemon
         // still holding the token of its upgraded successor says nothing about the runner, and
         // its record would outlive the good connection.
-        Hello::Refused(_) if state.hub.status(runner.id).0 => return,
+        // Recorded before it is answered: refusals of one runner in a row land in order.
         Hello::Refused(protocol) => {
-            if let Err(e) = state
-                .stores()
-                .runner()
-                .refused_hello(runner.id, protocol)
-                .await
+            if !state.hub.status(runner.id).0
+                && let Err(e) = state
+                    .stores()
+                    .runner()
+                    .refused_hello(runner.id, protocol)
+                    .await
             {
                 tracing::error!(error = %e, "runner: recording a refused hello failed");
             }
-            return;
+            return refuse_protocol(&mut sink, protocol).await;
         }
         Hello::Gone => return,
     };
@@ -195,8 +202,10 @@ pub async fn run_job(state: AppState, pool: Runner, token: String, socket: WebSo
     let (mut sink, mut stream) = socket.split();
     // A job's pod runs the server's own image: a refused protocol is not the pool row's to
     // record.
-    if !matches!(hello(&mut sink, &mut stream).await, Hello::Accepted(..)) {
-        return;
+    match hello(&mut sink, &mut stream).await {
+        Hello::Accepted(..) => {}
+        Hello::Refused(protocol) => return refuse_protocol(&mut sink, protocol).await,
+        Hello::Gone => return,
     }
     let claim = state.k8s.as_ref().and_then(|k| k.tokens.claim(&token));
     drop(token);

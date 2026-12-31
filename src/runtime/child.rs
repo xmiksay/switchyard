@@ -120,7 +120,7 @@ impl Executor {
         match self.run_child(spec, started, link, child).await {
             Ok(r) => Body {
                 outcome: r.outcome.unwrap_or(RunOutcome::Error),
-                kind: Some(child_kind(&r).into()),
+                kind: (!r.succeeded()).then(|| child_kind(&r).into()),
                 value: r.value,
                 error: r.error,
                 failure: r.failure,
@@ -131,12 +131,11 @@ impl Executor {
     }
 }
 
-/// The kind of a nested tool's failure, for its parent's run-level entry (#88), in the order
-/// `Body::run_level_error` takes the child's own: its job's verdict, its script's failure — then
-/// how it ended when it was stopped (a timeout or cancel ends the run, whatever calls it
-/// tolerated before), and only then its first failed call.
+/// The kind of a nested tool's failure, for its parent's run-level entry (#88): the child's own
+/// run-level entry's kind (its job's verdict, its own `kind` — `output_schema_violation`, a
+/// grandchild's —, its script's failure, or how it was stopped), else how it ended when it was
+/// stopped with no body, then its first failed call.
 fn child_kind(r: &RunResult) -> String {
-    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
     let stopped = match r.status {
         RunState::TimedOut => Some("timeout"),
         RunState::Cancelled => Some("cancelled"),
@@ -144,21 +143,16 @@ fn child_kind(r: &RunResult) -> String {
         RunState::Expired => Some("expired"),
         _ => None,
     };
-    text(r.exec.as_ref().and_then(|e| e.get("error_kind")))
-        .or_else(|| {
-            let kind = r
-                .failure
-                .as_ref()
-                .and_then(|f| serde_json::to_value(f.kind).ok());
-            text(kind.as_ref())
-        })
+    r.error_kind
+        .clone()
         .or_else(|| stopped.map(str::to_owned))
         .or_else(|| {
             let error = r
                 .calls
                 .iter()
                 .find_map(|c| super::error_object::of_outcome(&c.outcome));
-            text(error.as_ref().and_then(|e| e.get("kind")))
+            let kind = error.as_ref().and_then(|e| e.get("kind"));
+            kind.and_then(Value::as_str).map(str::to_owned)
         })
         .unwrap_or_else(|| "nested_failed".to_owned())
 }
@@ -298,10 +292,7 @@ pub(crate) async fn script_endpoint(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-    use crate::script::ScriptFailure;
 
     fn result(status: RunState) -> RunResult {
         RunResult {
@@ -314,34 +305,54 @@ mod tests {
             calls: Vec::new(),
             usage: Default::default(),
             exec: None,
+            error_kind: None,
         }
     }
 
-    #[test]
-    fn a_nested_failure_carries_the_childs_kind() {
-        let job = RunResult {
-            exec: Some(json!({"error_kind": "missing_var"})),
-            ..result(RunState::Failed)
-        };
-        assert_eq!(child_kind(&job), "missing_var");
-        let script = RunResult {
-            failure: Some(ScriptFailure::runtime("boom")),
-            ..result(RunState::Failed)
-        };
-        assert_eq!(child_kind(&script), "runtime");
-        assert_eq!(child_kind(&result(RunState::TimedOut)), "timeout");
-        assert_eq!(child_kind(&result(RunState::Failed)), "nested_failed");
+    fn with_kind(status: RunState, kind: &str) -> RunResult {
+        RunResult {
+            error_kind: Some(kind.into()),
+            ..result(status)
+        }
     }
 
-    #[test]
-    fn a_stopped_child_reports_how_it_ended_over_a_tolerated_call() {
-        let tolerated = || crate::runtime::partial::BatchEntry {
+    fn tolerated() -> crate::runtime::partial::BatchEntry {
+        crate::runtime::partial::BatchEntry {
             index: 0,
             name: "a".into(),
             outcome: crate::runtime::partial::ItemOutcome::NotAttempted(
                 crate::runtime::budget::BudgetAxis::Calls,
             ),
+        }
+    }
+
+    #[test]
+    fn a_nested_failure_carries_the_childs_own_kind() {
+        for kind in [
+            "missing_var",
+            "runtime",
+            "output_schema_violation",
+            "unknown_tool",
+            "write_not_marked",
+            "draft_call_denied",
+        ] {
+            assert_eq!(child_kind(&with_kind(RunState::Failed, kind)), kind);
+        }
+        // Its own kind wins over a call it tolerated, and over how it ended.
+        let over_call = RunResult {
+            calls: vec![tolerated()],
+            ..with_kind(RunState::Failed, "output_schema_violation")
         };
+        assert_eq!(child_kind(&over_call), "output_schema_violation");
+        assert_eq!(
+            child_kind(&with_kind(RunState::Expired, "runner_lost")),
+            "runner_lost"
+        );
+        assert_eq!(child_kind(&result(RunState::Failed)), "nested_failed");
+    }
+
+    #[test]
+    fn a_stopped_child_reports_how_it_ended_over_a_tolerated_call() {
         for (status, kind) in [
             (RunState::TimedOut, "timeout"),
             (RunState::Cancelled, "cancelled"),
@@ -354,10 +365,11 @@ mod tests {
             };
             assert_eq!(child_kind(&r), kind);
         }
+        // A failed child with no kind of its own names its first failed call.
         let failed = RunResult {
             calls: vec![tolerated()],
             ..result(RunState::Failed)
         };
-        assert_ne!(child_kind(&failed), "nested_failed");
+        assert_eq!(child_kind(&failed), "budget_exceeded");
     }
 }

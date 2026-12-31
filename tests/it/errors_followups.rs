@@ -1,10 +1,14 @@
 //! The Errors section's follow-ups (#88): a trigger's `review` claim lists that trigger's
 //! failures, a personal write leaves the space's cached broken state alone, and a definition
 //! that breaks a pack rule is listed under its object — never a space one a personal instance
-//! borrows, and beside a plan failure, each row with the object's tags —, a store failure is `check_failed`, and generation
-//! bumps never lose one.
+//! borrows, and beside a plan failure, each row with the object's tags —, a store failure is
+//! `check_failed`, generation bumps never lose one, and a runner's repeated refusal keeps its
+//! first time.
 
-use anyhow::Result;
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use serde_json::json;
@@ -293,5 +297,34 @@ async fn concurrent_generation_bumps_all_count() -> Result<()> {
     }
     assert_eq!(meta.space_generation().await?, space + 16);
     assert_eq!(meta.definitions_generation().await?, all + 16);
+    h.db.teardown().await
+}
+
+/// A runner refused again at the same protocol keeps its first refusal's time (no write per
+/// reconnect); a refusal at another protocol replaces it.
+#[tokio::test]
+async fn a_repeated_refusal_keeps_its_first_time() -> Result<()> {
+    let h = setup().await?;
+    let runner = h.stores.runner();
+    let labels = BTreeSet::new();
+    let ttl = Duration::from_secs(3600);
+    let (old, _) = runner
+        .create("old", switchyard::model::Scope::Space, &labels, None, ttl)
+        .await?;
+    let refused = || async {
+        let row = runner.get(old.id).await?.context("the runner")?;
+        row.refused.context("a refusal")
+    };
+    runner.refused_hello(old.id, 3).await?;
+    let first = refused().await?;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    runner.refused_hello(old.id, 3).await?;
+    let again = refused().await?;
+    assert_eq!((again.protocol, again.at), (3, first.at));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    runner.refused_hello(old.id, 2).await?;
+    let other = refused().await?;
+    assert_eq!(other.protocol, 2);
+    assert!(other.at > first.at, "{other:?} after {first:?}");
     h.db.teardown().await
 }

@@ -66,8 +66,14 @@ pub enum Found {
 
 /// Everything wrong with `scope`'s definitions: the pack rules over all of them, and a plan for
 /// every endpoint, command and agent — what an approval checks the space against and what the
-/// Errors section lists (#88). `Err` only when the definitions cannot be read.
-pub async fn scan<C: Conn>(stores: &Stores<C>, scope: Scope) -> Result<Vec<Found>, StoreError> {
+/// Errors section lists (#88). `Err` only when the definitions cannot be read. With
+/// `stop_at_store_error` it ends at the first [`Found::Unchecked`]: inside a transaction a failed
+/// query aborts it, so every later plan would fail too (Postgres) and say nothing.
+pub async fn scan<C: Conn>(
+    stores: &Stores<C>,
+    scope: Scope,
+    stop_at_store_error: bool,
+) -> Result<Vec<Found>, StoreError> {
     let mut out: Vec<Found> = crate::pack::snapshot::scope_problems(stores, scope)
         .await?
         .into_iter()
@@ -79,36 +85,56 @@ pub async fn scan<C: Conn>(stores: &Stores<C>, scope: Scope) -> Result<Vec<Found
             Found::PackRule(subject, e)
         })
         .collect();
-    let mut planned = |subject: Subject, plan: Result<(), ResolveError>| match plan {
-        Ok(()) => {}
-        Err(ResolveError::Store(e)) => out.push(Found::Unchecked(subject, e)),
-        Err(err) => out.push(Found::PlanFailed(subject, err)),
-    };
     for e in stores.endpoint().list_all(scope).await? {
         let plan = crate::resolve::build_plan(stores, scope, &e.slug).await;
-        planned(Subject::new(TagKind::Endpoint, &e.slug), plan.map(drop));
+        let subject = Subject::new(TagKind::Endpoint, &e.slug);
+        if record(&mut out, subject, plan.map(drop)) && stop_at_store_error {
+            return Ok(out);
+        }
     }
     // A command no endpoint lists still runs through scripts and test runs (Fáze 4): its
     // setup instances must plan too (`token`/`app` instances only).
     for c in stores.command().list_all(scope).await? {
         let item = EndpointItem::Command(c.slug.clone());
         let plan = crate::resolve::build_package_plan(stores, scope, &item).await;
-        planned(Subject::new(TagKind::Command, &c.slug), plan.map(drop));
+        let subject = Subject::new(TagKind::Command, &c.slug);
+        if record(&mut out, subject, plan.map(drop)) && stop_at_store_error {
+            return Ok(out);
+        }
     }
     // Every agent plans (Fáze 7): nothing it reaches is delegated or personal, its setup
     // instances stay on their origins.
     for a in stores.agent().list_all(scope).await? {
         let plan = crate::resolve::agent::agent_package(stores, scope, &a.slug).await;
-        planned(Subject::new(TagKind::Agent, &a.slug), plan.map(drop));
+        let subject = Subject::new(TagKind::Agent, &a.slug);
+        if record(&mut out, subject, plan.map(drop)) && stop_at_store_error {
+            return Ok(out);
+        }
     }
     Ok(out)
 }
 
+/// Adds `subject`'s plan result to `out`; `true` when the store failed planning it.
+fn record(out: &mut Vec<Found>, subject: Subject, plan: Result<(), ResolveError>) -> bool {
+    match plan {
+        Ok(()) => false,
+        Err(ResolveError::Store(e)) => {
+            out.push(Found::Unchecked(subject, e));
+            true
+        }
+        Err(err) => {
+            out.push(Found::PlanFailed(subject, err));
+            false
+        }
+    }
+}
+
 /// The space's problems in `stores`. `Err` when the definitions cannot be read, or the store
-/// failed planning one: an approval is refused rather than checked partly.
+/// failed planning one: an approval is refused rather than checked partly, at the first such
+/// failure (it runs in the approval's transaction).
 pub async fn space_problems<C: Conn>(stores: &Stores<C>) -> Result<Problems, Vec<String>> {
     let mut out = Problems::new();
-    for found in scan(stores, Scope::Space)
+    for found in scan(stores, Scope::Space, true)
         .await
         .map_err(|e| vec![e.to_string()])?
     {
@@ -212,5 +238,26 @@ mod tests {
         };
         assert_ne!(key(&above("a", "s1")), key(&other));
         assert_eq!(key(&other), "endpoint \"a\": script \"s1\" does not exist");
+    }
+
+    fn subject(slug: &str) -> Subject {
+        Subject {
+            kind: TagKind::Endpoint,
+            slug: slug.to_owned(),
+        }
+    }
+
+    /// A store failure is reported as such, so the approval path can stop at it.
+    #[test]
+    fn record_reports_a_store_failure() {
+        let mut out = Vec::new();
+        assert!(!record(&mut out, subject("a"), Ok(())));
+        assert!(!record(&mut out, subject("b"), Err(above("b", "s"))));
+        let store = ResolveError::Store("connection lost".to_owned());
+        assert!(record(&mut out, subject("c"), Err(store)));
+        assert!(matches!(
+            out.as_slice(),
+            [Found::PlanFailed(..), Found::Unchecked(..)]
+        ));
     }
 }

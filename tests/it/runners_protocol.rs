@@ -21,7 +21,6 @@ use switchyard::exec::Stream;
 use switchyard::model::Scope;
 use switchyard::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame};
 
-use crate::nested_support::World;
 use command_support::raw::{Raw, exited, raw_world, refused_status, start_held, take_lease};
 use command_support::runner::{LEASE_TTL, register};
 use command_support::wait_run;
@@ -211,20 +210,9 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
             "{reply:?}"
         );
     }
-    // A known runner's refused `hello` is recorded, and the Errors section says why it is not
-    // connected (#88)...
-    let refused = |w: &World, id| {
-        let runner = w.stores.runner();
-        async move { Ok::<_, anyhow::Error>(runner.get(id).await?.and_then(|r| r.refused)) }
-    };
-    let mut seen = None;
-    for _ in 0..50 {
-        seen = refused(&w, future).await?;
-        if seen.is_some_and(|r| r.protocol == 3) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // A known runner's refused `hello` is recorded before it is answered — the last one is the
+    // record —, and the Errors section says why it is not connected (#88)...
+    let seen = w.stores.runner().get(future).await?.and_then(|r| r.refused);
     assert_eq!(seen.map(|r| r.protocol), Some(3));
     let (status, page) = w
         .json(
@@ -257,7 +245,8 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
         matches!(welcome, ServerFrame::Welcome { .. }),
         "{welcome:?}"
     );
-    assert_eq!(refused(&w, future).await?, None);
+    let cleared = w.stores.runner().get(future).await?.and_then(|r| r.refused);
+    assert_eq!(cleared, None);
     w.db.teardown().await
 }
 
@@ -291,8 +280,7 @@ async fn a_refused_hello_beside_a_live_connection_is_not_recorded() -> Result<()
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(!w.state.hub.status(id).0, "the good daemon is gone");
-    // The refused session has long ended; give a write it might make the time to land.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The refused session decided before it answered: nothing of it can land later.
     let runner = w.stores.runner().get(id).await?;
     assert_eq!(runner.and_then(|r| r.refused), None);
     w.db.teardown().await

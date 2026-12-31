@@ -65,7 +65,7 @@ pub(super) async fn definitions(state: &AppState, scope: Scope) -> Result<Built,
     // One plan at a time: the list is rebuilt only after a live change, and a fan-out over
     // every definition of a scope would hold that many connections at once.
     let instance = stores.instance();
-    let (found, instances) = tokio::try_join!(scan(&stores, scope), instance.list(scope))
+    let (found, instances) = tokio::try_join!(scan(&stores, scope, false), instance.list(scope))
         .map_err(ApiError::from_store)?;
     let complete = !found.iter().any(|f| matches!(f, Found::Unchecked(..)));
     let mut out: Vec<StateItem> = found

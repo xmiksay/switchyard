@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, Set, Statement,
 };
 use uuid::Uuid;
@@ -237,13 +237,21 @@ impl RunnerStore {
         Ok(())
     }
 
-    /// Records a `hello` refused for its `protocol` (#88), until an accepted one clears it.
+    /// Records a `hello` refused for its `protocol` (#88), until an accepted one clears it. A
+    /// repeat at the same protocol writes nothing: `refused_at` keeps the first refusal, and an
+    /// outdated daemon's reconnect loop costs no write per attempt.
     pub async fn refused_hello(&self, id: Uuid, protocol: u32) -> Result<(), StoreError> {
         let protocol = i32::try_from(protocol).unwrap_or(i32::MAX);
         runners::Entity::update_many()
             .col_expr(runners::Column::RefusedProtocol, Expr::value(protocol))
             .col_expr(runners::Column::RefusedAt, Expr::current_timestamp().into())
             .filter(runners::Column::Id.eq(id))
+            // `IS DISTINCT FROM`: NULL (never refused) differs too.
+            .filter(
+                Condition::any()
+                    .add(runners::Column::RefusedProtocol.is_null())
+                    .add(runners::Column::RefusedProtocol.ne(protocol)),
+            )
             .exec(&self.db)
             .await
             .map_err(db_err("runner::refused_hello"))?;

@@ -118,6 +118,9 @@ pub struct RunResult {
     pub usage: budget::Usage,
     /// What a command's process did (`runs.exec`, Fáze 4).
     pub exec: Option<Value>,
+    /// The kind of the run's own run-level `errors[]` entry (`Body::run_level_error`, or how a
+    /// stopped run ended): `None` when it succeeded, or when its error is one of its calls'.
+    pub error_kind: Option<String>,
 }
 
 impl RunResult {
