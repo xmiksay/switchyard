@@ -41,6 +41,12 @@ describe("VarsView save", () => {
     expect(note.text()).toContain("never masked");
   });
 
+  it("drops the warning once the form opens again", async () => {
+    const w = await saveValue(saved(["the value is a number, which is never masked: run output shows it as it is"]));
+    await w.find("button").trigger("click");
+    expect(w.find("[role=note]").exists()).toBe(false);
+  });
+
   it("shows no warning for a maskable value", async () => {
     const w = await saveValue(saved());
     expect(w.find("[role=note]").exists()).toBe(false);

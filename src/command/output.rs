@@ -84,12 +84,36 @@ pub fn finish(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> 
 /// The fewest bytes a masked secret has (#72): a shorter value is never masked.
 pub const MIN_MASKED_BYTES: usize = 8;
 
-/// Whether masking finds `value` in output (#72) — the one rule every masker follows, on the
-/// runner and on the server: at least [`MIN_MASKED_BYTES`] long and not a number (the whole
-/// value parses as a JSON number: `443`, `3.14`, `12345678`). Neither is masked anywhere — not
-/// in output, the agent's transcript, `structured_output` or a run's inputs.
+/// Why masking does not find a value (#72).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmasked {
+    /// Under [`MIN_MASKED_BYTES`].
+    TooShort,
+    /// The exact text, whole, is a JSON number.
+    Number,
+}
+
+/// Why masking does not find `value` in output (#72), `None` when it does — the one rule every
+/// masker follows, on the runner and on the server: at least [`MIN_MASKED_BYTES`] long and not a
+/// number (the exact text, with no surrounding whitespace, is a JSON number: `443`, `3.14`,
+/// `12345678`; `012345678`, `+1234567` or ` 12345678` are none). Neither is masked anywhere —
+/// not in output, the agent's transcript, `structured_output` or a run's inputs.
+pub fn unmasked_reason(value: &[u8]) -> Option<Unmasked> {
+    if value.len() < MIN_MASKED_BYTES {
+        return Some(Unmasked::TooShort);
+    }
+    // `serde_json` skips whitespace around a number; the rule is about the exact text.
+    let padded = value
+        .first()
+        .zip(value.last())
+        .is_some_and(|(a, z)| a.is_ascii_whitespace() || z.is_ascii_whitespace());
+    let number = !padded && serde_json::from_slice::<serde_json::Number>(value).is_ok();
+    number.then_some(Unmasked::Number)
+}
+
+/// Whether masking finds `value` in output: no [`unmasked_reason`].
 pub fn is_maskable(value: &[u8]) -> bool {
-    value.len() >= MIN_MASKED_BYTES && serde_json::from_slice::<serde_json::Number>(value).is_err()
+    unmasked_reason(value).is_none()
 }
 
 /// A [maskable](is_maskable) secret's forms: as it is and, when JSON writes it differently, as it
@@ -247,11 +271,22 @@ mod tests {
             );
         }
         // Eight bytes and no number: masked as it always was.
-        for value in ["hunter-2", "01234567", "12345678a", "+1234567"] {
+        for value in [
+            "hunter-2",
+            "01234567",
+            "12345678a",
+            "+1234567",
+            " 12345678",
+            "12345678\n",
+        ] {
             assert!(is_maskable(value.as_bytes()), "{value}");
             assert_eq!(mask_text(&format!("a {value} b"), &[value]), "a *** b");
         }
         assert_eq!(Captured::keep_for(10, &["443", "pw"]), 10);
+        assert_eq!(unmasked_reason(b"1234567"), Some(Unmasked::TooShort));
+        assert_eq!(unmasked_reason(b"12345678"), Some(Unmasked::Number));
+        assert_eq!(unmasked_reason(b" 12345678"), None);
+        assert_eq!(unmasked_reason(b"12345678\n"), None);
     }
 
     #[test]

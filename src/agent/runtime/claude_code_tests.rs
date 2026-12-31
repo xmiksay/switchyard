@@ -42,7 +42,7 @@ fn the_workspace_and_argv_are_prepared_without_the_token_on_disk() {
         server: "http://127.0.0.1:8080/".parse().unwrap(),
         config_dir: None,
         passthrough: BTreeMap::from([
-            ("ANTHROPIC_API_KEY".into(), Secret::for_tests("sk-x")),
+            ("ANTHROPIC_API_KEY".into(), Secret::for_tests("sk-ant-x1")),
             (
                 "HTTPS_PROXY".into(),
                 Secret::for_tests("http://u:px@proxy:3128"),
@@ -55,7 +55,7 @@ fn the_workspace_and_argv_are_prepared_without_the_token_on_disk() {
     assert!(!mcp.contains("sy_run_x"));
     assert!(ws.ws().join(".claude/agents/r.md").is_file());
     assert!(p.env["CLAUDE_CONFIG_DIR"].starts_with(&ws.home().display().to_string()));
-    assert_eq!(p.secrets, ["sk-x", "http://u:px@proxy:3128"]);
+    assert_eq!(p.secrets, ["sk-ant-x1", "http://u:px@proxy:3128"]);
     let argv = p.argv.join(" ");
     for needle in [
         "--setting-sources project",

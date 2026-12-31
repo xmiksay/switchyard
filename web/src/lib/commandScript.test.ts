@@ -56,6 +56,10 @@ describe("script problems", () => {
     ]);
   });
 
+  it("does not warn about a shift in double-quoted arithmetic", () => {
+    expect(splitItemWarnings('echo "$((x<<2))"')).toEqual([]);
+  });
+
   it("still warns about a heredoc after a quoted (( or ))", () => {
     for (const line of ['echo "((" && cat <<EOF "))"', "echo '((' <<EOF '))'", 'x="))" ((n++)) && cat <<EOF']) {
       expect(splitItemWarnings(line), line).toEqual([

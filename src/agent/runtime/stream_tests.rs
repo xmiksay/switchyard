@@ -195,3 +195,19 @@ fn structured_output_is_masked_as_json_and_numbers_never() {
     let _ = observe(&mut st, &result_with("null"), &result_with("null"));
     assert_eq!(report(st, "", &[]).structured_output, None);
 }
+
+#[test]
+fn a_result_whose_masked_line_broke_still_reports_a_subtype() {
+    // A long secret inside a number: the masked line is no JSON, the result still came.
+    let secrets = ["01234567"];
+    let mut st = Observed::default();
+    let seen = feed(
+        &mut st,
+        r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"x","total_cost_usd":0.901234567}"#,
+        &secrets,
+    );
+    assert_eq!(seen.turn.unwrap().subtype.as_deref(), Some("***"));
+    let r = report(st, "", &["01234567".to_owned()]);
+    assert_eq!(r.subtype.as_deref(), Some("***"));
+    assert!(r.is_error);
+}

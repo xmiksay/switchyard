@@ -55,13 +55,18 @@ const HEREDOC = /(^|[^<])<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\2/;
 // `echo \\` (an escaped backslash) still ends the command.
 const CONTINUES = /(^|[^\\])(\\\\)*\\\s*$/;
 
-/** `line` without its arithmetic (`$((…))`, `((…))`) outside quotes — a quoted `((` is text. */
+/** `line` without its arithmetic: `$((…))` outside single quotes (a double quote expands it),
+ * `((…))` outside any quotes — a bare quoted `((` is text. */
 function withoutArithmetic(line: string): string {
   let out = "";
   let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
     const c = line.charAt(i);
-    if (quote) {
+    if (quote === '"' && line.startsWith("$((", i)) {
+      const end = line.indexOf("))", i + 3);
+      if (end < 0) return out + line.slice(i);
+      i = end + 1;
+    } else if (quote) {
       if (c === "\\" && quote === '"') {
         out += line.slice(i, i + 2);
         i++;

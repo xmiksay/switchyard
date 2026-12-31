@@ -170,11 +170,11 @@ impl Secret {
         serializer.serialize_str(secret.0.as_str())
     }
 
-    /// Whether run output masking finds the value (`command::output::is_maskable`, #72: eight
-    /// bytes or more, no number) — a fact about its shape, not the value (a scope variable's save
-    /// warning, `server::api::vars`).
-    pub(crate) fn is_maskable(&self) -> bool {
-        crate::command::output::is_maskable(self.0.as_bytes())
+    /// Why run output masking does not find the value (`command::output::unmasked_reason`, #72:
+    /// under eight bytes, or a number), `None` when it does — a fact about its shape, not the
+    /// value (a scope variable's save warning, `server::api::vars`).
+    pub(crate) fn unmasked_reason(&self) -> Option<crate::command::output::Unmasked> {
+        crate::command::output::unmasked_reason(self.0.as_bytes())
     }
 
     /// A shared secret as the HMAC key or the token to compare against — a hook's (Fáze 3,

@@ -1,6 +1,8 @@
 //! The daemon's own variables an agent's CLI receives (Rozhodnutí 7/Q2: its operator's Claude
 //! login and proxy), and what of them the run's output is masked against.
 
+use crate::command::output;
+
 /// The daemon's own variables an agent's CLI receives (its operator's login and proxy).
 pub const PASSTHROUGH: &[&str] = &[
     "ANTHROPIC_API_KEY",
@@ -19,14 +21,6 @@ pub(super) const SECRET_PASSTHROUGH: &[&str] = &[
     "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
-/// A username shorter than this is not masked on its own: a common short name would mask every
-/// occurrence in the run's output. The whole value is still masked.
-const MIN_USER_CHARS: usize = 8;
-
-/// The same floor for a password, lower because it is the secret: `px` would mask every `px` in
-/// the output, but a 4-character password must not print.
-const MIN_PASSWORD_CHARS: usize = 4;
-
 /// What of a passthrough value the run's output is masked against: a login whole; any value
 /// carrying an `@` (a proxy, `ANTHROPIC_BASE_URL`, `u:pw@proxy:3128` without a scheme) whole and
 /// its username and password alone, since the CLI may print either: as the URL parser
@@ -34,33 +28,31 @@ const MIN_PASSWORD_CHARS: usize = 4;
 /// password with an unencoded `/`, `?` or `#` hides it from the parser), and each of those
 /// percent-decoded. Over-masking is the safe side.
 ///
-/// Trade-offs, on purpose (#35, #59):
-/// - a password shorter than [`MIN_PASSWORD_CHARS`] (1–3 characters) is masked only inside the
-///   whole value: masking `px` alone would turn every `px` of the output into `***`, and hiding
-///   each field that holds it (as run inputs and the transcript do for a short scope variable)
-///   would hide most of the transcript. A proxy password that short is not a secret worth the
-///   name; use a real one;
+/// Trade-offs, on purpose (#35, #59, #72):
+/// - each of these is kept only when [maskable](output::is_maskable) — the one rule of every
+///   masker: under [`output::MIN_MASKED_BYTES`] or a number, a whole value, a username or a
+///   password is not masked at all (`***` for `px` would turn every `px` of the output into
+///   `***`). A proxy password that short is not a secret worth the name; use a real one;
 /// - only these three spellings are masked. A program that re-encodes the userinfo its own way
 ///   (`%41` for an `A` the value wrote raw, lowercase `%2f` for `%2F`, `+` for a space) prints
 ///   a spelling that is not masked; there are too many to enumerate.
 pub(super) fn masked_values(key: &str, value: &str) -> Vec<String> {
-    if value.is_empty() {
-        return Vec::new();
-    }
+    let mut out = Vec::new();
     if SECRET_PASSTHROUGH.contains(&key) {
-        return vec![value.to_owned()];
+        push(&mut out, value);
+        return out;
     }
     let Some((userinfo, _)) = value.rsplit_once('@') else {
-        return Vec::new();
+        return out;
     };
-    let mut out = vec![value.to_owned()];
+    push(&mut out, value);
     let parsed = url::Url::parse(value)
         .ok()
         .filter(|u| !u.username().is_empty() || u.password().is_some());
     if let Some(u) = &parsed {
-        push_part(&mut out, u.username(), MIN_USER_CHARS);
+        push_part(&mut out, u.username());
         if let Some(password) = u.password() {
-            push_part(&mut out, password, MIN_PASSWORD_CHARS);
+            push_part(&mut out, password);
         }
     }
     let userinfo = userinfo
@@ -70,24 +62,28 @@ pub(super) fn masked_values(key: &str, value: &str) -> Vec<String> {
         Some((user, password)) => (user, Some(password)),
         None => (userinfo, None),
     };
-    push_part(&mut out, user, MIN_USER_CHARS);
+    push_part(&mut out, user);
     if let Some(password) = password {
-        push_part(&mut out, password, MIN_PASSWORD_CHARS);
+        push_part(&mut out, password);
     }
     out
 }
 
-/// Pushes `part` as written and, when valid UTF-8 and different, percent-decoded — each only when
-/// at least `min` characters long and not pushed yet.
-fn push_part(out: &mut Vec<String>, part: &str, min: usize) {
+/// Pushes `part` as written and, when valid UTF-8 and different, percent-decoded.
+fn push_part(out: &mut Vec<String>, part: &str) {
     let decoded = percent_encoding::percent_decode_str(part)
         .decode_utf8()
         .ok()
         .filter(|d| d != part);
     for p in std::iter::once(part).chain(decoded.as_deref()) {
-        if p.chars().count() >= min && !out.iter().any(|o| o == p) {
-            out.push(p.to_owned());
-        }
+        push(out, p);
+    }
+}
+
+/// Pushes `p` when [maskable](output::is_maskable) and not pushed yet.
+fn push(out: &mut Vec<String>, p: &str) {
+    if output::is_maskable(p.as_bytes()) && !out.iter().any(|o| o == p) {
+        out.push(p.to_owned());
     }
 }
 
@@ -107,21 +103,29 @@ mod tests {
             ]
         );
         assert!(masked_values("HTTPS_PROXY", "http://proxy:3128").is_empty());
-        assert_eq!(masked_values("ANTHROPIC_API_KEY", "sk-x"), ["sk-x"]);
+        assert_eq!(masked_values("ANTHROPIC_API_KEY", "sk-ant-x"), ["sk-ant-x"]);
         assert!(masked_values("ANTHROPIC_API_KEY", "").is_empty());
     }
 
+    /// #72: a part (or a whole value) under eight bytes or a number is not masked at all.
     #[test]
-    fn a_short_part_is_masked_only_within_the_whole_value() {
-        assert_eq!(
-            masked_values("HTTP_PROXY", "http://u:px@proxy:3128"),
-            ["http://u:px@proxy:3128"]
-        );
-        // A 4-character password is the secret and masked alone; a short username is not.
+    fn a_short_or_numeric_part_is_not_masked() {
+        // A 4-character password and a short username are not in the set; the value is.
         assert_eq!(
             masked_values("HTTP_PROXY", "http://u:pxyz@proxy:3128"),
-            ["http://u:pxyz@proxy:3128", "pxyz"]
+            ["http://u:pxyz@proxy:3128"]
         );
+        // An 8-byte password is; a numeric one is not.
+        assert_eq!(
+            masked_values("HTTP_PROXY", "http://u:pxyz-123@proxy:3128"),
+            ["http://u:pxyz-123@proxy:3128", "pxyz-123"]
+        );
+        assert_eq!(
+            masked_values("HTTP_PROXY", "http://u:12345678@proxy:3128"),
+            ["http://u:12345678@proxy:3128"]
+        );
+        assert!(masked_values("ANTHROPIC_API_KEY", "sk-x").is_empty());
+        assert!(masked_values("NO_PROXY", "a@b").is_empty());
     }
 
     #[test]
@@ -158,8 +162,8 @@ mod tests {
                 "hunter2/x?y#z"
             ]
         );
-        // Strictly safer than before: an `@` anywhere masks the value whole.
-        assert_eq!(masked_values("NO_PROXY", "a@b"), ["a@b"]);
+        // An `@` anywhere masks the value whole.
+        assert_eq!(masked_values("NO_PROXY", "a@b.example"), ["a@b.example"]);
     }
 
     /// #59: a password the parser re-encodes is masked as written too, not only as the parser

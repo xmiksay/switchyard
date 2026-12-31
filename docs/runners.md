@@ -208,9 +208,9 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   (Rozhodnutí 7/Q2): buď `claude login` pro uživatele daemonu a `SY_RUNNER_CLAUDE_CONFIG_DIR`
   na jeho konfigurační adresář, nebo `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` v prostředí
   daemonu (jen tyto a proxy proměnné projdou, maskované; z proxy URL i samotné uživatelské
-  jméno a heslo tak, jak je přečte parser, jak jsou napsané a dekódované — heslo kratší než
-  4 znaky jen uvnitř celé hodnoty a jiný zápis escapů, který si program vytvoří sám, ne:
-  `agent::runtime::passthrough`). Bez nich `CLAUDE_CONFIG_DIR` je
+  jméno a heslo tak, jak je přečte parser, jak jsou napsané a dekódované; jméno, heslo či celá
+  hodnota pod 8 bajtů nebo číslo se nemaskují vůbec (#72) a jiný zápis escapů, který si program
+  vytvoří sám, také ne: `agent::runtime::passthrough`). Bez nich `CLAUDE_CONFIG_DIR` je
   prázdný `home/.claude` a run skončí `runner_not_logged_in`.
 - **Konfigurace CLI (#49):** CLI čte globální konfiguraci z `$CLAUDE_CONFIG_DIR/.claude.json`
   (bez proměnné z `~/.claude.json`) a přihlášení z `$CLAUDE_CONFIG_DIR/.credentials.json`;
@@ -248,7 +248,9 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   pravidlo pro runner i server, pro výstup, přepis agenta, `structured_output` i vstupy runu):
   číslo (celá hodnota je JSON číslo: `443`, `3.14`, `12345678`) a hodnota kratší než 8 bajtů se
   nemaskují nikde — `***` místo `443` by zmrzačilo každé číslo výstupu a uprostřed známého textu
-  by krátkou hodnotu stejně prozradilo. Uložení takové proměnné scope projde s varováním
+  by krátkou hodnotu stejně prozradilo. Číslo se posuzuje podle přesného textu hodnoty, bez
+  mezer okolo: `012345678`, `+1234567` ani ` 12345678` JSON číslo nejsou, a tak se maskují
+  (`command::output::unmasked_reason`). Uložení takové proměnné scope projde s varováním
   (`warnings` v odpovědi `PUT /api/vars/{name}`, UI ho ukáže). Stdout agenta (stream `agent`,
   z něj `chat`) se maskuje jako text, řádek po řádku. Co CLI generuje a porovnává se přesně
   (typy událostí a bloků, `is_error`, `session_id`, cena, stav MCP serverů), čte runner ze

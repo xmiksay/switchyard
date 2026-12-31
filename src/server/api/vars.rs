@@ -58,16 +58,14 @@ fn view(v: ScopeVar) -> VarView {
 
 /// Why a value will show unmasked in run output (#72), if it will.
 fn unmasked_warning(value: &Secret) -> Option<String> {
-    if value.is_maskable() {
-        return None;
-    }
-    Some(if value.len() < crate::command::output::MIN_MASKED_BYTES {
-        format!(
-            "the value is too short to be masked (under {} bytes): run output shows it as it is",
-            crate::command::output::MIN_MASKED_BYTES
-        )
-    } else {
-        "the value is a number, which is never masked: run output shows it as it is".to_owned()
+    use crate::command::output::{MIN_MASKED_BYTES, Unmasked};
+    Some(match value.unmasked_reason()? {
+        Unmasked::TooShort => format!(
+            "the value is too short to be masked (under {MIN_MASKED_BYTES} bytes): run output shows it as it is"
+        ),
+        Unmasked::Number => {
+            "the value is a number, which is never masked: run output shows it as it is".to_owned()
+        }
     })
 }
 

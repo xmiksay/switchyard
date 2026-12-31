@@ -30,7 +30,7 @@ const value = ref("");
 const scope = ref<ScopeKind>("personal");
 const busy = ref<string | null>(null);
 /** The last save's warnings (#72): a value too short to be masked, or a number. */
-const saved = ref<{ name: string; warnings: string[] } | null>(null);
+const saved = ref<{ name: string; scope: ScopeKind; warnings: string[] } | null>(null);
 
 const { filter, rows } = useListFilter((p, o) => varsApi.page(p, o), {
   facets: [useTagFacet<VarView>(), scopeFacet<VarView>()],
@@ -41,6 +41,7 @@ function mayWrite(v: VarView): boolean {
 }
 
 function openForm(v?: VarView): void {
+  saved.value = null;
   name.value = v?.name ?? "";
   scope.value = v?.scope ?? "personal";
   value.value = "";
@@ -52,7 +53,7 @@ async function save(): Promise<void> {
   saved.value = null;
   try {
     const v = await varsApi.set(name.value, scope.value, value.value);
-    saved.value = v.warnings?.length ? { name: v.name, warnings: v.warnings } : null;
+    saved.value = v.warnings?.length ? { name: v.name, scope: v.scope, warnings: v.warnings } : null;
     showForm.value = false;
     value.value = "";
     invalidateLists();
@@ -68,6 +69,7 @@ async function remove(v: VarView): Promise<void> {
   errors.value = [];
   try {
     await varsApi.remove(v.name, v.scope);
+    if (saved.value?.name === v.name && saved.value.scope === v.scope) saved.value = null;
     invalidateLists();
   } catch (e) {
     errors.value = errorMessages(e);

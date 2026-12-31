@@ -149,7 +149,11 @@ fn turn_report(state: &mut Observed, v: &Value, shown: &Value) -> TurnReport {
     }
     TurnReport {
         turn: state.turns,
-        subtype: stream_chat::s(shown, "subtype").map(|t| chat::cut(&t, 64)),
+        subtype: stream_chat::s(v, "subtype").map(|_| {
+            // `***` when masking broke the line (a secret inside a number).
+            let shown = stream_chat::s(shown, "subtype").unwrap_or_else(|| MASK.to_owned());
+            chat::cut(&shown, 64)
+        }),
         is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
         text: stream_chat::s(shown, "result").map(|t| chat::cut(&t, 4096)),
         cost_usd,
@@ -163,11 +167,13 @@ fn turn_report(state: &mut Observed, v: &Value, shown: &Value) -> TurnReport {
 }
 
 /// A `result` subtype as reported: one `runtime::agent_result` compares as it is, any other as
-/// the chat shows it.
+/// the chat shows it — `***` when masking broke the line (a secret inside a number), so a result
+/// that came is never reported as none.
 fn reported_subtype(raw: Option<&str>, shown: Option<&str>) -> Option<String> {
     match raw {
         Some(t) if COMPARED_SUBTYPES.contains(&t) => Some(t.to_owned()),
-        _ => shown.map(str::to_owned),
+        Some(_) => Some(shown.unwrap_or(MASK).to_owned()),
+        None => None,
     }
 }
 
