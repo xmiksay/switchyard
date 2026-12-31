@@ -358,4 +358,6 @@ ještě platil; klient se přihlásí znovu.
 zápisy běhů zablokované, platí totéž co pro m0025 — na velké tabulce `runs` krátká pauza,
 upgraduj mimo špičku. Indexy drží jen řádky s `agent_owner_id` / `initiator_token_id`, takže
 stavba čte celou tabulku, ale zapisuje málo. Díky nim seznam běhů a jeho `total` pro člena
-i space token čtou indexy místo celé tabulky; `total` zůstává přesný `COUNT(*)`.
+i space token čtou indexy místo celé tabulky — pro člena jen bez claimů, které viditelnost
+rozšiřují (`endpoint.<slug>.review`, `agent.<slug>.read|write`, review triggerů): ty indexy
+nemají a takový člen dál čte celou tabulku; `total` zůstává přesný `COUNT(*)`.

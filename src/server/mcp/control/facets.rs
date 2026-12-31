@@ -5,25 +5,34 @@
 
 use serde_json::{Value, json};
 
-use crate::server::api::list_facets::{Params, TOP, values_as};
+use crate::server::api::list_facets::{Params, TOP, open_facets, spec_of, values_as};
 use crate::server::identity::Caller;
 use crate::server::state::AppState;
 
 use super::ToolOutcome;
 use super::support::outcome_of;
 
-/// The control plane's lists with an open-valued facet, by their `/api` names, and its facets.
+/// The control plane's lists with an open-valued facet, by their `/api` names, and the tool
+/// that lists each; the facets themselves come from the list's own spec.
 const LISTS: [(&str, &str); 5] = [
-    ("agents", "agent.list: model"),
-    ("api_calls", "api_call.list: service, method"),
-    ("instances", "instance.list: service, authorization"),
-    ("runs", "run.list: endpoint"),
-    ("state", "state.list: namespace"),
+    ("agents", "agent.list"),
+    ("api_calls", "api_call.list"),
+    ("instances", "instance.list"),
+    ("runs", "run.list"),
+    ("state", "state.list"),
 ];
+
+/// `list`'s open-valued facets, read from its spec.
+fn fields_of(list: &str) -> Vec<&'static str> {
+    spec_of(list).map(open_facets).unwrap_or_default()
+}
 
 pub(super) fn descriptors() -> Vec<Value> {
     let lists: Vec<&str> = LISTS.iter().map(|(l, _)| *l).collect();
-    let fields: Vec<&str> = LISTS.iter().map(|(_, f)| *f).collect();
+    let fields: Vec<String> = LISTS
+        .iter()
+        .map(|(list, tool)| format!("{tool}: {}", fields_of(list).join(", ")))
+        .collect();
     vec![json!({
         "name": "list.facets",
         "description": format!("The values an open-valued facet takes across a whole list \
@@ -81,7 +90,24 @@ mod tests {
     fn every_list_here_has_facet_values() {
         for (list, _) in LISTS {
             assert!(list_facets::LISTS.contains(&list), "{list}");
+            assert!(
+                !fields_of(list).is_empty(),
+                "{list} has no open-valued facet"
+            );
         }
         assert_eq!(descriptors()[0]["name"], json!("list.facets"));
+    }
+
+    #[test]
+    fn the_description_names_each_list_s_facets_from_its_spec() {
+        let description = descriptors()[0]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            description.contains("agent.list: model; api_call.list: service, method; "),
+            "{description}"
+        );
+        assert!(description.contains("run.list: endpoint; state.list: namespace"));
     }
 }

@@ -14,7 +14,7 @@ export type FacetKey<L extends ListName> = keyof Lists[L]["facets"] & string;
 interface ListContract {
   tags: boolean;
   text: boolean;
-  /** Each key's enum values; `null` for an open-valued facet (its values: the facet route). */
+  /** Each key's enum values; `null` for a free value (an open facet, or a picker). */
   facets: Record<string, readonly string[] | null>;
   open_facets: readonly string[];
   sorts: readonly string[];
@@ -27,6 +27,12 @@ const LISTS = meta.lists as Record<ListName, ListContract>;
 /** A facet's enum values, or `null` when it is open-valued. */
 export function listEnum<L extends ListName>(list: L, key: FacetKey<L>): readonly string[] | null {
   return LISTS[list].facets[key] ?? null;
+}
+
+/** Whether the facet is open-valued (`open_facets`: its values come from the facet route). A
+ * `null` enum alone does not say so — a picker (script state's `partition`) is `null` too. */
+export function listOpen<L extends ListName>(list: L, key: FacetKey<L>): boolean {
+  return LISTS[list].open_facets.includes(key);
 }
 
 /** A list's sort fields and default, for `useListSort`. */

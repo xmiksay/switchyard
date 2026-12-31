@@ -5,7 +5,7 @@
 // the server does not describe (the expiring report, filtered here).
 import type { ScopeFields, Tag } from "@/api";
 import type { FacetDef } from "./listFilter";
-import { listEnum, type FacetKey, type ListName } from "./listMeta";
+import { listEnum, listOpen, type FacetKey, type ListName } from "./listMeta";
 
 /** Every tag the store holds; an unknown slug is hidden everywhere, filters included. */
 export function tagFacet<T extends { tags?: readonly string[] }>(
@@ -22,11 +22,12 @@ export function tagFacet<T extends { tags?: readonly string[] }>(
   };
 }
 
-/** Facet `key` of `list` as its contract declares it: an enum offers its values, an open one is
- * `open` (its values come from the facet route). */
+/** Facet `key` of `list` as its contract declares it: an open one (`open_facets`) is `open` (its
+ * values come from the facet route), any other offers its enum values (none for a picker). */
 export function listFacet<L extends ListName>(list: L, key: FacetKey<L>, label: string = key, valueLabel?: (value: string) => string): FacetDef<unknown> {
-  const values = listEnum(list, key);
-  return values ? { key, label, options: () => values, valueLabel } : { key, label, open: true, valueLabel };
+  if (listOpen(list, key)) return { key, label, open: true, valueLabel };
+  const values = listEnum(list, key) ?? [];
+  return { key, label, options: () => values, valueLabel };
 }
 
 /** The expiring report's scope (a client-side list, not in the contract). */

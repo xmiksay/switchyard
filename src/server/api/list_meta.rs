@@ -17,7 +17,7 @@ use super::external_apps::ExternalAppView;
 use super::grants::GrantView;
 use super::hooks::HookView;
 use super::instances::InstanceView;
-use super::list_facets::TOP;
+use super::list_facets::{TOP, open_facets};
 use super::list_page::Listed;
 use super::list_query::{DEFAULT_LIMIT, ListSpec, MAX_LIMIT, Order};
 use super::plugins_views::PluginSummary;
@@ -86,12 +86,7 @@ fn list_meta(spec: &ListSpec) -> ListMeta {
         tags: spec.tags,
         text: spec.text,
         facets: spec.facets.iter().map(|f| (f.key, f.values)).collect(),
-        open_facets: spec
-            .facets
-            .iter()
-            .filter(|f| f.is_open())
-            .map(|f| f.key)
-            .collect(),
+        open_facets: open_facets(spec),
         sorts: spec.sorts,
         default_sort: spec.default_sort,
         default_order: match spec.default_order {
@@ -143,6 +138,15 @@ mod tests {
             .map(|(n, _)| *n)
             .collect();
         assert_eq!(open, list_facets::LISTS);
+        // `spec_of` names the same spec as here.
+        for (name, spec) in LISTS {
+            let Some(theirs) = list_facets::spec_of(name) else {
+                assert!(!open.contains(name), "{name}");
+                continue;
+            };
+            assert_eq!(open_facets(theirs), open_facets(spec), "{name}");
+            assert_eq!(theirs.sorts, spec.sorts, "{name}");
+        }
     }
 
     #[test]

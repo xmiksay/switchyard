@@ -5,6 +5,8 @@
 
 use crate::{api_support, nested_support};
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -265,5 +267,81 @@ async fn the_run_log_groups_its_endpoints_in_sql() -> Result<()> {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    w.db.teardown().await
+}
+
+/// `token`'s endpoint facet values, checked against the endpoints of the runs the same token
+/// lists on `/api/v1/runs`: the facet never counts a run the list would not show.
+async fn endpoint_values(w: &nested_support::World, token: &str) -> Vec<(String, u64)> {
+    let (status, out) = v1_get(w, token, "/api/v1/facets/runs/endpoint").await;
+    assert_eq!(status, StatusCode::OK, "{out:?}");
+    let (status, page) = v1_get(w, token, "/api/v1/runs?limit=500").await;
+    assert_eq!(status, StatusCode::OK, "{page:?}");
+    let mut listed: BTreeMap<String, u64> = BTreeMap::new();
+    for run in page["items"].as_array().into_iter().flatten() {
+        if let Some(endpoint) = run["endpoint"].as_str() {
+            *listed.entry(endpoint.to_owned()).or_default() += 1;
+        }
+    }
+    let values = pairs(&out);
+    assert_eq!(
+        values.iter().cloned().collect::<BTreeMap<_, _>>(),
+        listed,
+        "facet {out:?} vs list {page:?}"
+    );
+    values
+}
+
+/// A token of `user`'s restricted to `endpoint`.
+async fn restricted(w: &nested_support::World, user: uuid::Uuid, endpoint: &str) -> Result<String> {
+    let grants = [nested_support::slug(endpoint)].into();
+    let minted = w
+        .stores
+        .service_token()
+        .mint(user, endpoint.to_owned(), None, grants, false)
+        .await?;
+    Ok(minted.plaintext)
+}
+
+#[tokio::test]
+async fn a_restricted_token_counts_only_runs_through_its_endpoints() -> Result<()> {
+    let w = nested_support::world(&[]).await?;
+    let (user, all) = w
+        .user_token(&["member", "endpoint.a.call", "endpoint.b.call"])
+        .await?;
+    run(&w, &all, "/api/v1/a/fetch").await?;
+    run(&w, &all, "/api/v1/b/fetch").await?;
+    let only_a = restricted(&w, user, "a").await?;
+    let only_b = restricted(&w, user, "b").await?;
+    // Through `a`: its run and the child on `b` under it, never the direct run of `b`.
+    assert_eq!(endpoint_values(&w, &only_a).await, p(&[("a", 1), ("b", 1)]));
+    // Through `b`: the child and the direct run, never the parent on `a`.
+    assert_eq!(endpoint_values(&w, &only_b).await, p(&[("b", 2)]));
+    assert_eq!(
+        endpoint_values(&w, &all).await,
+        p(&[("b", 2), ("a", 1)]),
+        "unrestricted, it counts both"
+    );
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_space_token_counts_only_the_runs_it_started() -> Result<()> {
+    let w = nested_support::world(&[]).await?;
+    let (_, token) = w.space_token(&["a"]).await?;
+    let (_, other) = w.space_token(&["a"]).await?;
+    let (_, user) = w.user_token(&["member", "endpoint.a.call"]).await?;
+    for t in [&token, &other, &user] {
+        run(&w, t, "/api/v1/a/fetch").await?;
+    }
+    let values = endpoint_values(&w, &token).await;
+    assert!(
+        values.contains(&("a".to_owned(), 1)),
+        "its own run alone, of three on `a`: {values:?}"
+    );
+    // No person, so no personal runs.
+    let (status, out) = v1_get(&w, &token, "/api/v1/facets/runs/endpoint?scope=personal").await;
+    assert_eq!(status, StatusCode::OK, "{out:?}");
+    assert_eq!(pairs(&out), p(&[]));
     w.db.teardown().await
 }

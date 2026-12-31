@@ -16,6 +16,7 @@ use crate::server::mcp::describe_tool;
 use crate::server::state::AppState;
 
 use super::openapi_list;
+use super::openapi_list::ref_response as response;
 
 pub(super) async fn document(
     State(state): State<AppState>,
@@ -80,6 +81,10 @@ pub(crate) fn build(plan: &EndpointPlan, who: &Principal, base_url: &str) -> Val
         }}),
     );
     paths.insert(
+        "/facets/runs/{field}".to_owned(),
+        openapi_list::facets_operation(&runs::SPEC, "run_facet_values"),
+    );
+    paths.insert(
         "/runs/{id}".to_owned(),
         json!({"get": {
             "operationId": "get_run",
@@ -131,13 +136,6 @@ pub(crate) fn build(plan: &EndpointPlan, who: &Principal, base_url: &str) -> Val
     })
 }
 
-fn response(description: &str, schema: &str) -> Value {
-    json!({
-        "description": description,
-        "content": {"application/json": {"schema": {"$ref": format!("#/components/schemas/{schema}")}}}
-    })
-}
-
 fn accepted() -> Value {
     let mut r = response(
         "Still running after `wait`; poll `Location`.",
@@ -181,6 +179,7 @@ fn schemas() -> Value {
             }
         },
         "RunPage": openapi_list::page_schema("RunSummary"),
+        "FacetValues": openapi_list::facet_values_schema(),
         "RunResult": {
             "type": "object",
             "required": ["run_id", "status"],
@@ -269,6 +268,12 @@ mod tests {
         let list = &doc["paths"]["/runs"]["get"];
         assert!(list["parameters"].as_array().is_some_and(|p| !p.is_empty()));
         assert!(list["responses"].get("404").is_some());
+        let facets = &doc["paths"]["/facets/runs/{field}"]["get"];
+        assert_eq!(facets["operationId"], json!("run_facet_values"));
+        assert!(
+            doc["components"]["schemas"].get("FacetValues").is_some(),
+            "the facet answer's schema is defined"
+        );
         for schema in ["Run", "RunSummary"] {
             let endpoint = &doc["components"]["schemas"][schema]["properties"]["endpoint"];
             assert_eq!(endpoint["type"], json!(["string", "null"]), "{schema}");

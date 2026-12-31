@@ -1,11 +1,14 @@
 // The run log. Unlike the definition caches, it is one page read from the server's filter
 // (`docs/lists.md`: SQL filter, order, window and count) — a growing audit trail is exactly the
 // case a full-list cache doesn't scale to. The envelope's `total` says whether a next page exists.
+// Beside the page, the same load reads the `endpoint` facet's values (`/api/facets/runs/endpoint`,
+// #80: endpoints the log holds, a deleted one too) when its request — the status filter — moved
+// or on a refresh. The tab's return re-reads only a page older than `MIN_RETURN_AGE_MS` (`returned`).
 import { reactive, ref } from "vue";
 import { defineStore } from "pinia";
 import { errorMessage, runsApi } from "@/api";
 import { useLatestLoad } from "@/composables/useLatestLoad";
-import type { ListParams, Page, ReadOpts, RunDetailView, RunSummaryView } from "@/api";
+import type { FacetCount, FacetValues, ListParams, Page, ReadOpts, RunDetailView, RunSummaryView } from "@/api";
 import type { RunsFilter } from "@/lib/runsQuery";
 
 export const PAGE_SIZE = 50;
@@ -21,19 +24,45 @@ export const useRunsStore = defineStore("runs", () => {
   const total = ref(0);
   const hasMore = ref(false);
 
-  function readPage(opts: ReadOpts): Promise<Page<RunSummaryView>> {
+  /** The `endpoint` facet's values (most frequent first) and the request they answer. */
+  const endpointValues = ref<readonly FacetCount[]>([]);
+  let endpointsFor: string | null = null;
+
+  interface Loaded {
+    page: Page<RunSummaryView>;
+    /** `undefined`: not asked; `null`: failed. */
+    endpoints: FacetValues | null | undefined;
+    request: string;
+  }
+
+  async function readPage(opts: ReadOpts): Promise<Loaded> {
     const params: ListParams = { limit: String(PAGE_SIZE), offset: String(filter.offset) };
+    const others: ListParams = filter.status ? { status: filter.status } : {};
     if (filter.endpoint) params.endpoint = filter.endpoint;
-    if (filter.status) params.status = filter.status;
-    return runsApi.page(params, opts);
+    Object.assign(params, others);
+    const request = JSON.stringify(others);
+    const asked = opts.background || request !== endpointsFor;
+    const [page, endpoints] = await Promise.all([
+      runsApi.page(params, opts),
+      asked ? runsApi.facet("endpoint", others, opts).catch(() => null) : undefined,
+    ]);
+    return { page, endpoints, request };
   }
 
   // A filter or page change may overtake a read in flight; only the latest read is applied, and a
   // quiet refresh never overtakes a filter change's read.
-  const { loading, error, load } = useLatestLoad(readPage, (page) => {
+  const { loading, error, load, returned } = useLatestLoad(readPage, ({ page, endpoints, request }) => {
     items.value = page.items;
     total.value = page.total;
     hasMore.value = filter.offset + page.items.length < page.total;
+    if (endpoints) {
+      endpointValues.value = endpoints.values;
+      endpointsFor = request;
+    } else if (endpoints === null && request !== endpointsFor) {
+      // Values counted under another status would mislead; the next load asks again.
+      endpointValues.value = [];
+      endpointsFor = null;
+    }
   });
 
   /** `quiet`: a refresh when the tab comes back — a background read; the page stays shown, a
@@ -103,8 +132,11 @@ export const useRunsStore = defineStore("runs", () => {
     filter,
     total,
     hasMore,
+    endpointValues,
     pageSize: PAGE_SIZE,
     fetchList,
+    /** The tab came back: a quiet read unless the page settled less than `MIN_RETURN_AGE_MS` ago. */
+    refreshOnReturn: returned,
     resetAndFetch,
     applyFilter,
     detail,

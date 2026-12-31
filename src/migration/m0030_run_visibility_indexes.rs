@@ -2,7 +2,10 @@
 //! member has: `owner_id`, `initiator_user_id` and `agent_owner_id`; a space token's is
 //! `initiator_token_id` alone (#80). The last two had no index, so a member's page and `COUNT(*)`
 //! (and a space token's) could only scan the whole table; with them the planner ORs the indexes
-//! (`BitmapOr`). Partial: most runs carry neither. Strictly additive.
+//! (`BitmapOr`). That helps only a visibility made of those arms alone: a member whose claims add
+//! arms (`endpoint.<slug>.review`, `agent.<slug>.read|write`, `hook|schedule.<slug>.review`) ORs in
+//! predicates no index here serves, and their page and count still scan. Partial: most runs carry
+//! neither column. Strictly additive.
 
 use sea_orm_migration::prelude::*;
 

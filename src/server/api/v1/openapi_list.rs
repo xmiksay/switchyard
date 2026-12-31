@@ -1,17 +1,26 @@
 //! The OpenAPI pieces of a `/api/v1` list (issue #79): its query parameters, generated from the
 //! list's own `ListSpec` so the document cannot drift from what the route accepts, and the
-//! `{items, total, offset, limit}` envelope.
+//! `{items, total, offset, limit}` envelope; and its facet values' operation (#80).
 
 use serde_json::{Value, json};
 
+use crate::server::api::list_facets::{TOP, open_facets};
 use crate::server::api::list_query::{DEFAULT_LIMIT, ListSpec, MAX_LIMIT, Order};
+
+fn query(name: &str, description: String, schema: Value) -> Value {
+    json!({"name": name, "in": "query", "required": false,
+        "description": description, "schema": schema})
+}
 
 /// The query parameters `spec` takes; a facet repeats per value (`?status=a&status=b`).
 pub(super) fn parameters(spec: &ListSpec) -> Vec<Value> {
-    let query = |name: &str, description: String, schema: Value| {
-        json!({"name": name, "in": "query", "required": false,
-            "description": description, "schema": schema})
-    };
+    let mut out = filters(spec);
+    out.extend(window(spec));
+    out
+}
+
+/// What filters the rows: `q`, `tag`/`tag_mode`, the facets.
+fn filters(spec: &ListSpec) -> Vec<Value> {
     let repeated = |values: Option<&[&str]>| match values {
         Some(v) => json!({"type": "array", "items": {"type": "string", "enum": v}}),
         None => json!({"type": "array", "items": {"type": "string"}}),
@@ -43,6 +52,12 @@ pub(super) fn parameters(spec: &ListSpec) -> Vec<Value> {
             repeated(f.values),
         ));
     }
+    out
+}
+
+/// Sort and window.
+fn window(spec: &ListSpec) -> Vec<Value> {
+    let mut out = Vec::new();
     let default_order = if spec.default_order == Order::Asc {
         "asc"
     } else {
@@ -72,6 +87,59 @@ pub(super) fn parameters(spec: &ListSpec) -> Vec<Value> {
         json!({"type": "integer", "minimum": 0, "default": DEFAULT_LIMIT}),
     ));
     out
+}
+
+/// `GET /facets/{list}/{field}` over `spec`: the `field` path parameter (its open-valued facets)
+/// and the list's filters — its sort and window do not apply — answering `FacetValues`.
+pub(super) fn facets_operation(spec: &ListSpec, operation_id: &str) -> Value {
+    let mut parameters = vec![json!({
+        "name": "field", "in": "path", "required": true,
+        "description": "One of the list's open-valued facets.",
+        "schema": {"type": "string", "enum": open_facets(spec)}
+    })];
+    parameters.extend(filters(spec));
+    json!({"get": {
+        "operationId": operation_id,
+        "description": format!("The values `field` takes across the whole list the caller may \
+            read, each with how many rows carry it (issue #80): every other filter applies, the \
+            field's own is left out. The {TOP} most frequent values, ties by value; `truncated` \
+            says more exist."),
+        "parameters": parameters,
+        "responses": {
+            "200": ref_response("The facet's values.", "FacetValues"),
+            "400": ref_response("Not an open-valued facet, or a malformed query.", "Error"),
+            "401": ref_response("No valid bearer token.", "Error"),
+            "404": ref_response("Not available to this token (a run token, say).", "Error")
+        }
+    }})
+}
+
+/// A response whose JSON body is the component schema `schema`.
+pub(super) fn ref_response(description: &str, schema: &str) -> Value {
+    json!({
+        "description": description,
+        "content": {"application/json": {"schema": {"$ref": format!("#/components/schemas/{schema}")}}}
+    })
+}
+
+/// The facet values answer.
+pub(super) fn facet_values_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["field", "values", "truncated"],
+        "properties": {
+            "field": {"type": "string"},
+            "values": {"type": "array", "items": {
+                "type": "object",
+                "required": ["value", "count"],
+                "properties": {
+                    "value": {"type": "string"},
+                    "count": {"type": "integer", "minimum": 1}
+                }
+            }},
+            "truncated": {"type": "boolean", "description": "More values exist than `values` holds."}
+        }
+    })
 }
 
 /// The list envelope over items of schema `item`.
@@ -120,6 +188,31 @@ mod tests {
             "{limit_doc}"
         );
         assert!(params.iter().all(|p| p["in"] == json!("query")));
+    }
+
+    #[test]
+    fn the_run_facets_take_the_filters_and_the_open_fields() {
+        let op = facets_operation(&SPEC, "run_facet_values");
+        let params = op["get"]["parameters"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            ["field", "scope", "endpoint", "status", "outcome"],
+            "no sort and no window: a count has neither"
+        );
+        assert_eq!(params[0]["in"], json!("path"));
+        assert_eq!(params[0]["schema"]["enum"], json!(["endpoint"]));
+        assert_eq!(
+            op["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            json!("#/components/schemas/FacetValues")
+        );
+        assert_eq!(
+            facet_values_schema()["required"],
+            json!(["field", "values", "truncated"])
+        );
     }
 
     #[test]

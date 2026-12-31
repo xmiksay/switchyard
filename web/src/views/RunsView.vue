@@ -2,11 +2,12 @@
 // The run log. `RunsView`/`RunDetailView` are — together with `EndpointPlanView` — the only
 // screens showing something a pack.yaml can't: what actually happened, not what was declared.
 // The filter lives in the route query (`lib/runsQuery`): the view reads it on load and on every
-// query change (back/forward included) and refetches; the controls only navigate.
-import { onMounted, watch } from "vue";
+// query change (back/forward included) and refetches; the controls only navigate. The endpoint
+// picker offers the endpoints the log holds (the facet route, a deleted endpoint too) plus the
+// selected one. The tab's return re-reads a page older than `MIN_RETURN_AGE_MS`, as it stands.
+import { computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { PAGE_SIZE, useRunsStore } from "@/stores/runs";
-import { useEndpointsStore } from "@/stores/endpoints";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -22,12 +23,10 @@ import type { Query } from "@/lib/listFilter";
 import { RUN_STATUSES, runsFilterFromQuery, runsQuery, type RunsFilter } from "@/lib/runsQuery";
 
 const store = useRunsStore();
-const endpoints = useEndpointsStore();
 
 const route = useRoute();
 const router = useRouter();
 
-onMounted(() => endpoints.fetchList());
 watch(
   () => route.query,
   (q) => {
@@ -36,7 +35,13 @@ watch(
   },
   { immediate: true },
 );
-useRefreshOnReturn(() => store.fetchList(true));
+useRefreshOnReturn(() => store.refreshOnReturn());
+
+const endpointOptions = computed(() => {
+  const values = store.endpointValues.map((v) => ({ slug: v.value, label: `${v.value} (${v.count})` }));
+  const picked = store.filter.endpoint;
+  return picked && !values.some((v) => v.slug === picked) ? [...values, { slug: picked, label: picked }] : values;
+});
 
 /** A discrete choice: one history entry, so back undoes it. A filter change starts at page one. */
 function go(change: Partial<RunsFilter>): void {
@@ -72,7 +77,7 @@ function rowTo(row: RunSummaryView): string {
         @change="go({ endpoint: selected($event) })"
       >
         <option value="">all endpoints</option>
-        <option v-for="ep in endpoints.items" :key="ep.slug" :value="ep.slug">{{ ep.slug }}</option>
+        <option v-for="ep in endpointOptions" :key="ep.slug" :value="ep.slug">{{ ep.label }}</option>
       </select>
       <select
         :value="store.filter.status"

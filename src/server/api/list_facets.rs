@@ -47,6 +47,21 @@ pub(crate) const LISTS: [&str; 8] = [
     "state",
 ];
 
+/// The spec of one of [`LISTS`], by its `/api` path.
+pub(crate) fn spec_of(list: &str) -> Option<&'static ListSpec> {
+    Some(match list {
+        "agents" => &AgentView::SPEC,
+        "api_calls" => &ApiCallView::SPEC,
+        "changes" => &SetView::SPEC,
+        "grants" => &GrantView::SPEC,
+        "instances" => &InstanceView::SPEC,
+        "runs" => &runs_query::SPEC,
+        "schedules" => &ScheduleView::SPEC,
+        "state" => &StateKeyView::SPEC,
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FacetCount {
     pub value: String,
@@ -84,6 +99,15 @@ impl Params<'_> {
     }
 }
 
+/// `spec`'s open-valued facets: the fields facet values answer for.
+pub(crate) fn open_facets(spec: &ListSpec) -> Vec<&'static str> {
+    spec.facets
+        .iter()
+        .filter(|f| f.is_open())
+        .map(|f| f.key)
+        .collect()
+}
+
 /// `field` as one of `spec`'s open-valued facets, and the query whose rows it counts: the
 /// facet's own filter left out, every row in the window.
 pub(crate) fn prepare(
@@ -91,12 +115,7 @@ pub(crate) fn prepare(
     params: Params<'_>,
     field: &str,
 ) -> Result<(&'static str, ListQuery), ApiError> {
-    let open: Vec<&'static str> = spec
-        .facets
-        .iter()
-        .filter(|f| f.is_open())
-        .map(|f| f.key)
-        .collect();
+    let open = open_facets(spec);
     let key = open.iter().find(|k| **k == field).copied().ok_or_else(|| {
         ApiError::BadRequest(format!(
             "field {field:?}: this list's open-valued facets are {}",

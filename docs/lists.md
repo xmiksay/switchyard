@@ -77,7 +77,8 @@ or `q` matches it.
   `initiator_user_id`, and m0030's `agent_owner_id` and `initiator_token_id`, #80), so the
   planner ORs them (`BitmapOr`) instead of scanning the table; an `admin`'s total is a count
   of the whole table. The arms of claims (`endpoint.<slug>.review` through
-  `review_lineage`, `agent.<slug>.read|write`, trigger reviews) are not indexed. The **tag
+  `review_lineage`, `agent.<slug>.read|write`, trigger reviews) are not indexed, so a member
+  holding any of them still scans. The **tag
   filter** of every taggable list (`TagStore::keys_tagged`: `GROUP BY object_key HAVING
   count(DISTINCT slug) >= 1 | n`). A row's `tags` are read for the page's rows only.
 - **In memory, after visibility**: text, facets, sort and window of every other list
@@ -137,7 +138,9 @@ everywhere in `/api/v1`; the list adds the contract's `400 {"error": "…"}` for
 query. `scope=personal` from a caller without a person (a space token) matches nothing. Every endpoint's OpenAPI (`/api/v1/{endpoint}/openapi.json`)
 documents the path: its query parameters generated from the `SPEC` (`api::v1::openapi_list`)
 and the `RunPage` envelope over `RunSummary`. `GET /api/v1/facets/runs/endpoint` is its
-`endpoint` facet's values over the same rows ([Facet values](#facet-values-80)).
+`endpoint` facet's values over the same rows ([Facet values](#facet-values-80)), documented
+there too (`/facets/runs/{field}`: the list's filters, without sort and window, answering
+`FacetValues`).
 
 ## Facet values (#80)
 

@@ -10,14 +10,15 @@
 // latest load wins, so an older read never overwrites the page of a newer query, and a refresh
 // never overtakes a load the user started (`useLatestLoad`). The same load reads, beside the page,
 // each open facet's values whose request moved (`facetParams`: not on paging or sorting; every
-// one on a refresh) and, while a filter is on and it is not known yet, the unfiltered total
-// (`limit=0`) that picks chips or the panel (`wantsFacets`). Neither failing fails the page.
+// one on a refresh) and, while a filter is on, the unfiltered total (`limit=0`) that picks chips or
+// the panel (`wantsFacets`) — when not known yet and on every refresh. Neither failing fails the
+// page; a facet whose moved request failed shows no stale values.
 // `useLocalFilter` filters rows a view already holds (the expiring report, not paged).
 import { computed, onMounted, onUnmounted, shallowRef, watch, type Ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { FacetCount, FacetRead, FacetValues, ListParams, Page, ReadOpts } from "@/api";
 import { useTagsStore } from "@/stores/tags";
-import { addListRefresh, MIN_RETURN_AGE_MS } from "@/lib/freshness";
+import { addListRefresh } from "@/lib/freshness";
 import { useLatestLoad } from "./useLatestLoad";
 import {
   applyFilter,
@@ -132,27 +133,24 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
   const openValues = shallowRef<Record<string, readonly FacetCount[]>>({});
   const loaded = shallowRef(false);
   /** The request each open facet's shown values answer. */
-  const valuesFor: Record<string, string> = {};
-  let settledAt = -Infinity;
+  const valuesFor = new Map<string, string>();
 
   async function readLoad(o: ReadOpts): Promise<Loaded<T>> {
     const p = params.value;
     const active = isActive(state.value);
     const due = openKeys
       .map((key) => ({ key, request: JSON.stringify(facetParams(p, key)) }))
-      .filter((f) => o.background || valuesFor[f.key] !== f.request);
-    // Only while unknown: it only picks the layout, and any unfiltered load renews it.
-    const wantBase = active && unfiltered.value === null;
-    try {
-      const [page, base, ...values] = await Promise.all([
-        read(p, o),
-        wantBase ? orNull(read({ limit: "0" }, o)) : null,
-        ...due.map((f) => orNull(facetRead!(f.key, facetParams(p, f.key), o))),
-      ]);
-      return { page, active, base: base?.total ?? null, facets: due.map((f, i) => ({ ...f, values: values[i] ?? null })) };
-    } finally {
-      settledAt = Date.now();
-    }
+      .filter((f) => o.background || valuesFor.get(f.key) !== f.request);
+    // It only picks the layout and any unfiltered load renews it: read while unknown, and again
+    // on a write's or the tab's (background) reload — the list may have grown meanwhile — but not
+    // per keystroke or page.
+    const wantBase = active && (unfiltered.value === null || o.background === true);
+    const [page, base, ...values] = await Promise.all([
+      read(p, o),
+      wantBase ? orNull(read({ limit: "0" }, o)) : null,
+      ...due.map((f) => orNull(facetRead!(f.key, facetParams(p, f.key), o))),
+    ]);
+    return { page, active, base: base?.total ?? null, facets: due.map((f, i) => ({ ...f, values: values[i] ?? null })) };
   }
 
   const latest = useLatestLoad(
@@ -163,12 +161,20 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
       loaded.value = true;
       if (!l.active) unfiltered.value = l.page.total;
       else if (l.base !== null) unfiltered.value = l.base;
-      const got = l.facets.filter((f) => f.values);
-      if (got.length === 0) return;
+      // A failed read of a moved request drops the facet's values (they counted other filters; it
+      // then offers only the selected ones and is asked again next load); a failed refresh of the
+      // same request keeps them.
+      const moved = l.facets.filter((f) => f.values || valuesFor.get(f.key) !== f.request);
+      if (moved.length === 0) return;
       const next = { ...openValues.value };
-      for (const f of got) {
-        next[f.key] = f.values!.values;
-        valuesFor[f.key] = f.request;
+      for (const f of moved) {
+        if (f.values) {
+          next[f.key] = f.values.values;
+          valuesFor.set(f.key, f.request);
+        } else {
+          next[f.key] = [];
+          valuesFor.delete(f.key);
+        }
       }
       openValues.value = next;
     },
@@ -194,7 +200,7 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
     () =>
       (remove = addListRefresh((reason) => {
         if (reason === "write") latest.reload();
-        else if (Date.now() - settledAt >= MIN_RETURN_AGE_MS) void latest.load(true);
+        else latest.returned();
       })),
   );
   onUnmounted(() => {

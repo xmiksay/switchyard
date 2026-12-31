@@ -77,8 +77,8 @@ impl RunStore {
     }
 
     /// The endpoints of the runs [`Self::count`] counts, each with its count: the most runs
-    /// first, then by slug, at most `limit` (the run log's `endpoint` facet values, #80). A run
-    /// with no endpoint (a trigger's, an agent's) names none, so it is left out.
+    /// first, then by slug in byte order, at most `limit` (the run log's `endpoint` facet values,
+    /// #80). A run with no endpoint (a trigger's, an agent's) names none, so it is left out.
     pub async fn endpoint_counts(
         &self,
         visibility: &RunVisibility,
@@ -93,7 +93,12 @@ impl RunStore {
             .column_as(n.clone(), "n")
             .group_by(runs::Column::EndpointSlug)
             .order_by(n, Order::Desc)
-            .order_by_asc(runs::Column::EndpointSlug)
+            // Byte order (`COLLATE "C"`), as `list_facets::top` re-sorts in Rust: under the
+            // database's collation a tie at the cut could keep a different set of slugs.
+            .order_by(
+                Expr::cust(r#""runs"."endpoint_slug" COLLATE "C""#),
+                Order::Asc,
+            )
             .limit(limit)
             .into_tuple()
             .all(&self.db)

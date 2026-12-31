@@ -185,8 +185,10 @@ describe("ListFilters", () => {
     expect(read).toHaveBeenCalledTimes(4);
     answers[3]!({ items: [few[0]!], total: 1, offset: 0, limit: 50 });
     await flushPromises();
-    expect(read).toHaveBeenCalledTimes(5);
-    expect(read).toHaveBeenLastCalledWith({ kind: ["x"] }, { background: true });
+    // The page, and (a filter is on) the unfiltered total, which a refresh renews.
+    expect(read).toHaveBeenCalledTimes(6);
+    expect(read).toHaveBeenNthCalledWith(5, { kind: ["x"] }, { background: true });
+    expect(read).toHaveBeenLastCalledWith({ limit: "0" }, { background: true });
   });
 });
 
@@ -232,7 +234,7 @@ describe("ListFilters (#80)", () => {
     vi.spyOn(Date, "now").mockReturnValue(now + MIN_RETURN_AGE_MS);
     invalidateLists("return");
     await flushPromises();
-    expect(read).toHaveBeenCalledTimes(calls + 1);
+    expect(read).toHaveBeenCalledTimes(calls + 2); // the page and the unfiltered total
     expect(read).toHaveBeenCalledWith({ kind: ["y"], offset: "50" }, { background: true });
   });
 
@@ -262,5 +264,44 @@ describe("ListFilters (#80)", () => {
     const b = await mountWith(small, "/list?kind=x");
     expect(b.wrapper.findAll("fieldset")).toHaveLength(0);
     expect(b.wrapper.find("[role=group][aria-label=kind]").exists()).toBe(true);
+  });
+
+  it("drops an open facet's values when the read for a moved request fails, keeping the page", async () => {
+    const values = facetRead();
+    const { wrapper } = await mountWith(vi.fn(server(many(120, 60))), "/list", undefined, values);
+    expect(wrapper.text()).toContain("opus");
+    values.mockRejectedValueOnce(new Error("offline"));
+    await wrapper.findAll("fieldset")[1]!.find("input[type=checkbox]").setValue(true);
+    await flushPromises();
+    expect(values).toHaveBeenLastCalledWith("model", { kind: ["x"] }, { background: false });
+    expect(wrapper.text()).not.toContain("opus");
+    expect(wrapper.text()).toContain("1–50 of 60");
+    // A failed refresh of the same request keeps what it shows.
+    values.mockResolvedValueOnce({ field: "model", values: [{ value: "opus", count: 2 }], truncated: false });
+    invalidateLists();
+    await flushPromises();
+    expect(wrapper.text()).toContain("opus");
+    values.mockRejectedValueOnce(new Error("offline"));
+    invalidateLists();
+    await flushPromises();
+    expect(wrapper.text()).toContain("opus");
+  });
+
+  it("re-reads the unfiltered total on a refresh while a filter is on, not on a filter change", async () => {
+    const rows = many(15, 5);
+    const read = vi.fn(server(rows));
+    const { wrapper, router } = await mountWith(read, "/list?kind=x");
+    expect(wrapper.findAll("fieldset")).toHaveLength(0); // small: chips
+    const base = () => read.mock.calls.filter(([p]) => p.limit === "0").length;
+    expect(base()).toBe(1);
+    await router.push({ query: { kind: "y" } });
+    await flushPromises();
+    expect(base()).toBe(1);
+    rows.push(...many(30, 0).map((r) => ({ ...r, slug: `n${r.slug}` })));
+    invalidateLists();
+    await flushPromises();
+    expect(read).toHaveBeenLastCalledWith({ limit: "0" }, { background: true });
+    expect(base()).toBe(2);
+    expect(wrapper.findAll("fieldset")).toHaveLength(2); // grown past SMALL_LIST: the panel
   });
 });

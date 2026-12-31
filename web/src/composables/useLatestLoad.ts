@@ -4,9 +4,12 @@
 // never supersedes a load the user started: while one is in flight it is skipped, so its answer
 // (for the new filter) is the one applied. `reload` (a write elsewhere moved the server) is quiet
 // too, but never lost: while a load is in flight, it runs once that load is done, since the
-// load's answer may predate the write.
+// load's answer may predate the write. `returned` is the tab's return for a paged list: a quiet
+// load unless the last read settled — a failed one too — less than `MIN_RETURN_AGE_MS` ago (#47's
+// rule, #80); the load reads the current filter and page, so both stay.
 import { ref } from "vue";
 import { errorMessage, type ReadOpts } from "@/api";
+import { MIN_RETURN_AGE_MS } from "@/lib/freshness";
 
 export interface LatestLoadOptions {
   /** Start in the loading state, for a view that loads on mount (no empty-state flash). */
@@ -21,6 +24,7 @@ export function useLatestLoad<T>(read: (opts: ReadOpts) => Promise<T>, apply: (v
   const error = ref<string | null>(null);
   let latest = 0;
   let reloadAfter = false;
+  let settledAt = -Infinity;
 
   async function load(quiet = false): Promise<void> {
     if (quiet && loading.value) return;
@@ -30,7 +34,12 @@ export function useLatestLoad<T>(read: (opts: ReadOpts) => Promise<T>, apply: (v
       error.value = null;
     }
     try {
-      const value = await read({ background: quiet });
+      let value: T;
+      try {
+        value = await read({ background: quiet });
+      } finally {
+        settledAt = Date.now();
+      }
       if (seq !== latest) return;
       apply(value);
       error.value = null;
@@ -55,5 +64,11 @@ export function useLatestLoad<T>(read: (opts: ReadOpts) => Promise<T>, apply: (v
     else void load(true);
   }
 
-  return { loading, error, load, reload };
+  /** The tab came back: a quiet load, unless the last read settled less than
+   * `MIN_RETURN_AGE_MS` ago. */
+  function returned(): void {
+    if (Date.now() - settledAt >= MIN_RETURN_AGE_MS) void load(true);
+  }
+
+  return { loading, error, load, reload, returned };
 }

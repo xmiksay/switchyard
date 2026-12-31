@@ -187,7 +187,7 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   [`lists.md`](lists.md#the-contract-as-data-80)) through `lib/listMeta` (`listEnum`, `listSort`)
   and `lib/facets::listFacet(list, key)`; the SPA repeats none of them (the events list's `target`
   stays a deliberate subset, `lib/errors::EVENT_TARGETS`). A facet offers an enum's values, the
-  tag store's tags, or — **open-valued** (`null` in the contract: model, time zone, client,
+  tag store's tags, or — **open-valued** (the contract's `open_facets` — a `null` enum alone may be a picker, state's `partition`: model, time zone, client,
   author, plugin, namespace, an api_call's service and method, an instance's service and
   authorization) — the values the facet route counts across the **whole list**
   (`GET /api/facets/{list}/{field}`, the list API's `facet`, `useListFilter`'s `facetRead`), most
@@ -197,17 +197,20 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`lib/listFilter::facetParams`: the list's parameters without the facet's own filter, the
   offset, limit and sort, which the server ignores) — so paging, sorting or picking the facet's
   own value asks nothing — and every one again on a write or the tab's return. A failed facet
-  read keeps the values shown and never fails the page. **Chips or panel** (#53's "few items:
+  read never fails the page: when its request moved it drops the old values (they counted other
+  filters; the facet offers only the selected ones and is asked again next load), a failed
+  refresh of the same request keeps them. **Chips or panel** (#53's "few items:
   the filter values directly", #80): a list whose **unfiltered** total fits one page and is at
   most `SMALL_LIST` (20) rows shows its facet values as one row of chips, a longer one the faceted
   panel — by the unfiltered total, so filtering never flips the layout; it is the page's own total
-  while no filter is on, and a filtered first load (a shared link) reads it beside the page once
-  (`limit=0`). **Freshness** is #47's: a paged list re-reads on mount, on every
+  while no filter is on, and while one is on it is read beside the page (`limit=0`) when not known
+  yet (a shared link) and again on every write or return refresh — a list that grew past the
+  threshold switches to the panel — but not per keystroke, filter change or page. **Freshness** is #47's: a paged list re-reads on mount, on every
   change of its own query, on every `invalidateLists` (registered while mounted,
   `lib/freshness::addListRefresh`; a write while a read is in flight reads again once it lands —
   `useLatestLoad::reload`) and when the tab comes back unless its last read settled (a failed
-  one too) less than `MIN_RETURN_AGE_MS` ago (#80: the same rule as the cached values; the page,
-  filter and sort stay); refreshes are `background` reads and the
+  one too) less than `MIN_RETURN_AGE_MS` ago (#80: the same rule as the cached values,
+  `useLatestLoad::returned`; the page, filter and sort stay); refreshes are `background` reads and the
   latest load wins, so an older read never overwrites the page of a newer query. Lists of kinds
   that are not taggable page the same way: **Delegation** (`views/McpClientsView`, `kind=mcp`
   fixed: `client` — `unknown client` without a name —, `refreshed`) and **Changes**
@@ -294,7 +297,13 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   refetches (`stores/runs::applyFilter`, one page of 50 from the envelope; `total` says whether a
   next page exists and shows "a–b of total"); the endpoint and status selects and the prev/next
   buttons only navigate, each a `router.push` (a filter change goes back to offset 0). It has no
-  text box, so nothing there is a `router.replace`.
+  text box, so nothing there is a `router.replace`. The endpoint select offers the endpoints the
+  log holds (`GET /api/facets/runs/endpoint` under the status filter, read beside the page when
+  the status moved or on a refresh — a deleted endpoint's runs stay pickable — with counts, plus
+  the selected slug; a failed read for a moved status empties it). When the tab comes back it
+  re-reads the page as it stands only when its last read settled (a failed one too) at least
+  `MIN_RETURN_AGE_MS` ago (`stores/runs::refreshOnReturn` = `useLatestLoad::returned`, the paged
+  lists' rule).
 - **Script state is browsed per partition and edited at the version it was read** (#81,
   [`scripting.md`](scripting.md#browsing-and-editing-state-issue-81)). `views/StateView` (nav
   "state") picks a partition from `GET /api/state/partitions` — space, "personal (yours)", and each
