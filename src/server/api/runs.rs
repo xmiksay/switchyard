@@ -183,6 +183,16 @@ pub(crate) async fn list_visible(
     caller: &Caller,
     q: &ListQuery,
 ) -> Result<Page<RunSummaryView>, ApiError> {
+    let (runs, total) = visible_runs(state, caller, q).await?;
+    Ok(q.page(runs.iter().map(summary_view).collect(), total))
+}
+
+/// A page of the runs `caller` may read and the total: `/api/runs`, `run.list`, `/api/v1/runs`.
+pub(crate) async fn visible_runs(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<(Vec<RunSummary>, u64), ApiError> {
     let filter = run_filter(caller, q)?;
     let visibility = super::access::run_visibility(caller);
     let store = state.stores().run();
@@ -194,7 +204,7 @@ pub(crate) async fn list_visible(
         .count(&visibility, &filter)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(q.page(runs.iter().map(summary_view).collect(), total))
+    Ok((runs, total))
 }
 
 async fn list(

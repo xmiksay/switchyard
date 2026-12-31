@@ -166,6 +166,7 @@ pub const ROUTES: &[Route] = &[
     r("POST", "/api/v1/agents/{agent}/sessions/{id}/messages"),
     r("GET", "/api/v1/agents/{agent}/sessions/{id}/events"),
     r("POST", "/api/v1/agents/{agent}/sessions/{id}/stop"),
+    r("GET", "/api/v1/runs"),
     r("GET", "/api/v1/runs/{id}"),
     r("POST", "/api/v1/runs/{id}/cancel"),
     r("GET", "/api/v1/runs/{id}/events"),

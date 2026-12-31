@@ -26,7 +26,7 @@ use crate::runtime::RunEvent;
 use crate::server::api::access::run_visibility;
 use crate::server::api::runs::{cancel_visible, summary_view};
 use crate::server::state::AppState;
-use crate::store::{RunDetail, RunStore, RunVisibility, outcome_to_str, state_to_str};
+use crate::store::{RunDetail, RunStore, RunSummary, RunVisibility, outcome_to_str, state_to_str};
 
 pub(super) async fn get_run(
     State(state): State<AppState>,
@@ -65,7 +65,15 @@ pub(super) async fn get_run(
 }
 
 fn run_view(d: &RunDetail) -> Value {
-    let s = &d.summary;
+    let mut view = summary_view_v1(&d.summary);
+    view["value"] = d.output_redacted.clone().unwrap_or(Value::Null);
+    view["errors"] = d.errors.clone().unwrap_or(Value::Null);
+    view
+}
+
+/// A run as `/api/v1` shows it in a list (issue #79): [`run_view`] without the detail-only
+/// `value`, `errors` and `children` — `/api/v1/runs/{id}` has those.
+pub(super) fn summary_view_v1(s: &RunSummary) -> Value {
     json!({
         "run_id": s.id,
         "endpoint": s.endpoint_slug.as_ref().map(|e| e.as_str()),
@@ -75,8 +83,6 @@ fn run_view(d: &RunDetail) -> Value {
         "parent_run_id": s.parent_run_id,
         "started_at": s.created_at.to_rfc3339(),
         "finished_at": s.finished_at.map(|t| t.to_rfc3339()),
-        "value": d.output_redacted,
-        "errors": d.errors,
     })
 }
 

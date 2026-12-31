@@ -11,8 +11,11 @@ use serde_json::{Map, Value, json};
 
 use crate::authz::Principal;
 use crate::resolve::EndpointPlan;
+use crate::server::api::runs;
 use crate::server::mcp::describe_tool;
 use crate::server::state::AppState;
+
+use super::openapi_list;
 
 pub(super) async fn document(
     State(state): State<AppState>,
@@ -61,6 +64,20 @@ pub(crate) fn build(plan: &EndpointPlan, who: &Principal, base_url: &str) -> Val
             }),
         );
     }
+    paths.insert(
+        "/runs".to_owned(),
+        json!({"get": {
+            "operationId": "list_runs",
+            "description": "The runs the caller may read, newest first (issue #79). Visibility \
+                applies before the filter and the page: `total` counts only readable runs.",
+            "parameters": openapi_list::parameters(&runs::SPEC),
+            "responses": {
+                "200": response("One page of runs.", "RunPage"),
+                "400": response("An unknown parameter or a value it does not take.", "Error"),
+                "401": response("No valid bearer token.", "Error")
+            }
+        }}),
+    );
     paths.insert(
         "/runs/{id}".to_owned(),
         json!({"get": {
@@ -144,10 +161,25 @@ fn id_parameter() -> Value {
 }
 
 fn schemas() -> Value {
-    let status = json!({"enum": ["queued", "running", "succeeded", "failed", "timed_out", "cancelled", "interrupted", "expired"]});
+    let status = json!({"enum": ["queued", "dispatched", "running", "succeeded", "failed", "timed_out", "cancelled", "interrupted", "expired"]});
     let outcome =
         json!({"enum": ["ok", "partial", "error", "denied", "budget_exceeded", "timeout", null]});
     json!({
+        "RunSummary": {
+            "type": "object",
+            "required": ["run_id", "status", "tool", "started_at"],
+            "properties": {
+                "run_id": {"type": "string", "format": "uuid"},
+                "endpoint": {"type": ["string", "null"]},
+                "tool": {"type": "string"},
+                "status": status,
+                "outcome": outcome,
+                "parent_run_id": {"type": ["string", "null"]},
+                "started_at": {"type": "string", "format": "date-time"},
+                "finished_at": {"type": ["string", "null"]}
+            }
+        },
+        "RunPage": openapi_list::page_schema("RunSummary"),
         "RunResult": {
             "type": "object",
             "required": ["run_id", "status"],
@@ -233,6 +265,12 @@ mod tests {
             "a gated tool is not listed"
         );
         assert!(doc["paths"].get("/runs/{id}").is_some());
+        let list = &doc["paths"]["/runs"]["get"];
+        assert!(list["parameters"].as_array().is_some_and(|p| !p.is_empty()));
+        assert_eq!(
+            doc["components"]["schemas"]["RunPage"]["properties"]["items"]["items"]["$ref"],
+            json!("#/components/schemas/RunSummary")
+        );
         // serde_json without preserve_order: keys come out sorted.
         let keys: Vec<&String> = doc.as_object().unwrap().keys().collect();
         let mut sorted = keys.clone();

@@ -57,6 +57,7 @@ mod api_script_errors;
 mod api_test_run;
 mod api_tokens;
 mod api_v1;
+mod api_v1_runs_list;
 mod api_write;
 mod auth;
 mod cli;

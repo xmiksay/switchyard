@@ -6,6 +6,7 @@
 //! | Method | Path | |
 //! |---|---|---|
 //! | `POST` | `/api/v1/{endpoint}/{tool}?wait=<s>` | runs the tool: `200` with the result, or `202` + `Location` once `wait` passes |
+//! | `GET` | `/api/v1/runs` | the runs the caller may read, under the list contract (#79, `runs_list.rs`) |
 //! | `GET` | `/api/v1/runs/{id}` | the run, its children |
 //! | `GET` | `/api/v1/runs/{id}/events` | SSE: `call`, `child`, `done` |
 //! | `POST` | `/api/v1/runs/{id}/cancel` | its initiator or an admin, `202` |
@@ -14,14 +15,16 @@
 //! | `*` | `/api/v1/agents/{agent}/sessions/{id}[/messages\|/events\|/stop]` | a session (`agent_sessions.rs`, Fáze 8) |
 //!
 //! An unknown endpoint, a missing right, a token's grant miss and an unknown (or hidden) tool all
-//! answer the same `404 {"error": "not_found"}`. A finished run is a `200` whatever its outcome
-//! (R2d/T12) — `4xx` only before a run exists.
+//! answer the same `404 {"error": "not_found"}`; only a list's malformed query is a `400`. A
+//! finished run is a `200` whatever its outcome (R2d/T12) — `4xx` only before a run exists.
 
 mod agent_sessions;
 mod agents;
 mod call;
 mod openapi;
+mod openapi_list;
 mod runs;
+mod runs_list;
 
 use std::sync::Arc;
 
@@ -45,6 +48,7 @@ use crate::server::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         // Another method on a known path still authenticates first: `401` before anything.
+        .route("/v1/runs", get(runs_list::list).fallback(fallback))
         .route("/v1/runs/{id}", get(runs::get_run).fallback(fallback))
         .route("/v1/runs/{id}/events", get(runs::events).fallback(fallback))
         .route(
