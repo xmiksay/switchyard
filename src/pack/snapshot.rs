@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::Scope;
+use crate::model::{Scope, TagKind};
 use crate::store::{Conn, StoreError, Stores};
 
 use super::convert;
@@ -21,6 +21,19 @@ pub async fn build_full_pack<C: Conn>(
     stores: &Stores<C>,
     scope: Scope,
 ) -> Result<(Pack, BTreeSet<String>), StoreError> {
+    let (pack, broken, _) = snapshot(stores, scope).await?;
+    Ok((pack, broken))
+}
+
+/// The space services and api_calls a personal scope's instances borrow into its snapshot:
+/// validated with it, but not its own (#88).
+type Borrowed = BTreeSet<(TagKind, String)>;
+
+/// [`build_full_pack`], plus what it [`Borrowed`].
+async fn snapshot<C: Conn>(
+    stores: &Stores<C>,
+    scope: Scope,
+) -> Result<(Pack, BTreeSet<String>, Borrowed), StoreError> {
     let services = stores.service().list(scope).await?;
     let mut services_map = BTreeMap::new();
     for svc in &services {
@@ -67,6 +80,7 @@ pub async fn build_full_pack<C: Conn>(
     // join the snapshot so references to it validate, without being written anywhere.
     let mut instances_map = BTreeMap::new();
     let mut broken = BTreeSet::new();
+    let mut borrowed = Borrowed::new();
     // Read once, on the first space service a personal instance uses.
     let mut space_calls = None;
     for i in &instances {
@@ -86,13 +100,15 @@ pub async fn build_full_pack<C: Conn>(
             .get_by_slug(Scope::Space, service_slug)
             .await?
         {
-            services_map.insert(service_key, convert::service_to_pack(&svc));
+            services_map.insert(service_key.clone(), convert::service_to_pack(&svc));
+            borrowed.insert((TagKind::Service, service_key));
             if space_calls.is_none() {
                 space_calls = Some(stores.api_call().list_all(Scope::Space).await?);
             }
             for c in space_calls.iter().flatten() {
                 if &c.service_slug == service_slug {
                     api_calls.insert(c.slug.as_str().to_owned(), convert::api_call_to_pack(c));
+                    borrowed.insert((TagKind::ApiCall, c.slug.as_str().to_owned()));
                 }
             }
         }
@@ -115,7 +131,7 @@ pub async fn build_full_pack<C: Conn>(
         agents,
         legacy_tags: None,
     };
-    Ok((pack, broken))
+    Ok((pack, broken, borrowed))
 }
 
 /// Drops every endpoint item, alias and script manifest entry naming a broken instance, so a
@@ -135,12 +151,18 @@ pub fn strip_broken(pack: &mut Pack, broken: &BTreeSet<String>) {
 }
 
 /// Validates every definition `scope` holds right now, as one pack: every problem found (empty:
-/// valid). `Err` only when the definitions cannot be read.
+/// valid). A problem of a space service or api_call a personal scope only borrows is the space's,
+/// not this scope's (#88): left out. `Err` only when the definitions cannot be read.
 pub async fn scope_problems<C: Conn>(
     stores: &Stores<C>,
     scope: Scope,
 ) -> Result<Vec<super::ValidationError>, StoreError> {
-    let (mut pack, broken) = build_full_pack(stores, scope).await?;
+    let (mut pack, broken, borrowed) = snapshot(stores, scope).await?;
     strip_broken(&mut pack, &broken);
-    Ok(super::validate(&pack).err().unwrap_or_default())
+    let mut problems = super::validate(&pack).err().unwrap_or_default();
+    problems.retain(|e| {
+        e.subject()
+            .is_none_or(|(kind, slug)| !borrowed.contains(&(kind, slug.to_owned())))
+    });
+    Ok(problems)
 }

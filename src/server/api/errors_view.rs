@@ -211,7 +211,8 @@ impl Listed for StateItem {
         }
     }
     fn id(&self) -> String {
-        // An endpoint may both fail to plan and break a pack rule.
+        // An object may both fail to plan and break a pack rule: listed once for each, so the
+        // code is part of the id.
         format!("{}:{}:{}", self.kind.as_str(), self.key, self.code.as_str())
     }
 }

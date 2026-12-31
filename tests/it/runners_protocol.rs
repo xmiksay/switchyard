@@ -247,7 +247,7 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
     assert_eq!(
         item["message"],
         json!(format!(
-            "refused: protocol v3, server needs v{PROTOCOL}; upgrade the runner"
+            "refused: protocol v3 is older than the server's v{PROTOCOL}; upgrade the runner"
         )),
         "{item:#}"
     );
@@ -258,6 +258,43 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
         "{welcome:?}"
     );
     assert_eq!(refused(&w, future).await?, None);
+    w.db.teardown().await
+}
+
+/// An old daemon still holding the token of a connected runner records nothing (#88): its
+/// refusal would outlive the good connection and show the runner as `protocol_refused`.
+#[tokio::test]
+async fn a_refused_hello_beside_a_live_connection_is_not_recorded() -> Result<()> {
+    let (w, addr, _) = raw_world().await?;
+    let (id, token) = register(&w, "upgraded", Scope::Space, &[]).await?;
+    let (good, welcome) = Raw::hello(addr, &token, PROTOCOL).await?;
+    assert!(
+        matches!(welcome, ServerFrame::Welcome { .. }),
+        "{welcome:?}"
+    );
+    let (_, reply) = Raw::hello(addr, &token, PROTOCOL - 1).await?;
+    assert!(
+        matches!(
+            reply,
+            ServerFrame::Error {
+                code: ErrorCode::ProtocolUnsupported,
+                ..
+            }
+        ),
+        "{reply:?}"
+    );
+    drop(good);
+    for _ in 0..100 {
+        if !w.state.hub.status(id).0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!w.state.hub.status(id).0, "the good daemon is gone");
+    // The refused session has long ended; give a write it might make the time to land.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let runner = w.stores.runner().get(id).await?;
+    assert_eq!(runner.and_then(|r| r.refused), None);
     w.db.teardown().await
 }
 

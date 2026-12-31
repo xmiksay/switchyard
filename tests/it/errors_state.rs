@@ -174,15 +174,21 @@ async fn broken_state_is_listed_to_its_owner_and_gone_once_fixed() -> Result<()>
         ))
         .await?;
 
+    // Above its read ceiling, an endpoint both fails to plan and breaks a pack rule.
     let page = state_is(
         &h,
         &a,
-        &["endpoint:a-ep", "instance:a-inst", "runner:a-runner"],
+        &[
+            "endpoint:a-ep",
+            "endpoint:a-ep",
+            "instance:a-inst",
+            "runner:a-runner",
+        ],
     )
     .await;
     let ep = page["items"]
         .as_array()
-        .and_then(|items| items.iter().find(|i| i["kind"] == "endpoint"))
+        .and_then(|items| items.iter().find(|i| i["code"] == "plan_failed"))
         .cloned()
         .unwrap_or_default();
     assert_eq!(ep["code"], "plan_failed", "{ep:?}");
@@ -195,7 +201,12 @@ async fn broken_state_is_listed_to_its_owner_and_gone_once_fixed() -> Result<()>
             .is_some_and(|m| m.contains("ceiling")),
         "{ep:?}"
     );
-    state_is(&h, &b, &["endpoint:b-ep", "runner:b-runner"]).await;
+    state_is(
+        &h,
+        &b,
+        &["endpoint:b-ep", "endpoint:b-ep", "runner:b-runner"],
+    )
+    .await;
     // The admin: the space's and its own — never Alice's or Bob's.
     let page = state_is(
         &h,

@@ -7,7 +7,7 @@
 //! protocol or whose token expired (read each time: a few rows and the hub). Whose scopes is
 //! `authz::lists_errors`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -56,9 +56,10 @@ fn found_item(scope: Scope, found: Found) -> Option<StateItem> {
 }
 
 /// Every definition of `scope` that breaks a pack rule or fails to plan — the space's are what
-/// an approval checks (`versioning::problems`) — and every broken instance. One that also fails
-/// to plan is listed for that alone: its pack rule (an item above a write ceiling is both) says
-/// the same.
+/// an approval checks (`versioning::problems`) — and every broken instance. One that does both
+/// is listed for both: an endpoint above whose write ceiling a script was declared fails to plan
+/// on the first such item, while its pack rule names every one, and a pack rule may be about
+/// something else entirely.
 pub(super) async fn definitions(state: &AppState, scope: Scope) -> Result<Built, ApiError> {
     let stores = state.stores();
     // One plan at a time: the list is rebuilt only after a live change, and a fan-out over
@@ -67,18 +68,9 @@ pub(super) async fn definitions(state: &AppState, scope: Scope) -> Result<Built,
     let (found, instances) = tokio::try_join!(scan(&stores, scope), instance.list(scope))
         .map_err(ApiError::from_store)?;
     let complete = !found.iter().any(|f| matches!(f, Found::Unchecked(..)));
-    let items: Vec<StateItem> = found
+    let mut out: Vec<StateItem> = found
         .into_iter()
         .filter_map(|f| found_item(scope, f))
-        .collect();
-    let planned: BTreeSet<(StateKind, String)> = items
-        .iter()
-        .filter(|i| i.code != StateCode::PackRule)
-        .map(|i| (i.kind, i.key.clone()))
-        .collect();
-    let mut out: Vec<StateItem> = items
-        .into_iter()
-        .filter(|i| i.code != StateCode::PackRule || !planned.contains(&(i.kind, i.key.clone())))
         .collect();
     out.extend(instances.iter().filter(|i| i.is_broken()).map(|i| {
         StateItem::new(
@@ -143,28 +135,40 @@ async fn triggers(state: &AppState) -> Result<Vec<StateItem>, ApiError> {
         .collect())
 }
 
+/// Why a runner's `hello` at `protocol` was refused, by which side is behind; `None` at the
+/// server's own protocol, which this server would accept (an older server recorded it): the
+/// runner is merely offline.
+fn refusal_message(protocol: u32) -> Option<String> {
+    use std::cmp::Ordering;
+    let (than, upgrade) = match protocol.cmp(&PROTOCOL) {
+        Ordering::Less => ("older", "runner"),
+        Ordering::Greater => ("newer", "server"),
+        Ordering::Equal => return None,
+    };
+    Some(format!(
+        "refused: protocol v{protocol} is {than} than the server's v{PROTOCOL}; upgrade the \
+         {upgrade}"
+    ))
+}
+
 /// The runner as a state item, unless it is connected, revoked, or the pool of a k8s that is
 /// switched off (its row stays, nothing can connect it). One whose token expired cannot connect
 /// until it gets a new one — `token_expired`, not `offline`; one whose last `hello` was refused
-/// for its protocol must be upgraded — `protocol_refused` (#88).
+/// for its protocol must be upgraded, or the server must — `protocol_refused` (#88).
 fn runner_item(state: &AppState, r: Runner, now: DateTime<Utc>) -> Option<StateItem> {
     if r.revoked_at.is_some() || (r.k8s && state.k8s.is_none()) || state.hub.status(r.id).0 {
         return None;
     }
-    let (code, message, since) = match (r.token_expires_at, r.refused, r.last_seen_at) {
+    let refused = r
+        .refused
+        .and_then(|f| refusal_message(f.protocol).map(|message| (message, f.at)));
+    let (code, message, since) = match (r.token_expires_at, refused, r.last_seen_at) {
         (Some(expired), _, _) if !r.usable(now) => (
             StateCode::TokenExpired,
             "its token expired, so it cannot connect; see the expiry report (Expiring)".to_owned(),
             expired,
         ),
-        (_, Some(refused), _) => (
-            StateCode::ProtocolRefused,
-            format!(
-                "refused: protocol v{}, server needs v{}; upgrade the runner",
-                refused.protocol, PROTOCOL
-            ),
-            refused.at,
-        ),
+        (_, Some((message, at)), _) => (StateCode::ProtocolRefused, message, at),
         (_, None, Some(seen)) => (StateCode::Offline, "not connected".to_owned(), seen),
         (_, None, None) => (
             StateCode::Offline,
@@ -248,4 +252,29 @@ pub(super) async fn collect(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The advice names the side that is behind; the server's own protocol is no refusal.
+    #[test]
+    fn a_refusal_says_which_side_to_upgrade() {
+        assert_eq!(
+            refusal_message(PROTOCOL - 1),
+            Some(format!(
+                "refused: protocol v{} is older than the server's v{PROTOCOL}; upgrade the runner",
+                PROTOCOL - 1
+            ))
+        );
+        assert_eq!(
+            refusal_message(PROTOCOL + 1),
+            Some(format!(
+                "refused: protocol v{} is newer than the server's v{PROTOCOL}; upgrade the server",
+                PROTOCOL + 1
+            ))
+        );
+        assert_eq!(refusal_message(PROTOCOL), None);
+    }
 }

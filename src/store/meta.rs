@@ -9,10 +9,8 @@
 //! personal one: the space never uses anything personal, so what is cached of the space alone
 //! (the Errors section's broken state) outlives personal writes.
 
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    Set,
-};
+use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 
 use crate::entity::meta;
 
@@ -85,28 +83,27 @@ async fn read_counter<C: ConnectionTrait>(conn: &C, key: &str) -> Result<u64, St
     }
 }
 
+/// One statement, so concurrent bumps each count: a read-then-write would lose one when two
+/// writers read the same value.
 async fn bump_counter<C: ConnectionTrait>(conn: &C, key: &str) -> Result<u64, StoreError> {
-    let next = read_counter(conn, key).await? + 1;
-    let exists = meta::Entity::find()
-        .filter(meta::Column::Key.eq(key))
-        .one(conn)
-        .await
-        .map_err(db_err("meta::bump_counter"))?
-        .is_some();
-    let active = meta::ActiveModel {
+    let row = meta::ActiveModel {
         key: Set(key.to_owned()),
-        value: Set(next.to_string()),
+        value: Set("1".to_owned()),
     };
-    if exists {
-        active
-            .update(conn)
-            .await
-            .map_err(db_err("meta::bump_counter"))?;
-    } else {
-        active
-            .insert(conn)
-            .await
-            .map_err(db_err("meta::bump_counter"))?;
-    }
-    Ok(next)
+    let bumped = meta::Entity::insert(row)
+        .on_conflict(
+            OnConflict::column(meta::Column::Key)
+                .value(
+                    meta::Column::Value,
+                    Expr::cust("(meta.value::bigint + 1)::text"),
+                )
+                .to_owned(),
+        )
+        .exec_with_returning(conn)
+        .await
+        .map_err(db_err("meta::bump_counter"))?;
+    bumped
+        .value
+        .parse::<u64>()
+        .map_err(|e| StoreError::Malformed(format!("meta.{key}: {e}")))
 }

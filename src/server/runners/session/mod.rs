@@ -136,7 +136,10 @@ pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
             (version, hostname, capacity, leases)
         }
         // The token was checked before the upgrade: a known runner, so the Errors section can
-        // say why it is not connected (#88).
+        // say why it is not connected (#88). Not while the runner is connected: an old daemon
+        // still holding the token of its upgraded successor says nothing about the runner, and
+        // its record would outlive the good connection.
+        Hello::Refused(_) if state.hub.status(runner.id).0 => return,
         Hello::Refused(protocol) => {
             if let Err(e) = state
                 .stores()
