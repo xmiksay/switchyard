@@ -54,6 +54,7 @@ mod hook_deliveries;
 mod hooks;
 pub(crate) mod instances;
 pub(crate) mod list_facets;
+mod list_index;
 #[cfg(test)]
 mod list_meta;
 pub(crate) mod list_page;

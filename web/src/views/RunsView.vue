@@ -1,57 +1,26 @@
 <script setup lang="ts">
 // The run log. `RunsView`/`RunDetailView` are — together with `EndpointPlanView` — the only
 // screens showing something a pack.yaml can't: what actually happened, not what was declared.
-// The filter lives in the route query (`lib/runsQuery`): the view reads it on load and on every
-// query change (back/forward included) and refetches; the controls only navigate. The endpoint
-// picker offers the endpoints the log holds (the facet route, a deleted endpoint too) plus the
-// selected one. The tab's return re-reads a page older than `MIN_RETURN_AGE_MS`, as it stands.
-import { computed, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
-import { PAGE_SIZE, useRunsStore } from "@/stores/runs";
+// A #64 list like the others (`useListFilter` + `ListFilters`), without free text (the run log
+// takes no `q`): its filter bar offers `status` (the contract's enum) and `endpoint` (the endpoints
+// the log holds, a deleted one too — the facet route); the URL keeps `?status=&endpoint=&offset=`.
+import { runsApi, type RunSummaryView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
-import LoadingState from "@/components/LoadingState.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
+import ListFilters from "@/components/filters/ListFilters.vue";
+import { useListFilter } from "@/composables/useListFilter";
+import { listFacet } from "@/lib/facets";
 import { runTone } from "@/lib/tone";
-import { useRefreshOnReturn } from "@/composables/useRefreshOnReturn";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import type { Column } from "@/lib/table";
-import type { RunSummaryView } from "@/api";
-import type { Query } from "@/lib/listFilter";
-import { RUN_STATUSES, runsFilterFromQuery, runsQuery, type RunsFilter } from "@/lib/runsQuery";
 
-const store = useRunsStore();
-
-const route = useRoute();
-const router = useRouter();
-
-watch(
-  () => route.query,
-  (q) => {
-    // A navigation away (to a run) changes the query too; only this list's own route applies.
-    if (route.name === "runs") void store.applyFilter(runsFilterFromQuery(q as Query));
-  },
-  { immediate: true },
-);
-useRefreshOnReturn(() => store.refreshOnReturn());
-
-const endpointOptions = computed(() => {
-  const values = store.endpointValues.map((v) => ({ slug: v.value, label: `${v.value} (${v.count})` }));
-  const picked = store.filter.endpoint;
-  return picked && !values.some((v) => v.slug === picked) ? [...values, { slug: picked, label: picked }] : values;
+const { filter, rows } = useListFilter((p, o) => runsApi.page(p, o), {
+  facets: [listFacet("runs", "status"), listFacet("runs", "endpoint")],
+  facetRead: runsApi.facet,
+  freeText: false,
 });
-
-/** A discrete choice: one history entry, so back undoes it. A filter change starts at page one. */
-function go(change: Partial<RunsFilter>): void {
-  const next = { ...runsFilterFromQuery(route.query as Query), offset: 0, ...change };
-  void router.push({ query: runsQuery(route.query as Query, next) });
-}
-
-function selected(e: Event): string {
-  return (e.target as HTMLSelectElement).value;
-}
 
 const columns: Column[] = [
   { key: "created_at", label: "when" },
@@ -69,36 +38,16 @@ function rowTo(row: RunSummaryView): string {
 </script>
 
 <template>
-  <PageHeader title="Runs" subtitle="Every tool invocation, most recent first.">
-    <template #actions>
-      <select
-        :value="store.filter.endpoint"
-        class="border border-border-strong bg-surface px-2 py-1.5 text-xs text-ink"
-        @change="go({ endpoint: selected($event) })"
-      >
-        <option value="">all endpoints</option>
-        <option v-for="ep in endpointOptions" :key="ep.slug" :value="ep.slug">{{ ep.label }}</option>
-      </select>
-      <select
-        :value="store.filter.status"
-        class="border border-border-strong bg-surface px-2 py-1.5 text-xs text-ink"
-        @change="go({ status: runsFilterFromQuery({ status: selected($event) }).status })"
-      >
-        <option value="">any status</option>
-        <option v-for="s in RUN_STATUSES" :key="s" :value="s">{{ s }}</option>
-      </select>
-    </template>
-  </PageHeader>
+  <PageHeader title="Runs" subtitle="Every tool invocation, most recent first." />
 
-  <LoadingState v-if="store.loading" label="loading runs" />
-  <ErrorState v-else-if="store.error" :message="store.error" @retry="() => store.fetchList()" />
-  <EmptyState
-    v-else-if="store.items.length === 0"
-    title="no runs recorded yet"
-    hint="Call a tool through /mcp/{endpoint}, /api/v1/{endpoint}/{tool} or a test panel and it will show up here."
-  />
-  <template v-else>
-    <DataTable :columns="columns" :rows="store.items" :row-key="(r) => r.id" :row-to="rowTo">
+  <ListFilters :filter="filter" placeholder="filter by status: or endpoint:" label="loading runs">
+    <template #empty>
+      <EmptyState
+        title="no runs recorded yet"
+        hint="Call a tool through /mcp/{endpoint}, /api/v1/{endpoint}/{tool} or a test panel and it will show up here."
+      />
+    </template>
+    <DataTable :columns="columns" :rows="rows" :row-key="(r) => r.id" :row-to="rowTo">
       <template #cell-created_at="{ row }">
         <span class="font-mono text-xs text-ink-dim">{{ formatDateTime(row.created_at) }}</span>
       </template>
@@ -127,27 +76,5 @@ function rowTo(row: RunSummaryView): string {
         <span class="text-ink-dim">{{ formatBytes(row.bytes_in) }}</span>
       </template>
     </DataTable>
-
-    <div class="mt-3 flex items-center justify-between text-xs text-ink-faint">
-      <span>{{ store.items.length ? `${store.filter.offset + 1}–${store.filter.offset + store.items.length}` : "—" }} of {{ store.total }}</span>
-      <div class="flex gap-2">
-        <button
-          type="button"
-          class="border border-border-strong px-2 py-1 uppercase disabled:opacity-40"
-          :disabled="store.filter.offset === 0"
-          @click="go({ offset: Math.max(0, store.filter.offset - PAGE_SIZE) })"
-        >
-          prev
-        </button>
-        <button
-          type="button"
-          class="border border-border-strong px-2 py-1 uppercase disabled:opacity-40"
-          :disabled="!store.hasMore"
-          @click="go({ offset: store.filter.offset + PAGE_SIZE })"
-        >
-          next
-        </button>
-      </div>
-    </div>
-  </template>
+  </ListFilters>
 </template>

@@ -1,8 +1,8 @@
 // One list's filter and page (#53, #64): its state lives in the route query, so a filtered page is
-// a shareable link and the back button undoes a filter. A facet click, "clear", the tag mode and a
-// page button are a `router.push` (one history entry per decision); typing in the search box is a
-// `router.replace` (no entry per key), and its request waits until the typing pauses. A filter
-// change goes back to the first page.
+// a shareable link and the back button undoes a filter. A token picked, edited or removed in the
+// filter bar (`lib/filterTokens`), "clear" and a page button are a `router.push` (one history
+// entry per decision); typing free text is a `router.replace` (no entry per key), and its request
+// waits until the typing pauses. A filter change goes back to the first page.
 //
 // `useListFilter` reads the page from the server with the query's filter (`lib/listFilter::
 // toParams`): on mount, on every change of its own query, on every write (`invalidateLists`) and
@@ -10,13 +10,12 @@
 // latest load wins, so an older read never overwrites the page of a newer query, and a refresh
 // never overtakes a load the user started (`useLatestLoad`). The same load reads, beside the page,
 // each open facet's values whose request moved (`facetParams`: not on paging or sorting; every
-// one on a refresh) and, while a filter is on, the unfiltered total (`limit=0`) that picks chips or
-// the panel (`wantsFacets`) — when not known yet and on every refresh. Neither failing fails the
-// page; a facet whose moved request failed shows no stale values.
+// one on a refresh). A failing one never fails the page; a facet whose moved request failed shows
+// no stale values.
 // `useLocalFilter` filters rows a view already holds (the expiring report, not paged).
 import { computed, onMounted, onUnmounted, shallowRef, watch, type Ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import type { FacetCount, FacetRead, FacetValues, ListParams, Page, ReadOpts } from "@/api";
+import type { FacetRead, FacetValues, ListParams, Page, ReadOpts } from "@/api";
 import { useTagsStore } from "@/stores/tags";
 import { addListRefresh } from "@/lib/freshness";
 import { useLatestLoad } from "./useLatestLoad";
@@ -28,18 +27,16 @@ import {
   isActive,
   onlyTextChanged,
   pageFromQuery,
-  toggled,
   toParams,
   toQuery,
-  wantsFacets,
   withOffset,
   type FacetDef,
   type FacetView,
   type FilterState,
   type Query,
-  type TagMode,
 } from "@/lib/listFilter";
 import { tagFacet } from "@/lib/facets";
+import { stateFromTokens, tokensFromState, type FilterToken } from "@/lib/filterTokens";
 
 /** How long typing pauses before the search is sent. */
 export const TYPING_DEBOUNCE_MS = 300;
@@ -47,10 +44,11 @@ export const TYPING_DEBOUNCE_MS = 300;
 /** What `ListFilters` renders and drives — the same shape whatever the row type. */
 export interface ListFilter {
   q: string;
+  /** The list takes free text (`q`); the run log does not. */
+  text: boolean;
   facets: FacetView[];
-  tagMode: TagMode;
-  /** Faceted panel, else (a small list, `wantsFacets`) one row of chips. */
-  faceted: boolean;
+  /** The selected values (and `tag_mode: all`) as the bar's tokens. */
+  tokens: FilterToken[];
   active: boolean;
   /** Every matching row (the server's `total`). */
   total: number;
@@ -65,8 +63,8 @@ export interface ListFilter {
   error: string | null;
   retry(): void;
   setQ(q: string): void;
-  toggle(key: string, value: string): void;
-  setTagMode(mode: TagMode): void;
+  /** The tokens and the free text, in one navigation. */
+  apply(tokens: readonly FilterToken[], q: string): void;
   clear(): void;
   /** Show the page starting at `offset`. */
   page(offset: number): void;
@@ -81,14 +79,13 @@ export interface ListFilterOptions<T> {
   /** Reads an open facet's values (the list API's `facet`); without it an open facet offers
    * only its selected values. */
   facetRead?: FacetRead;
+  /** `false`: the list takes no free text (the run log, `q` would be a `400`). */
+  freeText?: boolean;
 }
 
 /** One load's answer: the page, and what was read beside it. */
 interface Loaded<T> {
   page: Page<T>;
-  active: boolean;
-  /** The unfiltered total, when read (`null`: not read, or failed). */
-  base: number | null;
   /** Each open facet read: its key, its request and its values (`null`: failed). */
   facets: Array<{ key: string; request: string; values: FacetValues | null }>;
 }
@@ -102,7 +99,11 @@ function useQueryState<T>(opts: ListFilterOptions<T>) {
   const prefix = opts.prefix ?? "";
   const keys = opts.facets.map((f) => f.key);
   const query = () => route.query as Query;
-  const state = computed<FilterState>(() => fromQuery(query(), keys, prefix));
+  const text = opts.freeText ?? true;
+  const state = computed<FilterState>(() => {
+    const s = fromQuery(query(), keys, prefix);
+    return text ? s : { ...s, q: "" };
+  });
   const page = computed(() => pageFromQuery(query(), prefix));
 
   function go(next: FilterState, replace = false): void {
@@ -110,18 +111,24 @@ function useQueryState<T>(opts: ListFilterOptions<T>) {
     void (replace ? router.replace({ query: q }) : router.push({ query: q }));
   }
   const actions = {
-    setQ: (q: string) => go({ ...state.value, q }, true),
-    toggle: (key: string, value: string) => go({ ...state.value, selected: toggled(state.value.selected, key, value) }),
-    setTagMode: (tagMode: TagMode) => go({ ...state.value, tagMode }),
+    setQ: (q: string) => go({ ...state.value, q: text ? q : "" }, true),
+    apply: (tokens: readonly FilterToken[], q: string) => go(stateFromTokens(text ? q : "", tokens)),
     clear: () => go({ q: "", selected: {}, tagMode: "any" }),
     page: (offset: number) => void router.push({ query: withOffset(query(), Math.max(0, offset), prefix) }),
   };
-  return { route, keys, state, page, actions };
+  /** What the bar renders beside the facets, the same in both variants. */
+  const shared = computed(() => ({
+    q: state.value.q,
+    text,
+    tokens: tokensFromState(state.value, keys),
+    active: isActive(state.value),
+  }));
+  return { route, keys, state, page, actions, shared };
 }
 
 /** A server-paged list: `read` gets the request of the query's filter and page. */
 export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => Promise<Page<T>>, opts: ListFilterOptions<T>) {
-  const { route, keys, state, page, actions } = useQueryState(opts);
+  const { route, keys, state, page, actions, shared } = useQueryState(opts);
   const params = computed(() => ({ ...toParams(keys, state.value, page.value), ...opts.params?.() }));
 
   const facetRead = opts.facetRead;
@@ -129,28 +136,18 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
 
   const rows = shallowRef<T[]>([]);
   const total = shallowRef(0);
-  const unfiltered = shallowRef<number | null>(null);
-  const openValues = shallowRef<Record<string, readonly FacetCount[]>>({});
+  const openValues = shallowRef<Record<string, FacetValues>>({});
   const loaded = shallowRef(false);
   /** The request each open facet's shown values answer. */
   const valuesFor = new Map<string, string>();
 
   async function readLoad(o: ReadOpts): Promise<Loaded<T>> {
     const p = params.value;
-    const active = isActive(state.value);
     const due = openKeys
       .map((key) => ({ key, request: JSON.stringify(facetParams(p, key)) }))
       .filter((f) => o.background || valuesFor.get(f.key) !== f.request);
-    // It only picks the layout and any unfiltered load renews it: read while unknown, and again
-    // on a write's or the tab's (background) reload — the list may have grown meanwhile — but not
-    // per keystroke or page.
-    const wantBase = active && (unfiltered.value === null || o.background === true);
-    const [page, base, ...values] = await Promise.all([
-      read(p, o),
-      wantBase ? orNull(read({ limit: "0" }, o)) : null,
-      ...due.map((f) => orNull(facetRead!(f.key, facetParams(p, f.key), o))),
-    ]);
-    return { page, active, base: base?.total ?? null, facets: due.map((f, i) => ({ ...f, values: values[i] ?? null })) };
+    const [page, ...values] = await Promise.all([read(p, o), ...due.map((f) => orNull(facetRead!(f.key, facetParams(p, f.key), o)))]);
+    return { page, facets: due.map((f, i) => ({ ...f, values: values[i] ?? null })) };
   }
 
   const latest = useLatestLoad(
@@ -159,8 +156,6 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
       rows.value = l.page.items;
       total.value = l.page.total;
       loaded.value = true;
-      if (!l.active) unfiltered.value = l.page.total;
-      else if (l.base !== null) unfiltered.value = l.base;
       // A failed read of a moved request drops the facet's values (they counted other filters; it
       // then offers only the selected ones and is asked again next load); a failed refresh of the
       // same request keeps them.
@@ -169,10 +164,10 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
       const next = { ...openValues.value };
       for (const f of moved) {
         if (f.values) {
-          next[f.key] = f.values.values;
+          next[f.key] = f.values;
           valuesFor.set(f.key, f.request);
         } else {
-          next[f.key] = [];
+          next[f.key] = { field: f.key, values: [], truncated: false };
           valuesFor.delete(f.key);
         }
       }
@@ -208,13 +203,10 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
     remove?.();
   });
 
-  const facets = computed(() => facetViews(opts.facets, rows.value, state.value, openValues.value).filter((f) => f.options.length > 0));
+  const facets = computed(() => facetViews(opts.facets, rows.value, state.value, openValues.value));
   const filter = computed<ListFilter>(() => ({
-    q: state.value.q,
+    ...shared.value,
     facets: facets.value,
-    tagMode: state.value.tagMode,
-    faceted: wantsFacets(unfiltered.value, page.value.limit),
-    active: isActive(state.value),
     total: total.value,
     shown: rows.value.length,
     offset: page.value.offset,
@@ -231,15 +223,12 @@ export function useListFilter<T>(read: (params: ListParams, opts: ReadOpts) => P
 
 /** A list the view holds whole (the expiring report): filtered here, not paged. */
 export function useLocalFilter<T>(rows: Ref<readonly T[]>, opts: ListFilterOptions<T> & { text: (row: T) => readonly string[] }) {
-  const { state, actions } = useQueryState(opts);
+  const { state, actions, shared } = useQueryState(opts);
   const shown = computed(() => applyFilter(rows.value, opts.text, opts.facets, state.value));
-  const facets = computed(() => facetViews(opts.facets, rows.value, state.value).filter((f) => f.options.length > 0));
+  const facets = computed(() => facetViews(opts.facets, rows.value, state.value));
   const filter = computed<ListFilter>(() => ({
-    q: state.value.q,
+    ...shared.value,
     facets: facets.value,
-    tagMode: state.value.tagMode,
-    faceted: wantsFacets(rows.value.length, Infinity),
-    active: isActive(state.value),
     total: shown.value.length,
     shown: shown.value.length,
     offset: 0,

@@ -24,6 +24,7 @@ use super::changes::{self, SetView};
 use super::dto::{AgentView, ApiCallView};
 use super::grants::{self, GrantView};
 use super::instances::InstanceView;
+use super::list_index;
 use super::list_page::Listed;
 use super::list_query::{ListQuery, ListSpec};
 use super::schedules::{self, ScheduleView};
@@ -35,31 +36,20 @@ use super::{ApiError, Caller, agents, api_calls, instances, runs_query};
 /// How many values a facet offers at most.
 pub(crate) const TOP: usize = 100;
 
-/// The lists with facet values, by their `/api` path: every list with an open-valued facet.
-pub(crate) const LISTS: [&str; 8] = [
-    "agents",
-    "api_calls",
-    "changes",
-    "grants",
-    "instances",
-    "runs",
-    "schedules",
-    "state",
-];
+/// The lists with facet values, by their `/api` path: every list of the contract
+/// ([`list_index::LISTS`]) with an open-valued facet. [`values_as`] has an arm for each.
+pub(crate) fn lists() -> impl Iterator<Item = (&'static str, &'static ListSpec)> {
+    list_index::LISTS
+        .iter()
+        .copied()
+        .filter(|(_, spec)| spec.facets.iter().any(|f| f.is_open()))
+}
 
-/// The spec of one of [`LISTS`], by its `/api` path.
+/// The spec of one of [`lists`], by its `/api` path.
 pub(crate) fn spec_of(list: &str) -> Option<&'static ListSpec> {
-    Some(match list {
-        "agents" => &AgentView::SPEC,
-        "api_calls" => &ApiCallView::SPEC,
-        "changes" => &SetView::SPEC,
-        "grants" => &GrantView::SPEC,
-        "instances" => &InstanceView::SPEC,
-        "runs" => &runs_query::SPEC,
-        "schedules" => &ScheduleView::SPEC,
-        "state" => &StateKeyView::SPEC,
-        _ => return None,
-    })
+    lists()
+        .find(|(name, _)| *name == list)
+        .map(|(_, spec)| spec)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -109,7 +99,7 @@ pub(crate) fn open_facets(spec: &ListSpec) -> Vec<&'static str> {
 }
 
 /// `field` as one of `spec`'s open-valued facets, and the query whose rows it counts: the
-/// facet's own filter left out, every row in the window.
+/// facet's own filter left out, every row in the window, neither sorted nor tagged.
 pub(crate) fn prepare(
     spec: &ListSpec,
     params: Params<'_>,
@@ -126,6 +116,7 @@ pub(crate) fn prepare(
     q.facets.remove(key);
     q.offset = 0;
     q.limit = u64::MAX;
+    q.count_only = true;
     Ok((key, q))
 }
 
@@ -243,10 +234,13 @@ pub(crate) async fn values_as(
             let counts = runs_query::endpoint_counts(state, caller, &q, TOP as u64 + 1).await?;
             Ok(top(key, counts))
         }
-        _ => Err(ApiError::NotFound(format!(
-            "list {list:?}: facet values exist for {}",
-            LISTS.join("|")
-        ))),
+        _ => {
+            let known: Vec<&str> = lists().map(|(name, _)| name).collect();
+            Err(ApiError::NotFound(format!(
+                "list {list:?}: facet values exist for {}",
+                known.join("|")
+            )))
+        }
     }
 }
 

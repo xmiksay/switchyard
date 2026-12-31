@@ -5,7 +5,7 @@
 // values (an enum of the list's contract, the tag store's tags) or, open-valued, the values the
 // server counts across the whole list (#80, `useListFilter`), each with its count.
 // `applyFilter` is the client-side half, for the one list the server does not page (`/api/expiring`).
-import { DEFAULT_LIMIT, MAX_LIMIT, type FacetCount, type ListParams } from "@/api/pages";
+import { DEFAULT_LIMIT, MAX_LIMIT, type FacetValues, type ListParams } from "@/api/pages";
 
 export interface FacetDef<T> {
   /** The URL query key and the server's parameter (`tag`, `scope`, …). */
@@ -19,7 +19,7 @@ export interface FacetDef<T> {
   values?: (row: T) => readonly string[];
   /** How a value reads; the value itself when absent. */
   valueLabel?: (value: string) => string;
-  /** Values are tag slugs: the filter UI draws them as tag chips and offers `tag_mode`. */
+  /** Values are tag slugs: the filter bar offers `tag_mode` once one is picked. */
   tags?: boolean;
 }
 
@@ -51,6 +51,10 @@ export interface FacetView {
   key: string;
   label: string;
   tags: boolean;
+  /** Open-valued: any value is a filter, not only the offered ones. */
+  open: boolean;
+  /** The server holds more values than it answered (`FacetValues.truncated`). */
+  truncated: boolean;
   options: FacetOption[];
 }
 
@@ -82,11 +86,11 @@ export function facetViews<T>(
   defs: readonly FacetDef<T>[],
   rows: readonly T[],
   state: FilterState,
-  open: Readonly<Record<string, readonly FacetCount[]>> = {},
+  open: Readonly<Record<string, Pick<FacetValues, "values" | "truncated">>> = {},
 ): FacetView[] {
   return defs.map((def) => {
     const chosen = state.selected[def.key] ?? [];
-    const counted = def.open ? (open[def.key] ?? []) : [];
+    const counted = def.open ? (open[def.key]?.values ?? []) : [];
     const counts = new Map(counted.map((c) => [c.value, c.count]));
     const fixed = def.open ? counted.map((c) => c.value) : (def.options?.() ?? []);
     const label = def.valueLabel ?? ((v: string) => v);
@@ -96,24 +100,9 @@ export function facetViews<T>(
     for (const v of fixed) extra.delete(v);
     const rest = [...extra].sort((a, b) => label(a).localeCompare(label(b)));
     const options = [...fixed, ...rest].map((value) => ({ value, label: label(value), selected: chosen.includes(value), count: counts.get(value) }));
-    return { key: def.key, label: def.label, tags: def.tags ?? false, options };
+    const truncated = def.open ? (open[def.key]?.truncated ?? false) : false;
+    return { key: def.key, label: def.label, tags: def.tags ?? false, open: def.open ?? false, truncated, options };
   });
-}
-
-/** A small list — its unfiltered total fits one page and is at most this many rows — shows its
- * facet values directly as one row of chips (#53's decision, #80); a longer one, or one whose
- * unfiltered total is not known, the faceted panel. */
-export const SMALL_LIST = 20;
-
-export function wantsFacets(unfiltered: number | null, limit: number): boolean {
-  return unfiltered === null || unfiltered > Math.min(SMALL_LIST, limit);
-}
-
-/** Toggle `value` in facet `key`, returning a new selection. */
-export function toggled(selected: FilterState["selected"], key: string, value: string): FilterState["selected"] {
-  const cur = selected[key] ?? [];
-  const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value];
-  return { ...selected, [key]: next };
 }
 
 /** True when anything narrows the list (the tag mode alone does not). */
@@ -208,7 +197,7 @@ function without(params: ListParams, keys: readonly string[]): ListParams {
  * the alternatives), the window and the sort, which the server ignores — so paging or sorting
  * never asks again. */
 export function facetParams(params: ListParams, key: string): ListParams {
-  return without(params, [key, ...(key === "tag" ? ["tag_mode"] : []), "offset", "limit", "sort", "order"]);
+  return without(params, [key, "offset", "limit", "sort", "order"]);
 }
 
 /** Whether a new request differs from the old one only by its search text (the offset aside: a

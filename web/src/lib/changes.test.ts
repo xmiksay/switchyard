@@ -85,7 +85,10 @@ describe("accessChange", () => {
 
 describe("changeSetFacets", () => {
   const facets = changeSetFacets((id) => `user ${id}`);
-  const open = { author: [{ value: "u1", count: 2 }, { value: "none", count: 1 }], plugin: [{ value: "github", count: 1 }] };
+  const open = {
+    author: { values: [{ value: "u1", count: 2 }, { value: "none", count: 1 }], truncated: false },
+    plugin: { values: [{ value: "github", count: 1 }], truncated: false },
+  };
   const options = (key: string) => facetViews(facets, [], { q: "", selected: {}, tagMode: "any" }, open).find((f) => f.key === key)!.options.map((o) => o.label);
 
   it("offers the contract's object kinds and changes, and the server's authors and plugins", () => {

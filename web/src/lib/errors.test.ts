@@ -98,6 +98,8 @@ describe("errors", () => {
   it("start every badge kind at zero; the target facet leaves out the kinds that never fail an event", () => {
     expect(noErrors()).toEqual({ kinds: Object.fromEntries(BADGE_KINDS.map((k) => [k, { state: 0, events: 0 }])), state: 0, events: 0 });
     expect(BADGE_KINDS.filter((k) => !EVENT_TARGETS.includes(k))).toEqual(["instance", "runner", "service", "api_call", "skill"]);
+    // From the contract's enum, in its order.
+    expect(EVENT_TARGETS).toEqual(["endpoint", "script", "command", "agent", "hook", "schedule"]);
   });
 
   it("link a badge to what is broken of its kind, or to its failures when nothing is", () => {

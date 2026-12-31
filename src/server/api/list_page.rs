@@ -84,7 +84,13 @@ fn matches<V: Listed>(q: &ListQuery, row: &V) -> bool {
 }
 
 /// Filters (text and facets — not tags), sorts and cuts the window: the pure half.
+/// A count-only query keeps every match, unsorted.
 pub(crate) fn apply<V: Listed>(q: &ListQuery, rows: Vec<V>) -> Page<V> {
+    if q.count_only {
+        let items: Vec<V> = rows.into_iter().filter(|r| matches(q, r)).collect();
+        let total = items.len() as u64;
+        return q.page(items, total);
+    }
     let mut keyed: Vec<(bool, String, String, V)> = rows
         .into_iter()
         .filter(|r| matches(q, r))
@@ -162,8 +168,16 @@ pub(crate) async fn page_keyed<V: Listed>(
         .map(|(key, row)| Keyed { key, row })
         .collect();
     let page = apply(q, rows);
-    let keyed = page.items.into_iter().map(|k| (k.key, k.row)).collect();
-    let items = tag_keyed(state, kind, keyed).await?;
+    let keyed: Vec<_> = page.items.into_iter().map(|k| (k.key, k.row)).collect();
+    let items = if q.count_only {
+        let untagged = |(_, view)| Tagged {
+            view,
+            tags: Vec::new(),
+        };
+        keyed.into_iter().map(untagged).collect()
+    } else {
+        tag_keyed(state, kind, keyed).await?
+    };
     Ok(q.page(items, page.total))
 }
 
@@ -299,5 +313,16 @@ mod tests {
         assert_eq!(scope_facet(&mine, "version"), Some(Vec::new()));
         assert_eq!(scope_facet(&mine, "service"), None);
         assert!(scope_sort(ScopeKind::Space, None) < scope_sort(ScopeKind::Personal, None));
+    }
+
+    #[test]
+    fn a_count_only_query_keeps_every_match_unwindowed() {
+        let mut q = ListQuery::from_raw(&Row::SPEC, Some("service=crm&limit=1")).unwrap();
+        assert!(!q.count_only, "never from a request");
+        q.count_only = true;
+        let page = apply(&q, rows());
+        let mut got: Vec<&str> = page.items.iter().map(|r| r.slug).collect();
+        got.sort_unstable();
+        assert_eq!((got, page.total), (vec!["a-crm", "c-crm"], 2));
     }
 }

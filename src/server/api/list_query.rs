@@ -102,6 +102,9 @@ pub(crate) struct ListQuery {
     pub order: Order,
     pub offset: u64,
     pub limit: u64,
+    /// Only the matching rows count (facet values, #80): no sort, no tags read. Never from a
+    /// request; `list_facets::prepare` sets it.
+    pub count_only: bool,
 }
 
 /// A page of a list: its rows, how many rows match in all, and the window asked for.
@@ -155,6 +158,7 @@ impl ListQuery {
             order: spec.default_order,
             offset: 0,
             limit: DEFAULT_LIMIT,
+            count_only: false,
         };
         for (key, value) in pairs {
             if value.is_empty() {

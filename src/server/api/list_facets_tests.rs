@@ -42,6 +42,7 @@ fn the_facet_drops_its_own_filter_and_keeps_the_others() {
     assert_eq!(q.terms, vec!["mail"]);
     assert_eq!(q.tags.len(), 1);
     assert_eq!((q.offset, q.limit), (0, u64::MAX));
+    assert!(q.count_only, "a facet count neither sorts nor reads tags");
     let args = json!({"service": ["crm", "mail"], "model": "x"});
     let (_, q) = prepare(&SPEC, Params::Args(&args), "service").unwrap();
     assert!(q.values("service").is_none() && q.values("model").is_some());
@@ -96,4 +97,26 @@ fn a_row_counts_once_per_value() {
         .collect();
     assert_eq!(got, [("a", 2), ("b", 1)]);
     assert_eq!(v.field, "author");
+}
+
+#[test]
+fn the_lists_with_facet_values_are_the_ones_values_as_answers() {
+    // `values_as` has a match arm for each; a list that gains an open-valued facet fails here
+    // until it gets one.
+    let names: Vec<&str> = lists().map(|(name, _)| name).collect();
+    assert_eq!(
+        names,
+        [
+            "agents",
+            "api_calls",
+            "changes",
+            "grants",
+            "instances",
+            "runs",
+            "schedules",
+            "state"
+        ]
+    );
+    assert!(spec_of("services").is_none() && spec_of("nope").is_none());
+    assert_eq!(spec_of("runs").map(open_facets), Some(vec!["endpoint"]));
 }

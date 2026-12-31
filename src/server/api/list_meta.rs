@@ -7,54 +7,9 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::authorizations::AuthorizationView;
-use super::changes::SetView;
-use super::dto::{
-    AgentView, ApiCallView, CommandView, EndpointView, ScriptView, ServiceView, SkillView,
-};
-use super::errors_view::{EVENTS_SPEC, StateItem};
-use super::external_apps::ExternalAppView;
-use super::grants::GrantView;
-use super::hooks::HookView;
-use super::instances::InstanceView;
 use super::list_facets::{TOP, open_facets};
-use super::list_page::Listed;
+use super::list_index::LISTS;
 use super::list_query::{DEFAULT_LIMIT, ListSpec, MAX_LIMIT, Order};
-use super::plugins_views::PluginSummary;
-use super::runners::RunnerView;
-use super::runs_query;
-use super::schedules::ScheduleView;
-use super::script_state_views::StateKeyView;
-use super::tags::TagView;
-use super::tokens::TokenView;
-use super::vars::VarView;
-
-/// Every list under the contract, by its `/api` path.
-pub(crate) const LISTS: &[(&str, &ListSpec)] = &[
-    ("agents", &AgentView::SPEC),
-    ("api_calls", &ApiCallView::SPEC),
-    ("authorizations", &AuthorizationView::SPEC),
-    ("changes", &SetView::SPEC),
-    ("commands", &CommandView::SPEC),
-    ("endpoints", &EndpointView::SPEC),
-    ("errors/events", &EVENTS_SPEC),
-    ("errors/state", &StateItem::SPEC),
-    ("external_apps", &ExternalAppView::SPEC),
-    ("grants", &GrantView::SPEC),
-    ("hooks", &HookView::SPEC),
-    ("instances", &InstanceView::SPEC),
-    ("plugins", &PluginSummary::SPEC),
-    ("runners", &RunnerView::SPEC),
-    ("runs", &runs_query::SPEC),
-    ("schedules", &ScheduleView::SPEC),
-    ("scripts", &ScriptView::SPEC),
-    ("services", &ServiceView::SPEC),
-    ("skills", &SkillView::SPEC),
-    ("state", &StateKeyView::SPEC),
-    ("tags", &TagView::SPEC),
-    ("tokens", &TokenView::SPEC),
-    ("vars", &VarView::SPEC),
-];
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ListMeta {
@@ -108,7 +63,6 @@ pub(crate) fn meta() -> Meta {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::api::list_facets;
 
     const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/api/listMeta.json");
 
@@ -128,25 +82,6 @@ mod tests {
             "web/src/api/listMeta.json differs from the list specs — if the change is deliberate, \
              regenerate it: LIST_META=overwrite make test-unit"
         );
-    }
-
-    #[test]
-    fn every_list_with_an_open_facet_has_facet_values() {
-        let open: Vec<&str> = LISTS
-            .iter()
-            .filter(|(_, s)| s.facets.iter().any(|f| f.is_open()))
-            .map(|(n, _)| *n)
-            .collect();
-        assert_eq!(open, list_facets::LISTS);
-        // `spec_of` names the same spec as here.
-        for (name, spec) in LISTS {
-            let Some(theirs) = list_facets::spec_of(name) else {
-                assert!(!open.contains(name), "{name}");
-                continue;
-            };
-            assert_eq!(open_facets(theirs), open_facets(spec), "{name}");
-            assert_eq!(theirs.sorts, spec.sorts, "{name}");
-        }
     }
 
     #[test]

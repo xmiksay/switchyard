@@ -361,3 +361,10 @@ stavba čte celou tabulku, ale zapisuje málo. Díky nim seznam běhů a jeho `t
 i space token čtou indexy místo celé tabulky — pro člena jen bez claimů, které viditelnost
 rozšiřují (`endpoint.<slug>.review`, `agent.<slug>.read|write`, review triggerů): ty indexy
 nemají a takový člen dál čte celou tabulku; `total` zůstává přesný `COUNT(*)`.
+
+**Admin (`RunVisibility::All`) m0030 nepomůže**: jeho viditelnost nemá žádný predikát, takže
+`total` seznamu běhů (přesný `COUNT(*)`) i hodnoty facetu `endpoint`
+(`GET /api/facets/runs/endpoint`, `list.facets`; `RunStore::endpoint_counts`, `GROUP BY
+endpoint_slug` pod týmž `WHERE`) čtou celou tabulku `runs` — bez dalších filtrů úměrně jejímu
+počtu řádků, který drží `SY_RETENTION_DAYS`. SPA si hodnoty facetu načítá s každou změnou
+filtru a s každým obnovením, ne při stránkování ani řazení.

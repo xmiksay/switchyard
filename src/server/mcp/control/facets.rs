@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn every_list_here_has_facet_values() {
         for (list, _) in LISTS {
-            assert!(list_facets::LISTS.contains(&list), "{list}");
+            assert!(list_facets::spec_of(list).is_some(), "{list}");
             assert!(
                 !fields_of(list).is_empty(),
                 "{list} has no open-valued facet"

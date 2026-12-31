@@ -10,7 +10,8 @@ Code: `server::api::list_query` (the contract: `ListSpec`, `Facet`, `ListQuery`,
 what each list accepts: `server::api::list_specs` (definitions), `list_specs_ops` (triggers,
 runners, tokens, variables), `list_specs_meta` (plugins, tags, MCP grants, change sets),
 `runs_query::SPEC`, `script_state_views` and `errors_view`; facet values
-`server::api::list_facets` (#80); the contract as data `server::api::list_meta` (#80);
+`server::api::list_facets` (#80); every list by its `/api` path `server::api::list_index`, the
+one table the contract data (`server::api::list_meta`, #80) and facet values read;
 `store::TagStore::keys_tagged`, `store::RunStore::{list, count, endpoint_counts}`; MCP:
 `server::mcp::control::support::{list_schema, list_args}`, `server::mcp::control::facets`.
 
@@ -118,10 +119,13 @@ Sort fields marked *default* (with the default order).
 | failures (`/api/errors/events`, #67) — no `tag`; one `UNION ALL` paged in SQL; a run's `code`/`message` is its run-level `errors[]` entry (no `index`: its own failure, a cancel, the watchdog), else its first item's — a call the script tolerated (`api_try`) is never the cause of a run that failed for its own reason; a session started by a test (or under one) stays a test however it is continued (not listed) | a run's endpoint, target, tool, status and error kinds/messages; a firing's schedule, status, error; a delivery's hook, status, error, event type, delivery id | `kind` (run\|firing\|delivery), `scope`, `status` (failed\|timed_out\|interrupted\|expired\|refused\|missed), `target` — the badge kind an event counts on (endpoint\|script\|command\|agent\|instance\|hook\|schedule\|runner\|service\|api_call\|skill; a run by its `target_kind`, `api_call` and nested `endpoint` → endpoint; a firing → schedule; a delivery → hook; instance, runner, service, api_call and skill match none) | `at` *desc* — when it failed: a run's `finished_at` (else `created_at`), a delivery's `finished_at` (else `received_at`), a firing's `fired_at` (#88) |
 
 A facet over a free value (`service`, `method`, `authorization`, `model`, `timezone`,
-`client`, `author`, `plugin`, `namespace`, the run log's `endpoint`) takes any value; where a
-row may have none (`service`, `authorization`, `author`, `plugin`), `none` matches a row
-without one. The run log's `endpoint` is a slug (a malformed one is `400`); a run without an
-endpoint (a trigger's, an agent's) matches no value. Script state's `partition` is no facet of a
+`client`, `author`, `plugin`, `namespace`, the run log's `endpoint`) takes any value. A row
+without one carries a placeholder, per field: an instance's `authorization`, a change set
+entry's `author` and `plugin` are `none`; an instance whose service was deleted (a broken one)
+has `service` `broken`; a grant without a client name has `client` `unknown client`. The other
+free values are always set (an api_call's `service` and `method`, an agent's `model`, a
+schedule's `timezone`, a state key's `namespace`). The run log's `endpoint` is a slug (a
+malformed one is `400`); a run without an endpoint (a trigger's, an agent's) matches no value. Script state's `partition` is no facet of a
 row: it picks the rows first.
 
 ## `/api/v1` (#79)
@@ -161,10 +165,11 @@ way; the values are counted over the rows the list would answer — **after its 
 and every other filter** (`q`, `tag`, the other facets) — with the facet's **own** filter left
 out, so a filter offers its alternatives; `sort`, `order`, `offset` and `limit` are accepted and
 ignored. A row counts once per value it carries (a change set whose entries share an author
-counts once).
+counts once). The values are the ones the facet matches, placeholders included (`none`,
+`broken`, `unknown client`, above); a run without an endpoint is not counted.
 
 ```json
-{"field": "model", "values": [{"value": "opus", "count": 12}, {"value": "none", "count": 1}], "truncated": false}
+{"field": "model", "values": [{"value": "opus", "count": 12}, {"value": "sonnet", "count": 3}], "truncated": false}
 ```
 
 The **100** most frequent values, ties by value ascending; `truncated` says more exist. An
@@ -172,11 +177,13 @@ unknown `{list}` is `404 {"error": "…"}` (`/api/v1`: `404 {"error": "not_found
 that is not one of the list's open-valued facets (an enum facet's values are in the
 [contract data](#the-contract-as-data-80)) or a malformed parameter is the contract's
 `400 {"error": "…"}` (MCP: a tool error). In-memory lists count the rows their own caller
-function composes; the run log groups in SQL under its list's `WHERE`
+function composes, as a count-only query (`ListQuery::count_only`: not sorted, no tags read); the run log groups in SQL under its list's `WHERE`
 (`RunStore::endpoint_counts`). Like the lists, a value only another user's personal object
 carries never shows, and the `/api` route is session-only (`/api/v1` bearer-only). The SPA reads
 an open facet's values in the same load as the page, only when its own request moved (not on
-paging or sorting) and again on every refresh ([`web.md`](web.md)).
+paging or sorting) and again on every refresh, and filters them in its filter bar by what is typed
+(never through `q`, which filters rows); on `truncated` it hints that more exist and takes a typed
+value as is ([`web.md`](web.md)).
 
 ## The contract as data (#80)
 

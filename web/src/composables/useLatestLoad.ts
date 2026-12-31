@@ -1,4 +1,4 @@
-// A list a view (or the runs store) reads itself rather than through a cached store. The latest
+// A list a view (or `useListFilter`) reads itself rather than through a cached store. The latest
 // load wins — a filter change or an action's reload may overtake a read in flight — and a quiet
 // load (the tab came back, `useRefreshOnReturn`) shows no spinner and no transient failure, and
 // never supersedes a load the user started: while one is in flight it is skipped, so its answer

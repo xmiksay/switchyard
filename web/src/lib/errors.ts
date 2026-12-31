@@ -12,7 +12,7 @@ import type {
   ErrorStateItem,
 } from "@/api";
 import type { SortSpec } from "./listSort";
-import { listSort } from "./listMeta";
+import { listEnum, listSort } from "./listMeta";
 import type { Tone } from "./tone";
 
 /** The kinds a nav badge counts on, in `GET /api/errors/count`'s `kinds`. */
@@ -29,9 +29,11 @@ export const BADGE_KINDS: readonly ErrorBadgeKind[] = [
   "api_call",
   "skill",
 ];
-/** The events list's `target` facet as offered: instances, runners, services, api_calls (a
- * method's runs count on their endpoint) and skills only break, they never fail an event. */
-export const EVENT_TARGETS: readonly ErrorBadgeKind[] = ["endpoint", "script", "command", "agent", "hook", "schedule"];
+/** Kinds that only break, never fail an event: instances, runners, services, api_calls (a
+ * method's runs count on their endpoint) and skills. */
+const NEVER_EVENT_TARGETS: readonly ErrorBadgeKind[] = ["instance", "runner", "service", "api_call", "skill"];
+/** The events list's `target` facet as offered: its contract's enum without `NEVER_EVENT_TARGETS`. */
+export const EVENT_TARGETS = ((listEnum("errors/events", "target") ?? []) as readonly ErrorBadgeKind[]).filter((k) => !NEVER_EVENT_TARGETS.includes(k));
 
 /** The counts before the first read: every kind at zero, like the server's answer with nothing wrong. */
 export function noErrors(): ErrorCounts {

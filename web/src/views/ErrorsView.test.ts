@@ -93,8 +93,6 @@ describe("Errors › state", () => {
 
   it("sends the URL's filter, sort and page to the server", async () => {
     const { stateRead } = await mountAt("/errors/state?q=boom&tag=prod&tag=dev&tag_mode=all&kind=hook&scope=space&code=offline&sort=since&order=desc&offset=50");
-    // Filtered from the start: the unfiltered total (`limit=0`) is read beside the page (#80).
-    expect(stateRead).toHaveBeenCalledWith({ limit: "0" }, expect.anything());
     expect(stateRead).toHaveBeenCalledWith(
       { q: "boom", tag: ["prod", "dev"], tag_mode: "all", kind: ["hook"], scope: ["space"], code: ["offline"], sort: "since", order: "desc", offset: "50" },
       expect.anything(),
@@ -135,8 +133,12 @@ describe("Errors › state", () => {
 
   it("navigates on a facet and a new sort, and reloads with them", async () => {
     const { w, router, stateRead } = await mountAt("/errors/state?offset=50", [broken("hook", "gh")]);
-    // A small list (#80, its unfiltered total fits one page and 20 rows): the facets are chips.
-    await w.findAll("button").find((b) => b.text() === "trigger problems")!.trigger("click");
+    // The filter bar (#80): `code:`, then its value by label.
+    const box = w.find("input[role=combobox]");
+    await box.trigger("focus");
+    await box.setValue("code:trigger");
+    expect(w.findAll("[role=option]").map((o) => o.find("span").text())).toEqual(["trigger problems"]);
+    await box.trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ code: "trigger_problems" });
     expect(stateRead).toHaveBeenLastCalledWith({ code: ["trigger_problems"] }, expect.anything());
@@ -198,9 +200,12 @@ describe("Errors › events", () => {
 
   it("offers the target facet over the kinds that fail events, and filters by it", async () => {
     const { w, router, eventsRead } = await mountAt("/errors/events?offset=50", [], [failed({})]);
-    const group = w.find("[role='group'][aria-label='target']");
-    expect(group.findAll("button").map((b) => b.text())).toEqual(["endpoint", "script", "command", "agent", "hook", "schedule"]);
-    await group.findAll("button").find((b) => b.text() === "script")!.trigger("click");
+    const box = w.find("input[role=combobox]");
+    await box.trigger("focus");
+    await box.setValue("target:");
+    expect(w.findAll("[role=option]").map((o) => o.text())).toEqual(["endpoint", "script", "command", "agent", "hook", "schedule"]);
+    await box.setValue("target:scr");
+    await box.trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ target: "script" });
     expect(eventsRead).toHaveBeenLastCalledWith({ target: ["script"] }, expect.anything());

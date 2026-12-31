@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,11 +23,12 @@ async function mountView(url: string) {
     ],
   });
   await router.push(url);
-  const w = mount({ template: "<RouterView />" }, { global: { plugins: [router, createPinia()] } });
+  const w = mount({ template: "<RouterView />" }, { global: { plugins: [router, createPinia()] }, attachTo: document.body });
   await flushPromises();
-  return w;
+  return { w, router };
 }
 
+enableAutoUnmount(afterEach);
 beforeEach(() => resetFreshness());
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,14 +45,26 @@ describe("RunsView (#80)", () => {
     refreshOnReturn(now + MIN_RETURN_AGE_MS);
     await flushPromises();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(list).toHaveBeenLastCalledWith({ status: "failed", limit: "50", offset: "50" }, { background: true });
+    expect(list).toHaveBeenLastCalledWith({ status: ["failed"], offset: "50" }, { background: true });
   });
 
-  it("offers the endpoints the log holds, a deleted one too, and keeps the picked one", async () => {
-    vi.spyOn(runsApi, "page").mockResolvedValue(page(1));
-    vi.spyOn(runsApi, "facet").mockResolvedValue({ field: "endpoint", values: [{ value: "gone", count: 3 }], truncated: false });
-    const w = await mountView("/runs?endpoint=picked");
-    const options = w.findAll("select")[0]!.findAll("option").map((o) => o.text());
-    expect(options).toEqual(["all endpoints", "gone (3)", "picked"]);
+  it("filters by status and the endpoints the log holds — a deleted one too — without free text", async () => {
+    const list = vi.spyOn(runsApi, "page").mockResolvedValue(page(1));
+    const facet = vi.spyOn(runsApi, "facet").mockResolvedValue({ field: "endpoint", values: [{ value: "gone", count: 3 }], truncated: false });
+    const { w, router } = await mountView("/runs?endpoint=picked&q=ignored");
+    expect(list).toHaveBeenCalledWith({ endpoint: ["picked"] }, { background: false });
+    expect(facet).toHaveBeenCalledWith("endpoint", {}, { background: false });
+    const box = w.find("input[role=combobox]");
+    await box.trigger("focus");
+    expect(w.findAll("[role=option]").map((o) => o.text())).toEqual(["status:", "endpoint:"]);
+    await box.setValue("endpoint:");
+    expect(w.findAll("[role=option]").map((o) => o.findAll("span").map((s) => s.text()).join(" "))).toEqual(["gone 3"]);
+    await box.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ endpoint: ["picked", "gone"] });
+    // Free text is no filter here: typing it sets no `q`.
+    await box.setValue("fail");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ endpoint: ["picked", "gone"] });
   });
 });
