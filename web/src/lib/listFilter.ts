@@ -1,19 +1,21 @@
 // A list's filter (#53, #64): a text search plus facets, its state in the route query. The server
 // filters, counts and pages every list (`docs/lists.md`), so the URL query of a list is its request
 // — same keys, a prefix stripped. Within a facet the selected values are alternatives (OR), facets
-// and the text combine with AND; `tag_mode=all` makes the tags all required. No per-facet counts:
-// a facet offers fixed values (an enum, a cached list's slugs) and the values the shown rows carry.
+// and the text combine with AND; `tag_mode=all` makes the tags all required. A facet offers fixed
+// values (an enum of the list's contract, the tag store's tags) or, open-valued, the values the
+// server counts across the whole list (#80, `useListFilter`), each with its count.
 // `applyFilter` is the client-side half, for the one list the server does not page (`/api/expiring`).
-import { DEFAULT_LIMIT, MAX_LIMIT, type ListParams } from "@/api/pages";
+import { DEFAULT_LIMIT, MAX_LIMIT, type FacetCount, type ListParams } from "@/api/pages";
 
 export interface FacetDef<T> {
   /** The URL query key and the server's parameter (`tag`, `scope`, …). */
   key: string;
   label: string;
-  /** Values always offered: an enum, a cached list's slugs. */
+  /** Values always offered: an enum, the tag store's slugs. */
   options?: () => readonly string[];
-  /** The values a row carries: offered from the shown rows (an open-valued facet: model, client,
-   * …) and, for a client-side list, what it matches. */
+  /** Open-valued on the server: its values come from the facet route (#80), not the rows. */
+  open?: boolean;
+  /** The values a row carries: for a client-side list, offered from the rows and what it matches. */
   values?: (row: T) => readonly string[];
   /** How a value reads; the value itself when absent. */
   valueLabel?: (value: string) => string;
@@ -41,6 +43,8 @@ export interface FacetOption {
   value: string;
   label: string;
   selected: boolean;
+  /** An open facet's value: how many rows of the list (under the other filters) carry it. */
+  count?: number;
 }
 
 export interface FacetView {
@@ -71,30 +75,38 @@ export function applyFilter<T>(rows: readonly T[], text: (row: T) => readonly st
   });
 }
 
-/** Every facet with the values it offers: its fixed ones in their order, then those the rows
- * carry and the selected ones (a selected value stays, so it can be cleared), by label. */
-export function facetViews<T>(defs: readonly FacetDef<T>[], rows: readonly T[], state: FilterState): FacetView[] {
+/** Every facet with the values it offers: its fixed ones in their order — an open facet's, the
+ * server's (`open[key]`, most frequent first, with counts) — then those the rows carry and the
+ * selected ones (a selected value stays, so it can be cleared), by label. */
+export function facetViews<T>(
+  defs: readonly FacetDef<T>[],
+  rows: readonly T[],
+  state: FilterState,
+  open: Readonly<Record<string, readonly FacetCount[]>> = {},
+): FacetView[] {
   return defs.map((def) => {
     const chosen = state.selected[def.key] ?? [];
-    const fixed = def.options?.() ?? [];
+    const counted = def.open ? (open[def.key] ?? []) : [];
+    const counts = new Map(counted.map((c) => [c.value, c.count]));
+    const fixed = def.open ? counted.map((c) => c.value) : (def.options?.() ?? []);
     const label = def.valueLabel ?? ((v: string) => v);
     const extra = new Set<string>();
     for (const row of rows) for (const v of def.values?.(row) ?? []) extra.add(v);
     for (const v of chosen) extra.add(v);
     for (const v of fixed) extra.delete(v);
     const rest = [...extra].sort((a, b) => label(a).localeCompare(label(b)));
-    const options = [...fixed, ...rest].map((value) => ({ value, label: label(value), selected: chosen.includes(value) }));
+    const options = [...fixed, ...rest].map((value) => ({ value, label: label(value), selected: chosen.includes(value), count: counts.get(value) }));
     return { key: def.key, label: def.label, tags: def.tags ?? false, options };
   });
 }
 
-/** Rows above this many — or a facet with more values than `MANY_VALUES` — get the faceted
- * panel; a short list shows its filters as one row of chips. */
-export const MANY_ROWS = 12;
-export const MANY_VALUES = 8;
+/** A small list — its unfiltered total fits one page and is at most this many rows — shows its
+ * facet values directly as one row of chips (#53's decision, #80); a longer one, or one whose
+ * unfiltered total is not known, the faceted panel. */
+export const SMALL_LIST = 20;
 
-export function wantsFacets(total: number, facets: readonly FacetView[]): boolean {
-  return total > MANY_ROWS || facets.some((f) => f.options.length > MANY_VALUES);
+export function wantsFacets(unfiltered: number | null, limit: number): boolean {
+  return unfiltered === null || unfiltered > Math.min(SMALL_LIST, limit);
 }
 
 /** Toggle `value` in facet `key`, returning a new selection. */
@@ -184,4 +196,24 @@ export function toParams(keys: readonly string[], state: FilterState, page: Page
   if (page.offset > 0) params.offset = String(page.offset);
   if (page.limit !== DEFAULT_LIMIT) params.limit = String(page.limit);
   return params;
+}
+
+function without(params: ListParams, keys: readonly string[]): ListParams {
+  const out: ListParams = { ...params };
+  for (const k of keys) delete out[k];
+  return out;
+}
+
+/** An open facet's request (#80): the list's own, without the facet's own filter (so it offers
+ * the alternatives), the window and the sort, which the server ignores — so paging or sorting
+ * never asks again. */
+export function facetParams(params: ListParams, key: string): ListParams {
+  return without(params, [key, ...(key === "tag" ? ["tag_mode"] : []), "offset", "limit", "sort", "order"]);
+}
+
+/** Whether a new request differs from the old one only by its search text (the offset aside: a
+ * new search starts at the first page) — such a change waits for the typing to pause. */
+export function onlyTextChanged(next: ListParams, prev: ListParams): boolean {
+  const rest = (p: ListParams) => JSON.stringify(without(p, ["q", "offset"]));
+  return next.q !== prev.q && rest(next) === rest(prev);
 }

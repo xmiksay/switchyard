@@ -53,6 +53,9 @@ mod health;
 mod hook_deliveries;
 mod hooks;
 pub(crate) mod instances;
+pub(crate) mod list_facets;
+#[cfg(test)]
+mod list_meta;
 pub(crate) mod list_page;
 pub(crate) mod list_query;
 mod list_specs;
@@ -123,6 +126,7 @@ pub fn router() -> Router<AppState> {
         .merge(hooks::router())
         .merge(schedules::router())
         .merge(plugins::router())
+        .merge(list_facets::router())
         // The SPA's routes only: `/api/v1` keeps its own refusal shape.
         .layer(axum::middleware::map_response(rejection::json_rejections))
         .merge(v1::router())

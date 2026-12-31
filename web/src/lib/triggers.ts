@@ -10,9 +10,6 @@ export function canManageTrigger(me: MeView | null): boolean {
 }
 
 /** One word for a trigger's state, as its list shows it: `broken`, `enabled` or `disabled`. */
-/** The `state` facet of hooks and schedules (`triggerState`). */
-export const TRIGGER_STATES = ["enabled", "disabled", "broken"] as const;
-
 export function triggerState(t: Pick<TriggerHead, "broken" | "enabled">): string {
   return t.broken ? "broken" : t.enabled ? "enabled" : "disabled";
 }

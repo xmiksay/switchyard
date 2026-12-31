@@ -6,7 +6,7 @@ import { pluginsApi, type PluginSummary } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { enumFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import EmptyState from "@/components/EmptyState.vue";
@@ -15,8 +15,8 @@ import { pluginBadges } from "@/lib/plugins";
 const { filter, rows } = useListFilter((p, o) => pluginsApi.page(p, o), {
   facets: [
     useTagFacet<PluginSummary>(),
-    enumFacet<PluginSummary>("installed", "installed", ["installed", "not installed"]),
-    enumFacet<PluginSummary>("pending", "pending approval", ["pending", "none"]),
+    listFacet("plugins", "installed"),
+    listFacet("plugins", "pending", "pending approval"),
   ],
 });
 </script>

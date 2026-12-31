@@ -4,7 +4,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -14,7 +14,7 @@ import { externalAppsApi, type ExternalAppView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => externalAppsApi.page(p, o), {
-  facets: [useTagFacet<ExternalAppView>(), scopeFacet<ExternalAppView>(), versionFacet<ExternalAppView>(), enumFacet<ExternalAppView>("client_auth", "client auth", ["secret", "federated"])],
+  facets: [useTagFacet<ExternalAppView>(), listFacet("external_apps", "scope"), listFacet("external_apps", "version"), listFacet("external_apps", "client_auth", "client auth")],
 });
 
 const columns: Column[] = [

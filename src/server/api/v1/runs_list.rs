@@ -4,12 +4,16 @@
 //! its `WHERE`, so neither the page nor `total` holds a run `/api/v1/runs/{id}` would not show.
 //! A refusal for something the caller may not see is `404 not_found`, like everywhere in v1; the
 //! list adds the #64 contract's `400 {"error": "…"}` for a malformed query.
+//!
+//! `GET /api/v1/facets/runs/{field}` (#80) is its `endpoint` facet's values over the same rows
+//! (`api::list_facets`); `runs` is the one list `/api/v1` has, any other is `404`.
 
 use axum::Json;
-use axum::extract::{RawQuery, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::server::api::list_facets::{Params, values_as};
 use crate::server::api::list_query::ListQuery;
 use crate::server::api::runs::{SPEC, visible_runs};
 use crate::server::error::ApiError;
@@ -40,6 +44,30 @@ pub(super) async fn list(
         Err(ApiError::NotFound(_) | ApiError::Forbidden(_)) => super::not_found(),
         Err(e) => {
             tracing::error!(error = ?e, "api v1: listing runs failed");
+            super::internal()
+        }
+    }
+}
+
+pub(super) async fn facets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((list, field)): Path<(String, String)>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let caller = match super::bearer(&state, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r.into_response(),
+    };
+    if list != "runs" {
+        return super::not_found();
+    }
+    match values_as(&state, &caller, &list, &field, Params::Raw(raw.as_deref())).await {
+        Ok(values) => (StatusCode::OK, Json(values)).into_response(),
+        Err(e @ ApiError::BadRequest(_)) => e.into_response(),
+        Err(ApiError::NotFound(_) | ApiError::Forbidden(_)) => super::not_found(),
+        Err(e) => {
+            tracing::error!(error = ?e, "api v1: run facet values failed");
             super::internal()
         }
     }

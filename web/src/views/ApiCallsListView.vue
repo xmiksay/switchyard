@@ -2,9 +2,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { onMounted } from "vue";
-import { useServicesStore } from "@/stores/services";
-import { ACCESS, enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -15,18 +13,17 @@ import type { Column } from "@/lib/table";
 import { apiCallsApi, type ApiCallView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-
-// The service facet offers every service (a cached list), not only those on this page.
-const services = useServicesStore();
-onMounted(() => services.fetchList());
-
+// `service` and `method` are open-valued: the values the whole list carries (#80).
 const { filter, rows } = useListFilter((p, o) => apiCallsApi.page(p, o), {
-  facets: [useTagFacet<ApiCallView>(), scopeFacet<ApiCallView>(), versionFacet<ApiCallView>(), 
-    enumFacet<ApiCallView>("service", "service", () => services.items.map((s) => s.slug)),
-    { ...enumFacet<ApiCallView>("method", "method", METHODS), values: (r) => [r.method] },
-    enumFacet<ApiCallView>("access", "access", ACCESS),
+  facets: [
+    useTagFacet<ApiCallView>(),
+    listFacet("api_calls", "scope"),
+    listFacet("api_calls", "version"),
+    listFacet("api_calls", "service"),
+    listFacet("api_calls", "method"),
+    listFacet("api_calls", "access"),
   ],
+  facetRead: apiCallsApi.facet,
 });
 
 const columns: Column[] = [

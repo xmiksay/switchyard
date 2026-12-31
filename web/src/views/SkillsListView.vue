@@ -4,7 +4,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -14,7 +14,7 @@ import { skillsApi, type SkillView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => skillsApi.page(p, o), {
-  facets: [useTagFacet<SkillView>(), scopeFacet<SkillView>(), versionFacet<SkillView>()],
+  facets: [useTagFacet<SkillView>(), listFacet("skills", "scope"), listFacet("skills", "version")],
 });
 
 const columns: Column[] = [

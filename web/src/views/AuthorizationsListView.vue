@@ -4,7 +4,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -15,7 +15,7 @@ import { authorizationsApi, type AuthorizationView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => authorizationsApi.page(p, o), {
-  facets: [useTagFacet<AuthorizationView>(), scopeFacet<AuthorizationView>(), versionFacet<AuthorizationView>(), enumFacet<AuthorizationView>("kind", "kind", ["delegated", "app", "token"]), enumFacet<AuthorizationView>("status", "status", ["active", "expired", "revoked"])],
+  facets: [useTagFacet<AuthorizationView>(), listFacet("authorizations", "scope"), listFacet("authorizations", "version"), listFacet("authorizations", "kind"), listFacet("authorizations", "status")],
 });
 
 const columns: Column[] = [

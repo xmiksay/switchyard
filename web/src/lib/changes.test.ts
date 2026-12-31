@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChangeEntry, ChangeSetView } from "@/api";
+import type { ChangeEntry } from "@/api";
 import { accessChange, changeSetFacets, objectRoute, runnerLabel, splitEntries, toolsDelta } from "./changes";
 import { facetViews } from "./listFilter";
 
@@ -84,23 +84,14 @@ describe("accessChange", () => {
 });
 
 describe("changeSetFacets", () => {
-  const sets: ChangeSetView[] = [
-    {
-      set_hash: "1",
-      entries: [
-        { ...entry("crm", "modified"), kind: "service", author: "u1" },
-        { ...entry("crm-obo", "repinned"), kind: "instance", author: "u1" },
-      ],
-    },
-    { set_hash: "2", entries: [{ ...entry("gh", "created"), author: null, plugin: { slug: "github", version: "1.2.0" } }] },
-  ];
   const facets = changeSetFacets((id) => `user ${id}`);
-  const options = (key: string) => facetViews(facets, sets, { q: "", selected: {}, tagMode: "any" }).find((f) => f.key === key)!.options.map((o) => o.label);
+  const open = { author: [{ value: "u1", count: 2 }, { value: "none", count: 1 }], plugin: [{ value: "github", count: 1 }] };
+  const options = (key: string) => facetViews(facets, [], { q: "", selected: {}, tagMode: "any" }, open).find((f) => f.key === key)!.options.map((o) => o.label);
 
-  it("offers every object kind and change, and the shown sets' authors and plugins", () => {
+  it("offers the contract's object kinds and changes, and the server's authors and plugins", () => {
     expect(options("kind")).toContain("external_app");
     expect(options("change")).toEqual(["created", "modified", "deleted", "repinned"]);
-    expect(options("author")).toEqual(["none", "user u1"]);
-    expect(options("plugin")).toEqual(["github", "none"]);
+    expect(options("author")).toEqual(["user u1", "none"]);
+    expect(options("plugin")).toEqual(["github"]);
   });
 });

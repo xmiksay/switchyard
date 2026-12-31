@@ -16,6 +16,7 @@ import { formatDateTime } from "@/lib/format";
 const session = useSessionStore();
 const { filter, rows } = useListFilter((p, o) => changesApi.page(p, o), {
   facets: changeSetFacets((id) => updatedByLabel(session.me, { updated_by: id })),
+  facetRead: changesApi.facet,
 });
 </script>
 

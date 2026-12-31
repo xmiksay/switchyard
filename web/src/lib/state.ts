@@ -4,6 +4,7 @@ import { ApiError } from "@/api";
 import type { MeView, StateAddr, StateEntry, StatePartitionView } from "@/api";
 import { parse } from "yaml";
 import type { SortSpec } from "./listSort";
+import { listSort } from "./listMeta";
 import { hasUnsafeInteger, integerBeyond64, prettyJsonSource } from "./rawJson";
 import { formatStructured, parseStructured, structuredError } from "./structured";
 
@@ -106,13 +107,9 @@ export function choiceTtl(c: TtlChoice): { ttl: number | null } | { error: strin
   return "error" in r ? r : { ttl: r.ms };
 }
 
-/** The listing's sort (`docs/lists.md`), in the route query through `useListSort`: `namespace`
- * (then key) ascending is the default. */
-export const STATE_SORT: SortSpec<"namespace" | "key" | "updated_at" | "expires_at" | "version"> = {
-  sorts: ["namespace", "key", "updated_at", "expires_at", "version"],
-  sort: "namespace",
-  order: "asc",
-};
+/** The listing's sort from its contract (`lib/listMeta`), in the route query through
+ * `useListSort`: `namespace` (then key) ascending is the default. */
+export const STATE_SORT: SortSpec<string> = listSort("state");
 
 /** A sort field as the sort bar reads it. */
 export function stateSortLabel(sort: string): string {

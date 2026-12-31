@@ -7,6 +7,7 @@
 //! |---|---|---|
 //! | `POST` | `/api/v1/{endpoint}/{tool}?wait=<s>` | runs the tool: `200` with the result, or `202` + `Location` once `wait` passes |
 //! | `GET` | `/api/v1/runs` | the runs the caller may read, under the list contract (#79, `runs_list.rs`) |
+//! | `GET` | `/api/v1/facets/runs/{field}` | the run list's `endpoint` facet values (#80) |
 //! | `GET` | `/api/v1/runs/{id}` | the run, its children |
 //! | `GET` | `/api/v1/runs/{id}/events` | SSE: `call`, `child`, `done` |
 //! | `POST` | `/api/v1/runs/{id}/cancel` | its initiator or an admin, `202` |
@@ -50,6 +51,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         // Another method on a known path still authenticates first: `401` before anything.
         .route("/v1/runs", get(runs_list::list).fallback(fallback))
+        .route(
+            "/v1/facets/{list}/{field}",
+            get(runs_list::facets).fallback(fallback),
+        )
         .route("/v1/runs/{id}", get(runs::get_run).fallback(fallback))
         .route("/v1/runs/{id}/events", get(runs::events).fallback(fallback))
         .route(

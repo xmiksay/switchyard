@@ -330,6 +330,10 @@ go through `versioning::content::same_content`, which ignores a pre-#53 version'
 `api::list_page`; `/api`, `/api/v1`, MCP `*.list`): `q`, `tag` + `tag_mode=any|all`, `scope`,
 `version`, the SPA's #53 field facets, `sort`/`order`, `offset`/`limit` (50, ≤ 500) →
 `{items, total, offset, limit}`, applied after visibility only — [`lists.md`](../docs/lists.md).
+An open-valued facet's values with counts (#80, `api::list_facets`): `GET /api/facets/{list}/{field}`,
+`/api/v1/facets/runs/{field}`, MCP `list.facets` — the list's own parameters, its own filter left
+out, top 100. The specs are the one source of the SPA's enums: `web/src/api/listMeta.json`, kept
+equal by `api::list_meta`'s test (`LIST_META=overwrite make test-unit` regenerates it).
 `GET /api/v1/runs` (#79) is `/api/runs`'s query for a bearer (`api::runs_query::visible_runs`,
 the same `run_visibility`), its items the v1 run summary; what the caller may not see is `404`
 as everywhere in v1, and the list adds the #64 `400` for a malformed query.
@@ -435,7 +439,7 @@ deployment manifests live here.
 - **The migrations are a squashed baseline** (`m0001_identity`, `m0002_definitions`,
   `m0003_endpoints`, `m0004_runs_state`, `m0005_versions`, `m0006_triggers`, `m0007_commands`, `m0008_runners`, `m0009_agents`) that the phases may still edit (an existing dev
   database needs `make db-reset`); append-only applies from the first switchyard release.
-  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from`, #52 `m0018_declared_access`, #51 `m0019_run_inputs`, #53 `m0020_tag_store` + `m0021_tag_plugins_vars`, #73 `m0022_oauth_code_family`, #66 `m0023_oauth_tokens_user_family`, #81 `m0024_state_changes`, #67 `m0025_error_indexes`, #85 `m0026_orphan_state_layers`, #76 `m0027_oauth_tokens_family`, #88 `m0028_error_failed_at` + `m0029_runner_refused_protocol` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
+  Fáze 8 added `m0010_agent_sessions`, Fáze 9 `m0011_k8s`, Fáze 10 `m0012_script_output_schema` and Fáze 11 `m0013_script_output_schema_required` + `m0014_oauth_consent_resource` + `m0015_oauth_consent_per_resource`, Fáze 12 `m0016_scope_vars` + `m0017_vars_replace_env_from`, #52 `m0018_declared_access`, #51 `m0019_run_inputs`, #53 `m0020_tag_store` + `m0021_tag_plugins_vars`, #73 `m0022_oauth_code_family`, #66 `m0023_oauth_tokens_user_family`, #81 `m0024_state_changes`, #67 `m0025_error_indexes`, #85 `m0026_orphan_state_layers`, #76 `m0027_oauth_tokens_family`, #88 `m0028_error_failed_at` + `m0029_runner_refused_protocol`, #80 `m0030_run_visibility_indexes` on top instead of editing it (`make migrate` suffices, but a dev database from before Fáze 11 holds scripts and script versions without a schema — `make db-reset`).
 - **`ON DELETE RESTRICT` is SQLSTATE 23001**, which `DbErr::sql_err` does not classify; deletes
   that can hit one go through `store::in_use_err`, so the caller gets a 4xx naming what is in use.
 - **Instance writes are `pub(crate)`** (I5); a test creates an authorization-less one with the

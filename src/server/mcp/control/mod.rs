@@ -44,6 +44,7 @@ mod agents;
 mod api_calls;
 mod commands;
 mod endpoints;
+mod facets;
 mod instances;
 mod instructions;
 mod registry;
@@ -175,6 +176,9 @@ async fn dispatch(
         return Some(o);
     }
     if let Some(o) = script_state::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = facets::dispatch(state, caller, name, &args).await {
         return Some(o);
     }
     runs::dispatch(state, caller, name, args).await

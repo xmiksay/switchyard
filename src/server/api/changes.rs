@@ -150,14 +150,23 @@ async fn list(
     caller: Caller,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Page<SetView>>, ApiError> {
-    ensure_member(&caller)?;
     let q = ListQuery::from_raw(&SetView::SPEC, raw.as_deref())?;
+    Ok(Json(list_as(&state, &caller, &q).await?))
+}
+
+/// The pending change sets under the list contract: every member reads them.
+pub(super) async fn list_as(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<SetView>, ApiError> {
+    ensure_member(caller)?;
     let sets = versioning::change_sets(&state.stores())
         .await
         .map_err(ApiError::from_store)?;
-    let plugins = plugins(&state).await?;
+    let plugins = plugins(state).await?;
     let views = sets.iter().map(|s| set_view(s, false, &plugins)).collect();
-    Ok(Json(apply(&q, views)))
+    Ok(apply(q, views))
 }
 
 async fn load(state: &AppState, version_id: Uuid) -> Result<ChangeSet, ApiError> {

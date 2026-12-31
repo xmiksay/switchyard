@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { applyFilter, facetViews, fromQuery, isActive, pageFromQuery, terms, toggled, toParams, toQuery, wantsFacets, withOffset } from "./listFilter";
+import {
+  applyFilter,
+  facetParams,
+  facetViews,
+  fromQuery,
+  isActive,
+  onlyTextChanged,
+  pageFromQuery,
+  SMALL_LIST,
+  terms,
+  toggled,
+  toParams,
+  toQuery,
+  wantsFacets,
+  withOffset,
+} from "./listFilter";
 import type { FacetDef, FilterState } from "./listFilter";
 
 interface Row {
@@ -59,15 +74,38 @@ describe("facetViews", () => {
     expect(tag.options).toEqual([]);
     expect(scope.options.map((o) => o.value)).toEqual(["space", "personal"]);
   });
+  it("offers an open facet's values from the server, most frequent first with counts, plus the selected ones", () => {
+    const model: FacetDef<Row> = { key: "model", label: "model", open: true };
+    const counted = { model: [{ value: "opus", count: 12 }, { value: "haiku", count: 3 }] };
+    const [view] = facetViews([model], rows, st("", { model: ["gone"] }), counted);
+    expect(view.options.map((o) => [o.value, o.count, o.selected])).toEqual([
+      ["opus", 12, false],
+      ["haiku", 3, false],
+      ["gone", undefined, true],
+    ]);
+    // Before its values arrive it offers only what is selected — never the shown page's values.
+    expect(facetViews([model], rows, st(""))[0].options).toEqual([]);
+  });
 });
 
 describe("thresholds and state", () => {
-  it("wants facets for a long list or many values", () => {
-    const few = facetViews(defs, rows, st(""));
-    expect(wantsFacets(rows.length, few)).toBe(false);
-    expect(wantsFacets(13, few)).toBe(true);
-    const many = [{ ...few[0], options: Array.from({ length: 9 }, (_, i) => ({ value: `${i}`, label: `${i}`, selected: false })) }];
-    expect(wantsFacets(3, many)).toBe(true);
+  it("shows chips only for a small list: its unfiltered total fits one page and at most SMALL_LIST rows", () => {
+    expect(wantsFacets(SMALL_LIST, 50)).toBe(false);
+    expect(wantsFacets(SMALL_LIST + 1, 50)).toBe(true);
+    expect(wantsFacets(15, 10)).toBe(true);
+    expect(wantsFacets(0, 50)).toBe(false);
+    expect(wantsFacets(null, 50)).toBe(true);
+  });
+  it("asks for an open facet's values without its own filter, the window or the sort", () => {
+    const p = { q: "x", model: ["opus"], mode: ["session"], offset: "50", limit: "20", sort: "slug", order: "desc" };
+    expect(facetParams(p, "model")).toEqual({ q: "x", mode: ["session"] });
+    expect(facetParams({ tag: ["a"], tag_mode: "all", scope: ["space"] }, "tag")).toEqual({ scope: ["space"] });
+  });
+  it("treats a search on page 2+ as typing: only the text and the dropped offset changed", () => {
+    expect(onlyTextChanged({ q: "ab" }, { q: "a", offset: "50" })).toBe(true);
+    expect(onlyTextChanged({ q: "ab" }, { q: "a" })).toBe(true);
+    expect(onlyTextChanged({ q: "a", offset: "50" }, { q: "a" })).toBe(false);
+    expect(onlyTextChanged({ q: "ab", scope: ["space"] }, { q: "a" })).toBe(false);
   });
   it("toggles a value and knows when a filter is active", () => {
     const s1 = toggled({}, "tag", "crm");

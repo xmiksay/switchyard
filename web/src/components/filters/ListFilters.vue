@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A list's filters and pages (#53, #64), driven by `useListFilter`: a search box plus facets, the
-// server's total and prev/next. A short list shows each facet's values as one row of chips; a long
-// one (`wantsFacets`) a faceted panel. The state is the route query, so this component holds only
+// server's total and prev/next. A small list shows each facet's values as one row of chips; a
+// longer one (`wantsFacets`) a faceted panel. An open facet's value shows how many rows carry it. The state is the route query, so this component holds only
 // the box being typed in. It also owns the list's states: a spinner and an error until the first
 // page arrives, the `empty` slot when the unfiltered list has no row, and "nothing matches" when
 // the filter leaves none; the default slot is the page's rows. Once loaded, the filter bar stays
@@ -86,6 +86,7 @@ const pageButton = "border border-border-strong px-2 py-1 uppercase disabled:opa
             >
               <TagChip v-if="f.tags && tags.bySlug.get(o.value)" :tag="tags.bySlug.get(o.value)!" />
               <template v-else>{{ o.label }}</template>
+              <span v-if="o.count !== undefined" class="facet-count text-ink-faint">{{ o.count }}</span>
             </button>
           </div>
         </template>
@@ -114,6 +115,7 @@ const pageButton = "border border-border-strong px-2 py-1 uppercase disabled:opa
                 <input type="checkbox" class="h-3.5 w-3.5 accent-read" :checked="o.selected" @change="filter.toggle(f.key, o.value)" />
                 <TagChip v-if="f.tags && tags.bySlug.get(o.value)" :tag="tags.bySlug.get(o.value)!" />
                 <span v-else class="truncate text-ink-dim">{{ o.label }}</span>
+                <span v-if="o.count !== undefined" class="facet-count ml-auto text-ink-faint">{{ o.count }}</span>
               </label>
             </li>
           </ul>

@@ -12,7 +12,7 @@ import EmptyState from "@/components/EmptyState.vue";
 import type { Column } from "@/lib/table";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter } from "@/composables/useListFilter";
-import { enumFacet, fieldFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import { dangerButtonClass } from "@/lib/formStyle";
 
 const grants = useGrantsStore();
@@ -30,10 +30,8 @@ async function revoke(id: string): Promise<void> {
 const clientName = (g: GrantView) => g.client_name ?? "unknown client";
 // `kind=mcp` is fixed: the server's only grant kind, and the one this page lists.
 const { filter, rows } = useListFilter((p, o) => grantsApi.mcp.page(p, o), {
-  facets: [
-    fieldFacet<GrantView>("client", "client", clientName),
-    enumFacet<GrantView>("refreshed", "refreshed", ["refreshed", "never"]),
-  ],
+  facets: [listFacet("grants", "client"), listFacet("grants", "refreshed")],
+  facetRead: grantsApi.mcp.facet,
 });
 
 const columns: Column[] = [

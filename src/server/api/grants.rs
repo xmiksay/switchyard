@@ -41,6 +41,15 @@ async fn list(
 ) -> Result<Json<Page<GrantView>>, ApiError> {
     // `kind` takes only `mcp`, the one kind listed (anything else is `400`).
     let q = ListQuery::from_raw(&GrantView::SPEC, raw.as_deref())?;
+    Ok(Json(list_as(&state, &caller, &q).await?))
+}
+
+/// The caller's own MCP grants under the list contract.
+pub(super) async fn list_as(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+) -> Result<Page<GrantView>, ApiError> {
     let kind = "mcp";
     let stores = state.stores();
     let mut out = Vec::new();
@@ -67,7 +76,7 @@ async fn list(
             last_refreshed_at: g.last_refreshed_at,
         });
     }
-    Ok(Json(apply(&q, out)))
+    Ok(apply(q, out))
 }
 
 async fn revoke(

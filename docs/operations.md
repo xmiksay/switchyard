@@ -350,3 +350,12 @@ dávkách celých rodin (`OauthStore::purge_dead_families`), takže velký backl
 dlouhou transakci, jen první průchod potrvá déle. Hned po upgradu také skončí MCP granty, jejichž
 rodina je za absolutní životností 30 dní, i když klient přestal obnovovat a refresh řádek by
 ještě platil; klient se přihlásí znovu.
+
+## 17. Upgrade na indexy viditelnosti běhů (#80)
+
+**Migrace m0030 staví dva částečné indexy nad `runs` obyčejně, ne `CONCURRENTLY`**
+(`ix_runs_agent_owner_created_at`, `ix_runs_initiator_token_created_at`): po dobu stavby jsou
+zápisy běhů zablokované, platí totéž co pro m0025 — na velké tabulce `runs` krátká pauza,
+upgraduj mimo špičku. Indexy drží jen řádky s `agent_owner_id` / `initiator_token_id`, takže
+stavba čte celou tabulku, ale zapisuje málo. Díky nim seznam běhů a jeho `total` pro člena
+i space token čtou indexy místo celé tabulky; `total` zůstává přesný `COUNT(*)`.

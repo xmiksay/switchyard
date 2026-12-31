@@ -1,7 +1,8 @@
 // Presentation helpers for the approval screen.
-import type { Access, ChangeEntry, ChangeSetView } from "@/api";
+import type { Access, ChangeEntry } from "@/api";
 import { declaredAccess } from "@/lib/tone";
 import type { FacetDef } from "@/lib/listFilter";
+import { listFacet } from "@/lib/facets";
 
 /** The entries with a change of their own, and the ones only re-pinned by the cascade (T14). */
 export function splitEntries(entries: ChangeEntry[]): { changed: ChangeEntry[]; repinned: ChangeEntry[] } {
@@ -84,36 +85,16 @@ function isObject(v: unknown): v is { access?: Access } {
   return typeof v === "object" && v !== null;
 }
 
-const uniq = (xs: readonly string[]): string[] => [...new Set(xs)];
-
-/** The object kinds a change set may hold. */
-export const OBJECT_KINDS: readonly ChangeEntry["kind"][] = [
-  "service",
-  "instance",
-  "authorization",
-  "external_app",
-  "script",
-  "command",
-  "endpoint",
-  "agent",
-  "skill",
-];
-
 /**
  * The Changes list's facets (#53), over whole sets — the server matches a set when any of its
- * entries carries a value. `kind` and `change` are fixed; `author` (a user id; `authorLabel`
- * reads it: "you", a short id) and `plugin` are offered from the shown sets.
+ * entries carries a value. `kind` and `change` are its contract's enums; `author` (a user id;
+ * `authorLabel` reads it: "you", a short id) and `plugin` are open (the facet route, #80).
  */
-export function changeSetFacets(authorLabel: (id: string) => string): FacetDef<ChangeSetView>[] {
+export function changeSetFacets(authorLabel: (id: string) => string): FacetDef<unknown>[] {
   return [
-    { key: "kind", label: "kind", options: () => OBJECT_KINDS },
-    { key: "change", label: "change", options: () => ["created", "modified", "deleted", "repinned"] },
-    {
-      key: "author",
-      label: "author",
-      values: (s) => uniq(s.entries.map((e) => e.author ?? "none")),
-      valueLabel: (a) => (a === "none" ? a : authorLabel(a)),
-    },
-    { key: "plugin", label: "plugin", values: (s) => uniq(s.entries.map((e) => e.plugin?.slug ?? "none")) },
+    listFacet("changes", "kind"),
+    listFacet("changes", "change"),
+    listFacet("changes", "author", "author", (a) => (a === "none" ? a : authorLabel(a))),
+    listFacet("changes", "plugin"),
   ];
 }

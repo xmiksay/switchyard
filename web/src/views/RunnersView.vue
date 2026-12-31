@@ -11,7 +11,7 @@ import { useSessionStore } from "@/stores/session";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { enumFacet, scopeFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import EmptyState from "@/components/EmptyState.vue";
@@ -39,9 +39,9 @@ function runnerState(r: RunnerView): string {
 const { filter, rows } = useListFilter((p, o) => runnersApi.page(p, o), {
   facets: [
     useTagFacet<RunnerView>(),
-    scopeFacet<RunnerView>(),
-    enumFacet<RunnerView>("kind", "kind", ["daemon", "k8s"]),
-    enumFacet<RunnerView>("state", "state", ["online", "offline", "revoked"]),
+    listFacet("runners", "scope"),
+    listFacet("runners", "kind"),
+    listFacet("runners", "state"),
   ],
 });
 

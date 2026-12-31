@@ -5,11 +5,14 @@ contract for the admin API (`/api/*`), the endpoint API (`/api/v1/*`) and the MC
 plane's `*.list` tools. The SPA's #53 URL keys are the parameter names, so a list's URL query
 can be passed through as is.
 
-Code: `server::api::list_query` (the contract: `ListSpec`, `ListQuery`, `Page`),
+Code: `server::api::list_query` (the contract: `ListSpec`, `Facet`, `ListQuery`, `Page`),
 `server::api::list_page` (applying it: the `Listed` trait, `apply`, the SQL tag filter),
-`server::api::list_specs` / `list_specs_ops` (what each list accepts),
-`store::TagStore::keys_tagged`, `store::RunStore::{list, count}`; MCP:
-`server::mcp::control::support::{list_schema, list_args}`.
+what each list accepts: `server::api::list_specs` (definitions), `list_specs_ops` (triggers,
+runners, tokens, variables), `list_specs_meta` (plugins, tags, MCP grants, change sets),
+`runs_query::SPEC`, `script_state_views` and `errors_view`; facet values
+`server::api::list_facets` (#80); the contract as data `server::api::list_meta` (#80);
+`store::TagStore::keys_tagged`, `store::RunStore::{list, count, endpoint_counts}`; MCP:
+`server::mcp::control::support::{list_schema, list_args}`, `server::mcp::control::facets`.
 
 ## Parameters
 
@@ -43,8 +46,9 @@ a tool error (`isError: true`) with the same message.
 {"items": [ … ], "total": 123, "offset": 0, "limit": 50}
 ```
 
-`items` is one page; `total` counts every row matching the filter that the caller may read — no
-per-facet counts. The same envelope on every paged `/api` list, every `/api/v1` list and every
+`items` is one page; `total` counts every row matching the filter that the caller may read
+(always exact: a `COUNT(*)` for the run log, #80). Per-value counts of an open-valued facet are
+a separate request, [Facet values](#facet-values-80). The same envelope on every paged `/api` list, every `/api/v1` list and every
 MCP `*.list` result. **Breaking change (#64):** these lists answered a bare array before
 (`GET /api/runs` and `run.list` included).
 
@@ -68,7 +72,12 @@ or `q` matches it.
 ## Where it runs
 
 - **SQL**: the run log — filter, `ORDER BY created_at, id`, `OFFSET`/`LIMIT` and a `COUNT(*)`
-  under the same `WHERE`, the visibility predicate included (`store::run_list`). The **tag
+  under the same `WHERE`, the visibility predicate included (`store::run_list`). Every arm of
+  a member's or a space token's visibility predicate has an index (`owner_id`,
+  `initiator_user_id`, and m0030's `agent_owner_id` and `initiator_token_id`, #80), so the
+  planner ORs them (`BitmapOr`) instead of scanning the table; an `admin`'s total is a count
+  of the whole table. The arms of claims (`endpoint.<slug>.review` through
+  `review_lineage`, `agent.<slug>.read|write`, trigger reviews) are not indexed. The **tag
   filter** of every taggable list (`TagStore::keys_tagged`: `GROUP BY object_key HAVING
   count(DISTINCT slug) >= 1 | n`). A row's `tags` are read for the page's rows only.
 - **In memory, after visibility**: text, facets, sort and window of every other list
@@ -107,8 +116,12 @@ Sort fields marked *default* (with the default order).
 | broken state (`/api/errors/state`, #67) — `tag` per object kind | kind, name, code, message | `kind` (endpoint\|command\|agent\|instance\|hook\|schedule\|runner\|script\|service\|api_call\|skill), `scope`, `code` (plan_failed\|service_deleted\|trigger_problems\|offline\|token_expired\|pack_rule\|protocol_refused\|check_failed) | `kind` *asc* (then name), `name`, `since` |
 | failures (`/api/errors/events`, #67) — no `tag`; one `UNION ALL` paged in SQL; a run's `code`/`message` is its run-level `errors[]` entry (no `index`: its own failure, a cancel, the watchdog), else its first item's — a call the script tolerated (`api_try`) is never the cause of a run that failed for its own reason; a session started by a test (or under one) stays a test however it is continued (not listed) | a run's endpoint, target, tool, status and error kinds/messages; a firing's schedule, status, error; a delivery's hook, status, error, event type, delivery id | `kind` (run\|firing\|delivery), `scope`, `status` (failed\|timed_out\|interrupted\|expired\|refused\|missed), `target` — the badge kind an event counts on (endpoint\|script\|command\|agent\|instance\|hook\|schedule\|runner\|service\|api_call\|skill; a run by its `target_kind`, `api_call` and nested `endpoint` → endpoint; a firing → schedule; a delivery → hook; instance, runner, service, api_call and skill match none) | `at` *desc* — when it failed: a run's `finished_at` (else `created_at`), a delivery's `finished_at` (else `received_at`), a firing's `fired_at` (#88) |
 
-A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes any value;
-`none` matches a row without one.
+A facet over a free value (`service`, `method`, `authorization`, `model`, `timezone`,
+`client`, `author`, `plugin`, `namespace`, the run log's `endpoint`) takes any value; where a
+row may have none (`service`, `authorization`, `author`, `plugin`), `none` matches a row
+without one. The run log's `endpoint` is a slug (a malformed one is `400`); a run without an
+endpoint (a trigger's, an agent's) matches no value. Script state's `partition` is no facet of a
+row: it picks the rows first.
 
 ## `/api/v1` (#79)
 
@@ -123,7 +136,59 @@ detail. A refusal for something the caller may not see is `404 {"error": "not_fo
 everywhere in `/api/v1`; the list adds the contract's `400 {"error": "…"}` for a malformed
 query. `scope=personal` from a caller without a person (a space token) matches nothing. Every endpoint's OpenAPI (`/api/v1/{endpoint}/openapi.json`)
 documents the path: its query parameters generated from the `SPEC` (`api::v1::openapi_list`)
-and the `RunPage` envelope over `RunSummary`.
+and the `RunPage` envelope over `RunSummary`. `GET /api/v1/facets/runs/endpoint` is its
+`endpoint` facet's values over the same rows ([Facet values](#facet-values-80)).
+
+## Facet values (#80)
+
+An open-valued facet (a free value, above) offers the values the **whole list** holds, not only
+the shown page's:
+
+| Surface | Request |
+|---|---|
+| `/api` (session) | `GET /api/facets/{list}/{field}?<the list's own parameters>` |
+| `/api/v1` (bearer) | `GET /api/v1/facets/runs/{field}?…` — `runs` is the one list `/api/v1` has |
+| MCP control plane | `list.facets` `{list, field, …the list's own *.list arguments}` — `agents`, `api_calls`, `instances`, `runs`, `state` |
+
+`{list}` is the list's `/api` path: `agents` (`model`), `api_calls` (`service`, `method`),
+`instances` (`service`, `authorization`), `schedules` (`timezone`), `grants` (`client`),
+`changes` (`author`, `plugin`), `state` (`namespace`; `partition` picks the partition as on the
+list), `runs` (`endpoint`). The other parameters are exactly the list's and validated the same
+way; the values are counted over the rows the list would answer — **after its visibility rule
+and every other filter** (`q`, `tag`, the other facets) — with the facet's **own** filter left
+out, so a filter offers its alternatives; `sort`, `order`, `offset` and `limit` are accepted and
+ignored. A row counts once per value it carries (a change set whose entries share an author
+counts once).
+
+```json
+{"field": "model", "values": [{"value": "opus", "count": 12}, {"value": "none", "count": 1}], "truncated": false}
+```
+
+The **100** most frequent values, ties by value ascending; `truncated` says more exist. An
+unknown `{list}` is `404 {"error": "…"}` (`/api/v1`: `404 {"error": "not_found"}`); a `{field}`
+that is not one of the list's open-valued facets (an enum facet's values are in the
+[contract data](#the-contract-as-data-80)) or a malformed parameter is the contract's
+`400 {"error": "…"}` (MCP: a tool error). In-memory lists count the rows their own caller
+function composes; the run log groups in SQL under its list's `WHERE`
+(`RunStore::endpoint_counts`). Like the lists, a value only another user's personal object
+carries never shows, and the `/api` route is session-only (`/api/v1` bearer-only). The SPA reads
+an open facet's values in the same load as the page, only when its own request moved (not on
+paging or sorting) and again on every refresh ([`web.md`](web.md)).
+
+## The contract as data (#80)
+
+`web/src/api/listMeta.json` is every list's contract rendered from the server's `ListSpec`s
+(`server::api::list_meta`): per list (by its `/api` path) `tags`, `text`, `facets` (each key's
+enum values, `null` for a free value), `open_facets` (the fields of
+[Facet values](#facet-values-80)), `sorts`, `default_sort`, `default_order`; plus
+`default_limit`, `max_limit` and `facet_top`. Key-sorted, so it diffs stably. The SPA imports
+it instead of repeating the enums; there is no runtime route. A unit test
+(`list_meta::tests::the_spa_list_meta_matches_the_list_specs`, part of `make test-unit`) fails
+when the file and the specs drift; after a deliberate change regenerate it with
+
+```sh
+LIST_META=overwrite make test-unit
+```
 
 ## Not paged
 

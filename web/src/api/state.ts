@@ -6,8 +6,8 @@
 import { api, RawJson } from "./client";
 import type { ReadOpts, WithSource } from "./client";
 import { jsonMember } from "@/lib/rawJson";
-import { readPage } from "./pages";
-import type { ListParams, Page } from "./pages";
+import { readFacet, readPage } from "./pages";
+import type { FacetValues, ListParams, Page } from "./pages";
 import type { ObjectKind } from "./changes";
 
 export type StateMode = "value" | "hash";
@@ -92,6 +92,8 @@ export const stateApi = {
   partitions: (opts?: ReadOpts): Promise<StatePartitions> => api.get("/api/state/partitions", opts),
   page: (partition: string, params: ListParams, opts?: ReadOpts): Promise<Page<StateKeyView>> =>
     readPage<StateKeyView>("/api/state", { ...params, partition }, opts),
+  facet: (partition: string, field: string, params: ListParams, opts?: ReadOpts): Promise<FacetValues> =>
+    readFacet("state", field, { ...params, partition }, opts),
   get: (a: StateAddr, opts?: ReadOpts): Promise<StateEntry> => api.withSource<StateEntry>("GET", entryPath(a), undefined, opts).then(withValueJson),
   set: (a: StateAddr, body: StateSetBody): Promise<StateEntry> =>
     api.withSource<StateEntry>("PUT", entryPath(a), setPayload(body)).then(withValueJson),

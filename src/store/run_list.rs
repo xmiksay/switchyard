@@ -2,6 +2,7 @@
 //! limit and the total all happen in SQL, under one `WHERE` — the caller's run visibility
 //! included, so the total never counts a run the caller cannot read.
 
+use sea_orm::sea_query::{Expr, Order};
 use sea_orm::{
     ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     Select,
@@ -73,5 +74,34 @@ impl RunStore {
             .count(&self.db)
             .await
             .map_err(db_err("run::count"))
+    }
+
+    /// The endpoints of the runs [`Self::count`] counts, each with its count: the most runs
+    /// first, then by slug, at most `limit` (the run log's `endpoint` facet values, #80). A run
+    /// with no endpoint (a trigger's, an agent's) names none, so it is left out.
+    pub async fn endpoint_counts(
+        &self,
+        visibility: &RunVisibility,
+        filter: &RunFilter,
+        limit: u64,
+    ) -> Result<Vec<(String, u64)>, StoreError> {
+        let n = Expr::col(runs::Column::Id).count();
+        let rows: Vec<(String, i64)> = filtered(visibility, filter)
+            .filter(runs::Column::EndpointSlug.is_not_null())
+            .select_only()
+            .column(runs::Column::EndpointSlug)
+            .column_as(n.clone(), "n")
+            .group_by(runs::Column::EndpointSlug)
+            .order_by(n, Order::Desc)
+            .order_by_asc(runs::Column::EndpointSlug)
+            .limit(limit)
+            .into_tuple()
+            .all(&self.db)
+            .await
+            .map_err(db_err("run::endpoint_counts"))?;
+        Ok(rows
+            .into_iter()
+            .map(|(slug, n)| (slug, u64::try_from(n).unwrap_or_default()))
+            .collect())
     }
 }

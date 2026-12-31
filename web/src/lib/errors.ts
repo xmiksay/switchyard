@@ -10,36 +10,10 @@ import type {
   ErrorKindCount,
   ErrorStateCode,
   ErrorStateItem,
-  ErrorStateKind,
 } from "@/api";
 import type { SortSpec } from "./listSort";
+import { listSort } from "./listMeta";
 import type { Tone } from "./tone";
-
-export const STATE_KINDS: readonly ErrorStateKind[] = [
-  "endpoint",
-  "command",
-  "agent",
-  "instance",
-  "hook",
-  "schedule",
-  "runner",
-  "script",
-  "service",
-  "api_call",
-  "skill",
-];
-export const STATE_CODES: readonly ErrorStateCode[] = [
-  "plan_failed",
-  "service_deleted",
-  "trigger_problems",
-  "offline",
-  "token_expired",
-  "pack_rule",
-  "protocol_refused",
-  "check_failed",
-];
-export const EVENT_KINDS: readonly ErrorEventKind[] = ["run", "firing", "delivery"];
-export const EVENT_STATUSES: readonly ErrorEventStatus[] = ["failed", "timed_out", "interrupted", "expired", "refused", "missed"];
 
 /** The kinds a nav badge counts on, in `GET /api/errors/count`'s `kinds`. */
 export const BADGE_KINDS: readonly ErrorBadgeKind[] = [
@@ -97,9 +71,10 @@ export const EVENT_KIND_LABELS: Record<ErrorEventKind, string> = {
   delivery: "hook delivery",
 };
 
-/** `docs/lists.md`: state sorts by kind (then name) ascending, events by `at` newest first. */
-export const STATE_SORT: SortSpec<"kind" | "name" | "since"> = { sorts: ["kind", "name", "since"], sort: "kind", order: "asc" };
-export const EVENTS_SORT: SortSpec<"at"> = { sorts: ["at"], sort: "at", order: "desc" };
+/** The lists' sorts from their contract (`lib/listMeta`): state by kind (then name) ascending,
+ * events by `at` newest first. */
+export const STATE_SORT: SortSpec<string> = listSort("errors/state");
+export const EVENTS_SORT: SortSpec<string> = listSort("errors/events");
 
 /** An offline runner may just be stopped and a failed check is retried by the next read;
  * everything else is broken. */

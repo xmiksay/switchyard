@@ -13,18 +13,18 @@ import ScopeBadge from "@/components/ScopeBadge.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { useListFilter } from "@/composables/useListFilter";
 import { useListSort } from "@/composables/useListSort";
-import { enumFacet, scopeFacet } from "@/lib/facets";
+import { enumFacet, listFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
-import { EVENT_KIND_LABELS, EVENT_KINDS, EVENT_STATUSES, EVENT_TARGETS, EVENTS_SORT, eventContext, eventLinks, eventTone } from "@/lib/errors";
+import { EVENT_KIND_LABELS, EVENT_TARGETS, EVENTS_SORT, eventContext, eventLinks, eventTone } from "@/lib/errors";
 import type { Column } from "@/lib/table";
 
 const { sorting, set: setSort } = useListSort(EVENTS_SORT);
 const { filter, rows } = useListFilter((p, o) => errorsApi.events(p, o), {
   facets: [
-    enumFacet<ErrorEventItem>("kind", "kind", EVENT_KINDS, (k) => EVENT_KIND_LABELS[k as ErrorEventItem["kind"]]),
+    listFacet("errors/events", "kind", "kind", (k) => EVENT_KIND_LABELS[k as ErrorEventItem["kind"]] ?? k),
     enumFacet<ErrorEventItem>("target", "target", EVENT_TARGETS),
-    scopeFacet<ErrorEventItem>(),
-    enumFacet<ErrorEventItem>("status", "status", EVENT_STATUSES),
+    listFacet("errors/events", "scope"),
+    listFacet("errors/events", "status"),
   ],
   params: () => sorting.value.params,
 });

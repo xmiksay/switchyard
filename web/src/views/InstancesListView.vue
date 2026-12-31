@@ -3,10 +3,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { onMounted } from "vue";
-import { useServicesStore } from "@/stores/services";
-import { useAuthorizationsStore } from "@/stores/authorizations";
-import { enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -15,19 +12,17 @@ import type { Column } from "@/lib/table";
 import { instancesApi, type InstanceView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
-// The service and authorization facets offer every one (cached lists), not only this page's.
-const services = useServicesStore();
-const authorizations = useAuthorizationsStore();
-onMounted(() => {
-  services.fetchList();
-  authorizations.fetchList();
-});
-
+// `service` (`broken` for a deleted one) and `authorization` (`none`) are open-valued: the values
+// the whole list carries (#80).
 const { filter, rows } = useListFilter((p, o) => instancesApi.page(p, o), {
-  facets: [useTagFacet<InstanceView>(), scopeFacet<InstanceView>(), versionFacet<InstanceView>(), 
-    enumFacet<InstanceView>("service", "service", () => [...services.items.map((s) => s.slug), "broken"]),
-    enumFacet<InstanceView>("authorization", "authorization", () => [...authorizations.items.map((a) => a.slug), "none"]),
+  facets: [
+    useTagFacet<InstanceView>(),
+    listFacet("instances", "scope"),
+    listFacet("instances", "version"),
+    listFacet("instances", "service"),
+    listFacet("instances", "authorization"),
   ],
+  facetRead: instancesApi.facet,
 });
 
 const columns: Column[] = [

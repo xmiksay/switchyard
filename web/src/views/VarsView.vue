@@ -10,7 +10,7 @@ import { useSessionStore } from "@/stores/session";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { scopeFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import EmptyState from "@/components/EmptyState.vue";
@@ -33,7 +33,7 @@ const busy = ref<string | null>(null);
 const saved = ref<{ name: string; scope: ScopeKind; warnings: string[] } | null>(null);
 
 const { filter, rows } = useListFilter((p, o) => varsApi.page(p, o), {
-  facets: [useTagFacet<VarView>(), scopeFacet<VarView>()],
+  facets: [useTagFacet<VarView>(), listFacet("vars", "scope")],
 });
 
 function mayWrite(v: VarView): boolean {

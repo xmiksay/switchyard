@@ -7,7 +7,7 @@ import type { Tag } from "@/api";
 import { useTagsStore } from "@/stores/tags";
 import { useSessionStore } from "@/stores/session";
 import { useListFilter } from "@/composables/useListFilter";
-import { enumFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import DataTable from "@/components/DataTable.vue";
@@ -31,7 +31,7 @@ const deleting = ref<string | null>(null);
 
 // The page of the list; the store (every tag, for chips and pickers) does the writes.
 const { filter, rows } = useListFilter((p, o) => tagsApi.page(p, o), {
-  facets: [enumFacet<Tag>("colour", "colour", ["own", "default"])],
+  facets: [listFacet("tags", "colour")],
 });
 
 const columns = computed<Column[]>(() => [

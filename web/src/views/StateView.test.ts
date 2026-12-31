@@ -32,6 +32,7 @@ const row: StateKeyView = {
 async function mountView(url: string) {
   vi.spyOn(stateApi, "partitions").mockResolvedValue(parts);
   const page = vi.spyOn(stateApi, "page").mockResolvedValue({ items: [row], total: 1, offset: 0, limit: 50 });
+  vi.spyOn(stateApi, "facet").mockResolvedValue({ field: "namespace", values: [{ value: row.namespace, count: 1 }], truncated: false });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -50,7 +51,7 @@ describe("StateView", () => {
 
   it("sends the URL's partition, filter, sort and page to the server", async () => {
     const { page } = await mountView("/state?partition=draft:v1&q=cur&namespace=crm&origin=inherited&sort=updated_at&order=desc&offset=50");
-    expect(page).toHaveBeenLastCalledWith(
+    expect(page).toHaveBeenCalledWith(
       "draft:v1",
       { q: "cur", namespace: ["crm"], origin: ["inherited"], offset: "50", sort: "updated_at", order: "desc" },
       expect.anything(),

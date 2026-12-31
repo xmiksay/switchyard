@@ -5,8 +5,7 @@ import { schedulesApi, type ScheduleView } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { enumFacet, fieldFacet } from "@/lib/facets";
-import { TRIGGER_STATES } from "@/lib/triggers";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
@@ -16,7 +15,8 @@ import { formatDateTime } from "@/lib/format";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => schedulesApi.page(p, o), {
-  facets: [useTagFacet<ScheduleView>(), enumFacet<ScheduleView>("state", "state", TRIGGER_STATES), fieldFacet<ScheduleView>("timezone", "time zone", (r) => r.timezone)],
+  facets: [useTagFacet<ScheduleView>(), listFacet("schedules", "state"), listFacet("schedules", "timezone", "time zone")],
+  facetRead: schedulesApi.facet,
 });
 
 const columns: Column[] = [

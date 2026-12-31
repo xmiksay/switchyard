@@ -35,6 +35,9 @@ pub(crate) enum Order {
 pub(crate) struct Facet {
     pub key: &'static str,
     pub values: Option<&'static [&'static str]>,
+    /// Picks the rows before the filter (script state's `partition`) — no value of a row, so
+    /// it has no facet values (`list_facets`).
+    pub picks: bool,
 }
 
 impl Facet {
@@ -42,11 +45,29 @@ impl Facet {
         Self {
             key,
             values: Some(values),
+            picks: false,
         }
     }
 
     pub(crate) const fn free(key: &'static str) -> Self {
-        Self { key, values: None }
+        Self {
+            key,
+            values: None,
+            picks: false,
+        }
+    }
+
+    pub(crate) const fn picker(key: &'static str) -> Self {
+        Self {
+            key,
+            values: None,
+            picks: true,
+        }
+    }
+
+    /// An open-valued facet of a row: any value, offered by `list_facets`.
+    pub(crate) const fn is_open(&self) -> bool {
+        self.values.is_none() && !self.picks
     }
 }
 

@@ -2,7 +2,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { ACCESS, enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -14,7 +14,7 @@ import { endpointsApi, type EndpointView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => endpointsApi.page(p, o), {
-  facets: [useTagFacet<EndpointView>(), scopeFacet<EndpointView>(), versionFacet<EndpointView>(), enumFacet<EndpointView>("enabled", "enabled", ["enabled", "disabled"]), enumFacet<EndpointView>("ceiling", "write ceiling", ACCESS)],
+  facets: [useTagFacet<EndpointView>(), listFacet("endpoints", "scope"), listFacet("endpoints", "version"), listFacet("endpoints", "enabled"), listFacet("endpoints", "ceiling", "write ceiling")],
 });
 
 const columns: Column[] = [

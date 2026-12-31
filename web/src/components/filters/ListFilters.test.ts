@@ -5,10 +5,10 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { tagsApi } from "@/api";
-import type { ListParams, Page, ReadOpts, Tag } from "@/api";
+import type { FacetRead, ListParams, Page, ReadOpts, Tag } from "@/api";
 import { TYPING_DEBOUNCE_MS, useListFilter, useTagFacet } from "@/composables/useListFilter";
 import { enumFacet } from "@/lib/facets";
-import { invalidateLists, resetFreshness } from "@/lib/freshness";
+import { invalidateLists, MIN_RETURN_AGE_MS, resetFreshness } from "@/lib/freshness";
 import ListFilters from "./ListFilters.vue";
 
 interface Row {
@@ -41,12 +41,15 @@ function server(rows: Row[]): Read {
   };
 }
 
-function harness(read: Read, prefix?: string) {
+/** With `facetRead`, the list also has the open facet `model`. */
+function harness(read: Read, prefix?: string, facetRead?: FacetRead) {
   return defineComponent({
     setup() {
+      const model = { key: "model", label: "model", open: true };
       const { filter, rows } = useListFilter(read, {
-        facets: [useTagFacet<Row>(), enumFacet<Row>("kind", "kind", ["x", "y"])],
+        facets: [useTagFacet<Row>(), enumFacet<Row>("kind", "kind", ["x", "y"]), ...(facetRead ? [model] : [])],
         prefix,
+        facetRead,
       });
       return () =>
         h(
@@ -61,9 +64,9 @@ function harness(read: Read, prefix?: string) {
   });
 }
 
-async function mountWith(read: Read, url = "/list", prefix?: string) {
+async function mountWith(read: Read, url = "/list", prefix?: string, facetRead?: FacetRead) {
   vi.spyOn(tagsApi, "list").mockResolvedValue(TAGS);
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/list", component: harness(read, prefix) }] });
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/list", component: harness(read, prefix, facetRead) }] });
   await router.push(url);
   const wrapper = mount({ template: "<RouterView />" }, { global: { plugins: [createPinia(), router] } });
   await flushPromises();
@@ -184,5 +187,80 @@ describe("ListFilters", () => {
     await flushPromises();
     expect(read).toHaveBeenCalledTimes(5);
     expect(read).toHaveBeenLastCalledWith({ kind: ["x"] }, { background: true });
+  });
+});
+
+describe("ListFilters (#80)", () => {
+  const many = (n: number, x: number) => Array.from({ length: n }, (_, i) => ({ slug: `r${i}`, kind: i < x ? "x" : "y", tags: [] }));
+  const facetRead = () => vi.fn<FacetRead>(async (field) => ({ field, values: [{ value: "opus", count: 7 }], truncated: false }));
+
+  it("offers an open facet's values from the facet route, asking again only when its request moves", async () => {
+    const values = facetRead();
+    const { wrapper, router } = await mountWith(vi.fn(server(many(120, 60))), "/list", undefined, values);
+    expect(values).toHaveBeenCalledTimes(1);
+    expect(values).toHaveBeenLastCalledWith("model", {}, { background: false });
+    const model = wrapper.findAll("fieldset")[2]!;
+    expect(model.text()).toContain("opus");
+    expect(model.find(".facet-count").text()).toBe("7");
+
+    // Paging and picking the facet's own value leave its request as it was.
+    await button(wrapper, "next").trigger("click");
+    await flushPromises();
+    await model.find("input[type=checkbox]").setValue(true);
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ model: "opus" });
+    expect(values).toHaveBeenCalledTimes(1);
+
+    // Another facet narrows it: asked again, without its own filter.
+    await wrapper.findAll("fieldset")[1]!.find("input[type=checkbox]").setValue(true);
+    await flushPromises();
+    expect(values).toHaveBeenLastCalledWith("model", { kind: ["x"] }, { background: false });
+
+    // A write may have moved the counts: asked again in the background.
+    invalidateLists();
+    await flushPromises();
+    expect(values).toHaveBeenLastCalledWith("model", { kind: ["x"] }, { background: true });
+  });
+
+  it("re-reads on the tab's return only when the page is older than MIN_RETURN_AGE_MS, keeping page and filter", async () => {
+    const read = vi.fn(server(many(120, 60)));
+    await mountWith(read, "/list?kind=y&offset=50");
+    const calls = read.mock.calls.length;
+    invalidateLists("return");
+    expect(read).toHaveBeenCalledTimes(calls);
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + MIN_RETURN_AGE_MS);
+    invalidateLists("return");
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(calls + 1);
+    expect(read).toHaveBeenCalledWith({ kind: ["y"], offset: "50" }, { background: true });
+  });
+
+  it("waits for the typing to pause on page 2+ too, and a new search starts at the first page", async () => {
+    const read = vi.fn(server(many(120, 60)));
+    const { wrapper, router } = await mountWith(read, "/list?offset=50");
+    expect(read).toHaveBeenCalledTimes(1);
+    await wrapper.find("input[type=search]").setValue("r1");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ q: "r1" });
+    expect(read).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, TYPING_DEBOUNCE_MS + 50));
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenLastCalledWith({ q: "r1" }, { background: false });
+  });
+
+  it("shows chips for a small list and the panel for a longer one, by the unfiltered total", async () => {
+    // Filtered to 5 of 30: still the panel — the layout follows the list, not the match.
+    const long = vi.fn(server(many(30, 5)));
+    const a = await mountWith(long, "/list?kind=x");
+    expect(long).toHaveBeenCalledWith({ limit: "0" }, { background: false });
+    expect(a.wrapper.findAll("fieldset")).toHaveLength(2);
+    a.wrapper.unmount();
+
+    const small = vi.fn(server(many(20, 5)));
+    const b = await mountWith(small, "/list?kind=x");
+    expect(b.wrapper.findAll("fieldset")).toHaveLength(0);
+    expect(b.wrapper.find("[role=group][aria-label=kind]").exists()).toBe(true);
   });
 });

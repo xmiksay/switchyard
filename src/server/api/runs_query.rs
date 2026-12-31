@@ -111,3 +111,23 @@ pub(crate) async fn visible_runs(
         .map_err(ApiError::from_store)?;
     Ok((runs, total))
 }
+
+/// The `endpoint` facet's values (#80): the endpoints of the runs `caller` may read that `q`
+/// keeps, each with its count, at most `limit` — the same `WHERE` as [`visible_runs`].
+pub(crate) async fn endpoint_counts(
+    state: &AppState,
+    caller: &Caller,
+    q: &ListQuery,
+    limit: u64,
+) -> Result<Vec<(String, u64)>, ApiError> {
+    let Some(filter) = run_filter(caller, q)? else {
+        return Ok(Vec::new());
+    };
+    let visibility = super::access::run_visibility(caller);
+    state
+        .stores()
+        .run()
+        .endpoint_counts(&visibility, &filter, limit)
+        .await
+        .map_err(ApiError::from_store)
+}

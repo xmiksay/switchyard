@@ -2,7 +2,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { ACCESS, enumFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -14,7 +14,7 @@ import { scriptsApi, type ScriptView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => scriptsApi.page(p, o), {
-  facets: [useTagFacet<ScriptView>(), scopeFacet<ScriptView>(), versionFacet<ScriptView>(), enumFacet<ScriptView>("access", "access", ACCESS)],
+  facets: [useTagFacet<ScriptView>(), listFacet("scripts", "scope"), listFacet("scripts", "version"), listFacet("scripts", "access")],
 });
 
 const columns: Column[] = [

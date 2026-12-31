@@ -1,0 +1,637 @@
+{
+  "default_limit": 50,
+  "facet_top": 100,
+  "lists": {
+    "agents": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "mode": [
+          "oneshot",
+          "session"
+        ],
+        "model": null,
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [
+        "model"
+      ],
+      "sorts": [
+        "slug",
+        "scope",
+        "model"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "api_calls": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "access": [
+          "read",
+          "write"
+        ],
+        "method": null,
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "service": null,
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [
+        "service",
+        "method"
+      ],
+      "sorts": [
+        "slug",
+        "scope",
+        "service"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "authorizations": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "kind": [
+          "delegated",
+          "app",
+          "token"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "status": [
+          "active",
+          "expired",
+          "revoked"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "scope",
+        "kind",
+        "expires_at"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "changes": {
+      "default_order": "desc",
+      "default_sort": "updated_at",
+      "facets": {
+        "author": null,
+        "change": [
+          "created",
+          "modified",
+          "deleted",
+          "repinned"
+        ],
+        "kind": [
+          "external_app",
+          "authorization",
+          "service",
+          "instance",
+          "skill",
+          "command",
+          "agent",
+          "script",
+          "endpoint"
+        ],
+        "plugin": null
+      },
+      "open_facets": [
+        "author",
+        "plugin"
+      ],
+      "sorts": [
+        "updated_at"
+      ],
+      "tags": false,
+      "text": true
+    },
+    "commands": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "access": [
+          "read",
+          "write"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "scope"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "endpoints": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "ceiling": [
+          "read",
+          "write"
+        ],
+        "enabled": [
+          "enabled",
+          "disabled"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "scope"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "errors/events": {
+      "default_order": "desc",
+      "default_sort": "at",
+      "facets": {
+        "kind": [
+          "run",
+          "firing",
+          "delivery"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "status": [
+          "failed",
+          "timed_out",
+          "interrupted",
+          "expired",
+          "refused",
+          "missed"
+        ],
+        "target": [
+          "endpoint",
+          "script",
+          "command",
+          "agent",
+          "instance",
+          "hook",
+          "schedule",
+          "runner",
+          "service",
+          "api_call",
+          "skill"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "at"
+      ],
+      "tags": false,
+      "text": true
+    },
+    "errors/state": {
+      "default_order": "asc",
+      "default_sort": "kind",
+      "facets": {
+        "code": [
+          "plan_failed",
+          "service_deleted",
+          "trigger_problems",
+          "offline",
+          "token_expired",
+          "pack_rule",
+          "protocol_refused",
+          "check_failed"
+        ],
+        "kind": [
+          "endpoint",
+          "command",
+          "agent",
+          "instance",
+          "hook",
+          "schedule",
+          "runner",
+          "script",
+          "service",
+          "api_call",
+          "skill"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "kind",
+        "name",
+        "since"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "external_apps": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "client_auth": [
+          "secret",
+          "federated"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "scope",
+        "issuer"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "grants": {
+      "default_order": "desc",
+      "default_sort": "created_at",
+      "facets": {
+        "client": null,
+        "kind": [
+          "mcp"
+        ],
+        "refreshed": [
+          "refreshed",
+          "never"
+        ]
+      },
+      "open_facets": [
+        "client"
+      ],
+      "sorts": [
+        "created_at",
+        "last_refreshed_at",
+        "client"
+      ],
+      "tags": false,
+      "text": true
+    },
+    "hooks": {
+      "default_order": "asc",
+      "default_sort": "slug",
+      "facets": {
+        "state": [
+          "enabled",
+          "disabled",
+          "broken"
+        ],
+        "verify": [
+          "hmac",
+          "token"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "created_at",
+        "updated_at"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "instances": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "authorization": null,
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "service": null,
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [
+        "service",
+        "authorization"
+      ],
+      "sorts": [
+        "slug",
+        "scope",
+        "service"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "plugins": {
+      "default_order": "asc",
+      "default_sort": "slug",
+      "facets": {
+        "installed": [
+          "installed",
+          "not installed"
+        ],
+        "pending": [
+          "pending",
+          "none"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "runners": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "kind": [
+          "daemon",
+          "k8s"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "state": [
+          "online",
+          "offline",
+          "revoked"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "name",
+        "scope",
+        "last_seen_at"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "runs": {
+      "default_order": "desc",
+      "default_sort": "created_at",
+      "facets": {
+        "endpoint": null,
+        "outcome": [
+          "ok",
+          "partial",
+          "error",
+          "denied",
+          "budget_exceeded",
+          "timeout"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "status": [
+          "queued",
+          "dispatched",
+          "running",
+          "succeeded",
+          "failed",
+          "timed_out",
+          "cancelled",
+          "interrupted",
+          "expired"
+        ]
+      },
+      "open_facets": [
+        "endpoint"
+      ],
+      "sorts": [
+        "created_at"
+      ],
+      "tags": false,
+      "text": false
+    },
+    "schedules": {
+      "default_order": "asc",
+      "default_sort": "slug",
+      "facets": {
+        "state": [
+          "enabled",
+          "disabled",
+          "broken"
+        ],
+        "timezone": null
+      },
+      "open_facets": [
+        "timezone"
+      ],
+      "sorts": [
+        "slug",
+        "next_run_at",
+        "created_at",
+        "updated_at"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "scripts": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "access": [
+          "read",
+          "write"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "scope"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "services": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "scope"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "skills": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "version": [
+          "pending",
+          "approved"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "scope"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "state": {
+      "default_order": "asc",
+      "default_sort": "namespace",
+      "facets": {
+        "mode": [
+          "value",
+          "hash"
+        ],
+        "namespace": null,
+        "origin": [
+          "own",
+          "inherited"
+        ],
+        "partition": null
+      },
+      "open_facets": [
+        "namespace"
+      ],
+      "sorts": [
+        "namespace",
+        "key",
+        "updated_at",
+        "expires_at",
+        "version"
+      ],
+      "tags": false,
+      "text": true
+    },
+    "tags": {
+      "default_order": "asc",
+      "default_sort": "slug",
+      "facets": {
+        "colour": [
+          "own",
+          "default"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "slug",
+        "name"
+      ],
+      "tags": false,
+      "text": true
+    },
+    "tokens": {
+      "default_order": "desc",
+      "default_sort": "created_at",
+      "facets": {
+        "reach": [
+          "control plane",
+          "tools only"
+        ],
+        "scope": [
+          "space",
+          "personal"
+        ],
+        "state": [
+          "live",
+          "expired",
+          "revoked"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "label",
+        "created_at",
+        "expires_at",
+        "last_used_at"
+      ],
+      "tags": true,
+      "text": true
+    },
+    "vars": {
+      "default_order": "asc",
+      "default_sort": "scope",
+      "facets": {
+        "scope": [
+          "space",
+          "personal"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "name",
+        "scope",
+        "updated_at"
+      ],
+      "tags": true,
+      "text": true
+    }
+  },
+  "max_limit": 500
+}

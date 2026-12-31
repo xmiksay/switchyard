@@ -4,7 +4,7 @@
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { enumFacet, fieldFacet, scopeFacet, versionFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import ScopeBadge from "@/components/ScopeBadge.vue";
@@ -14,7 +14,8 @@ import { agentsApi, type AgentView } from "@/api";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => agentsApi.page(p, o), {
-  facets: [useTagFacet<AgentView>(), scopeFacet<AgentView>(), versionFacet<AgentView>(), enumFacet<AgentView>("mode", "mode", ["oneshot", "session"]), fieldFacet<AgentView>("model", "model", (r) => r.model)],
+  facets: [useTagFacet<AgentView>(), listFacet("agents", "scope"), listFacet("agents", "version"), listFacet("agents", "mode"), listFacet("agents", "model")],
+  facetRead: agentsApi.facet,
 });
 
 const columns: Column[] = [

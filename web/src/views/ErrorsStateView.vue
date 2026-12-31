@@ -15,18 +15,18 @@ import StatusPill from "@/components/StatusPill.vue";
 import TagChips from "@/components/tags/TagChips.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
 import { useListSort } from "@/composables/useListSort";
-import { enumFacet, scopeFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
-import { CODE_LABELS, codeTone, STATE_CODES, STATE_KINDS, STATE_SORT, stateLink } from "@/lib/errors";
+import { CODE_LABELS, codeTone, STATE_SORT, stateLink } from "@/lib/errors";
 import type { Column } from "@/lib/table";
 
 const { sorting, set: setSort } = useListSort(STATE_SORT);
 const { filter, rows } = useListFilter((p, o) => errorsApi.state(p, o), {
   facets: [
     useTagFacet<ErrorStateItem>(),
-    enumFacet<ErrorStateItem>("kind", "kind", STATE_KINDS),
-    scopeFacet<ErrorStateItem>(),
-    enumFacet<ErrorStateItem>("code", "problem", STATE_CODES, (c) => CODE_LABELS[c as ErrorStateItem["code"]]),
+    listFacet("errors/state", "kind"),
+    listFacet("errors/state", "scope"),
+    listFacet("errors/state", "code", "problem", (c) => CODE_LABELS[c as ErrorStateItem["code"]] ?? c),
   ],
   params: () => sorting.value.params,
 });

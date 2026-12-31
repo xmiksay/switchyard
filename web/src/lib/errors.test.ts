@@ -11,10 +11,13 @@ import {
   eventLinks,
   EVENT_TARGETS,
   noErrors,
-  STATE_CODES,
   stateLink,
-  STATE_KINDS,
 } from "./errors";
+import { listEnum } from "./listMeta";
+
+// The server's contract (`api/listMeta.json`): every value it may send has a label and a link.
+const STATE_CODES = (listEnum("errors/state", "code") ?? []) as ErrorStateItem["code"][];
+const STATE_KINDS = (listEnum("errors/state", "kind") ?? []) as ErrorStateItem["kind"][];
 
 const state = (kind: ErrorStateItem["kind"]): ErrorStateItem => ({
   kind,

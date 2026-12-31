@@ -224,7 +224,7 @@ impl Listed for StateKeyView {
         text: true,
         // `partition` picks the rows before the filter; it is no facet of a row.
         facets: &[
-            Facet::free("partition"),
+            Facet::picker("partition"),
             Facet::free("namespace"),
             Facet::of("mode", &["value", "hash"]),
             Facet::of("origin", &["own", "inherited"]),

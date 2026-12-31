@@ -1,8 +1,11 @@
-// The facets most lists share (#53): tag, scope and version state. A list adds its own beside
-// them: `enumFacet` for a fixed set of values (access, kind, state, a cached list's slugs),
-// `fieldFacet` for an open one offered from the shown rows (model, time zone, client, …).
+// The facets of a list (#53, #80). A server list declares each one in its contract
+// (`lib/listMeta`): `listFacet` offers an enum's values from there, and an open-valued one (model,
+// time zone, client, author, …) the values the facet route counts across the whole list
+// (`useListFilter`). `tagFacet` is the tag store's; `enumFacet` and `fieldFacet` serve the lists
+// the server does not describe (the expiring report, filtered here).
 import type { ScopeFields, Tag } from "@/api";
 import type { FacetDef } from "./listFilter";
+import { listEnum, type FacetKey, type ListName } from "./listMeta";
 
 /** Every tag the store holds; an unknown slug is hidden everywhere, filters included. */
 export function tagFacet<T extends { tags?: readonly string[] }>(
@@ -19,16 +22,19 @@ export function tagFacet<T extends { tags?: readonly string[] }>(
   };
 }
 
+/** Facet `key` of `list` as its contract declares it: an enum offers its values, an open one is
+ * `open` (its values come from the facet route). */
+export function listFacet<L extends ListName>(list: L, key: FacetKey<L>, label: string = key, valueLabel?: (value: string) => string): FacetDef<unknown> {
+  const values = listEnum(list, key);
+  return values ? { key, label, options: () => values, valueLabel } : { key, label, open: true, valueLabel };
+}
+
+/** The expiring report's scope (a client-side list, not in the contract). */
 export function scopeFacet<T extends { scope: ScopeFields["scope"] }>(): FacetDef<T> {
   return { key: "scope", label: "scope", options: () => ["space", "personal"], values: (r) => [r.scope] };
 }
 
-/** Space objects only: `pending` (a draft awaits approval) or `approved`. */
-export function versionFacet<T extends ScopeFields>(): FacetDef<T> {
-  return { key: "version", label: "version", options: () => ["pending", "approved"] };
-}
-
-/** A facet over a fixed set of values (or a cached list's, read when the filter renders). */
+/** A facet over a fixed set of values. */
 export function enumFacet<T>(
   key: string,
   label: string,
@@ -38,10 +44,7 @@ export function enumFacet<T>(
   return { key, label, options: typeof options === "function" ? options : () => options, valueLabel };
 }
 
-/** A facet over one field's value (`null`/`undefined`/`""` → `none`), offered from the rows. */
+/** A client-side facet over one field's value (`null`/`undefined`/`""` → `none`), offered from the rows. */
 export function fieldFacet<T>(key: string, label: string, value: (row: T) => string | null | undefined): FacetDef<T> {
   return { key, label, values: (r) => [value(r) || "none"] };
 }
-
-/** A script's, command's or api_call's declared access (#52). */
-export const ACCESS = ["read", "write"] as const;

@@ -10,7 +10,7 @@ import ListSort from "@/components/filters/ListSort.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import { useListFilter } from "@/composables/useListFilter";
 import { useListSort } from "@/composables/useListSort";
-import { enumFacet, fieldFacet } from "@/lib/facets";
+import { listFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
 import { relativeExpiry } from "@/lib/expiring";
 import { entryRoute, STATE_SORT, stateSortLabel } from "@/lib/state";
@@ -19,13 +19,10 @@ import type { Column } from "@/lib/table";
 const props = defineProps<{ partition: string; draft: boolean }>();
 const { sorting, set: setSort } = useListSort(STATE_SORT);
 
-const facets = [
-  fieldFacet<StateKeyView>("namespace", "namespace", (r) => r.namespace),
-  enumFacet<StateKeyView>("mode", "mode", ["value", "hash"]),
-  ...(props.draft ? [enumFacet<StateKeyView>("origin", "origin", ["own", "inherited"])] : []),
-];
+const facets = [listFacet("state", "namespace"), listFacet("state", "mode"), ...(props.draft ? [listFacet("state", "origin")] : [])];
 const { filter, rows } = useListFilter((p, o) => stateApi.page(props.partition, p, o), {
   facets,
+  facetRead: (field, p, o) => stateApi.facet(props.partition, field, p, o),
   params: () => sorting.value.params,
 });
 

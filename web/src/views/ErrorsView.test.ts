@@ -93,7 +93,9 @@ describe("Errors › state", () => {
 
   it("sends the URL's filter, sort and page to the server", async () => {
     const { stateRead } = await mountAt("/errors/state?q=boom&tag=prod&tag=dev&tag_mode=all&kind=hook&scope=space&code=offline&sort=since&order=desc&offset=50");
-    expect(stateRead).toHaveBeenLastCalledWith(
+    // Filtered from the start: the unfiltered total (`limit=0`) is read beside the page (#80).
+    expect(stateRead).toHaveBeenCalledWith({ limit: "0" }, expect.anything());
+    expect(stateRead).toHaveBeenCalledWith(
       { q: "boom", tag: ["prod", "dev"], tag_mode: "all", kind: ["hook"], scope: ["space"], code: ["offline"], sort: "since", order: "desc", offset: "50" },
       expect.anything(),
     );
@@ -133,9 +135,8 @@ describe("Errors › state", () => {
 
   it("navigates on a facet and a new sort, and reloads with them", async () => {
     const { w, router, stateRead } = await mountAt("/errors/state?offset=50", [broken("hook", "gh")]);
-    // Eleven kinds and eight codes: the facets show as checkbox panels, not chips.
-    const box = w.findAll("label").find((l) => l.text() === "trigger problems")!;
-    await box.find("input").setValue(true);
+    // A small list (#80, its unfiltered total fits one page and 20 rows): the facets are chips.
+    await w.findAll("button").find((b) => b.text() === "trigger problems")!.trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ code: "trigger_problems" });
     expect(stateRead).toHaveBeenLastCalledWith({ code: ["trigger_problems"] }, expect.anything());
@@ -168,7 +169,7 @@ describe("Errors › events", () => {
 
   it("sends the URL's filter and page, never a tag", async () => {
     const { eventsRead } = await mountAt("/errors/events?q=sync&tag=prod&kind=run&kind=firing&target=script&target=hook&scope=personal&status=missed&order=asc&offset=50");
-    expect(eventsRead).toHaveBeenLastCalledWith(
+    expect(eventsRead).toHaveBeenCalledWith(
       { q: "sync", kind: ["run", "firing"], target: ["script", "hook"], scope: ["personal"], status: ["missed"], order: "asc", offset: "50" },
       expect.anything(),
     );

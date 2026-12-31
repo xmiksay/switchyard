@@ -4,18 +4,10 @@
 // at its default is left out. Unknown or malformed values read as the default.
 import type { RunStatus } from "@/api";
 import type { Query, QueryValue } from "./listFilter";
+import { listEnum } from "./listMeta";
 
-export const RUN_STATUSES: readonly RunStatus[] = [
-  "queued",
-  "dispatched",
-  "running",
-  "succeeded",
-  "failed",
-  "timed_out",
-  "cancelled",
-  "interrupted",
-  "expired",
-];
+/** The run statuses the list filters by (its contract, `lib/listMeta`). */
+export const RUN_STATUSES = (listEnum("runs", "status") ?? []) as readonly RunStatus[];
 
 export interface RunsFilter {
   endpoint: string;

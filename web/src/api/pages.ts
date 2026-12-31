@@ -3,6 +3,7 @@
 // needs every row pages through with the largest page (`readAll`).
 import { api } from "./client";
 import type { ReadOpts } from "./client";
+import meta from "./listMeta.json";
 
 export interface Page<T> {
   items: T[];
@@ -15,9 +16,26 @@ export interface Page<T> {
 /** A list's query parameters; a key repeats per value (`tag=a&tag=b`). */
 export type ListParams = Record<string, string | readonly string[] | undefined>;
 
-/** The server's page size when `limit` is left out, and its cap. */
-export const DEFAULT_LIMIT = 50;
-export const MAX_LIMIT = 500;
+/** The server's page size when `limit` is left out, and its cap (`listMeta.json`, #80). */
+export const DEFAULT_LIMIT: number = meta.default_limit;
+export const MAX_LIMIT: number = meta.max_limit;
+
+/** One value of an open-valued facet and how many rows of the whole list carry it (#80). */
+export interface FacetCount {
+  value: string;
+  count: number;
+}
+
+/** `GET /api/facets/{list}/{field}`: the most frequent values, `truncated` when more exist. */
+export interface FacetValues {
+  field: string;
+  values: FacetCount[];
+  truncated: boolean;
+}
+
+/** Reads one open facet's values over a list query (the facet's own filter, the sort and the
+ * window are ignored by the server). */
+export type FacetRead = (field: string, params: ListParams, opts?: ReadOpts) => Promise<FacetValues>;
 
 /** `path` with `params` appended (empty values left out). */
 export function withParams(path: string, params: ListParams): string {
@@ -44,10 +62,18 @@ export async function readAll<T>(path: string, params: ListParams = {}, opts?: R
   }
 }
 
-/** The two reads of one list route: `list` (every row, for caches) and `page` (one page). */
+/** The values of `field` across the list at `/api/{list}` under `params` (#80). */
+export function readFacet(list: string, field: string, params: ListParams = {}, opts?: ReadOpts): Promise<FacetValues> {
+  return api.get<FacetValues>(withParams(`/api/facets/${list}/${encodeURIComponent(field)}`, params), opts);
+}
+
+/** The reads of one list route: `list` (every row, for caches), `page` (one page) and `facet`
+ * (an open facet's values; only lists with one answer it). */
 export function listing<T>(path: string, fixed: ListParams = {}) {
+  const name = path.replace(/^\/api\//, "");
   return {
     list: (opts?: ReadOpts): Promise<T[]> => readAll<T>(path, fixed, opts),
     page: (params: ListParams, opts?: ReadOpts): Promise<Page<T>> => readPage<T>(path, { ...params, ...fixed }, opts),
+    facet: (field: string, params: ListParams, opts?: ReadOpts): Promise<FacetValues> => readFacet(name, field, { ...params, ...fixed }, opts),
   };
 }

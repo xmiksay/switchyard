@@ -5,8 +5,7 @@ import { hooksApi, type HookView } from "@/api";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
 import { useListFilter, useTagFacet } from "@/composables/useListFilter";
-import { enumFacet } from "@/lib/facets";
-import { TRIGGER_STATES } from "@/lib/triggers";
+import { listFacet } from "@/lib/facets";
 import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import StatusPill from "@/components/StatusPill.vue";
@@ -15,7 +14,7 @@ import type { Column } from "@/lib/table";
 import { writeButtonClass } from "@/lib/formStyle";
 
 const { filter, rows } = useListFilter((p, o) => hooksApi.page(p, o), {
-  facets: [useTagFacet<HookView>(), enumFacet<HookView>("state", "state", TRIGGER_STATES), enumFacet<HookView>("verify", "verify", ["hmac", "token"])],
+  facets: [useTagFacet<HookView>(), listFacet("hooks", "state"), listFacet("hooks", "verify")],
 });
 
 const columns: Column[] = [
