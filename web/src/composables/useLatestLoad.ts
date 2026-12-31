@@ -5,7 +5,7 @@
 // (for the new filter) is the one applied. `reload` (a write elsewhere moved the server) is quiet
 // too, but never lost: while a load is in flight, it runs once that load is done, since the
 // load's answer may predate the write. `returned` is the tab's return for a paged list: a quiet
-// load unless the last read settled — a failed one too — less than `MIN_RETURN_AGE_MS` ago (#47's
+// load unless the last applied read settled — a failed one too — less than `MIN_RETURN_AGE_MS` ago (#47's
 // rule, #80); the load reads the current filter and page, so both stay.
 import { ref } from "vue";
 import { errorMessage, type ReadOpts } from "@/api";
@@ -34,12 +34,7 @@ export function useLatestLoad<T>(read: (opts: ReadOpts) => Promise<T>, apply: (v
       error.value = null;
     }
     try {
-      let value: T;
-      try {
-        value = await read({ background: quiet });
-      } finally {
-        settledAt = Date.now();
-      }
+      const value = await read({ background: quiet });
       if (seq !== latest) return;
       apply(value);
       error.value = null;
@@ -48,7 +43,10 @@ export function useLatestLoad<T>(read: (opts: ReadOpts) => Promise<T>, apply: (v
       error.value = errorMessage(e);
       opts.onError?.(e);
     } finally {
+      // Only the latest load's answer is what the list shows: a superseded one finishing late
+      // does not make it fresh.
       if (seq === latest) {
+        settledAt = Date.now();
         loading.value = false;
         if (reloadAfter) {
           reloadAfter = false;

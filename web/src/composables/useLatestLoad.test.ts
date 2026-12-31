@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MIN_RETURN_AGE_MS } from "@/lib/freshness";
 import { useLatestLoad } from "./useLatestLoad";
 
 /** A read whose answers the test releases one by one. */
@@ -47,5 +48,32 @@ describe("useLatestLoad", () => {
     g.pending[1]!.reject(new Error("offline"));
     await loud;
     expect(error.value).not.toBeNull();
+  });
+
+  describe("the tab's return", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("counts only the latest load as fresh, not a superseded one finishing late", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const g = gated();
+      const { load, returned } = useLatestLoad(g.read, () => {});
+      const old = load();
+      const latest = load();
+      g.pending[1]!.resolve("new");
+      await latest;
+      vi.setSystemTime(MIN_RETURN_AGE_MS * 2);
+      g.pending[0]!.resolve("stale");
+      await old;
+      vi.setSystemTime(MIN_RETURN_AGE_MS * 2 + 1);
+      returned();
+      expect(g.pending).toHaveLength(3);
+      // That return's load is the latest: just settled, the next return reads nothing.
+      g.pending[2]!.resolve("fresh");
+      await Promise.resolve();
+      await Promise.resolve();
+      returned();
+      expect(g.pending).toHaveLength(3);
+    });
   });
 });

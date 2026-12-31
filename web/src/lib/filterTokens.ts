@@ -101,7 +101,8 @@ export interface Editing {
 
 /** What the bar offers for the draft: the facet keys its last word starts (free text), else the
  * key's values containing what was typed (case-insensitive, value or label) and not already a
- * token — an open facet also the typed value itself, first, when no offered value is exactly it. */
+ * token — an open facet also the typed value itself, last (Enter takes the first matching value),
+ * when no offered value is exactly it and, for a `slug` facet, it is a slug. */
 export function suggest(draft: Draft, facets: readonly BarFacet[], tokens: readonly FilterToken[], editing: Editing | null = null): Suggestion[] {
   if (draft.key === null) {
     const word = draft.word.toLowerCase();
@@ -117,10 +118,15 @@ export function suggest(draft: Draft, facets: readonly BarFacet[], tokens: reado
     .filter((o) => !taken.has(o.value) && (o.value.toLowerCase().includes(needle) || o.label.toLowerCase().includes(needle)))
     .map((o) => ({ kind: "value", key: facet.key, value: o.value, label: o.label, count: o.count }));
   const exact = facet.options.some((o) => o.value === typed);
-  if (facet.open && typed && !exact && !taken.has(typed) && !editing?.pristine) {
-    values.unshift({ kind: "value", key: facet.key, value: typed, label: typed, free: true });
+  if (facet.open && typed && !exact && !taken.has(typed) && !editing?.pristine && (!facet.slug || isSlug(typed))) {
+    values.push({ kind: "value", key: facet.key, value: typed, label: typed, free: true });
   }
   return values;
+}
+
+/** The server's slug shape (`model::Slug`): `[a-z0-9_-]{1,64}`. */
+export function isSlug(value: string): boolean {
+  return /^[a-z0-9_-]{1,64}$/.test(value);
 }
 
 /** The tokens after picking `pick`: the edited token replaced in place, else `pick` appended; an

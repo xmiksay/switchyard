@@ -55,6 +55,12 @@ export function useFilterBar(filter: () => ListFilter) {
     } else active.value = first?.kind === "value" ? 0 : -1;
   }
 
+  // Options move under the active one too (an open facet's values arrive, a refresh answers
+  // fewer): out of range, or a value list with none active (it reset while empty), starts again.
+  watch(options, (next) => {
+    if (active.value >= next.length || (active.value < 0 && next[0]?.kind === "value")) resetActive();
+  });
+
   function input(value: string): void {
     text.value = value;
     open.value = true;
@@ -73,11 +79,13 @@ export function useFilterBar(filter: () => ListFilter) {
     if (o.kind === "key") {
       text.value = withKey(text.value, o.key);
       open.value = true;
+      // The half-typed word that became the key is no longer part of the search.
+      if (!editing.value && filter().text) filter().setQ(draft.value.q);
       resetActive();
       return;
     }
     const at = editing.value?.index ?? null;
-    const q = editing.value ? editing.value.stash : draft.value.q;
+    const q = editing.value ? parseText(editing.value.stash, keys.value).q : draft.value.q;
     filter().apply(withToken(tokens.value, { key: o.key, value: o.value }, facets.value, at), q.trim());
     editing.value = null;
     text.value = filter().text ? q : "";
@@ -122,7 +130,7 @@ export function useFilterBar(filter: () => ListFilter) {
       const o = open.value ? options.value[active.value] : undefined;
       if (o) pick(o);
     } else if (e.key === "Escape") {
-      if (!editing.value && !open.value) return;
+      if (!editing.value && !expanded.value) return;
       cancel();
     } else if (e.key === "Backspace" && text.value === "" && !editing.value && tokens.value.length) {
       remove(tokens.value.length - 1);

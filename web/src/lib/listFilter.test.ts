@@ -114,6 +114,8 @@ describe("URL query", () => {
       st("crm", { tag: ["a", "b"], scope: ["space"] }, "all"),
     );
     expect(fromQuery({ tag: [null, ""] }, keys)).toEqual(st(""));
+    // A repeated value is one selection.
+    expect(fromQuery({ tag: ["a", "a", "b"], scope: ["space", "space"] }, keys)).toEqual(st("", { tag: ["a", "b"], scope: ["space"] }));
     // A malformed mode, or one on a list without tags, is the default.
     expect(fromQuery({ tag_mode: "some" }, keys).tagMode).toBe("any");
     expect(fromQuery({ tag_mode: "all" }, ["scope"]).tagMode).toBe("any");

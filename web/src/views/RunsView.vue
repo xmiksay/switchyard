@@ -17,7 +17,8 @@ import { formatBytes, formatDateTime } from "@/lib/format";
 import type { Column } from "@/lib/table";
 
 const { filter, rows } = useListFilter((p, o) => runsApi.page(p, o), {
-  facets: [listFacet("runs", "status"), listFacet("runs", "endpoint")],
+  // The server parses `endpoint` as a slug: a free value that is none would be a `400`.
+  facets: [listFacet("runs", "status"), { ...listFacet("runs", "endpoint"), slug: true }],
   facetRead: runsApi.facet,
   freeText: false,
 });

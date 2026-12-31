@@ -209,8 +209,10 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `aria-activedescendant`; `listbox`/`option`) — an enum's from the contract, the tag store's
   tags, an open facet's the facet route's (read as above, never per keystroke) filtered here by
   what is typed (value or label, case-insensitive). An open facet also offers the typed text itself
-  ("use …"), so a value beyond the answered 100 is still a filter; `truncated` shows "more values
-  exist — keep typing". The value is not checked here (a malformed one, say a run log `endpoint`
+  ("use …", last, so Enter takes the first matching value; a facet the server parses as a slug —
+  the run log's `endpoint` — only when the text is one), so a value beyond the answered 100 is
+  still a filter; `truncated` shows "More values
+  exist than shown — type the full value and pick “use …”" (typing only narrows the answered values). The value is not checked here (a malformed one, say a run log `endpoint`
   that is no slug, gets the list's `400` in the error line, and the token is removed like any
   other). A picked value is a **token** — one per selected value, `tag_mode: all` while the tags
   are all required — so tokens ↔ the URL keys round-trip and the bar adds no parameter. Keys:

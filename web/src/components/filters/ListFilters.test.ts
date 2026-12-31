@@ -157,10 +157,18 @@ describe("ListFilters (#80)", () => {
   it("hints at more values when the answer is truncated, and takes a typed one", async () => {
     const { wrapper, router } = await mountWith(vi.fn(server(few)), "/list", undefined, facetRead(true));
     await type(wrapper, "model:hai");
-    expect(wrapper.find(".facet-truncated").text()).toContain("more values exist");
+    expect(wrapper.find(".facet-truncated").text()).toContain("type the full value and pick “use …”");
     expect(options(wrapper)).toEqual(["use hai"]);
     await key(wrapper, "Enter");
     expect(router.currentRoute.value.query).toEqual({ model: "hai" });
+  });
+
+  it("picks the first matching value with Enter, the typed prefix offered last", async () => {
+    const { wrapper, router } = await mountWith(vi.fn(server(few)), "/list", undefined, facetRead());
+    await type(wrapper, "model:op");
+    expect(options(wrapper)).toEqual(["opus 7", "use op"]);
+    await key(wrapper, "Enter");
+    expect(router.currentRoute.value.query).toEqual({ model: "opus" });
   });
 
   it("re-reads on the tab's return only when the page is older than MIN_RETURN_AGE_MS, keeping page and filter", async () => {

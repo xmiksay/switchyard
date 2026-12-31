@@ -54,6 +54,17 @@ describe("FilterBar keyboard", () => {
     expect((box(wrapper).element as HTMLInputElement).value).toBe("ab ");
   });
 
+  it("sends the search trimmed while the box keeps what was typed", async () => {
+    const { wrapper, router } = await mountWith(server(rows));
+    await type(wrapper, "foo ");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ q: "foo" });
+    expect((box(wrapper).element as HTMLInputElement).value).toBe("foo ");
+    await box(wrapper).setValue("foo b");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ q: "foo b" });
+  });
+
   it("closes with Escape and removes the last token with Backspace in an empty box", async () => {
     const { wrapper, router } = await mountWith(server(rows), "/list?tag=crm&kind=x");
     expect(tokens(wrapper)).toEqual(["tag: CRM", "kind: x"]);
@@ -95,6 +106,17 @@ describe("FilterBar token editing", () => {
     expect(tokens(wrapper)).toEqual(["tag: CRM", "kind: y"]);
     // The free text comes back once the edit ends.
     expect(input.value).toBe("a");
+  });
+
+  it("keeps only the free text of a half-typed token in the box when an edit picks", async () => {
+    const { wrapper, router } = await mountWith(server(rows), "/list?kind=x");
+    await type(wrapper, "ab tag:cr");
+    await wrapper.find("button[aria-label='edit filter kind: x']").trigger("click");
+    await flushPromises();
+    await key(wrapper, "ArrowDown");
+    await key(wrapper, "Enter");
+    expect(router.currentRoute.value.query).toEqual({ kind: "y", q: "ab" });
+    expect((box(wrapper).element as HTMLInputElement).value).toBe("ab ");
   });
 
   it("takes a typed value through the same autocomplete", async () => {

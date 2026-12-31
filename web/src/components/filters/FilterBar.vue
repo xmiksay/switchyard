@@ -87,7 +87,7 @@ function tokenKey(e: KeyboardEvent, index: number): void {
         aria-autocomplete="list"
         :aria-expanded="bar.open.value"
         :aria-controls="listId"
-        :aria-activedescendant="bar.open.value && bar.active.value >= 0 ? optionId(bar.active.value) : undefined"
+        :aria-activedescendant="bar.open.value && bar.options.value[bar.active.value] ? optionId(bar.active.value) : undefined"
         class="min-w-40 flex-1 bg-transparent px-1 py-0.5 text-sm text-ink placeholder:text-ink-faint focus:outline-none"
         @input="bar.input(($event.target as HTMLInputElement).value)"
         @keydown="bar.keydown"
@@ -125,7 +125,7 @@ function tokenKey(e: KeyboardEvent, index: number): void {
       </ul>
       <p v-if="bar.draft.value.key && bar.options.value.length === 0" class="px-2 py-1 text-xs text-ink-faint">no matching value</p>
       <p v-if="bar.truncated.value" class="facet-truncated border-t border-border px-2 py-1 text-[11px] text-ink-faint">
-        more values exist — keep typing
+        More values exist than shown — type the full value and pick “use …”
       </p>
     </div>
   </div>

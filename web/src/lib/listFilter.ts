@@ -21,6 +21,9 @@ export interface FacetDef<T> {
   valueLabel?: (value: string) => string;
   /** Values are tag slugs: the filter bar offers `tag_mode` once one is picked. */
   tags?: boolean;
+  /** An open facet the server parses as a slug (a malformed value is a `400`): the bar offers a
+   * typed value only when it is one. */
+  slug?: boolean;
 }
 
 /** `any`: a row carrying one of the selected tags (the default); `all`: every one. */
@@ -55,6 +58,8 @@ export interface FacetView {
   open: boolean;
   /** The server holds more values than it answered (`FacetValues.truncated`). */
   truncated: boolean;
+  /** `FacetDef.slug`. */
+  slug?: boolean;
   options: FacetOption[];
 }
 
@@ -101,7 +106,7 @@ export function facetViews<T>(
     const rest = [...extra].sort((a, b) => label(a).localeCompare(label(b)));
     const options = [...fixed, ...rest].map((value) => ({ value, label: label(value), selected: chosen.includes(value), count: counts.get(value) }));
     const truncated = def.open ? (open[def.key]?.truncated ?? false) : false;
-    return { key: def.key, label: def.label, tags: def.tags ?? false, open: def.open ?? false, truncated, options };
+    return { key: def.key, label: def.label, tags: def.tags ?? false, open: def.open ?? false, slug: def.slug, truncated, options };
   });
 }
 
@@ -132,7 +137,8 @@ function count(v: QueryValue, fallback: number, min: number, max: number): numbe
 export function fromQuery(query: Query, keys: readonly string[], prefix = ""): FilterState {
   const selected: Record<string, string[]> = {};
   for (const k of keys) {
-    const vals = asList(query[prefix + k]);
+    // A repeated value (`?status=a&status=a`) is one selection, one token.
+    const vals = [...new Set(asList(query[prefix + k]))];
     if (vals.length) selected[k] = vals;
   }
   const all = keys.includes("tag") && asList(query[`${prefix}tag_mode`])[0] === "all";

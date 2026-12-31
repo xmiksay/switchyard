@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barFacets, parseText, stateFromTokens, suggest, tokenLabel, tokensFromState, withKey, withToken, type BarFacet } from "./filterTokens";
+import { barFacets, isSlug, parseText, stateFromTokens, suggest, tokenLabel, tokensFromState, withKey, withToken, type BarFacet } from "./filterTokens";
 import { fromQuery, toQuery, type FacetView, type Query } from "./listFilter";
 
 const view = (key: string, values: string[], extra: Partial<FacetView> = {}): FacetView => ({
@@ -85,13 +85,22 @@ describe("suggest", () => {
     expect(suggest(parseText("tag:", keys), facets, tokens).map((s) => s.kind === "value" && s.value)).toEqual(["mail"]);
     expect(suggest(parseText("tag:MA", keys), facets, [])).toEqual([{ kind: "value", key: "tag", value: "mail", label: "Mail", count: undefined }]);
   });
-  it("offers an open facet's typed value first unless it is offered, an enum's never", () => {
+  it("offers an open facet's typed value last unless it is offered, an enum's never", () => {
+    // Last, so a value list's first option (the one Enter takes) is a real matching value.
     expect(suggest(parseText("model:op", keys), facets, [])).toEqual([
-      { kind: "value", key: "model", value: "op", label: "op", free: true },
       { kind: "value", key: "model", value: "opus", label: "opus", count: 7 },
+      { kind: "value", key: "model", value: "op", label: "op", free: true },
     ]);
     expect(suggest(parseText("model:opus", keys), facets, []).filter((s) => s.kind === "value" && s.free)).toEqual([]);
     expect(suggest(parseText("scope:nope", keys), facets, [])).toEqual([]);
+  });
+  it("offers a slug facet's typed value only when it is a slug", () => {
+    const endpoint = view("endpoint", [], { open: true, slug: true });
+    const free = (text: string) => suggest(parseText(text, ["endpoint"]), [endpoint], []).map((s) => s.kind === "value" && s.value);
+    expect(free("endpoint:my-endpoint_2")).toEqual(["my-endpoint_2"]);
+    expect(free("endpoint:My Endpoint")).toEqual([]);
+    expect(free(`endpoint:${"a".repeat(65)}`)).toEqual([]);
+    expect(isSlug("a".repeat(64))).toBe(true);
   });
   it("offers every value while an edited token's value is untouched, its own included", () => {
     const tokens = [{ key: "scope", value: "space" }];
