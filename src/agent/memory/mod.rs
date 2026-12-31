@@ -27,6 +27,13 @@ pub const DEFAULT_MAX_BYTES: u64 = 131_072;
 /// What an agent's definition may raise them to.
 pub const MAX_MAX_FILES: u32 = 100;
 pub const MAX_MEMORY_BYTES: u64 = 1_048_576;
+/// The most one agent's stored memory holds together: a merge is exempt from `max_bytes` but
+/// never brings the total past twice it (`store::memory_write`), and `max_bytes` is at most
+/// [`MAX_MEMORY_BYTES`] — so this bounds a lease's memory snapshot (the runner's frame size).
+pub const MAX_STORED_BYTES: u64 = 2 * MAX_MEMORY_BYTES;
+/// The longest index `MEMORY.md` ([`render::index`]): [`MAX_MAX_FILES`] entries of a 64-byte slug
+/// and a brief of [`MAX_H1_CHARS`] four-byte characters, with room to spare.
+pub const MAX_INDEX_BYTES: u64 = 128 * 1024;
 /// The brief's longest length, in characters.
 pub const MAX_H1_CHARS: usize = 150;
 /// The line a merge opens its stored half with.

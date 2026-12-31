@@ -125,7 +125,10 @@ async fn a_merge_past_the_file_cap_keeps_the_incoming_side_flagged() -> Result<(
     assert!(file.bytes <= MAX_MEMORY_BYTES);
     let logged = &changes(&w.stores, &v).await?[0];
     assert_eq!(logged.kind, MemoryChangeKind::Conflict);
-    let detail = store.change(&v, logged.id).await?.expect("the change");
+    let detail = store
+        .change(&v, logged.id, false)
+        .await?
+        .expect("the change");
     assert_eq!(
         detail.before.as_deref(),
         Some(big('b').as_str()),

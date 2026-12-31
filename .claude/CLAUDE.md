@@ -240,8 +240,10 @@ locked transaction: a run's stale write **merges** (H1 last write wins, both bod
 `<<<<<<< stored` … `>>>>>>> run <id>` markers, flagged `conflict`), a stale delete keeps the file,
 a run never conflicts with itself (same-run fast-forward — never over a file flagged `conflict`,
 where only a put at the current version is clean and the runner moves its base only once a merge
-is written back), a merge is exempt from `max_bytes` but not the 1 MiB file cap (past it only the
-incoming side is kept, flagged, the other in the change's `before`), a person's save clears the
+is written back), a merge is exempt from `max_bytes` up to twice it and within the 1 MiB file cap
+(past either only the incoming side is kept, flagged, the other in the change's `before`; so a
+snapshot stays within `MAX_STORED_BYTES`, which `runner::protocol::MEMORY_FRAME_BYTES` sizes the
+frame by), a version-0 base is no file (a delete of nothing acks version 0), a person's save clears the
 flag even unchanged (a stale delete's flag has no markers), a write for a deleted agent is refused
 `gone`, a person's stale write is
 `409 memory_conflict`; content masked by the one masking rule. Every change is logged unread until
@@ -250,8 +252,11 @@ change is stored read by them — a deliberate decision: the writer has seen it;
 still see it in the log). Draft runs use a draft layer like state (`plan.draft.layer`), gone
 with every decision, takeover and author deletion (`state_layers::drop_layers`); its changes are
 never unread. `?layer=` takes only the agent's own pending version or one whose draft runs wrote
-into its memory (`MemoryStore::holds_layer`, else `404`), and shows the live files under it only
-to who may read the live memory. The runner retries an `internal` refusal (new `seq`, 3×). Rights
+into its memory (`MemoryStore::holds_layer`, else the same `404` as a missing slug's), and shows
+the live files under it — and a change's `before` read through to one (`before_live`) — only to
+who may read the live memory. A run's consecutive unacknowledged rewrites of one file fold into
+one change row (first `before`, last `after`); the tombstone sweep takes the agent's write lock
+and a write whose row vanished fails `internal`. The runner retries an `internal` refusal (new `seq`, 3×). Rights
 `authz::can_read_agent_memory` (space: admin, `agent.<slug>.read|write`; personal: owner only —
 not even admin) / `can_write_agent_memory` (`write`, `403` for a reader). API
 `/api/agents/{slug}/memory…` + `/api/memory/unread`, MCP `agent.memory.list|get` (read-only),

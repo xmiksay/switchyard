@@ -5,7 +5,9 @@
 // reviewed — the selected rows, or every unread change up to the newest unread one listed
 // (`through_id`: the log is newest first, so on the first page that is every unread change as the
 // list was read — never one logged after it, which nobody has seen); an acknowledgement is global,
-// not per person, and records who and when.
+// not per person, and records who and when. "All unread" acknowledges every file and kind, so it is
+// offered only while nothing but `unread=true` filters the list — a kind or a search would hide
+// unread changes it would acknowledge unseen; selected rows stay available.
 import { computed, ref } from "vue";
 import { agentMemoryApi, errorMessages } from "@/api";
 import type { MemoryChangeView } from "@/api";
@@ -75,6 +77,15 @@ const ackSelected = () => ack(async () => ({ ids: [...selected.value] }));
 const newestSeen = computed(() =>
   rows.value.reduce<number | null>((max, r) => (r.acknowledged || (max !== null && max >= r.id) ? max : r.id), null),
 );
+// Any filter but `unread=true` (a search, a kind) hides changes `through_id` would acknowledge.
+const narrowed = computed(
+  () => filter.value.q !== "" || filter.value.tokens.some((t) => !(t.key === "unread" && t.value === "true")),
+);
+const ackAllTitle = computed(() =>
+  narrowed.value
+    ? "clear filters to acknowledge all: a search or a kind would hide unread changes this acknowledges"
+    : "every unread change up to the newest one listed, older pages included",
+);
 const ackAll = () => ack(async () => (newestSeen.value === null ? null : { through_id: newestSeen.value }));
 </script>
 
@@ -92,8 +103,8 @@ const ackAll = () => ack(async () => (newestSeen.value === null ? null : { throu
         <button
           type="button"
           :class="ghostButtonClass"
-          :disabled="busy || newestSeen === null"
-          title="every unread change up to the newest one listed, older pages included"
+          :disabled="busy || narrowed || filter.loading || newestSeen === null"
+          :title="ackAllTitle"
           @click="ackAll"
         >acknowledge all unread</button>
       </div>

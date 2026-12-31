@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, QueryResult};
+use sea_orm::{ConnectionTrait, QueryResult, TransactionTrait};
 use uuid::Uuid;
 
 use crate::model::{
@@ -14,12 +14,28 @@ use crate::model::{
     MemoryConflict, MemoryUnread, MemoryView, Scope,
 };
 
+use super::advisory::xact_lock;
 use super::memory::MemoryStore;
+use super::memory_sql::LOCK_CLASS;
 use super::stmt;
 use super::{StoreError, db_err, parse_slug};
 
-const COLS: &str = "id, at, file, kind, version, base_version, run_id, user_id, h1_before, \
-     h1_after, acknowledged_by, acknowledged_at, layer";
+/// The listed columns, with the texts when `texts`; `hide` the bind mark of whether to blank a
+/// `before` read through to the live file (`before_live`), for a reader of the draft layer alone.
+fn cols(hide: &str, texts: bool) -> String {
+    let texts = if texts {
+        format!(
+            ", CASE WHEN {hide} AND before_live THEN NULL ELSE before END AS before_text, after"
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "id, at, file, kind, version, base_version, run_id, user_id, \
+         CASE WHEN {hide} AND before_live THEN NULL ELSE h1_before END AS h1_before, \
+         h1_after, acknowledged_by, acknowledged_at, layer{texts}"
+    )
+}
 
 /// `$1` agent, `$2` owner, `$3` layer (NULL: the live log).
 const OF_VIEW: &str = "agent_slug = $1 AND owner_id IS NOT DISTINCT FROM $2 \
@@ -56,7 +72,7 @@ fn change_from_row(
         by,
         h1_before: r.try_get("", "h1_before").map_err(db_err(ctx))?,
         h1_after: r.try_get("", "h1_after").map_err(db_err(ctx))?,
-        before: text("before")?,
+        before: text("before_text")?,
         after: text("after")?,
         acknowledged_by: r.try_get("", "acknowledged_by").map_err(db_err(ctx))?,
         acknowledged_at: r.try_get("", "acknowledged_at").map_err(db_err(ctx))?,
@@ -78,7 +94,9 @@ impl MemoryStore {
     ) -> Result<(Vec<MemoryChange>, u64), StoreError> {
         let ctx = "memory::changes_page";
         let mut values = view_values(view);
-        let mut conds = vec![OF_VIEW.to_owned()];
+        values.push(q.hide_live_before.into());
+        let cols = cols("$4", false);
+        let mut conds = vec!["true".to_owned()];
         let bind = |values: &mut Vec<sea_orm::Value>, v: sea_orm::Value| {
             values.push(v);
             format!("${}", values.len())
@@ -124,7 +142,8 @@ impl MemoryStore {
         );
         // One row even past the end: the total, with the page's columns NULL.
         let sql = format!(
-            "WITH m AS (SELECT {COLS} FROM agent_memory_changes WHERE {}) \
+            "WITH m AS (SELECT * FROM (SELECT {cols} FROM agent_memory_changes WHERE {OF_VIEW}) v \
+                        WHERE {}) \
              SELECT t.total, p.* FROM (SELECT count(*) AS total FROM m) t \
              LEFT JOIN LATERAL (SELECT * FROM m ORDER BY {order} LIMIT {limit} OFFSET {offset}) p \
              ON true ORDER BY {order}",
@@ -144,19 +163,22 @@ impl MemoryStore {
         Ok((out, total))
     }
 
-    /// One change of the view's log, with both texts.
+    /// One change of the view's log, with both texts; `hide_live_before` blanks a `before` read
+    /// through to the live file.
     pub async fn change(
         &self,
         view: &MemoryView,
         id: i64,
+        hide_live_before: bool,
     ) -> Result<Option<MemoryChange>, StoreError> {
         let ctx = "memory::change";
         let mut values = view_values(view);
+        values.push(hide_live_before.into());
         values.push(id.into());
         let q = stmt(
             &format!(
-                "SELECT {COLS}, before, after FROM agent_memory_changes \
-                 WHERE {OF_VIEW} AND id = $4"
+                "SELECT {} FROM agent_memory_changes WHERE {OF_VIEW} AND id = $5",
+                cols("$4", true)
             ),
             values,
         );
@@ -233,25 +255,32 @@ impl MemoryStore {
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
-    /// Per agent with any: its unread live changes and its flagged live files.
-    pub async fn unread(&self) -> Result<Vec<MemoryUnread>, StoreError> {
+    /// Per agent with any: its unread live changes and its flagged live files — of the space and
+    /// of `personal`'s personal agents (`None`: every user's). The caller still filters by rights.
+    pub async fn unread(&self, personal: Option<Uuid>) -> Result<Vec<MemoryUnread>, StoreError> {
         let ctx = "memory::unread";
+        let whose = "(owner_id IS NULL OR $1::uuid IS NULL OR owner_id = $1)";
         let mut out: BTreeMap<String, MemoryUnread> = BTreeMap::new();
         for (sql, unread) in [
             (
-                "SELECT agent_slug, owner_id, count(*) AS n FROM agent_memory_changes \
-                 WHERE acknowledged_at IS NULL AND layer IS NULL GROUP BY agent_slug, owner_id",
+                format!(
+                    "SELECT agent_slug, owner_id, count(*) AS n FROM agent_memory_changes \
+                     WHERE acknowledged_at IS NULL AND layer IS NULL AND {whose} \
+                     GROUP BY agent_slug, owner_id"
+                ),
                 true,
             ),
             (
-                "SELECT agent_slug, owner_id, count(*) AS n FROM agent_memory_files \
-                 WHERE conflict AND layer IS NULL GROUP BY agent_slug, owner_id",
+                format!(
+                    "SELECT agent_slug, owner_id, count(*) AS n FROM agent_memory_files \
+                     WHERE conflict AND layer IS NULL AND {whose} GROUP BY agent_slug, owner_id"
+                ),
                 false,
             ),
         ] {
             let rows = self
                 .db
-                .query_all(stmt(sql, vec![]))
+                .query_all(stmt(&sql, vec![personal.into()]))
                 .await
                 .map_err(db_err(ctx))?;
             for r in rows {
@@ -312,20 +341,39 @@ impl MemoryStore {
 
     /// Deletes the live tombstones deleted before `before` that no unread change names (a
     /// recreation then starts again at version 1, long after any run could hold the old one).
+    /// One transaction per agent under its write lock: a write reads its tombstone under that
+    /// lock and updates it in place, so the tombstone may not go in between.
     pub async fn purge_tombstones(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
-        let done = self
+        let ctx = "memory::purge_tombstones";
+        let rows = self
             .db
-            .execute(stmt(
-                "DELETE FROM agent_memory_files f \
-                 WHERE f.layer IS NULL AND f.deleted_at < $1 \
-                   AND NOT EXISTS (SELECT 1 FROM agent_memory_changes c \
-                     WHERE c.agent_slug = f.agent_slug AND c.file = f.file \
-                       AND c.layer IS NULL AND c.acknowledged_at IS NULL)",
+            .query_all(stmt(
+                "SELECT DISTINCT agent_slug FROM agent_memory_files \
+                 WHERE layer IS NULL AND deleted_at < $1",
                 vec![before.into()],
             ))
             .await
-            .map_err(db_err("memory::purge_tombstones"))?;
-        Ok(done.rows_affected())
+            .map_err(db_err(ctx))?;
+        let mut deleted = 0;
+        for r in rows {
+            let slug: String = r.try_get("", "agent_slug").map_err(db_err(ctx))?;
+            let txn = self.db.begin().await.map_err(db_err(ctx))?;
+            xact_lock(&txn, LOCK_CLASS, &slug, ctx).await?;
+            let done = txn
+                .execute(stmt(
+                    "DELETE FROM agent_memory_files f \
+                     WHERE f.agent_slug = $2 AND f.layer IS NULL AND f.deleted_at < $1 \
+                       AND NOT EXISTS (SELECT 1 FROM agent_memory_changes c \
+                         WHERE c.agent_slug = f.agent_slug AND c.file = f.file \
+                           AND c.layer IS NULL AND c.acknowledged_at IS NULL)",
+                    vec![before.into(), slug.into()],
+                ))
+                .await
+                .map_err(db_err(ctx))?;
+            txn.commit().await.map_err(db_err(ctx))?;
+            deleted += done.rows_affected();
+        }
+        Ok(deleted)
     }
 
     /// Deletes the acknowledged changes older than `before`; unread ones stay.

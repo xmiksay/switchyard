@@ -16,7 +16,9 @@
 //! **`content` is masked text**, `NULL` for a tombstone (a deleted file keeps its version so a
 //! recreation continues it). A change row keeps both sides of the change (masked) for the UI's
 //! diff and who acknowledged it; `run_id` and `user_id` have no foreign key — the record outlives
-//! both. Acknowledged rows go with `SY_RETENTION_DAYS`; unread ones stay.
+//! both. `before_live` marks a draft layer's change whose `before` is the live file it read
+//! through to: a reader of the layer alone never sees that text. Acknowledged rows go with
+//! `SY_RETENTION_DAYS`; unread ones stay.
 
 use sea_orm_migration::prelude::*;
 
@@ -76,6 +78,7 @@ const UP: &[&str] = &[
         h1_after        text        NULL,
         before          text        NULL,
         after           text        NULL,
+        before_live     boolean     NOT NULL DEFAULT false,
         acknowledged_by uuid        NULL,
         acknowledged_at timestamptz NULL,
         CONSTRAINT ck_amc_scope CHECK ((scope_kind = 'space') = (owner_id IS NULL)),

@@ -44,6 +44,7 @@ mod agent_memory_layers;
 mod agent_memory_limits;
 mod agent_memory_log;
 mod agent_memory_protocol;
+mod agent_memory_races;
 mod agent_memory_rights;
 mod agent_memory_store;
 mod agent_sessions;

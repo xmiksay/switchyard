@@ -304,12 +304,16 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
   strop 100 a 1 MiB; `max_files: 0` = paměť vypnutá). Pole chybí-li, neserializuje se, takže
   hashe starších verzí platí. Zápis, který by limit **zvětšil** nad mez, se odmítne
   (`too_many_files`, `too_large`); zmenšovat jde vždy. **Výjimka: sloučení při kolizi**
-  nekontroluje `max_bytes` — odmítnutím by se zápis runu ztratil bez záznamu konfliktu; další
-  zápis pak paměť musí zase zmenšit (runner soubor větší než `max_bytes` lokálně odmítá
-  `too_large`, dokud ho agent nezkrátí). Strop souboru (1 MiB) platí i pro sloučení, jinak by se
-  opakované zastaralé zápisy vnořovaly bez meze: sloučení nad ním si nechá **jen příchozí
-  stranu**, soubor označí `conflict` a změna má druh `conflict` — nahrazená strana zůstane v jejím
-  `before` v logu.
+  smí `max_bytes` překročit, nejvýš na **dvojnásobek** — odmítnutím by se zápis runu ztratil bez
+  záznamu konfliktu; další zápis pak paměť musí zase zmenšit. Runner soubor větší než `max_bytes`
+  odmítá `too_large`, až když ho agent změní (soubor, se kterým run začal, čte celý, takže ho
+  neodmítne jen proto, že ho sloučení zvětšilo). Strop souboru (1 MiB) i dvojnásobek `max_bytes`
+  celkem platí pro sloučení, jinak by se opakované zastaralé zápisy vnořovaly bez meze a snapshot
+  by přerostl rámec runneru (`agent::memory::MAX_STORED_BYTES`,
+  `runner::protocol::MEMORY_FRAME_BYTES` počítá i s JSON escapováním, 6×): sloučení nad ním si
+  nechá **jen příchozí stranu**, soubor označí `conflict` a změna má druh `conflict` — nahrazená
+  strana zůstane v jejím `before` v logu. Server čte pod zámkem text jen zapisovaného souboru;
+  limity berou u ostatních jen velikosti.
 - **Klíč = (slug agenta, vrstva)**, bez FK na `agents` (draft nikdy neschváleného agenta nemá
   řádek). Smazání agenta (`AFTER DELETE` trigger `tg_agents_forget_memory`, m0031) smaže jeho
   živou paměť i log; agent znovu vytvořený pod týmž slugem začíná prázdný. Živý zápis si pod
@@ -328,7 +332,10 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
   `MemoryStore::holds_layer`). Jiná pending verze je `404` — jinak by pod jménem libovolného
   draftu prosvítala živá paměť. Živé soubory, které vrstva prosvítá, vidí jen ten, kdo smí číst
   živou paměť (`can_read_agent_memory`); ostatní vidí jen vlastní soubory vrstvy (přehled, index i
-  soubor mimo vrstvu je pro ně `404`). Draft run sám živou paměť čte dál (jako state).
+  soubor mimo vrstvu je pro ně `404`; v logu změn vrstvy nevidí `before`/`h1_before` změny, jejíž
+  předchozí stav byl živý soubor — `before_live`, m0031 — a hledání ho nenajde). `?layer=` u cizího
+  osobního agenta odpovídá stejným `404` jako u neexistujícího slugu. Draft run sám živou paměť
+  čte dál (jako state).
 - **Zápis agentem platí hned** (bez schvalování), každá změna jde do logu
   (`agent_memory_changes`) a je **nepřečtená**, dokud ji člověk s `write` nepotvrdí — jednou pro
   všechny, ukládá se kdo a kdy. Úprava či smazání člověkem je normální změna, uložená rovnou jako
@@ -336,7 +343,16 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
   napsal). Ostatní držitelé `write` ji tak nemají mezi nepřečtenými, ale v logu změn ji vidí. Potvrzené řádky maže retence
   (`SY_RETENTION_DAYS`), nepřečtené zůstávají (nepřečtené jsou záměrně trvalé, dokud je člověk
   nepotvrdí); po nich i náhrobky živých souborů smazaných před tou dobou, které žádná nepřečtená
-  změna nejmenuje (obnovený soubor pak začíná znovu verzí 1).
+  změna nejmenuje (obnovený soubor pak začíná znovu verzí 1). Retence maže náhrobky po agentech,
+  každého pod jeho zámkem zápisu — zápis čte náhrobek pod zámkem a přepisuje ho na místě; řádek,
+  který by mezitím zmizel, zápis odmítne `internal` (runner ho zopakuje), nikdy ho nepotvrdí.
+  Smazání souboru, který server nemá, vrátí verzi 0; runner pak další zápis posílá bez base a
+  server base 0 bere jako „žádný soubor“ (vytvoření, ne konflikt).
+- **Opakované přepisy jednoho souboru týmž runem** se v logu slévají do jedné změny: `update`
+  runu navazující na jeho vlastní nepotvrzený `create`/`update` téhož souboru (žádná jiná změna
+  mezi nimi) přepíše `after`, verzi a čas toho řádku; `before` a `base_version` zůstanou z prvního.
+  Konflikt, smazání, cizí změna nebo potvrzení mezi nimi začne nový řádek — log nepřečtených tak
+  neroste bez meze, když agent soubor přepisuje ve smyčce.
 - **Kolize (optimistický zámek per soubor):** synchronizace nese soubor, base verzi a obsah.
   Sedí-li verze, uloží se. **Run při kolizi nikdy neselže:** stale put se sloučí — **H1 vyhrává
   poslední zápis**, tělo dostane obě verze mezi markery

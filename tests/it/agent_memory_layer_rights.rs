@@ -230,3 +230,117 @@ async fn a_layers_changes_are_never_unread_in_the_log_either() -> Result<()> {
     assert_eq!(overview["unread"], 0, "{overview:?}");
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_layer_only_reader_never_sees_the_live_text_a_change_replaced() -> Result<()> {
+    let w = nested_support::world(&[]).await?;
+    space_agent(&w.stores, w.admin_id, "ops", "raw").await?;
+    put(
+        &w.stores,
+        &live("ops"),
+        "secret",
+        None,
+        &md("Hidden brief", "live text"),
+        run(),
+    )
+    .await?;
+    let (editor_id, editor) = w.cookie(&["member", "editor"]).await?;
+    let mut changed = serde_json::to_value(spec("raw"))?;
+    changed["description"] = json!("draft");
+    let (status, _) = w
+        .json(
+            Method::PUT,
+            "/api/agents/ops",
+            None,
+            Some(&editor),
+            Some(changed),
+        )
+        .await;
+    assert!(status.is_success());
+    let own = pending_version(&w.db.conn, "agent", "ops").await?;
+    let view = layer_of("ops", own, editor_id);
+    // A draft run's write over the live file it reads through to, then over its own row.
+    let r = run();
+    put(&w.stores, &view, "secret", Some(1), &md("Draft", "one"), r).await?;
+    put(&w.stores, &view, "mine", None, &md("Mine", "a"), r).await?;
+    put(&w.stores, &view, "mine", Some(1), &md("Mine", "b"), run()).await?;
+    let log = format!("/api/agents/ops/memory/changes?layer={own}");
+    let (status, page) = as_(&w, &editor, &format!("{log}&sort=file&order=asc")).await;
+    assert_eq!(status, StatusCode::OK, "{page:?}");
+    let items = page["items"].as_array().cloned().unwrap_or_default();
+    let briefs: Vec<(Value, Value)> = items
+        .iter()
+        .map(|c| (c["file"].clone(), c["h1_before"].clone()))
+        .collect();
+    assert_eq!(
+        briefs,
+        [
+            (json!("mine"), Value::Null),
+            (json!("mine"), json!("Mine")),
+            (json!("secret"), Value::Null),
+        ],
+        "the layer's own before stays, the live one is blank"
+    );
+    let (_, found) = as_(&w, &editor, &format!("{log}&q=hidden")).await;
+    assert_eq!(found["total"], 0, "a search never matches it: {found:?}");
+    let id = items[2]["id"].clone();
+    let one = format!("/api/agents/ops/memory/changes/{id}?layer={own}");
+    let (status, detail) = as_(&w, &editor, &one).await;
+    assert_eq!(status, StatusCode::OK, "{detail:?}");
+    assert!(
+        detail.get("before").is_none() && detail["after"] == json!(md("Draft", "one")),
+        "{detail:?}"
+    );
+    // A live reader sees what the layer replaced.
+    let (_, full) = as_(&w, &w.admin_cookie, &one).await;
+    assert_eq!(
+        (full["before"].clone(), full["h1_before"].clone()),
+        (
+            json!(md("Hidden brief", "live text")),
+            json!("Hidden brief")
+        )
+    );
+    w.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_layer_of_someone_elses_personal_agent_answers_like_a_missing_one() -> Result<()> {
+    let w = nested_support::world(&[]).await?;
+    space_agent(&w.stores, w.admin_id, "ops", "raw").await?;
+    let (_, owner) = w.cookie(&["member"]).await?;
+    let mut body = serde_json::to_value(spec("raw"))?;
+    body["slug"] = json!("own");
+    body["scope"] = json!("personal");
+    let (status, made) = w
+        .json(Method::POST, "/api/agents", None, Some(&owner), Some(body))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made:?}");
+    let mut changed = serde_json::to_value(spec("raw"))?;
+    changed["description"] = json!("draft");
+    let (status, _) = w
+        .json(
+            Method::PUT,
+            "/api/agents/ops",
+            None,
+            Some(&w.admin_cookie),
+            Some(changed),
+        )
+        .await;
+    assert!(status.is_success());
+    let layer = pending_version(&w.db.conn, "agent", "ops").await?;
+    let theirs = as_(
+        &w,
+        &w.admin_cookie,
+        &format!("/api/agents/own/memory?layer={layer}"),
+    )
+    .await;
+    let missing = as_(
+        &w,
+        &w.admin_cookie,
+        &format!("/api/agents/nosuch/memory?layer={layer}"),
+    )
+    .await;
+    assert_eq!(theirs.0, StatusCode::NOT_FOUND, "{theirs:?}");
+    assert_eq!(theirs, missing);
+    w.db.teardown().await
+}

@@ -18,23 +18,27 @@
 //! away) or delete clears the flag, and their change is logged read by them.
 //! A merge is exempt from `max_bytes`: refusing it would lose the run's write with no conflict
 //! recorded; the next write must shrink the memory again. It still never passes the per-file cap
-//! (`MAX_MEMORY_BYTES`), or repeated stale puts would nest without bound: a merge past it keeps
-//! only the incoming side, flagged `conflict` and logged a `conflict` change whose `before` holds
-//! the replaced side.
+//! (`MAX_MEMORY_BYTES`), or repeated stale puts would nest without bound, nor brings the agent's
+//! stored total past twice `max_bytes` (so a lease's snapshot stays within
+//! `agent::memory::MAX_STORED_BYTES`): a merge past either keeps only the incoming side, flagged
+//! `conflict` and logged a `conflict` change whose `before` holds the replaced side.
+//!
+//! Only the target file's text is read; the limits take the other files' sizes alone.
 
 use sea_orm::{ConnectionTrait, TransactionTrait};
 
 use crate::agent::memory::{self, MemoryLimits, MemoryRefusal};
 use crate::command::output::mask_text;
 use crate::model::{
-    MemoryAuthor, MemoryChangeKind, MemoryEdit, MemoryFile, MemoryView, MemoryWrite,
+    MemoryAuthor, MemoryChangeKind, MemoryEdit, MemoryFile, MemoryUsage, MemoryView, MemoryWrite,
     MemoryWriteOutcome,
 };
 
 use super::advisory::xact_lock;
-use super::memory::{MemoryStore, usage_of};
+use super::memory::MemoryStore;
 use super::memory_sql::{
-    LOCK_CLASS, NewChange, NewRow, effective_all, file_from_row, log_change, upsert, view_values,
+    LOCK_CLASS, NewChange, NewRow, USAGE_EXCEPT, effective_one, file_from_row, log_change, upsert,
+    view_values,
 };
 use super::state_layers::draft_alive;
 use super::stmt;
@@ -90,21 +94,21 @@ impl MemoryStore {
         if view.layer.is_none() && !agent_held(&txn, view, ctx).await? {
             return refused(MemoryRefusal::Gone);
         }
-        let rows = txn
-            .query_all(stmt(&effective_all(), view_values(view)))
+        let mut one = view_values(view);
+        one.push(w.file.as_str().into());
+        let (own, current) = match txn
+            .query_one(stmt(&effective_one(), one))
             .await
-            .map_err(db_err(ctx))?;
-        let mut files = Vec::with_capacity(rows.len());
-        let mut own = None;
-        for r in &rows {
-            let (id, f) = file_from_row(r, ctx)?;
-            if f.file == w.file && f.in_layer == view.layer.is_some() {
-                own = Some(id);
+            .map_err(db_err(ctx))?
+        {
+            Some(r) => {
+                let (id, f) = file_from_row(&r, ctx)?;
+                // A layer's first write over a live file inserts the layer's own row.
+                ((f.in_layer == view.layer.is_some()).then_some(id), Some(f))
             }
-            files.push(f);
-        }
-        let current = files.iter().find(|f| f.file == w.file).cloned();
-        let decision = match decide(current.as_ref(), w, masked.as_deref()) {
+            None => (None, None),
+        };
+        let mut decision = match decide(current.as_ref(), w, masked.as_deref()) {
             Ok(Some(d)) => d,
             Ok(None) => {
                 // Nothing to change: the same content, or a delete of nothing.
@@ -112,20 +116,39 @@ impl MemoryStore {
             }
             Err(outcome) => return Ok(outcome),
         };
-        if let Some(content) = &decision.content {
-            let parsed_ok = memory::parse(content).is_ok();
-            let others = usage_of(&files, Some(&w.file));
+        if let Some(len) = decision.content.as_ref().map(String::len) {
+            let mut values = view_values(view);
+            values.push(w.file.as_str().into());
+            let others = others_usage(&txn, values, ctx).await?;
             let was = current.as_ref().filter(|c| !c.deleted());
-            let new_total = others.bytes + content.len() as u64;
             let old_total = others.bytes + was.map_or(0, |c| c.bytes);
             if was.is_none() && others.files + 1 > u64::from(limits.max_files) {
                 return refused(MemoryRefusal::TooManyFiles);
             }
-            let over_total = new_total > limits.max_bytes && new_total > old_total;
-            if (over_total && !decision.merged) || content.len() as u64 > memory::MAX_MEMORY_BYTES {
+            let mut new_total = others.bytes + len as u64;
+            // A merge may pass `max_bytes`, never twice it (the bound the runner's frame size
+            // relies on, `agent::memory::MAX_STORED_BYTES`): past it the incoming side alone is
+            // kept, as past the per-file cap.
+            if decision.merged
+                && new_total > stored_cap(limits)
+                && let Some(incoming) = masked.as_deref()
+                && decision.content.as_deref() != Some(incoming)
+            {
+                decision = keep_incoming(incoming);
+                new_total = others.bytes + incoming.len() as u64;
+            }
+            let content = decision.content.as_deref().unwrap_or_default();
+            let cap = if decision.merged {
+                stored_cap(limits)
+            } else {
+                limits.max_bytes
+            };
+            if (new_total > cap && new_total > old_total)
+                || content.len() as u64 > memory::MAX_MEMORY_BYTES
+            {
                 return refused(MemoryRefusal::TooLarge);
             }
-            if !parsed_ok {
+            if memory::parse(content).is_err() {
                 // Masking emptied the brief: what would be stored is no memory.
                 return refused(MemoryRefusal::BadH1);
             }
@@ -153,6 +176,8 @@ impl MemoryStore {
         let before = current
             .as_ref()
             .and_then(|c| Some((c.h1.as_deref()?, c.content.as_deref()?)));
+        // A layer's write over the live file it reads through to: that text is the live memory's.
+        let before_live = view.layer.is_some() && current.as_ref().is_some_and(|c| !c.in_layer);
         let after = match (h1.as_deref(), decision.content.as_deref()) {
             (Some(h), Some(c)) => Some((h, c)),
             _ => None,
@@ -168,6 +193,7 @@ impl MemoryStore {
                 by: w.by,
                 before,
                 after,
+                before_live,
             },
             ctx,
         )
@@ -203,6 +229,41 @@ async fn agent_held(
     Ok(row.is_some())
 }
 
+/// The most a merge may bring the agent's stored memory to.
+fn stored_cap(limits: MemoryLimits) -> u64 {
+    limits.max_bytes.saturating_mul(2)
+}
+
+/// A merge too large to keep both sides: the incoming one is kept, flagged; the stored one stays
+/// in the change log's `before`.
+fn keep_incoming(incoming: &str) -> Decision {
+    Decision {
+        kind: MemoryChangeKind::Conflict,
+        content: Some(incoming.to_owned()),
+        conflict: true,
+        merged: true,
+    }
+}
+
+/// The view's files and bytes besides one file (`values`: the view's and the file's).
+async fn others_usage(
+    txn: &impl ConnectionTrait,
+    values: Vec<sea_orm::Value>,
+    ctx: &'static str,
+) -> Result<MemoryUsage, StoreError> {
+    let row = txn
+        .query_one(stmt(USAGE_EXCEPT, values))
+        .await
+        .map_err(db_err(ctx))?
+        .ok_or_else(|| StoreError::Internal("memory usage returned no row".into()))?;
+    let files: i64 = row.try_get("", "files").map_err(db_err(ctx))?;
+    let bytes: i64 = row.try_get("", "bytes").map_err(db_err(ctx))?;
+    Ok(MemoryUsage {
+        files: u64::try_from(files).unwrap_or(0),
+        bytes: u64::try_from(bytes).unwrap_or(0),
+    })
+}
+
 /// The answer to a write that changed nothing.
 fn unchanged(current: Option<&MemoryFile>, sent: Option<&str>) -> MemoryWriteOutcome {
     match current {
@@ -233,10 +294,12 @@ fn decide(
     let same_run = !flagged
         && matches!(w.by, MemoryAuthor::Run(r) if current.and_then(|c| c.updated_by_run) == Some(r));
     let person = matches!(w.by, MemoryAuthor::User(_));
+    // Version 0 is no file: what a delete of nothing answers, so a run's tracker may hold it.
+    let base = w.base.filter(|b| *b > 0);
     let at_current = match current {
-        None => w.base.is_none(),
-        Some(c) if c.deleted() => w.base.is_none() || w.base == Some(c.version),
-        Some(c) => w.base == Some(c.version),
+        None => base.is_none(),
+        Some(c) if c.deleted() => base.is_none() || base == Some(c.version),
+        Some(c) => base == Some(c.version),
     };
     let clean = at_current || same_run;
     if person && masked.is_none() && live.is_none() {
@@ -283,14 +346,7 @@ fn decide(
             };
             let merged = memory::merge(stored, new, run);
             if merged.len() as u64 > memory::MAX_MEMORY_BYTES {
-                // Both sides do not fit one file: the incoming one is kept, flagged; the stored
-                // one stays in the change log's `before`.
-                return Ok(Some(Decision {
-                    kind: MemoryChangeKind::Conflict,
-                    content: Some(new.to_owned()),
-                    conflict: true,
-                    merged: true,
-                }));
+                return Ok(Some(keep_incoming(new)));
             }
             let markers = merged != new;
             Ok(Some(Decision {

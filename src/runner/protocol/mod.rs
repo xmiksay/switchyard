@@ -19,6 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::agent::memory as agent_memory;
 use crate::exec::Stream;
 
 pub const PROTOCOL: u32 = 5;
@@ -233,14 +234,21 @@ impl RunnerFrame {
 /// The largest frame either side accepts for a job of `max_output_bytes` per stream: room for
 /// lossy UTF-8 and JSON escaping of both streams, `$SY_RESULT`, `$SY_STATE` and the agent's
 /// report, plus a lease's rendered agent files (at most [`MAX_AGENT_FILES_BYTES`]) and memory
-/// (issue #65: the lease's snapshot, one sync and one merged ack, each at most
-/// [`crate::agent::memory::MAX_MEMORY_BYTES`]).
+/// ([`MEMORY_FRAME_BYTES`]).
 pub fn max_message_bytes(max_output_bytes: u64) -> u64 {
-    64 * 1024
-        + 2 * MAX_AGENT_FILES_BYTES
-        + 3 * crate::agent::memory::MAX_MEMORY_BYTES
-        + 30 * max_output_bytes
+    64 * 1024 + 2 * MAX_AGENT_FILES_BYTES + MEMORY_FRAME_BYTES + 30 * max_output_bytes
 }
+
+/// The memory a frame may carry (issue #65), JSON-escaped: a lease's snapshot and its index (at
+/// most [`agent_memory::MAX_INDEX_BYTES`]), or one sync or ack (one file, at most
+/// [`agent_memory::MAX_MEMORY_BYTES`]) — summed, as a bound over every frame. A snapshot holds at
+/// most [`agent_memory::MAX_STORED_BYTES`], a merge's excess included — twice that for a draft
+/// layer, whose own files and the live ones it reads through to are each bounded on their own.
+/// JSON escapes a control character as `\u00XX`, six bytes for one, so the text counts six times.
+pub const MEMORY_FRAME_BYTES: u64 = 6
+    * (2 * agent_memory::MAX_STORED_BYTES
+        + agent_memory::MAX_INDEX_BYTES
+        + 2 * agent_memory::MAX_MEMORY_BYTES);
 
 /// The most a lease's agent `files` may hold together.
 pub const MAX_AGENT_FILES_BYTES: u64 = 2 * 1024 * 1024;
@@ -353,5 +361,13 @@ mod tests {
                 .is_err()
         );
         assert!(serde_json::from_str::<RunnerFrame>(r#"{"type":"token_ack"}"#).is_ok());
+    }
+
+    #[test]
+    fn json_escaping_stays_within_the_memory_factor() {
+        // The worst text: every byte a control character, escaped `\u00XX`.
+        let text = "\u{1}".repeat(1024);
+        let json = serde_json::to_string(&text).unwrap_or_default();
+        assert!(json.len() <= 6 * text.len() + 2, "{}", json.len());
     }
 }

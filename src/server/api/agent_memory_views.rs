@@ -257,7 +257,8 @@ pub(crate) struct Resolved {
     pub vars: BTreeSet<String>,
     pub can_write: bool,
     /// A draft layer read by someone who may not read the agent's live memory: only the layer's
-    /// own files, never the live ones it reads through to.
+    /// own files, never the live ones it reads through to — nor a change's `before` taken from
+    /// one (`MemoryChangeQuery::hide_live_before`).
     pub layer_only: bool,
 }
 
@@ -300,7 +301,8 @@ pub(crate) async fn resolve(
             authz::can_read_agent_memory(p, &scope, &parsed).map_err(|_| missing(slug))?;
             (None, None)
         }
-        Some(_) if !scope.is_space() => return Err(missing(slug)),
+        // The same answer as a layer of a missing slug: the agent's existence is not told.
+        Some(id) if !scope.is_space() => return Err(no_layer(id)),
         Some(id) => {
             let version = state
                 .stores()

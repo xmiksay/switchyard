@@ -38,6 +38,15 @@ pub(super) fn effective_one() -> String {
     )
 }
 
+/// How many files and bytes a view holds besides file `$4` (tombstones count nothing) — the
+/// limits' input, without reading any text.
+pub(super) const USAGE_EXCEPT: &str = "SELECT count(*) AS files, coalesce(sum(bytes), 0)::bigint AS bytes \
+     FROM (SELECT DISTINCT ON (file) file, bytes, deleted_at FROM agent_memory_files \
+           WHERE agent_slug = $1 AND owner_id IS NOT DISTINCT FROM $2 \
+             AND (layer = $3 OR layer IS NULL) \
+           ORDER BY file, layer NULLS LAST) e \
+     WHERE e.deleted_at IS NULL AND e.file <> $4";
+
 /// `$1`–`$3` of a view.
 pub(super) fn view_values(v: &MemoryView) -> Vec<sea_orm::Value> {
     vec![
@@ -140,7 +149,15 @@ pub(super) async fn upsert(
             ],
         ),
     };
-    txn.execute(q).await.map_err(db_err(ctx))?;
+    let done = txn.execute(q).await.map_err(db_err(ctx))?;
+    // The row was read under the agent's lock; one gone meanwhile (a retention sweep not taking
+    // the lock) must fail the write, never ack a change that stored nothing — the runner retries
+    // an `internal` refusal.
+    if done.rows_affected() != 1 {
+        return Err(StoreError::Internal(
+            "the memory file changed under the write".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -153,9 +170,17 @@ pub(super) struct NewChange<'a> {
     pub by: MemoryAuthor,
     pub before: Option<(&'a str, &'a str)>,
     pub after: Option<(&'a str, &'a str)>,
+    /// `before` is the live file a draft layer read through to.
+    pub before_live: bool,
 }
 
 /// Logs a change. A person's own change is stored read by them — they reviewed it by writing it.
+///
+/// A run rewriting one file in a loop would grow the unread log without bound, so a run's
+/// `update` folds into the file's latest change when that is the same run's unacknowledged
+/// `create` or `update`: one row keeps the first `before` (and `base_version`), the latest
+/// `after`, version and time. A conflict, a delete or anyone else's change between them starts
+/// a new row. Runs under the agent's lock, so "latest" is stable.
 pub(super) async fn log_change(
     txn: &impl ConnectionTrait,
     view: &MemoryView,
@@ -163,11 +188,16 @@ pub(super) async fn log_change(
     ctx: &'static str,
 ) -> Result<(), StoreError> {
     let (run, user) = who(c.by);
+    if let (Some(run), MemoryChangeKind::Update) = (run, c.kind)
+        && fold_into_latest(txn, view, c, run, ctx).await?
+    {
+        return Ok(());
+    }
     txn.execute(stmt(
         "INSERT INTO agent_memory_changes (scope_kind, owner_id, agent_slug, layer, file, kind, \
              version, base_version, run_id, user_id, h1_before, before, h1_after, after, \
-             acknowledged_by, acknowledged_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $10, \
+             before_live, acknowledged_by, acknowledged_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $10, \
              CASE WHEN $10 IS NULL THEN NULL ELSE now() END)",
         vec![
             view.scope.kind().as_db().into(),
@@ -184,9 +214,42 @@ pub(super) async fn log_change(
             c.before.map(|b| b.1).into(),
             c.after.map(|a| a.0).into(),
             c.after.map(|a| a.1).into(),
+            c.before_live.into(),
         ],
     ))
     .await
     .map_err(db_err(ctx))?;
     Ok(())
+}
+
+/// Folds `c` into the file's latest change if that is `run`'s unacknowledged create or update
+/// ([`log_change`]); whether it did.
+async fn fold_into_latest(
+    txn: &impl ConnectionTrait,
+    view: &MemoryView,
+    c: &NewChange<'_>,
+    run: Uuid,
+    ctx: &'static str,
+) -> Result<bool, StoreError> {
+    let mut values = view_values(view);
+    values.extend([
+        c.file.into(),
+        run.into(),
+        c.version.into(),
+        c.after.map(|a| a.0).into(),
+        c.after.map(|a| a.1).into(),
+    ]);
+    let done = txn
+        .execute(stmt(
+            "UPDATE agent_memory_changes SET version = $6, h1_after = $7, after = $8, at = now() \
+             WHERE id = (SELECT id FROM agent_memory_changes \
+                         WHERE agent_slug = $1 AND owner_id IS NOT DISTINCT FROM $2 \
+                           AND layer IS NOT DISTINCT FROM $3 AND file = $4 \
+                         ORDER BY id DESC LIMIT 1) \
+               AND run_id = $5 AND acknowledged_at IS NULL AND kind IN ('create', 'update')",
+            values,
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    Ok(done.rows_affected() == 1)
 }

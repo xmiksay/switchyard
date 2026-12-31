@@ -66,7 +66,7 @@ async fn acknowledging_and_retention_keep_unread_changes() -> Result<()> {
         2
     );
     assert_eq!(store.unread_count(&v).await?, 1);
-    let unread = store.unread().await?;
+    let unread = store.unread(None).await?;
     assert_eq!(unread.len(), 1);
     assert_eq!((unread[0].unread, unread[0].conflicts), (1, 0));
     let acked = crate::memory_support::changes(&h.stores, &v).await?;
@@ -107,7 +107,7 @@ async fn deleting_the_agent_forgets_its_memory() -> Result<()> {
     let late = put(&h.stores, &live("mem"), "late", None, &md("L", ""), run()).await?;
     assert_eq!(late, MemoryWriteOutcome::Refused(MemoryRefusal::Gone));
     assert_eq!(count(conn, sql, vec!["mem".into()]).await?, 0);
-    let unread = h.stores.memory().unread().await?;
+    let unread = h.stores.memory().unread(None).await?;
     assert!(
         unread.iter().all(|u| u.agent.as_str() != "mem"),
         "{unread:?}"

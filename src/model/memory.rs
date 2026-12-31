@@ -162,6 +162,9 @@ pub struct MemoryChangeQuery {
     pub ascending: bool,
     pub offset: u64,
     pub limit: u64,
+    /// Blank a draft layer's `h1_before` read through to the live file (for a reader of the
+    /// layer alone); a search never matches it then.
+    pub hide_live_before: bool,
 }
 
 /// At most this many ids in one acknowledgement (`{ids}`); more is `400`.

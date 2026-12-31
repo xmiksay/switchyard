@@ -70,6 +70,7 @@ pub(crate) async fn changes_as(
         ascending: q.order == Order::Asc,
         offset: q.offset,
         limit: q.limit,
+        hide_live_before: r.layer_only,
     };
     let (rows, total) = state
         .stores()
@@ -104,7 +105,7 @@ async fn change(
     let c = state
         .stores()
         .memory()
-        .change(&r.view, id)
+        .change(&r.view, id, r.layer_only)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::NotFound(format!("memory change {id} not found")))?;

@@ -369,7 +369,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`GET …/changes/{id}`, `MemoryChangeDiff`). A writer acknowledges the selected unread rows
   (`{ids}`) or "all unread" — every unread change up to the newest unread one listed (`{through_id}`
   = the loaded rows' highest unread id, older pages included; never read again on click, so a
-  change logged since the list loaded stays unread; disabled with none listed); who and when shows per row
+  change logged since the list loaded stays unread; disabled with none listed, while the list loads,
+  and under any filter but `unread=true` — a kind or a search would hide unread changes it
+  acknowledges for everyone; its title says to clear filters, selected rows still go by id); who and when shows per row
   (acknowledgement is global, not per person). Every memory write calls `invalidateLists`, so the
   log, the Errors badges and the unread badge refresh. **The unread badge**: `stores/memoryUnread`
   caches `GET /api/memory/unread` (only agents the caller may write), held by the nav like the

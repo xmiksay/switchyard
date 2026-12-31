@@ -22,10 +22,10 @@ const change = (id: number, over: Partial<MemoryChangeView> = {}): MemoryChangeV
 });
 const page = (items: MemoryChangeView[]) => ({ items, total: items.length, offset: 0, limit: 50 });
 
-async function mountChanges(canWrite: boolean, rows: MemoryChangeView[]) {
+async function mountChanges(canWrite: boolean, rows: MemoryChangeView[], path = "/agents/rev") {
   const changes = vi.spyOn(agentMemoryApi, "changes").mockResolvedValue(page(rows));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:any(.*)", component: { template: "<div />" } }] });
-  await router.push("/agents/rev");
+  await router.push(path);
   const w = mount(AgentMemoryChanges, { props: { slug: "rev", canWrite }, global: { plugins: [router, createPinia()] } });
   await flushPromises();
   return { w, changes };
@@ -76,6 +76,32 @@ describe("AgentMemoryChanges", () => {
   it("offers no acknowledge all without an unread change listed", async () => {
     const { w } = await mountChanges(true, [change(4, { acknowledged: { by: "u", at: "2026-01-11T08:00:00Z" } })]);
     expect(button(w, "acknowledge all").attributes("disabled")).toBeDefined();
+  });
+
+  it("offers acknowledge all under the unread filter alone, never with a kind or a search", async () => {
+    const enabled = async (path: string) => {
+      const { w } = await mountChanges(true, [change(7)], path);
+      const b = button(w, "acknowledge all");
+      const on = b.attributes("disabled") === undefined;
+      if (!on) expect(b.attributes("title")).toContain("clear filters to acknowledge all");
+      w.unmount();
+      vi.restoreAllMocks();
+      return on;
+    };
+    expect(await enabled("/agents/rev?mem_unread=true")).toBe(true);
+    expect(await enabled("/agents/rev?mem_unread=true&mem_kind=delete")).toBe(false);
+    expect(await enabled("/agents/rev?mem_kind=update")).toBe(false);
+    expect(await enabled("/agents/rev?mem_unread=true&mem_q=deploy")).toBe(false);
+    expect(await enabled("/agents/rev?mem_unread=false")).toBe(false);
+  });
+
+  it("acknowledges the selected rows by id under a filter", async () => {
+    const { w } = await mountChanges(true, [change(8), change(7)], "/agents/rev?mem_kind=update");
+    await w.findAll("input[type=checkbox]")[0]!.setValue(true);
+    const ack = vi.spyOn(agentMemoryApi, "ack").mockResolvedValue({ acknowledged: 1 });
+    await button(w, "acknowledge selected").trigger("click");
+    await flushPromises();
+    expect(ack).toHaveBeenCalledWith("rev", { ids: [8] });
   });
 
   it("opens a change's before/after diff", async () => {

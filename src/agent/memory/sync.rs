@@ -47,7 +47,7 @@ pub const INTERNAL_RETRIES: u32 = 3;
 /// One directory entry as listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Seen {
-    /// A regular file: its first `max_bytes + 1` bytes (`data`) and its size.
+    /// A regular file: its first [`Tracker::read_limit`] bytes (`data`) and its size.
     File { data: Vec<u8>, size: u64 },
     /// A symlink, a FIFO, … — never read.
     Other,
@@ -112,6 +112,8 @@ struct FileState {
 
 pub struct Tracker {
     max_bytes: u64,
+    /// How many bytes a listing reads: past `max_bytes` and every snapshot file ([`Self::new`]).
+    read_cap: u64,
     secrets: Vec<String>,
     index: Sig,
     next_seq: u64,
@@ -142,8 +144,12 @@ impl Tracker {
                 (file.clone(), st)
             })
             .collect();
+        // A stored file may be larger than `max_bytes` (a merge passes it): read whole, its
+        // fingerprint matches the stored one and it is never refused unless the agent changes it.
+        let largest = job.files.values().map(|f| f.content.len() as u64).max();
         Self {
             max_bytes: job.max_bytes,
+            read_cap: largest.unwrap_or(0).max(job.max_bytes).saturating_add(1),
             secrets,
             index: sig(&job.index),
             next_seq: 1,
@@ -153,9 +159,10 @@ impl Tracker {
         }
     }
 
-    /// How many bytes of a file a listing must read: one past the limit shows it is over.
+    /// How many bytes of a file a listing must read: one past the limit shows it is over, and
+    /// every file the run started with is read whole.
     pub fn read_limit(&self) -> u64 {
-        self.max_bytes.saturating_add(1)
+        self.read_cap
     }
 
     /// Whether a sync still waits for its ack.
@@ -337,7 +344,8 @@ impl Tracker {
                 }
             }
             MemoryOutcome::Deleted { version } => {
-                st.version = Some(version);
+                // Version 0: the server had no such file — the next put creates it.
+                st.version = (version > 0).then_some(version);
                 st.stored = None;
                 st.refused = None;
                 st.internal = 0;

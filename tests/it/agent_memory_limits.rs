@@ -1,6 +1,7 @@
 //! The memory store's limits (issue #65): a write that grows past `max_files` / `max_bytes` is
-//! refused, a merge is exempt (the run's write is never lost on a stale version), and an off,
-//! badly named or briefless memory is refused.
+//! refused, a merge is exempt up to twice `max_bytes` (the run's write is never lost on a stale
+//! version) and keeps only the incoming side past it, and an off, badly named or briefless memory
+//! is refused.
 
 use crate::api_support;
 use crate::memory_support::{live, md, space_agent, version};
@@ -9,7 +10,9 @@ use anyhow::Result;
 use uuid::Uuid;
 
 use switchyard::agent::memory::{MemoryLimits, MemoryRefusal};
-use switchyard::model::{MemoryAuthor, MemoryEdit, MemoryWrite, MemoryWriteOutcome};
+use switchyard::model::{
+    MemoryAuthor, MemoryChangeKind, MemoryEdit, MemoryWrite, MemoryWriteOutcome,
+};
 
 fn run() -> MemoryAuthor {
     MemoryAuthor::Run(Uuid::new_v4())
@@ -23,7 +26,7 @@ async fn limits_refuse_what_grows_past_them() -> Result<()> {
     let store = h.stores.memory();
     let tight = MemoryLimits {
         max_files: 2,
-        max_bytes: 40,
+        max_bytes: 80,
     };
     let write = |file: &str, base: Option<i64>, content: String, by: MemoryAuthor| MemoryWrite {
         file: file.to_owned(),
@@ -48,15 +51,16 @@ async fn limits_refuse_what_grows_past_them() -> Result<()> {
         store
             .apply(
                 &v,
-                &write("a", Some(1), md("a", &"x".repeat(40)), a),
+                &write("a", Some(1), md("a", &"x".repeat(80)), a),
                 tight,
                 &[]
             )
             .await?,
         refused(MemoryRefusal::TooLarge)
     );
-    // Two runs' bodies each fit; merged they do not — the merge is stored anyway (the run's
-    // write is never lost on a stale version), and the next write must shrink it.
+    // Two runs' bodies each fit; merged they do not — the merge is stored anyway within twice
+    // the limit (the run's write is never lost on a stale version), and the next write must
+    // shrink it.
     let other = run();
     store
         .apply(
@@ -129,6 +133,58 @@ async fn limits_refuse_what_grows_past_them() -> Result<()> {
             .apply(&v, &write("d", None, "no brief".into(), a), tight, &[])
             .await?,
         refused(MemoryRefusal::BadH1)
+    );
+    h.db.teardown().await
+}
+
+#[tokio::test]
+async fn a_merge_past_twice_the_limit_keeps_the_incoming_side() -> Result<()> {
+    let h = api_support::setup().await?;
+    space_agent(&h.stores, h.admin_id, "mem", "raw").await?;
+    let v = live("mem");
+    let store = h.stores.memory();
+    let tight = MemoryLimits {
+        max_files: 2,
+        max_bytes: 40,
+    };
+    let write = |base: Option<i64>, content: String, by: MemoryAuthor| MemoryWrite {
+        file: "a".to_owned(),
+        base,
+        edit: MemoryEdit::Put(content),
+        by,
+    };
+    store
+        .apply(&v, &write(None, md("a", ""), run()), tight, &[])
+        .await?;
+    let stored = md("a", &"y".repeat(14));
+    store
+        .apply(&v, &write(Some(1), stored.clone(), run()), tight, &[])
+        .await?;
+    // Merged, both bodies come to over 80 bytes: only the incoming one is kept, flagged.
+    let incoming = md("a", &"z".repeat(14));
+    let out = store
+        .apply(&v, &write(Some(1), incoming.clone(), run()), tight, &[])
+        .await?;
+    assert_eq!(
+        out,
+        MemoryWriteOutcome::Stored {
+            version: 3,
+            conflict: true,
+            content: None,
+        }
+    );
+    let file = store.get(&v, "a").await?.expect("the file");
+    assert_eq!(file.content.as_deref(), Some(incoming.as_str()));
+    let logged = &crate::memory_support::changes(&h.stores, &v).await?[0];
+    assert_eq!(logged.kind, MemoryChangeKind::Conflict);
+    let detail = store
+        .change(&v, logged.id, false)
+        .await?
+        .expect("the change");
+    assert_eq!(
+        detail.before.as_deref(),
+        Some(stored.as_str()),
+        "the replaced side"
     );
     h.db.teardown().await
 }

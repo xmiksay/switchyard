@@ -149,6 +149,7 @@ pub async fn changes(stores: &Stores, view: &MemoryView) -> Result<Vec<MemoryCha
         ascending: false,
         offset: 0,
         limit: 10_000,
+        hide_live_before: false,
     };
     Ok(stores.memory().changes_page(view, &q).await?.0)
 }

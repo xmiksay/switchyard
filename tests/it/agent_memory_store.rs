@@ -60,7 +60,10 @@ async fn versions_continue_past_a_tombstone_and_every_change_is_logged() -> Resu
     use MemoryChangeKind::{Create, Delete, Update};
     assert_eq!(kinds, [Create, Delete, Update, Create], "newest first");
     let changes = crate::memory_support::changes(&h.stores, &v).await?;
-    let detail = store.change(&v, changes[2].id).await?.expect("the update");
+    let detail = store
+        .change(&v, changes[2].id, false)
+        .await?
+        .expect("the update");
     assert_eq!(
         (detail.before.as_deref(), detail.after.as_deref()),
         (Some("# Notes\none"), Some("# Notes\ntwo"))

@@ -367,3 +367,6 @@ fn a_stored_ack_resets_the_internal_retries() {
         seq = sends(&t.resend_overdue(Instant::now() + wait, wait))[0].seq;
     }
 }
+
+#[path = "sync_tests_edges.rs"]
+mod edges;

@@ -260,7 +260,7 @@ pub(crate) async fn unread_as(state: &AppState, caller: &Caller) -> Result<Unrea
     let rows = state
         .stores()
         .memory()
-        .unread()
+        .unread(caller.principal.user_id())
         .await
         .map_err(ApiError::from_store)?;
     let agents: Vec<UnreadAgent> = rows

@@ -104,6 +104,28 @@ mod tests {
     }
 
     #[test]
+    fn the_longest_index_fits_its_bound() {
+        let slug = "a".repeat(64);
+        let mut entries: Vec<IndexEntry> = (0..crate::agent::memory::MAX_MAX_FILES)
+            .map(|_| {
+                entry(
+                    &slug,
+                    &"\u{1D54F}".repeat(crate::agent::memory::MAX_H1_CHARS),
+                    true,
+                )
+            })
+            .collect();
+        // The longest fence too.
+        entries[0].h1 = "`".repeat(crate::agent::memory::MAX_H1_CHARS);
+        let text = index(&entries);
+        assert!(
+            (text.len() as u64) < crate::agent::memory::MAX_INDEX_BYTES,
+            "{}",
+            text.len()
+        );
+    }
+
+    #[test]
     fn entries_sit_in_a_fence_longer_than_any_brief_backticks() {
         let text = index(&[
             entry("deploy", "Run migrations first", false),
