@@ -57,9 +57,10 @@ pub fn masked_json(data: &[u8], secrets: &[impl AsRef<[u8]>]) -> Option<Value> {
     (mask_text(&text, secrets) == text).then_some(v)
 }
 
-/// [`masked_json`] for a value parsed already (an agent's `structured_output`, as the runner
-/// reads it from the CLI's line and the server receives it). Parsing may rewrite a number's text
-/// (`1.50` → `1.5`), but no number is a masked secret (#72), so the parsed value hides none.
+/// [`masked_json`] for a value parsed already: the server's re-check of an agent's
+/// `structured_output` as a runner sent it. It sees only the value's own text — a secret in the
+/// digits a parse rewrote (`1.0123456700` → `1.01234567`) is gone from it, which is why the
+/// runner masks from the CLI's raw text ([`masked_json`]) and leaves such a value out.
 pub fn masked_value(v: &Value, secrets: &[impl AsRef<[u8]>]) -> Option<Value> {
     masked_json(v.to_string().as_bytes(), secrets)
 }
@@ -130,6 +131,8 @@ mod tests {
         let out = result(r#"["abcdefgh","cd"]"#, &[r#"fgh","cd"#]);
         assert_eq!(out.text, r#"["abcde***"]"#);
         assert_eq!(masked_json(br#"["abcdefgh","cd"]"#, &[r#"fgh","cd"#]), None);
+        // In a number's digits the parse would rewrite (#72 review: masked from the raw text).
+        assert_eq!(masked_json(br#"{"x":1.0123456700}"#, &["0123456700"]), None);
     }
 
     #[test]

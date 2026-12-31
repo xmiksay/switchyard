@@ -12,8 +12,8 @@
 //! `subtype` and failed MCP servers' names, which `runtime::agent_result` compares, are the
 //! masked ones too, but for the constants it compares (`runner::protocol::COMPARED_SUBTYPES`,
 //! `SY_SERVER_PREFIX`): a subtype it compares is sent as it is, a switchyard server's name keeps
-//! its prefix. `structured_output` is masked as JSON (`command::output::masked_value`) — left
-//! out when a secret lies outside its strings.
+//! its prefix. `structured_output` is masked from its raw text (`command::output::masked_json`) —
+//! left out when a secret lies outside its strings, a number's digits included.
 
 use serde_json::Value;
 
@@ -36,6 +36,8 @@ pub struct Observed {
     pub result: Option<Value>,
     /// The same event masked (its text).
     pub shown_result: Option<Value>,
+    /// Its `structured_output` as the CLI wrote it (`None` for none or `null`).
+    pub structured_raw: Option<String>,
     pub not_logged_in: bool,
     /// `result` events seen (turns of this process).
     pub turns: u32,
@@ -117,6 +119,7 @@ pub fn observe(state: &mut Observed, raw: &str, shown: &str) -> Seen {
             turn = Some(turn_report(state, &v, &shown));
             state.result = Some(v.clone());
             state.shown_result = Some(shown.clone());
+            state.structured_raw = raw_structured(raw);
         }
         _ => {}
     }
@@ -155,7 +158,7 @@ fn turn_report(state: &mut Observed, v: &Value, shown: &Value) -> TurnReport {
             chat::cut(&shown, 64)
         }),
         is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-        text: stream_chat::s(shown, "result").map(|t| chat::cut(&t, 4096)),
+        text: shown_text(v, shown).map(|t| chat::cut(&t, 4096)),
         cost_usd,
         total_cost_usd: total,
         session_id: state.session_id.clone(),
@@ -164,6 +167,12 @@ fn turn_report(state: &mut Observed, v: &Value, shown: &Value) -> TurnReport {
             .and_then(Value::as_u64)
             .and_then(|n| u32::try_from(n).ok()),
     }
+}
+
+/// A `result` event's text as shown: masked, `***` when masking broke the line.
+fn shown_text(raw: &Value, shown: &Value) -> Option<String> {
+    stream_chat::s(raw, "result")
+        .map(|_| stream_chat::s(shown, "result").unwrap_or_else(|| MASK.to_owned()))
 }
 
 /// A `result` subtype as reported: one `runtime::agent_result` compares as it is, any other as
@@ -187,6 +196,18 @@ fn reported_name(raw: &str, shown: &str) -> String {
     }
 }
 
+/// The raw text of a `result` event's `structured_output`: parsed, `1.0123456700` is
+/// `1.01234567` and a long integer an `f64`, and a secret in their digits could no longer be found.
+fn raw_structured(line: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Result<'a> {
+        #[serde(borrow, default)]
+        structured_output: Option<&'a serde_json::value::RawValue>,
+    }
+    let r: Result = serde_json::from_str(line.trim()).ok()?;
+    r.structured_output.map(|v| v.get().to_owned())
+}
+
 /// The report once the process ended; `secrets` mask `structured_output`.
 pub fn report(state: Observed, stderr: &str, secrets: &[String]) -> AgentReport {
     let r = state.result.unwrap_or(Value::Null);
@@ -200,11 +221,10 @@ pub fn report(state: Observed, stderr: &str, secrets: &[String]) -> AgentReport 
             shown.get("subtype").and_then(Value::as_str),
         ),
         is_error: r.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-        text: stream_chat::s(&shown, "result"),
-        structured_output: r
-            .get("structured_output")
-            .filter(|v| !v.is_null())
-            .and_then(|v| output::masked_value(v, secrets)),
+        text: shown_text(&r, &shown),
+        structured_output: state
+            .structured_raw
+            .and_then(|raw| output::masked_json(raw.as_bytes(), secrets)),
         total_cost_usd: r.get("total_cost_usd").and_then(Value::as_f64),
         num_turns: r
             .get("num_turns")

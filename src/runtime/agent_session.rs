@@ -24,10 +24,12 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::agent::chat::{self, ChatAuthor};
+use crate::command::output;
 use crate::exec::{ExecOutcome, Job, OutputLine, SessionIo, Stream};
 use crate::model::agent_session::MAX_MESSAGE_BYTES;
 use crate::model::{AgentMessage, AgentSession, MessageAuthor, NewSession};
 use crate::resolve::agent::PlannedAgent;
+use crate::runner::protocol::TurnReport;
 use crate::store::{AgentSessionStore, RunOutcome, RunTargetKind, RunVisibility};
 
 use super::Executor;
@@ -166,6 +168,7 @@ impl Executor {
         let listener = self.runs.as_ref().map(|r| r.listen_session(s.id));
         let sessions = self.sessions();
         let (sessions, input_tx, lines) = (&sessions, &input_tx, &lines);
+        let turn_secrets = secrets.clone();
         let deliver = move || async move {
             let next = match sessions.next_pending(s.id).await {
                 Ok(Some(m)) => m,
@@ -209,6 +212,7 @@ impl Executor {
                         if flush_tx.send(ack).await.is_ok() {
                             let _ = stored.await;
                         }
+                        let report = masked_turn(report, &turn_secrets);
                         if let Err(e) = sessions.record_turn(s.id, link.run_id, &report).await {
                             tracing::error!(error = %e, session = %s.id, "recording a turn failed");
                         }
@@ -245,6 +249,13 @@ impl Executor {
             Err(e) => tracing::error!(error = %e, session = %s.id, "reading a session failed"),
         }
     }
+}
+
+/// A turn as recorded: its text (the session's `last_text`) masked once more — it arrives as the
+/// runner masked it, never trusting the runner (as `agent_result` does for the final text).
+fn masked_turn(mut report: TurnReport, secrets: &[Vec<u8>]) -> TurnReport {
+    report.text = report.text.map(|t| output::mask_text(&t, secrets));
+    report
 }
 
 /// A session run's value (Rozhodnutí 8/Q2).
@@ -293,5 +304,24 @@ async fn push_message(lines: &Option<mpsc::WeakSender<OutputLine>>, m: &AgentMes
         if tx.send(line).await.is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turns_text_is_masked_again_before_it_is_recorded() {
+        let report = TurnReport {
+            turn: 1,
+            text: Some("pw42 and hunter2-long".into()),
+            session_id: Some("s".into()),
+            ..TurnReport::default()
+        };
+        let secrets = [b"pw42".to_vec(), b"hunter2-long".to_vec()];
+        let r = masked_turn(report, &secrets);
+        assert_eq!(r.text.as_deref(), Some("pw42 and ***"));
+        assert_eq!(r.session_id.as_deref(), Some("s"), "exact, for --resume");
     }
 }

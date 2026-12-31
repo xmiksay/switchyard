@@ -11,6 +11,7 @@
 use serde_json::Value;
 
 use crate::agent::chat::{self, ChatItem};
+use crate::command::output::MASK;
 
 /// What the mapping keeps between lines.
 #[derive(Debug, Default, Clone)]
@@ -51,8 +52,10 @@ fn result_text(content: Option<&Value>) -> String {
 
 /// The chat items of one event: what it is (event and block types, `is_error`) from the `raw`
 /// line and everything shown from the masked `shown` one, block by block at the same index (a
-/// field masking lost shows empty). `turn` and `cost` come from the observer (it counts);
-/// `mcp_failed` are the shown names.
+/// field masking lost shows empty). When masking broke the whole line (`shown` is `null`: a
+/// secret across its structure, a number's digits), every text, tool input, tool result and the
+/// turn's subtype shows `***` — as the turn's report does (`stream::turn_report`). `turn` and
+/// `cost` come from the observer (it counts); `mcp_failed` are the shown names.
 pub fn items(
     state: &mut ChatState,
     raw: &Value,
@@ -64,6 +67,7 @@ pub fn items(
     let raw_blocks = || content_blocks(raw).cloned().unwrap_or_default();
     let shown_block = |i: usize| shown.pointer(&format!("/message/content/{i}"));
     let field = |i: usize, k: &str| -> Option<Value> { shown_block(i)?.get(k).cloned() };
+    let broken = shown.is_null();
     match raw.get("type").and_then(Value::as_str) {
         Some("system") if s(raw, "subtype").as_deref() == Some("init") => vec![ChatItem::System {
             model: s(shown, "model"),
@@ -77,7 +81,8 @@ pub fn items(
                 match b.get("type").and_then(Value::as_str) {
                     Some("text") => {
                         let text = field(i, "text");
-                        let text = text.as_ref().and_then(Value::as_str).unwrap_or("");
+                        let text = text.as_ref().and_then(Value::as_str);
+                        let text = text.unwrap_or(if broken { MASK } else { "" });
                         let id = match &message_id {
                             Some(m) => format!("{}:{i}", chat::cut(m, 128)),
                             None => {
@@ -100,9 +105,11 @@ pub fn items(
                         out.push(ChatItem::ToolUse {
                             id: chat::cut(&get("id"), 128),
                             name: chat::cut(&get("name"), 256),
-                            input_preview: chat::preview(
-                                &field(i, "input").map(|v| v.to_string()).unwrap_or_default(),
-                            ),
+                            input_preview: match field(i, "input") {
+                                Some(v) => chat::preview(&v.to_string()),
+                                None if broken => MASK.to_owned(),
+                                None => String::new(),
+                            },
                             parent_tool_use_id: parent.clone(),
                         });
                     }
@@ -123,7 +130,11 @@ pub fn items(
                     128,
                 ),
                 is_error: b.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-                output_preview: chat::preview(&result_text(field(i, "content").as_ref())),
+                output_preview: if broken {
+                    MASK.to_owned()
+                } else {
+                    chat::preview(&result_text(field(i, "content").as_ref()))
+                },
                 parent_tool_use_id: parent.clone(),
             })
             .collect(),
@@ -131,7 +142,10 @@ pub fn items(
             let (turn, cost_usd) = turn.unwrap_or((0, None));
             vec![ChatItem::Turn {
                 turn,
-                subtype: s(shown, "subtype").map(|t| chat::cut(&t, 64)),
+                subtype: s(raw, "subtype").map(|_| {
+                    let shown = s(shown, "subtype").unwrap_or_else(|| MASK.to_owned());
+                    chat::cut(&shown, 64)
+                }),
                 is_error: raw
                     .get("is_error")
                     .and_then(Value::as_bool)
@@ -197,5 +211,33 @@ mod tests {
                 ..
             }] if t == "success"
         ));
+    }
+
+    #[test]
+    fn a_line_masking_broke_shows_the_mask_never_an_empty_field() {
+        // A long secret inside a number: the masked line is no JSON (`shown` is `null`).
+        let raw = json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "hi"},
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"n": 1}},
+        ]}});
+        let items = items(&mut ChatState::default(), &raw, &Value::Null, None, &[]);
+        assert!(
+            matches!(&items[..], [ChatItem::Text { text, .. }, ChatItem::ToolUse { input_preview, .. }]
+                if text == MASK && input_preview == MASK),
+            "{items:?}"
+        );
+        let raw = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "out"},
+        ]}});
+        let out = super::items(&mut ChatState::default(), &raw, &Value::Null, None, &[]);
+        assert!(
+            matches!(&out[..], [ChatItem::ToolResult { output_preview, .. }] if output_preview == MASK)
+        );
+        let raw = json!({"type": "result", "subtype": "error_during_execution", "result": "x"});
+        let out = super::items(&mut ChatState::default(), &raw, &Value::Null, None, &[]);
+        assert!(
+            matches!(&out[..], [ChatItem::Turn { subtype: Some(t), .. }] if t == MASK),
+            "{out:?}"
+        );
     }
 }

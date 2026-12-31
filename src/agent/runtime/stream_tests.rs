@@ -183,14 +183,25 @@ fn structured_output_is_masked_as_json_and_numbers_never() {
         r.structured_output,
         Some(serde_json::json!({"t": "pw ***", "n": 1.5, "port": 443}))
     );
-    // A secret outside its strings leaves it out.
-    let mut st = Observed::default();
-    let raw = result_with(r#"{"x": 901234567}"#);
-    let _ = observe(&mut st, &raw, &raw);
-    assert_eq!(
-        report(st, "", &["01234567".to_owned()]).structured_output,
-        None
-    );
+    // A secret outside its strings leaves it out — found in the raw digits, also where the
+    // parsed number no longer holds them (`1.0123456700` parses as `1.01234567`).
+    for (so, secret) in [
+        (r#"{"x": 901234567}"#, "01234567"),
+        (r#"{"x": 1.0123456700}"#, "0123456700"),
+        (r#"{"x": 1.0123456700e3}"#, "0123456700e3"),
+        // A big integer parses as an `f64`.
+        (
+            r#"{"n": 9012345678901234567890123}"#,
+            "012345678901234567890",
+        ),
+    ] {
+        let mut st = Observed::default();
+        let raw = result_with(so);
+        let _ = observe(&mut st, &raw, &raw);
+        let r = report(st, "", &[secret.to_owned()]);
+        assert_eq!(r.structured_output, None, "{so}");
+        assert_eq!(r.subtype.as_deref(), Some("success"));
+    }
     let mut st = Observed::default();
     let _ = observe(&mut st, &result_with("null"), &result_with("null"));
     assert_eq!(report(st, "", &[]).structured_output, None);
@@ -206,8 +217,16 @@ fn a_result_whose_masked_line_broke_still_reports_a_subtype() {
         r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"x","total_cost_usd":0.901234567}"#,
         &secrets,
     );
-    assert_eq!(seen.turn.unwrap().subtype.as_deref(), Some("***"));
+    let turn = seen.turn.unwrap();
+    assert_eq!(turn.subtype.as_deref(), Some("***"));
+    assert_eq!(turn.text.as_deref(), Some("***"));
+    assert!(
+        matches!(&seen.chat[..], [ChatItem::Turn { subtype: Some(t), .. }] if t == "***"),
+        "the chat agrees with the report: {:?}",
+        seen.chat
+    );
     let r = report(st, "", &["01234567".to_owned()]);
     assert_eq!(r.subtype.as_deref(), Some("***"));
+    assert_eq!(r.text.as_deref(), Some("***"));
     assert!(r.is_error);
 }

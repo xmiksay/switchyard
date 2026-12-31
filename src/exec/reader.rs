@@ -13,15 +13,19 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 
 use crate::command::Captured;
+use crate::command::output::MASK;
 
 use super::{OutputLine, Stream};
 
 /// The longest line shown live; longer ones are cut (after masking).
 pub const MAX_LINE_BYTES: usize = 4096;
 
-/// The longest line the server takes from a runner: room for a runner's cut line whose masks
-/// grew it (at most 3× for one-byte secrets) plus its `…`. Only a misbehaving runner hits it.
-pub const MAX_RECEIVED_LINE_BYTES: usize = 3 * MAX_LINE_BYTES + 3;
+/// The longest line the server takes from a runner: a runner's cut line plus its `…`. Masking
+/// never grows a line — a mask replaces at least
+/// [`MIN_MASKED_BYTES`](crate::command::output::MIN_MASKED_BYTES) bytes with `***` (#72) — but for
+/// a secret the cut runs through: one starting at the last byte kept becomes a whole `***`, two
+/// bytes past the cut. Only a misbehaving runner hits it.
+pub const MAX_RECEIVED_LINE_BYTES: usize = MAX_LINE_BYTES + MASK.len() - 1 + '…'.len_utf8();
 
 pub(super) struct Tap {
     pub tx: mpsc::Sender<OutputLine>,

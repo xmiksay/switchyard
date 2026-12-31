@@ -1,10 +1,22 @@
 //! Hand-written `Debug` for the job types whose `env` holds credentials (a run token, a
 //! checkout token, scope variables): each value prints as `***`, only its name shows (#72).
+//! Only `env` values are redacted — everything else prints as it is (argv, a checkout URL, the
+//! MCP config's names), so never log a job for anything more than its shape. An agent's prompt
+//! and system prompt (rendered from params) print as their length only, a file as its name.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{AgentJob, JobMain, SetupStep};
+
+/// A text shown as its length only.
+struct Length<'a>(&'a str);
+
+impl fmt::Debug for Length<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<{} bytes>", self.0.len())
+    }
+}
 
 /// An `env` map with every value hidden.
 struct Redacted<'a>(&'a BTreeMap<String, String>);
@@ -76,11 +88,11 @@ impl fmt::Debug for AgentJob {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AgentJob")
             .field("runtime", &self.runtime)
-            .field("prompt", &self.prompt)
+            .field("prompt", &Length(&self.prompt))
             .field("model", &self.model)
             .field("effort", &self.effort)
             .field("max_budget_usd", &self.max_budget_usd)
-            .field("system_prompt", &self.system_prompt)
+            .field("system_prompt", &self.system_prompt.as_deref().map(Length))
             .field("output_schema", &self.output_schema)
             .field("allowed_tools", &self.allowed_tools)
             .field("disallowed_tools", &self.disallowed_tools)
@@ -122,11 +134,11 @@ mod tests {
         ];
         let agent = AgentJob {
             runtime: "claude_code".into(),
-            prompt: "p".into(),
+            prompt: "the prompt with hunter2-long".into(),
             model: "m".into(),
             effort: None,
             max_budget_usd: "1".into(),
-            system_prompt: None,
+            system_prompt: Some("be terse, hunter2-long".into()),
             output_schema: serde_json::json!({}),
             allowed_tools: vec![],
             disallowed_tools: vec![],
@@ -152,6 +164,12 @@ mod tests {
         for text in shown {
             assert!(text.contains(r#"{"SY_RUN_TOKEN": ***}"#), "{text}");
             assert!(!text.contains("plain-token"), "{text}");
+            assert!(!text.contains("hunter2-long"), "{text}");
         }
+        let agent = format!("{:?}", mains[1]);
+        assert!(
+            agent.contains(r#"prompt: <28 bytes>"#) && agent.contains("Some(<22 bytes>)"),
+            "{agent}"
+        );
     }
 }

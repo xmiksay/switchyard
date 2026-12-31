@@ -244,6 +244,14 @@ mod tests {
         assert_eq!(shown, format!("{}***…", "x".repeat(MAX - 2)));
         let again = mask_line(&shown, MAX_RECEIVED_LINE_BYTES, &["SECRET-1"]);
         assert_eq!(again, shown);
+        // The longest a runner's line gets: a secret starting at the last byte kept.
+        let line = format!("{}SECRET-1", "x".repeat(MAX - 1));
+        let shown = mask_line(&line, MAX, &["SECRET-1"]);
+        assert_eq!(shown.len(), MAX_RECEIVED_LINE_BYTES);
+        assert_eq!(
+            mask_line(&shown, MAX_RECEIVED_LINE_BYTES, &["SECRET-1"]),
+            shown
+        );
         assert_eq!(mask_line("short", MAX, &["SECRET-1"]), "short");
         // A cut inside a multi-byte character leaves no replacement character behind.
         let wide = format!("{}é", "x".repeat(MAX - 1));

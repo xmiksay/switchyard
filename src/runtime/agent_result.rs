@@ -1,7 +1,9 @@
 //! How an agent job's end becomes its run (roadmap Fáze 7, design §7.2 step 9) — pure.
 //!
 //! The value is the CLI's `structured_output`, masked once more (refused when a secret lies
-//! outside its strings) and validated against the agent's `output_schema` — the
+//! outside its strings; the runner masked it from the CLI's raw text, whose digits a parse may
+//! rewrite, and the frame carries the value in serde's own text, which this re-check reads whole)
+//! and validated against the agent's `output_schema` — the
 //! same value every caller gets (Rozhodnutí 7/Q7). Everything else (CLI version, model, session,
 //! turns, cost, the final text, stderr) is in `runs.exec`. In order: `timeout` past `max_duration`; `runner_not_logged_in` (the operator's CLI has no login,
 //! R7/Q2); `agent_failed` without a `result` event (a crash); `budget_exceeded` / `max_turns` from

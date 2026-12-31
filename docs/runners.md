@@ -209,7 +209,8 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   na jeho konfigurační adresář, nebo `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` v prostředí
   daemonu (jen tyto a proxy proměnné projdou, maskované; z proxy URL i samotné uživatelské
   jméno a heslo tak, jak je přečte parser, jak jsou napsané a dekódované; jméno, heslo či celá
-  hodnota pod 8 bajtů nebo číslo se nemaskují vůbec (#72) a jiný zápis escapů, který si program
+  hodnota pod 8 bajtů nebo číslo se nemaskují vůbec (#72) — heslo proxy kratší než 8 bajtů se
+  tak ve výstupu objeví nezamaskované, použijte delší — a jiný zápis escapů, který si program
   vytvoří sám, také ne: `agent::runtime::passthrough`). Bez nich `CLAUDE_CONFIG_DIR` je
   prázdný `home/.claude` a run skončí `runner_not_logged_in`.
 - **Konfigurace CLI (#49):** CLI čte globální konfiguraci z `$CLAUDE_CONFIG_DIR/.claude.json`
