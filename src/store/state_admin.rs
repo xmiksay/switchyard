@@ -159,11 +159,7 @@ impl StateStore {
             ),
             address(part, namespace, key),
         );
-        let row = self
-            .read(part, query, "state::row")
-            .await?
-            .into_iter()
-            .next();
+        let row = self.read_one(part, query, "state::row").await?;
         match row {
             Some(r) => state_row(&r, part, true),
             None => Ok(None),

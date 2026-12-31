@@ -148,9 +148,12 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   vyprázdnila), nic z dat B (#85). Každé rozhodnutí — schválení, zamítnutí, zahození i stažení
   (withdraw: `ON DELETE CASCADE` na verzi) — smaže řádky vrstvy ve své transakci; smazání
   uživatele smaže vrstvy jeho draftů (drafty zůstanou bez autora, `drop_layers_of_author`), jinak
-  by je zdědil další návrh bez autora (CLI), který změnu autora nevidí. Pořadí zámků: řádek verze, pak (zápis) advisory zámek prostoru, pak položky;
-  převzetí i rozhodnutí zamknou řádek verze (`UPDATE`) před smazáním položek a advisory zámek
-  stavu neberou — cyklus nevznikne a zápis čekající na dlouhý návrh nedrží zámek prostoru.
+  by je zdědil další návrh bez autora (CLI), který změnu autora nevidí; bere nejdřív zámek
+  draftů jako návrh, pak zamkne řádky verzí a položky maže až dalším příkazem (jeho snímek vidí
+  i zápis, na který čekal). Co zůstalo z doby před #85, smaže migrace m0026. Pořadí zámků:
+  řádek verze, pak (zápis) advisory zámek prostoru, pak položky; převzetí i rozhodnutí zamknou
+  řádek verze (`UPDATE`) před smazáním položek a advisory zámek stavu neberou — cyklus nevznikne
+  a zápis čekající na dlouhý návrh nedrží zámek prostoru.
 - Run nese `draft`, id verzí, na kterých běžel, a vrstvu stavu.
 
 ## Rozhodnutí 2d

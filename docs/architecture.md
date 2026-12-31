@@ -324,7 +324,10 @@ still `pending` and still that author, else `StoreError::DraftLayerGone` — a s
 (`StateStore::before_hashing`), so a dead layer costs no argon2. Every decision drops the layer
 in its transaction (`VersionStore::close` for approve/reject/discard, the `ON DELETE CASCADE` of
 a withdrawn version), and `UserStore::delete` drops the layers of the user's pending versions
-(`state_layers::drop_layers_of_author`) before `ON DELETE SET NULL` makes them authorless.
+(`state_layers::drop_layers_of_author`) before `ON DELETE SET NULL` makes them authorless —
+under the drafts lock, taken first (`version::lock_drafts`), then the versions' row locks, then
+the delete as a statement of its own, whose snapshot sees an entry committed while it waited.
+m0026 deleted what decided and authorless drafts had left before #85.
 `update_pending` compares the new author with the one `versioning::Heads` read under the drafts
 lock (`Head::stored_author`). No layer epoch: a run whose author takes the draft back after
 another's takeover passes the check again and sees only its author's own writes since.

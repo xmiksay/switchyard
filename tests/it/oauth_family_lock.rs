@@ -173,7 +173,7 @@ async fn hold_live_row(
 }
 
 /// Waits until `n` backends of this database wait for a lock.
-async fn until_blocked(conn: &DatabaseConnection, n: i64) -> Result<()> {
+pub(crate) async fn until_blocked(conn: &DatabaseConnection, n: i64) -> Result<()> {
     for _ in 0..500 {
         let row = conn
             .query_one(Statement::from_string(

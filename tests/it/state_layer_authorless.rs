@@ -4,16 +4,20 @@
 //! refused, and a command's `state.read` (`StateStore::get_many`) is one snapshot of its keys.
 
 use crate::common;
+use crate::oauth_family_lock::until_blocked;
 use crate::state_layer::{pending_layer, space_script};
+use crate::state_layer_author::layer_rows;
 
 use anyhow::{Context, Result, anyhow};
-use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
+use sea_orm_migration::MigratorTrait;
 use serde_json::json;
 use uuid::Uuid;
 
 use common::ScratchDb;
 use common::versions as v;
 use switchyard::authz::Approver;
+use switchyard::migration::Migrator;
 use switchyard::model::{
     DraftLayer, Scope, StatePartition, StateWrite, StateWriteOutcome, VersionStatus,
 };
@@ -29,16 +33,17 @@ fn draft(version: Uuid, author: Option<Uuid>) -> StatePartition {
     }
 }
 
-async fn rows(conn: &DatabaseConnection, layer: Uuid) -> Result<i64> {
-    let row = conn
-        .query_one(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "SELECT count(*) AS n FROM state_entries WHERE layer = $1",
-            [layer.into()],
-        ))
-        .await?
-        .context("a count")?;
-    Ok(row.try_get("", "n")?)
+/// Inserts one entry into draft layer `layer` over `conn` (a transaction holding the version
+/// row, or the bare connection), as a draft run's write or a pre-#85 leftover would.
+async fn insert_entry(conn: &impl ConnectionTrait, layer: Uuid, key: &str) -> Result<()> {
+    conn.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO state_entries (scope_kind, namespace, key, mode, value, version, layer) \
+         VALUES ('space', 'ns', $1, 'value', '1', nextval('state_entry_version'), $2)",
+        [key.into(), layer.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 /// Re-proposes the script `slug` with `source` as `author` (`None`: the CLI).
@@ -83,12 +88,12 @@ async fn deleting_the_author_drops_their_layers_and_keeps_the_drafts() -> Result
 
     stores.user().delete(a).await?;
     assert_eq!(
-        rows(&db.conn, layer).await?,
+        layer_rows(&db.conn, layer).await?,
         0,
         "the deleted author's layer is gone"
     );
     assert_eq!(
-        rows(&db.conn, kept).await?,
+        layer_rows(&db.conn, kept).await?,
         1,
         "another author's layer stays"
     );
@@ -114,10 +119,10 @@ async fn deleting_the_author_drops_their_layers_and_keeps_the_drafts() -> Result
         .await?;
     assert!(written(out));
     repropose(&stores, None, "orphan", "2").await?;
-    assert_eq!(rows(&db.conn, layer).await?, 1);
+    assert_eq!(layer_rows(&db.conn, layer).await?, 1);
     repropose(&stores, Some(b), "orphan", "3").await?;
     assert_eq!(
-        rows(&db.conn, layer).await?,
+        layer_rows(&db.conn, layer).await?,
         0,
         "none → a person empties the layer"
     );
@@ -140,7 +145,7 @@ async fn a_cli_proposal_over_an_authors_draft_empties_its_layer() -> Result<()> 
 
     repropose(&stores, None, "handed", "2").await?;
     assert_eq!(
-        rows(&db.conn, layer).await?,
+        layer_rows(&db.conn, layer).await?,
         0,
         "a person → none empties the layer"
     );
@@ -149,6 +154,9 @@ async fn a_cli_proposal_over_an_authors_draft_empties_its_layer() -> Result<()> 
     db.teardown().await
 }
 
+/// A `hash` `set` and `cas` into a rejected draft's layer are refused `DraftLayerGone` and leave
+/// nothing behind. It shows the refusal, not where it happens: whether the pre-check before the
+/// KDF (`before_hashing`) or the write's locked re-check caught it looks the same from here.
 #[tokio::test]
 async fn a_hash_write_to_a_dead_layer_is_refused() -> Result<()> {
     let db = ScratchDb::create().await?;
@@ -173,7 +181,7 @@ async fn a_hash_write_to_a_dead_layer_is_refused() -> Result<()> {
     assert!(matches!(set, Err(StoreError::DraftLayerGone)), "{set:?}");
     let cas = state.cas(mine, "ns", "h", 0, hash(), None, KEYS).await;
     assert!(matches!(cas, Err(StoreError::DraftLayerGone)), "{cas:?}");
-    assert_eq!(rows(&db.conn, layer).await?, 0);
+    assert_eq!(layer_rows(&db.conn, layer).await?, 0);
     db.teardown().await
 }
 
@@ -226,5 +234,83 @@ async fn get_many_reads_a_layer_over_the_space_in_one_go() -> Result<()> {
     repropose(&stores, Some(b), "many", "2").await?;
     let gone = state.get_many(mine, &keys).await;
     assert!(matches!(gone, Err(StoreError::DraftLayerGone)), "{gone:?}");
+    db.teardown().await
+}
+
+/// A draft run holding its version row (`FOR SHARE`) writes into the layer and commits while the
+/// author's deletion waits for that row: the deletion must still find the entry. It reads the
+/// layer's rows only after its version lock is granted — one locking statement would delete
+/// from its start snapshot and leave the entry behind, authorless.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_the_author_drops_an_entry_committed_while_it_waited() -> Result<()> {
+    let db = ScratchDb::create().await?;
+    db.migrate_up().await?;
+    let a = db.create_user().await?;
+    let stores = Stores::for_tests(db.conn.clone());
+    let layer = pending_layer(&stores, a, "raced").await?;
+
+    let run = db.conn.begin().await?;
+    run.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "SELECT 1 FROM versions WHERE id = $1 FOR SHARE",
+        [layer.into()],
+    ))
+    .await?;
+    insert_entry(&run, layer, "late").await?;
+
+    let deletion = tokio::spawn(async move { stores.user().delete(a).await });
+    until_blocked(&db.conn, 1).await?;
+    assert!(!deletion.is_finished(), "the deletion did not wait");
+    run.commit().await?;
+
+    deletion.await??;
+    assert_eq!(
+        layer_rows(&db.conn, layer).await?,
+        0,
+        "the entry committed while the deletion waited stayed"
+    );
+    db.teardown().await
+}
+
+/// m0026 deletes what decided drafts and deleted authors left before #85 — the layers of
+/// versions no longer pending or without an author — and keeps a live draft's layer.
+#[tokio::test]
+async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
+    let db = ScratchDb::create().await?;
+    // A scratch database is a copy of the migrated template: step back to before m0026.
+    Migrator::down(&db.conn, Some(1))
+        .await
+        .context("down to m0025")?;
+    let a = db.create_user().await?;
+    let stores = Stores::for_tests(db.conn.clone());
+    let decided = pending_layer(&stores, a, "decided").await?;
+    let orphan = pending_layer(&stores, a, "orphaned").await?;
+    let live = pending_layer(&stores, a, "live").await?;
+    let set = versioning::load_set(&stores, decided)
+        .await?
+        .context("open set")?;
+    versioning::reject(&stores, &Approver::for_tests(a), decided, &set.hash)
+        .await
+        .map_err(|e| anyhow!("{e}"))?;
+    // What a user's deletion left before #85: the draft authorless, its layer full.
+    db.conn
+        .execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE versions SET author_id = NULL WHERE id = $1",
+            [orphan.into()],
+        ))
+        .await?;
+    for layer in [decided, orphan, live] {
+        insert_entry(&db.conn, layer, "left").await?;
+    }
+
+    Migrator::up(&db.conn, None).await.context("m0026")?;
+    assert_eq!(layer_rows(&db.conn, decided).await?, 0, "a decided layer");
+    assert_eq!(
+        layer_rows(&db.conn, orphan).await?,
+        0,
+        "an authorless layer"
+    );
+    assert_eq!(layer_rows(&db.conn, live).await?, 1, "a live layer");
     db.teardown().await
 }

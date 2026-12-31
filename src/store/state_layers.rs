@@ -13,6 +13,7 @@ use crate::model::{ObjectKind, StateEntry, StateLayer, StatePartition, StateWrit
 
 use super::state::StateStore;
 use super::state_sql::{Guard, LIVE, entry_from_row, stmt, version_of};
+use super::version::drop_layers;
 use super::{StoreError, db_err, parse_slug};
 
 /// Every operation on a draft layer — a draft run's `state_*` and `$SY_STATE` batch, a person's
@@ -58,25 +59,38 @@ pub(super) async fn layer_alive(
 /// the user's row goes, whose `ON DELETE SET NULL` would leave those versions authorless with
 /// the layers still full: a later authorless edit (a CLI proposal) keeps the author `NULL`, so
 /// `VersionStore::update_pending` would see no change and hand the deleted user's state on.
-/// The versions are locked first (`FOR NO KEY UPDATE`), the lock order of [`layer_alive`].
+///
+/// The caller holds the drafts lock (`version::lock_drafts`, taken first as a proposal or a
+/// decision does), so no proposal moves a draft to `user` after the versions are read here. This
+/// locks those
+/// versions (`FOR NO KEY UPDATE`, the lock order of [`layer_alive`]) and only then, in a second
+/// statement, deletes their entries: under READ COMMITTED that statement's snapshot is taken
+/// after the locks are granted, so it sees every entry a draft run holding `FOR SHARE` committed
+/// while this waited. One statement (a locking CTE) would delete from its start snapshot and
+/// leave those entries behind.
 pub(super) async fn drop_layers_of_author(
     txn: &DatabaseTransaction,
     user: Uuid,
     ctx: &'static str,
 ) -> Result<(), StoreError> {
-    txn.execute(stmt(
-        "WITH authored AS (SELECT id FROM versions \
-            WHERE author_id = $1 AND status = 'pending' FOR NO KEY UPDATE) \
-         DELETE FROM state_entries WHERE layer IN (SELECT id FROM authored)",
-        vec![user.into()],
-    ))
-    .await
-    .map_err(db_err(ctx))?;
-    Ok(())
+    let rows = txn
+        .query_all(stmt(
+            "SELECT id FROM versions WHERE author_id = $1 AND status = 'pending' \
+             ORDER BY id FOR NO KEY UPDATE",
+            vec![user.into()],
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    let ids = rows
+        .iter()
+        .map(|r| r.try_get::<Uuid>("", "id"))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_err(ctx))?;
+    drop_layers(txn, &ids, ctx).await
 }
 
 impl StateStore {
-    /// One read query of `part` (at most one row, or many). In a draft layer it runs after
+    /// One read query of `part`. In a draft layer it runs after
     /// [`layer_alive`] in one transaction: the version row's lock keeps a decision's or a
     /// takeover's emptying of the layer out until the read is done. One statement, so the rows
     /// it returns are one snapshot.
@@ -94,6 +108,16 @@ impl StateStore {
         let rows = txn.query_all(query).await.map_err(db_err(ctx))?;
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(rows)
+    }
+
+    /// [`StateStore::read`] of a query returning at most one row.
+    pub(super) async fn read_one(
+        &self,
+        part: StatePartition,
+        query: Statement,
+        ctx: &'static str,
+    ) -> Result<Option<QueryResult>, StoreError> {
+        Ok(self.read(part, query, ctx).await?.into_iter().next())
     }
 
     /// The live entries of `keys` in `part` — a command's `state.read` — in one statement, so
@@ -161,6 +185,9 @@ impl StateStore {
             }
             return Ok(lost(version_of(&self.db, part, namespace, key).await?));
         }
+        // A short transaction of its own, before the KDF: a dead layer is refused without paying
+        // for argon2. Deliberately a trade-off, not a guarantee — the write's re-check under its
+        // locks stays authoritative.
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         layer_alive(&txn, part, ctx).await?;
         let outcome = if expect {

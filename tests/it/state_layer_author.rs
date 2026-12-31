@@ -9,7 +9,7 @@ use crate::state_api::{draft_layer, entry};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -17,16 +17,16 @@ use api_support::{Harness, admin, approve_all, setup, with_cookie};
 use switchyard::model::{DraftLayer, Scope, StatePartition, StateTtl, StateWrite};
 use switchyard::store::{StateEdit, StoreError};
 
-pub(crate) async fn layer_rows(h: &Harness, layer: Uuid) -> Result<i64> {
-    let row =
-        h.db.conn
-            .query_one(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                "SELECT count(*) AS n FROM state_entries WHERE layer = $1",
-                [layer.into()],
-            ))
-            .await?
-            .context("a count")?;
+/// How many rows (entries and tombstones) draft layer `layer` holds.
+pub(crate) async fn layer_rows(conn: &DatabaseConnection, layer: Uuid) -> Result<i64> {
+    let row = conn
+        .query_one(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT count(*) AS n FROM state_entries WHERE layer = $1",
+            [layer.into()],
+        ))
+        .await?
+        .context("a count")?;
     Ok(row.try_get("", "n")?)
 }
 
@@ -105,7 +105,7 @@ async fn a_new_author_starts_from_an_empty_layer() -> Result<()> {
     // B takes the draft over: same version, an empty layer — read through to the space only.
     let taken = edit_stash(&h, &b, r#"let seen = state_get("ns", "k").await?; seen"#).await?;
     assert_eq!(taken, layer, "edited in place");
-    assert_eq!(layer_rows(&h, layer).await?, 0);
+    assert_eq!(layer_rows(&h.db.conn, layer).await?, 0);
     assert_eq!(keys(&h, &b, layer).await, (StatusCode::OK, json!(0)));
     assert_eq!(draft_run(&h, &b).await?, Value::Null);
     // And A no longer reads it at all.
@@ -167,7 +167,11 @@ async fn an_edit_authorized_against_the_old_author_is_refused() -> Result<()> {
         matches!(delete, Err(StoreError::DraftLayerGone)),
         "{delete:?}"
     );
-    assert_eq!(layer_rows(&h, layer).await?, 0, "nothing of A's landed");
+    assert_eq!(
+        layer_rows(&h.db.conn, layer).await?,
+        0,
+        "nothing of A's landed"
+    );
 
     // Through the API A is told the partition is gone; the new author writes as before.
     let (status, _) = with_cookie(

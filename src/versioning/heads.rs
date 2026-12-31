@@ -37,6 +37,17 @@ pub(crate) struct Head {
 }
 
 impl Head {
+    /// An object with no version yet: nothing approved or pending, nothing to do.
+    pub fn empty() -> Self {
+        Head {
+            approved: None,
+            pending: None,
+            op: Op::Keep,
+            withdrawn: None,
+            stored_author: None,
+        }
+    }
+
     /// The version the object currently is (pending over approved); `None` for a dead object.
     pub fn current(&self) -> Option<&VersionRecord> {
         self.pending
@@ -57,13 +68,7 @@ impl Heads {
     pub fn from_versions(versions: Vec<VersionRecord>) -> Self {
         let mut map: BTreeMap<ObjectKey, Head> = BTreeMap::new();
         for v in versions {
-            let head = map.entry(v.key()).or_insert(Head {
-                approved: None,
-                pending: None,
-                op: Op::Keep,
-                withdrawn: None,
-                stored_author: None,
-            });
+            let head = map.entry(v.key()).or_insert_with(Head::empty);
             match v.status {
                 VersionStatus::Pending => {
                     head.stored_author = v.author;

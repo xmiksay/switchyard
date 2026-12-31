@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, Statement,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    Set, Statement,
 };
 use uuid::Uuid;
 
@@ -25,6 +26,46 @@ use super::{StoreError, db_err, parse_slug};
 /// The advisory lock every draft write and decision takes, so the pending set a change is
 /// computed against cannot move underneath it.
 const DRAFTS_LOCK: i64 = 0x5359_4452_4146_5453; // "SYDRAFTS"
+
+/// Takes the drafts lock on `db` (a transaction) until it ends — [`VersionStore::lock`] for a
+/// transaction that has no `VersionStore` (a user's deletion).
+pub(super) async fn lock_drafts(db: &impl ConnectionTrait) -> Result<(), StoreError> {
+    db.execute(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT pg_advisory_xact_lock($1)",
+        [DRAFTS_LOCK.into()],
+    ))
+    .await
+    .map_err(db_err("version::lock"))?;
+    Ok(())
+}
+
+/// Deletes the draft state layers of versions `ids` — every entry and tombstone draft runs
+/// and people wrote there. Not audited in `state_changes`, which records a person's edit of
+/// one entry; a layer goes as a whole, as it does with its version's decision. The caller has
+/// updated or locked each version row first (`state_layers::layer_alive` on lock order).
+pub(super) async fn drop_layers(
+    db: &impl ConnectionTrait,
+    ids: &[Uuid],
+    ctx: &'static str,
+) -> Result<(), StoreError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // One statement for the whole set; `IN` with a placeholder per id (no array binding).
+    let marks: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
+    db.execute(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        format!(
+            "DELETE FROM state_entries WHERE layer IN ({})",
+            marks.join(", ")
+        ),
+        ids.iter().map(|id| (*id).into()),
+    ))
+    .await
+    .map_err(db_err(ctx))?;
+    Ok(())
+}
 
 fn aad(id: Uuid) -> Aad<'static> {
     Aad {
@@ -47,15 +88,7 @@ impl<C: Conn> VersionStore<C> {
 
     /// Takes the drafts lock until the surrounding transaction ends.
     pub(crate) async fn lock(&self) -> Result<(), StoreError> {
-        self.db
-            .execute(Statement::from_sql_and_values(
-                self.db.get_database_backend(),
-                "SELECT pg_advisory_xact_lock($1)",
-                [DRAFTS_LOCK.into()],
-            ))
-            .await
-            .map_err(db_err("version::lock"))?;
-        Ok(())
+        lock_drafts(&self.db).await
     }
 
     /// Every pending and approved version — the current state of every space object.
@@ -199,39 +232,14 @@ impl<C: Conn> VersionStore<C> {
         }
         .update(&self.db)
         .await
-        .map_err(db_err(ctx))?;
+        .map_err(|e| match e {
+            DbErr::RecordNotUpdated => StoreError::NotFound,
+            e => db_err(ctx)(e),
+        })?;
         if previous != rec.author {
-            self.drop_layers(&[rec.id], ctx).await?;
+            drop_layers(&self.db, &[rec.id], ctx).await?;
         }
         self.replace_pins(rec).await
-    }
-
-    /// Deletes the draft state layers of versions `ids` — every entry and tombstone draft runs
-    /// and people wrote there. Not audited in `state_changes`, which records a person's edit of
-    /// one entry; a layer goes as a whole, as it does with its version's decision. The caller has
-    /// updated (so locked) each version row first (`state_layers::layer_alive` on lock order).
-    pub(super) async fn drop_layers(
-        &self,
-        ids: &[Uuid],
-        ctx: &'static str,
-    ) -> Result<(), StoreError> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        // One statement for the whole set; `IN` with a placeholder per id (no array binding).
-        let marks: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
-        self.db
-            .execute(Statement::from_sql_and_values(
-                self.db.get_database_backend(),
-                format!(
-                    "DELETE FROM state_entries WHERE layer IN ({})",
-                    marks.join(", ")
-                ),
-                ids.iter().map(|id| (*id).into()),
-            ))
-            .await
-            .map_err(db_err(ctx))?;
-        Ok(())
     }
 
     /// Removes a pending version of an object that was never approved (its draft is withdrawn).

@@ -60,11 +60,7 @@ impl StateStore {
             &format!("SELECT mode, value, version {EFFECTIVE}"),
             address(part, namespace, key),
         );
-        let row = self
-            .read(part, query, "state::get")
-            .await?
-            .into_iter()
-            .next();
+        let row = self.read_one(part, query, "state::get").await?;
         Ok(row.map(|r| entry_from_row(&r)).transpose()?.flatten())
     }
 
@@ -231,9 +227,7 @@ impl StateStore {
             &format!("SELECT mode, hash {EFFECTIVE}"),
             address(part, namespace, key),
         );
-        let row = (self.read(part, query, "state::compare").await?)
-            .into_iter()
-            .next();
+        let row = self.read_one(part, query, "state::compare").await?;
         let Some(row) = row else {
             return Ok(StateCompareOutcome::Missing);
         };

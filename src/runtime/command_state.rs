@@ -42,7 +42,7 @@ pub(crate) async fn read(
         .await
         .map_err(|e| match e {
             StoreError::DraftLayerGone => (DRAFT_LAYER_GONE, DRAFT_LAYER_GONE_MESSAGE.to_owned()),
-            e => ("state", format!("reading state: {e}")),
+            e => ("state", format!("reading state {:?}: {e}", decl.read)),
         })?;
     let mut out = StateRead::default();
     for (full, ns, key) in keys {

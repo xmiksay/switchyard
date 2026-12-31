@@ -188,13 +188,7 @@ async fn upsert<C: Conn>(
     let kind = content.kind();
     let value = content.to_value()?;
     let key = (kind, slug.clone());
-    let head = heads.0.entry(key).or_insert(Head {
-        approved: None,
-        pending: None,
-        op: Op::Keep,
-        withdrawn: None,
-        stored_author: None,
-    });
+    let head = heads.0.entry(key).or_insert_with(Head::empty);
     if let Some(p) = head.pending.as_mut() {
         // A version records only its last editor, and four-eyes bars exactly that author: an
         // unchanged re-save must not take authorship, or it would let the real author approve.

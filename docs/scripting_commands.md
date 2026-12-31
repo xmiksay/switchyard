@@ -59,11 +59,11 @@ commands:
 - **State (Fáze 7).** `state: {read: [ns/key…], write: [ns/key…]}` declares the script-state keys
   it uses (in the hash, shown at approval). A read key arrives as the variable
   `SY_STATE_<NS>_<KEY>` (upper-cased, other characters `_`; its JSON; unset when absent; a
-  `hash` entry cannot be read; all read keys come from one snapshot). A write is a line `ns/key=<JSON>` in the file `"$SY_STATE"`
-  (`ns/key=` deletes; the last line per key wins), applied **only when the run succeeded**, in
-  one transaction, and refused whole as `state_conflict` when a key the run also read changed
-  meanwhile (CAS), as `state_invalid` for an undeclared key or bad JSON. A draft writes its
-  version's layer.
+  `hash` entry cannot be read; all read keys come from one snapshot). A write is a line
+  `ns/key=<JSON>` in the file `"$SY_STATE"` (`ns/key=` deletes; the last line per key wins),
+  applied **only when the run succeeded**, in one transaction, and refused whole as
+  `state_conflict` when a key the run also read changed meanwhile (CAS), as `state_invalid` for
+  an undeclared key or bad JSON. A draft writes its version's layer.
 - **Setup (Fáze 7).** `setup` steps run first in the run's workspace (`$SY_WORKSPACE`, the
   script's cwd): `checkout` (`url` — https, its origin the `auth` instance's; `ref` static or
   `{param: x}` with a `pattern`; `path`; `depth`; `auth` a `token`/`app` instance whose token

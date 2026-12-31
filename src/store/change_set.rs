@@ -67,7 +67,7 @@ impl<C: Conn> VersionStore<C> {
             .await
             .map_err(db_err("version::close"))?;
         // A draft's state layer dies with its version's decision (design §5).
-        self.drop_layers(pending, "version::close").await?;
+        super::version::drop_layers(&self.db, pending, "version::close").await?;
         Ok(id)
     }
 

@@ -28,7 +28,7 @@ async fn a_run_of_the_previous_author_is_refused_after_a_takeover() -> Result<()
     let (b_id, b) = h.cookie_for(&["member", "editor"]).await?;
     let layer = edit_stash(&h, &a, r#"state_set("ns", "k", "from-a", #{}).await?; 1"#).await?;
     assert_eq!(draft_run(&h, &a).await?, json!(1));
-    assert_eq!(layer_rows(&h, layer).await?, 1);
+    assert_eq!(layer_rows(&h.db.conn, layer).await?, 1);
 
     // A run's state context: the layer and the author it started for.
     let run_of = |author: Uuid| DraftLayer {
@@ -44,7 +44,7 @@ async fn a_run_of_the_previous_author_is_refused_after_a_takeover() -> Result<()
 
     // B takes the draft over while A's run is still going.
     edit_stash(&h, &b, "2").await?;
-    assert_eq!(layer_rows(&h, layer).await?, 0);
+    assert_eq!(layer_rows(&h.db.conn, layer).await?, 0);
 
     // A's script: every state operation is refused, reads included.
     let f = Fixture::start().await;
@@ -96,7 +96,11 @@ async fn a_run_of_the_previous_author_is_refused_after_a_takeover() -> Result<()
         matches!(applied, Err(StoreError::DraftLayerGone)),
         "{applied:?}"
     );
-    assert_eq!(layer_rows(&h, layer).await?, 0, "nothing of A's run landed");
+    assert_eq!(
+        layer_rows(&h.db.conn, layer).await?,
+        0,
+        "nothing of A's run landed"
+    );
 
     // B's own runs use the layer as before.
     let set = state
@@ -110,6 +114,6 @@ async fn a_run_of_the_previous_author_is_refused_after_a_takeover() -> Result<()
         )
         .await?;
     assert!(matches!(set, StateWriteOutcome::Written(_)), "{set:?}");
-    assert_eq!(layer_rows(&h, layer).await?, 1);
+    assert_eq!(layer_rows(&h.db.conn, layer).await?, 1);
     h.db.teardown().await
 }
