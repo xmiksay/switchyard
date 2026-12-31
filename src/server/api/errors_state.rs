@@ -4,7 +4,8 @@
 //! only a live change moves it, an approval or a personal write, never a pending space draft,
 //! so saving a draft re-plans nothing; a personal write never the space's, #88), enabled
 //! triggers with stored `problems` and runners that are not connected, were refused for their
-//! protocol or whose token expired (read each time: a few rows and the hub). Whose scopes is
+//! protocol or whose token expired, and agent memory files merged from concurrent runs (#65)
+//! (read each time: a few rows and the hub). Whose scopes is
 //! `authz::lists_errors`.
 
 use std::collections::BTreeMap;
@@ -135,6 +136,28 @@ async fn triggers(state: &AppState) -> Result<Vec<StateItem>, ApiError> {
         .collect())
 }
 
+/// The live memory files of `scope`'s agents flagged conflict (issue #65): one item per file,
+/// keyed by the agent's slug (its tags), gone once a person saves the file or a run rewrites it
+/// without markers. Read each time — never cached.
+async fn memory_conflicts(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, ApiError> {
+    let found = state.stores().memory().conflicts(scope).await;
+    Ok(found
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .map(|c| StateItem {
+            since: Some(c.updated_at),
+            ..StateItem::new(
+                StateKind::AgentMemory,
+                scope,
+                c.agent.as_str().to_owned(),
+                format!("{}/{}.md", c.agent.as_str(), c.file),
+                StateCode::MemoryConflict,
+                "merge markers from concurrent runs; resolve by saving the file".to_owned(),
+            )
+        })
+        .collect())
+}
+
 /// Why a runner's `hello` at `protocol` was refused, by which side is behind; `None` at the
 /// server's own protocol, which this server would accept (an older server recorded it): the
 /// runner is merely offline.
@@ -250,6 +273,7 @@ pub(super) async fn collect(
         if scope == Scope::Space {
             out.rest.extend(triggers(state).await?);
         }
+        out.rest.extend(memory_conflicts(state, scope).await?);
     }
     Ok(out)
 }

@@ -48,7 +48,7 @@
   a spuštěný jako root jen zaloguje varování. Neschválený kód smí na space runner jen autor
   s rolí approver/admin (O6); jinak běží na vlastním osobním runneru.
 
-## Protokol v4
+## Protokol v5
 
 JSON textové rámce `{"type": …}` přes jeden WebSocket (`GET /runner/connect`, token jen v
 hlavičce `Authorization: Bearer`, nikdy v query). Neznámý typ nebo pole = chyba protokolu
@@ -56,15 +56,17 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 
 | Směr | Rámec | Obsah |
 |---|---|---|
-| R→S | `hello` | `{protocol: 4, runner_version, hostname, capacity, leases}` do 10 s po spojení. Jiný `protocol` (1 z Fáze 6, 2 z Fáze 7, 3 z Fáze 8) → `error protocol_unsupported` + close: runnery se aktualizují spolu se serverem (jeden image). |
+| R→S | `hello` | `{protocol: 5, runner_version, hostname, capacity, leases}` do 10 s po spojení. Jiný `protocol` (1 z Fáze 6, 2 z Fáze 7, 3 z Fáze 8, 4 z issue #51) → `error protocol_unsupported` + close: runnery se aktualizují spolu se serverem (jeden image). |
 | S→R | `welcome` | `{runner_id, name, scope, labels, heartbeat_ms, lease_ttl_ms, max_message_bytes, token_expires_at, token_ttl_ms}`. Leasy z `hello`, které server nezná, dostanou `cancel`. |
 | R→S | `heartbeat` | `{leases}` každých `heartbeat_ms`. Server prodlouží jen leasy, které drží tento runner; na cizí nebo neznámé pošle `cancel`. |
-| S→R | `lease` | `{lease, run_id, name, setup: [checkout {path, url, git_ref, depth?, username?, token_var?, env} \| run {cwd, argv, env, max_duration_ms}], main: command {argv, env, state_file} \| agent {prompt, model, effort?, max_budget_usd, system_prompt?, output_schema, allowed_tools, disallowed_tools, permission_mode, files, mcp, env, session?}, mask, max_duration_ms, max_output_bytes}`; `session` (F8) = `{session_id, idle_timeout_ms, workspace_ttl_ms, resume?}`. Jediný rámec, ve kterém putuje credential (I4); `mask` jmenuje proměnné (napříč všemi `env`), jejichž hodnoty výstup nesmí ukázat. `max_duration_ms` kryje setup i hlavní proces. Žádný Claude účet (Q2). |
+| S→R | `lease` | `{lease, run_id, name, setup: [checkout {path, url, git_ref, depth?, username?, token_var?, env} \| run {cwd, argv, env, max_duration_ms}], main: command {argv, env, state_file} \| agent {prompt, model, effort?, max_budget_usd, system_prompt?, output_schema, allowed_tools, disallowed_tools, permission_mode, files, mcp, env, session?, memory?}, mask, max_duration_ms, max_output_bytes}`; `session` (F8) = `{session_id, idle_timeout_ms, workspace_ttl_ms, resume?}`; `memory` (v5, #65) = `{files: {<slug>: {version, content}}, index, instruction, max_files, max_bytes}` — paměť agenta k začátku runu (maskovaná), index `MEMORY.md` a instrukce k formátu vyrenderované serverem; chybí = paměť vypnutá. Jediný rámec, ve kterém putuje credential (I4); `mask` jmenuje proměnné (napříč všemi `env`), jejichž hodnoty výstup nesmí ukázat. `max_duration_ms` kryje setup i hlavní proces. Žádný Claude účet (Q2). |
 | R→S | `started` | `{lease}`: proces startuje → run `running`. |
 | R→S | `setup` | `{lease, report: {step, exit_code, timed_out, duration_ms, commit?}}` (v4, issue #51): krok setupu `step` skončil, hned jak skončil (i neúspěšný). `commit` = obsah `.git/HEAD` po úspěšném `checkout` (pod reftable backendem gitu, kde je `.git/HEAD` jen zástupný, `git rev-parse HEAD`; 40 nebo 64 hex znaků; nic jiného server neuloží). Server ho zapíše do `runs.inputs.setup[step].result`, takže i zrušený run ví, co checkoutoval. Nese jen čísla a id commitu, nic k maskování; nezahazuje se. |
 | R→S | `event` | `{lease, seq, stream: stdout \| stderr \| agent \| chat, line}`: jeden řádek, maskovaný runnerem, nejvýš 4 KiB (`agent` = stream-json řádek CLI, `chat` = jeden `ChatItem` společného modelu chatu, vždy celý JSON). Stream `input` zapisuje jen server: od runneru `error bad_frame`. |
 | S→R | `input` | `{lease, seq, text}` (F8): jedna zpráva pro stdin session; jde jen runneru, který lease drží. Nenese credential a neloguje se. |
 | R→S | `turn` | `{lease, report: {turn, subtype?, is_error, text?, cost_usd?, total_cost_usd?, session_id?, num_turns?}}` (F8): konec turnu session; `cost_usd` je přírůstek kumulativního `total_cost_usd` procesu. |
+| R→S | `memory` | `{lease, sync: {seq, file, base, change: {op: "put", content} \| {op: "delete"}}}` (v5, #65): jeden změněný soubor paměti (`file` = slug bez `.md`, `base` = verze, ze které kopie runneru vzešla, `null` = nový soubor). Nezahazuje se. Server odpoví právě jedním `memory_ack`. |
+| S→R | `memory_ack` | `{lease, ack: {seq, file, outcome: {status: "stored", version, conflict, content?} \| {status: "deleted", version} \| {status: "refused", reason, message}}}` (v5): odpovědi v pořadí `memory` rámců, jen runneru, který lease drží. `content` přijde, jen když server uložil něco jiného, než přišlo (sloučení při kolizi, maskování, ponechaný soubor po zastaralém smazání) — runner ho zapíše zpět do svého souboru; je to jediný zápis dolů. `reason`: `bad_slug`, `bad_h1`, `not_text`, `too_many_files`, `too_large`, `generated_index`, `layer_gone`, `disabled` (paměť vypnutá — odmítne se každý rámec), `internal`. |
 | R→S | `finish` | `{lease, result}`: `exited {exit_code, signal, timed_out, duration_ms, queued_ms, stdout, stderr, result?, state?, agent?}` (maskované a oříznuté; `result` = `$SY_RESULT`, platný JSON maskovaný jako JSON, jen když každý výskyt tajemství leží celý uvnitř řetězce nebo klíče, jinak maskovaný jako text (a pak už JSON být nemusí), `command::output::finish_json`, `state` = `$SY_STATE`, `agent` = co runtime viděl: verze CLI, model, `subtype`, `structured_output`, `total_cost_usd`, …), `setup_failed {step, exit_code, timed_out, message, …}` nebo `spawn_failed {message}`. |
 | S→R | `cancel` | `{lease}`: Stop, watchdog serveru, revokace, restart, neznámý lease. Runner zahodí job (zabije skupinu procesů). |
 | R→S | `token_refresh`, `token_ack` | obnova tokenu (viz výše). |
@@ -73,13 +75,34 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 
 **Autorizace rámců:** lease je vázaný na **runner**, ne na spojení — po výpadku sítě ho runner
 převezme novým spojením. Rámec `started`/`setup`/`event`/`finish` projde, jen když lease drží tento
-runner (také `turn`); jinak `error unknown_lease` (rámec se zahodí, spojení zůstane, cizí lease se zaloguje).
+runner (také `turn` a `memory`); jinak `error unknown_lease` (rámec se zahodí, spojení zůstane, cizí lease se zaloguje).
 Tři odmítnutí za minutu spojení zavřou. Rámce k leasu, který server sám ukončil (cancel, ztracený
 lease, revokace), server po dobu lease TTL tiše zahazuje a nepočítá je: runner je mohl odeslat,
 než `cancel` zpracoval. Heartbeat zapisuje `last_seen_at` nejvýš jednou za šest heartbeatů. Na runner smí být **jedno živé spojení**: druhé dostane
 `already_connected` a zaloguje se. Spojení bez rámce déle než lease TTL server zavře — až po
 přečtení všeho, co už v socketu čeká (pomalá DB nezahodí `finish`, který runner odeslal). Velikost
-rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` agenta nejvýš 2 MiB).
+rámce nejvýš `64 KiB + 4 MiB + 3 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` agenta nejvýš 2 MiB;
+paměť: snímek v leasu, jeden `memory` a jeden sloučený `memory_ack`, každý nejvýš 1 MiB).
+
+**Paměť na serveru (v5, #65):** `exec::RunnerExecutor` předá každý `memory` rámec runu
+(`LeaseMsg::Memory` → `exec::Job::memory`) a jeho ack pošle zpět (`Hub::send_lease`); run ho
+aplikuje (`runtime::agent_memory::MemoryServer::serve`, jeden zápis po druhém v pořadí, jedna
+transakce pod advisory zámkem agenta) a konec runu čeká, až se uloží všechno, co přišlo před
+`finish`. Rámce přijaté až po skončení leasu (cancel, watchdog, ztracený runner) se zahodí jako
+každý pozdní rámec. `Debug` typů paměti tiskne velikosti, nikdy text.
+
+**Paměť na runneru (v5, #65):** daemon i k8s Job (`runner::daemon::jobs`) dají agentovi
+s `memory` v leasu `exec::MemoryIo`: watcher executoru (`exec::local_memory`) posílá změny
+`.claude/memory/` jako rámce `memory` (fronta daemonu je **nikdy nezahazuje**, jdou všechny před
+`finish`) a `memory_ack` z WebSocketu mu předá `jobs::memory_ack` (ack k leasu bez paměti se
+zahodí s varováním). Watcher: inotify (`nix`, feature `inotify`) jen jako buzení, jádro je výpis
+adresáře s `O_NOFOLLOW` (jen regulární soubory) porovnaný čistým `agent::memory::sync::Tracker`;
+bez inotify — vyčerpané `fs.inotify.max_user_instances`/`max_user_watches`, exotický fs — nebo
+po ztrátě watche polling každou 1 s. Na soubor nejvýš jedna synchronizace v letu, maskování
+tajemstvími runu před odesláním, zápis zpět jen do vlastního souboru a jen dokud obsahuje, co se
+poslalo, odmítnutí do `.claude/memory/.refused` a jako maskovaný řádek stderr. Po skončení
+procesu závěrečný průchod a nejvýš 2 s na acky, pak teprve `finish`. Nic z toho neloguje obsah
+paměti. Podrobně [`agents.md`](agents.md#paměť-ve-workspace-claude-code).
 
 ## Dispatch, lease a stavy
 
@@ -157,8 +180,9 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
   v `$SY_STATE` (server je provede jen u úspěšného runu).
 - **Agent (F7):** runtime `ClaudeCode` zapíše `files` do `ws/.claude/`, `ws/.mcp.json`
   (`sy-<endpoint>` → `{SY_RUNNER_SERVER}/mcp/<endpoint>`, `Authorization: Bearer
-  ${SY_RUN_TOKEN}` — token jen v env procesu) a spustí `claude -p … --output-format stream-json
-  --setting-sources project --strict-mcp-config --permission-mode … [--allowedTools=<pravidlo> …]
+  ${SY_RUN_TOKEN}` — token jen v env procesu), paměť agenta (#65: `ws/.claude/memory/` a blok
+  v `ws/.claude/CLAUDE.md`) a spustí `claude -p … --output-format stream-json
+  --settings '{"autoMemoryEnabled":false}' --setting-sources project --strict-mcp-config --permission-mode … [--allowedTools=<pravidlo> …]
   [--disallowedTools=<pravidlo> …]` (každé pravidlo jako samostatný argument ve tvaru
   `--flag=pravidlo`, takže ho CLI nikdy nepřečte jako další přepínač; pravidlo začínající `-`
   odmítne už uložení, #59). Pravidla nástrojů jsou **jen flagy** (#49): workspace je pro CLI

@@ -4,6 +4,7 @@
 //! It lives in the daemon; the server never runs it.
 
 mod claude_code;
+mod claude_memory;
 mod claude_ws;
 mod passthrough;
 pub mod stream;
@@ -35,11 +36,14 @@ pub struct Prepared {
     pub env: BTreeMap<String, String>,
     /// Values of `env` the output must never show (the operator's own credentials).
     pub secrets: Vec<String>,
+    /// Where the runtime put the agent's memory, relative to `ws/` (`None`: memory is off) —
+    /// the directory the executor watches and syncs up (issue #65).
+    pub memory_dir: Option<String>,
 }
 
 pub trait AgentRuntime: Send + Sync {
-    /// Writes the job's files into `ws/` and returns the process (over `base`, the runner's
-    /// minimal environment).
+    /// Writes the job's files (and its memory, issue #65) into `ws/` and returns the process
+    /// (over `base`, the runner's minimal environment).
     fn prepare(
         &self,
         job: &AgentJob,

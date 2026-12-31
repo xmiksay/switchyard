@@ -110,6 +110,7 @@ pub(super) async fn handle(
         RunnerFrame::Setup { lease, report } => (lease, LeaseMsg::Setup(report)),
         RunnerFrame::Finish { lease, result } => (lease, LeaseMsg::Finish(result)),
         RunnerFrame::Turn { lease, report } => (lease, LeaseMsg::Turn(report)),
+        RunnerFrame::Memory { lease, sync } => (lease, LeaseMsg::Memory(sync)),
     };
     // A job's session is about its one lease: anything else is refused like a foreign lease.
     let route = match peer.only {

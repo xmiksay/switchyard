@@ -19,6 +19,14 @@
 # as an agent's own tools could (#60: the continuation's runner must refuse to write through it).
 # `--resume <id>` needs the marker the first run left in the workspace, else it fails like the
 # real CLI, and reports `resumed:<id>` on stderr.
+#
+# Memory (issue #65): stderr names `memory-files:` (the memory directory), `memory-index:` and
+# `claude-md:` (both one-lined, `|` for a newline) and `auto-memory-env:` (the switch). In the
+# prompt or a message, in order: `memwrite:<file>/<base64 content>` writes `.claude/memory/
+# <file>.md` through a temporary file and a rename, `memdel:<file>` removes it, `memwait:<ms>`
+# sleeps, `memwrite-index` edits MEMORY.md, `memshow:<file>` prints `memshow <file>: <content
+# one-lined>` and `memrefused` prints `memrefused: <.refused one-lined>` (after waiting for it, at
+# most 5 s).
 dir=$(dirname "$0")
 prompt=""
 prev=""
@@ -36,6 +44,33 @@ echo "HOME=$HOME" >&2
 echo "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR" >&2
 echo "files: $(find -L .claude -type f 2>/dev/null | sort | tr '\n' ' ')" >&2
 echo "mcp.json: $(cat .mcp.json 2>/dev/null)" >&2
+oneline() { if [ -f "$1" ]; then tr '\n' '|' < "$1"; fi; }
+echo "memory-files: $(ls .claude/memory 2>/dev/null | sort | tr '\n' ' ')" >&2
+echo "memory-index: $(oneline .claude/memory/MEMORY.md)" >&2
+echo "claude-md: $(oneline .claude/CLAUDE.md)" >&2
+echo "auto-memory-env: $CLAUDE_CODE_DISABLE_AUTO_MEMORY" >&2
+# The memory verbs of one prompt or message, in order.
+memverbs() {
+  for w in $(printf '%s' "$1" | grep -o 'mem[a-z-]*\(:[^ "\\<]*\)\?'); do
+    case "$w" in
+      memwrite:*)
+        x=${w#memwrite:}
+        mkdir -p .claude/memory
+        printf '%s' "${x#*/}" | base64 -d > ".claude/memory/.tmp-${x%%/*}"
+        mv ".claude/memory/.tmp-${x%%/*}" ".claude/memory/${x%%/*}.md"
+        ;;
+      memdel:*) rm -f ".claude/memory/${w#memdel:}.md" ;;
+      memwait:*) sleep "$(awk "BEGIN{print ${w#memwait:}/1000}")" ;;
+      memwrite-index) echo "# hacked" > .claude/memory/MEMORY.md ;;
+      memshow:*) echo "memshow ${w#memshow:}: $(oneline ".claude/memory/${w#memshow:}.md")" >&2 ;;
+      memrefused)
+        i=0
+        while [ ! -s .claude/memory/.refused ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+        echo "memrefused: $(oneline .claude/memory/.refused)" >&2
+        ;;
+    esac
+  done
+}
 real=$(printf '%s' "$prompt" | sed -n 's/.*real_home:\([^ ]*\).*/\1/p')
 # Exact matches, not a prefix: the run's own home may legitimately sit below the host's home
 # (CI's workdir is under /home/runner), but must never be it or reach its ~/.claude.
@@ -91,6 +126,7 @@ if [ "$input_format" = "stream-json" ]; then
         > mcp-reply.json 2>&1
       echo "mcp-reply: $(cat mcp-reply.json)" >&2
     fi
+    memverbs "$line"
     plant=$(printf '%s' "$line" | sed -n 's/.*plantclaude:\([^ "]*\).*/\1/p')
     if [ -n "$plant" ]; then rm -rf .claude; ln -s "$plant" .claude; fi
     pidfile=$(printf '%s' "$line" | sed -n 's/.*pidfile:\([^ "]*\).*/\1/p')
@@ -116,6 +152,7 @@ if [ "$input_format" = "stream-json" ]; then
   fi
   exit 0
 fi
+memverbs "$prompt"
 scenario=$(printf '%s' "$prompt" | sed -n 's/.*scenario:\([a-z_]*\).*/\1/p')
 case "$scenario" in
   timeout) sleep 60 ;;

@@ -11,6 +11,7 @@ import {
   eventLinks,
   EVENT_TARGETS,
   noErrors,
+  stateKindLabel,
   stateLink,
 } from "./errors";
 import { listEnum } from "./listMeta";
@@ -54,12 +55,20 @@ describe("errors", () => {
       "breaks a pack rule",
       "protocol refused",
       "check failed",
+      "memory conflict",
     ]);
     expect(codeTone("token_expired")).toBe("error");
     expect(codeTone("protocol_refused")).toBe("error");
     expect(codeTone("pack_rule")).toBe("error");
     expect(codeTone("offline")).toBe("partial");
     expect(codeTone("check_failed")).toBe("partial");
+    expect(codeTone("memory_conflict")).toBe("error");
+  });
+
+  it("name each state kind in words", () => {
+    expect(stateKindLabel("agent_memory")).toBe("agent memory");
+    expect(stateKindLabel("api_call")).toBe("api call");
+    expect(stateKindLabel("agent")).toBe("agent");
   });
 
   it("link each broken object to its own page", () => {
@@ -75,6 +84,7 @@ describe("errors", () => {
       { name: "service-detail", params: { slug: "a-service" } },
       { name: "api-call-detail", params: { slug: "a-api_call" } },
       { name: "skill-edit", params: { slug: "a-skill" } },
+      { name: "agent-detail", params: { slug: "a-agent_memory" }, hash: "#memory" },
     ]);
   });
 

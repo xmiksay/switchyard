@@ -3,8 +3,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { errorsApi, expiringApi } from "@/api";
-import type { ErrorCounts, ExpiringItem, ExpiryReport } from "@/api";
+import { agentMemoryApi, errorsApi, expiringApi } from "@/api";
+import type { ErrorCounts, ExpiringItem, ExpiryReport, MemoryUnread } from "@/api";
 import { errorCounts } from "@/test/errorCounts";
 import NavSidebar from "./NavSidebar.vue";
 
@@ -20,7 +20,10 @@ const item = (kind: ExpiringItem["kind"], bucket: ExpiringItem["bucket"], routin
 
 const emptyReport: ExpiryReport = { now: "2026-01-10T00:00:00Z", counts: { expired: 0, week: 0, month: 0 }, badge: { week: 0, month: 0 }, items: [] };
 
-async function mountNav(report: ExpiryReport, counts: ErrorCounts = errorCounts()) {
+const noUnread: MemoryUnread = { total: 0, conflicts: 0, agents: [] };
+
+async function mountNav(report: ExpiryReport, counts: ErrorCounts = errorCounts(), unread: MemoryUnread = noUnread) {
+  vi.spyOn(agentMemoryApi, "unread").mockResolvedValue(unread);
   vi.spyOn(expiringApi, "get").mockResolvedValue(report);
   vi.spyOn(errorsApi, "count").mockResolvedValue(counts);
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:any(.*)", component: { template: "<div />" } }] });
@@ -106,6 +109,7 @@ describe("NavSidebar's errors badges", () => {
   });
 
   it("a badge's click opens the filtered Errors page, not the section", async () => {
+    vi.spyOn(agentMemoryApi, "unread").mockResolvedValue(noUnread);
     vi.spyOn(expiringApi, "get").mockResolvedValue(emptyReport);
     vi.spyOn(errorsApi, "count").mockResolvedValue(errorCounts(0, 2, { agent: { state: 0, events: 2 } }));
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:any(.*)", component: { template: "<div />" } }] });
@@ -124,6 +128,7 @@ describe("NavSidebar's errors badges", () => {
   });
 
   it("stays active on either errors page", async () => {
+    vi.spyOn(agentMemoryApi, "unread").mockResolvedValue(noUnread);
     vi.spyOn(expiringApi, "get").mockResolvedValue(emptyReport);
     vi.spyOn(errorsApi, "count").mockResolvedValue(errorCounts());
     const stub = { template: "<div />" };
@@ -147,5 +152,27 @@ describe("NavSidebar's errors badges", () => {
     await flushPromises();
     expect(w.find("a[href='/errors']").classes()).toContain("!text-read");
     expect(w.find("a[href='/runs']").classes()).not.toContain("!text-read");
+  });
+});
+
+describe("NavSidebar's memory badge", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("shows the unread memory changes on the agents row, beside its errors badge, linked to the Memory page", async () => {
+    const unread: MemoryUnread = { total: 3, conflicts: 1, agents: [{ slug: "rev", scope: "space", unread: 3, conflicts: 1 }] };
+    const w = await mountNav(emptyReport, errorCounts(1, 0, { agent: { state: 1, events: 0 } }), unread);
+    const row = w.find("a[href='/agents']").element.parentElement!;
+    const links = [...row.querySelectorAll("a[title]")].map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("title")]);
+    expect(links).toEqual([
+      ["/memory", "3", "3 unread memory changes"],
+      ["/errors/state?kind=agent", "1", "1 broken, 0 failed"],
+    ]);
+    // A badge is a sibling of the section's own link.
+    expect(w.find("a[href='/agents']").text()).toBe("agents");
+  });
+
+  it("hides at zero, while the Memory page stays reachable", async () => {
+    const w = await mountNav(emptyReport);
+    expect(w.findAll("a[href='/memory']").map((a) => a.text())).toEqual(["memory"]);
   });
 });

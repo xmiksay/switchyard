@@ -16,8 +16,8 @@ use super::list_page::{Listed, scope_str};
 use super::list_query::{Facet, ListSpec, Order, SCOPE};
 use super::list_specs_ops::{one, time};
 
-/// What is broken. A new source of broken state (#65's agent memory conflicts) is a kind here
-/// and a source in `errors_state::collect`.
+/// What is broken. A new source of broken state is a kind here and a source in
+/// `errors_state::collect`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StateKind {
@@ -40,12 +40,25 @@ pub enum StateKind {
     Service,
     ApiCall,
     Skill,
+    /// A memory file of an agent merged from concurrent runs (issue #65): one item per file,
+    /// counted on the agent's badge.
+    AgentMemory,
 }
 
 impl StateKind {
-    pub const ALL: [&'static str; 11] = [
-        "endpoint", "command", "agent", "instance", "hook", "schedule", "runner", "script",
-        "service", "api_call", "skill",
+    pub const ALL: [&'static str; 12] = [
+        "endpoint",
+        "command",
+        "agent",
+        "instance",
+        "hook",
+        "schedule",
+        "runner",
+        "script",
+        "service",
+        "api_call",
+        "skill",
+        "agent_memory",
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -66,6 +79,7 @@ impl StateKind {
             Self::Service => ErrorTarget::Service,
             Self::ApiCall => ErrorTarget::ApiCall,
             Self::Skill => ErrorTarget::Skill,
+            Self::AgentMemory => ErrorTarget::Agent,
         }
     }
 
@@ -83,6 +97,7 @@ impl StateKind {
             Self::Service => TagKind::Service,
             Self::ApiCall => TagKind::ApiCall,
             Self::Skill => TagKind::Skill,
+            Self::AgentMemory => TagKind::Agent,
         }
     }
 
@@ -119,10 +134,12 @@ pub enum StateCode {
     /// A definition the store failed on while it was checked (#88): skipped, checked again by the
     /// next request.
     CheckFailed,
+    /// A memory file holding merge markers of concurrent runs (issue #65).
+    MemoryConflict,
 }
 
 impl StateCode {
-    pub const ALL: [&'static str; 8] = [
+    pub const ALL: [&'static str; 9] = [
         "plan_failed",
         "service_deleted",
         "trigger_problems",
@@ -131,6 +148,7 @@ impl StateCode {
         "pack_rule",
         "protocol_refused",
         "check_failed",
+        "memory_conflict",
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -212,8 +230,11 @@ impl Listed for StateItem {
     }
     fn id(&self) -> String {
         // An object may both fail to plan and break a pack rule: listed once for each, so the
-        // code is part of the id.
-        format!("{}:{}:{}", self.kind.as_str(), self.key, self.code.as_str())
+        // code is part of the id; an agent's memory once per file (its name).
+        match self.kind {
+            StateKind::AgentMemory => format!("{}:{}", self.kind.as_str(), self.name),
+            _ => format!("{}:{}:{}", self.kind.as_str(), self.key, self.code.as_str()),
+        }
     }
 }
 
@@ -309,16 +330,18 @@ mod tests {
             StateKind::Service,
             StateKind::ApiCall,
             StateKind::Skill,
+            StateKind::AgentMemory,
         ]
         .into_iter()
         .enumerate()
         {
             assert_eq!(json!(k), json!(StateKind::ALL[i]));
-            assert_eq!(
-                k.target().as_str(),
-                k.as_str(),
-                "a state kind is its badge kind"
-            );
+            let badge = match k {
+                // A memory conflict counts on its agent's badge (issue #65).
+                StateKind::AgentMemory => "agent",
+                _ => k.as_str(),
+            };
+            assert_eq!(k.target().as_str(), badge, "a state kind's badge kind");
         }
         for c in [
             StateCode::PlanFailed,
@@ -329,6 +352,7 @@ mod tests {
             StateCode::PackRule,
             StateCode::ProtocolRefused,
             StateCode::CheckFailed,
+            StateCode::MemoryConflict,
         ] {
             assert_eq!(json!(c), json!(c.as_str()));
         }

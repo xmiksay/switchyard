@@ -27,6 +27,7 @@ mod agents;
 pub mod drafts;
 mod errors;
 mod expiry;
+mod memory;
 mod perms;
 mod plugins;
 mod runners;
@@ -46,6 +47,7 @@ pub use drafts::{
 };
 pub use errors::{ErrorTriggers, error_triggers, lists_error_runs, lists_errors};
 pub use expiry::lists_expiry;
+pub use memory::{can_read_agent_memory, can_read_memory_layer, can_write_agent_memory};
 pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};
 pub use runners::{can_manage_runner, can_read_runner, sees_token_prefix};

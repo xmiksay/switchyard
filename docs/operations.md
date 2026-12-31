@@ -219,7 +219,7 @@ Sdílené packy z doby před #52 se stejného důvodu neimportují, dokud jejich
 Run commandu a agenta ukazuje své vstupy (`GET /api/runs/{id}` → `inputs`: vyrenderovaný prompt
 nebo skript, prostředí s tajemstvími jako `***`, setup s checkoutovaným commitem, dosah agenta).
 Commit hlásí runner novým rámcem `setup`, proto se protokol runneru zvedl na **v4**
-([`runners.md`](runners.md#protokol-v4)).
+([`runners.md`](runners.md#protokol-v5); od #65 v5, viz sekce 18).
 
 1. **Runnery upgradovat spolu se serverem.** Runner postavený před touto změnou (protokol v3) se k serveru v4
    nepřipojí (`protocol_unsupported` v logu runneru, server ho nevidí jako připojený); jeho
@@ -368,3 +368,19 @@ nemají a takový člen dál čte celou tabulku; `total` zůstává přesný `CO
 endpoint_slug` pod týmž `WHERE`) čtou celou tabulku `runs` — bez dalších filtrů úměrně jejímu
 počtu řádků, který drží `SY_RETENTION_DAYS`. SPA si hodnoty facetu načítá s každou změnou
 filtru a s každým obnovením, ne při stránkování ani řazení.
+
+## 18. Upgrade na paměť agentů (#65)
+
+**Protokol runneru se zvedl na v5** (rámce `memory` a `memory_ack`, paměť v leasu agenta;
+[`runners.md`](runners.md#protokol-v5)). Runnery upgradovat spolu se serverem jako u v4
+(sekce 10): daemon v4 se k serveru v5 nepřipojí (`protocol_unsupported`, v Errors sekci
+`protocol_refused` s radou „upgrade the runner“) a jeho commandy a agenti čekají ve frontě nebo
+skončí `expired`; k8s pool bere runner z `SY_K8S_RUNNER_IMAGE` (výchozí verze serveru, přepsaný pin
+zvednout).
+
+**Migrace m0031** přidá tabulky `agent_memory_files` a `agent_memory_changes` a trigger
+`tg_agents_forget_memory` na `agents` (smazání agenta smaže jeho živou paměť) — bez přenosu dat,
+žádný existující řádek se nemění. Paměť je u každého agenta zapnutá s výchozími limity (10
+souborů, 128 KiB); vypíná ji `memory: {max_files: 0}` v definici (u space agenta schválená
+změna). Potvrzené změny paměti maže retence po `SY_RETENTION_DAYS`, nepřečtené zůstávají, dokud
+je někdo s `agent.<slug>.write` (nebo `admin`) nepotvrdí.

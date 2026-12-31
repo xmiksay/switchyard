@@ -124,3 +124,36 @@ fn a_tool_rule_that_reads_as_a_flag_is_refused() {
     );
     assert!(all.iter().all(|e| !e.contains("\"1000\"")), "{all:?}");
 }
+
+/// Issue #65: `memory` is optional (an older spec, and its hash, unchanged) and bounded.
+#[test]
+fn memory_limits_are_optional_and_bounded() {
+    let s = spec();
+    let text = serde_json::to_string(&s).expect("spec serializes");
+    assert!(!text.contains("memory"), "{text}");
+    assert_eq!(
+        s.memory_limits(),
+        crate::agent::memory::MemoryLimits::default()
+    );
+    let mut over = spec();
+    over.memory = Some(crate::agent::memory::MemoryLimits {
+        max_files: 101,
+        max_bytes: 2 * 1024 * 1024,
+    });
+    assert_eq!(check_agent(&over, 10.0).len(), 2);
+    let off: AgentSpec = serde_json::from_value(json!({
+        "model": "claude-x",
+        "max_budget_usd": 1.0,
+        "output_schema": {"type": "object"},
+        "runner": {"labels": ["claude"]},
+        "max_duration_ms": 60000,
+        "queue_ttl_ms": 60000,
+        "memory": {"max_files": 0},
+    }))
+    .expect("spec");
+    assert!(!off.memory_limits().enabled());
+    assert!(check_agent(&off, 10.0).is_empty());
+    let back: AgentSpec =
+        serde_json::from_str(&serde_json::to_string(&off).expect("ser")).expect("de");
+    assert_eq!(back, off);
+}

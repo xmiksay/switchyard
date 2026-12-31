@@ -21,7 +21,7 @@ use crate::exec::{Placement, RunnerRef, Stream};
 use crate::model::Scope;
 
 use super::placement::eligible;
-use super::protocol::{ErrorCode, JobResult, ServerFrame, SetupReport, TurnReport};
+use super::protocol::{ErrorCode, JobResult, MemorySync, ServerFrame, SetupReport, TurnReport};
 
 mod lease_io;
 
@@ -50,6 +50,8 @@ pub enum LeaseMsg {
     Finish(JobResult),
     /// A session's turn ended (Fáze 8).
     Turn(TurnReport),
+    /// A memory file changed (protocol v5, issue #65).
+    Memory(MemorySync),
     /// The runner is gone (`runner_lost`, `runner_revoked`): nobody knows how the job ended.
     Lost(&'static str),
 }

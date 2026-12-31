@@ -1,0 +1,303 @@
+//! The runner's half of a run's memory sync (issue #65), pure: what the memory directory holds
+//! now ([`Tracker::scan`] over a listing), against what the server stored, becomes the `memory`
+//! frames to send; each `memory_ack` ([`Tracker::on_ack`]) moves the stored state on. How the
+//! directory is listed and watched is the executor's (`exec::local_memory`).
+//!
+//! - **Up only** (Rozhodnutí #65/6): a file that differs from its stored state is sent (`put`
+//!   with its content, or `delete`), its base the version it came from. The one write down is an
+//!   ack's text that differs from the local file (a merge, masking): [`Effect::WriteBack`].
+//! - **One in flight per file:** a file changed while its sync waits for its ack is looked at
+//!   again after the ack, from the new base — the caller rescans after every ack.
+//! - **Ignored:** dot-files (`.refused`, an editor's temporaries), anything not `*.md`; a changed
+//!   `MEMORY.md` is reported `generated_index` once per content and never sent.
+//! - **Refused without a round trip:** a bad name (`bad_slug`), more than `max_bytes`
+//!   (`too_large`), not UTF-8 text or not a regular file (`not_text`). A refused state is not sent
+//!   again until the file changes.
+//! - **Masked** with the run's secrets before it leaves; masked text is written back like a merge.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use sha2::{Digest, Sha256};
+
+use super::{INDEX_FILE, MemoryRefusal, valid_file};
+use crate::command::output::mask_text;
+use crate::runner::protocol::{MemoryAck, MemoryChange, MemoryJob, MemoryOutcome, MemorySync};
+
+/// A file's content fingerprint (sha256), so the tracker keeps no memory text of its own.
+pub type Sig = [u8; 32];
+
+/// The `.refused` file keeps the last this many lines.
+const REFUSED_LINES: usize = 100;
+
+/// One directory entry as listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seen {
+    /// A regular file: its first `max_bytes + 1` bytes (`data`) and its size.
+    File { data: Vec<u8>, size: u64 },
+    /// A symlink, a FIFO, … — never read.
+    Other,
+}
+
+impl Seen {
+    pub fn sig(&self) -> Sig {
+        match self {
+            Self::File { data, size } => {
+                let mut h = Sha256::new();
+                h.update(data);
+                if *size > data.len() as u64 {
+                    h.update(size.to_le_bytes());
+                }
+                h.finalize().into()
+            }
+            Self::Other => [0xff; 32],
+        }
+    }
+}
+
+/// What the caller does next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// A `memory` frame for the server.
+    Send(MemorySync),
+    /// Writes the stored `content` to `<file>.md` — only if the file still is what was sent
+    /// (`expect`: its fingerprint, `None` absent); a newer local write goes up instead.
+    WriteBack {
+        file: String,
+        content: String,
+        expect: Option<Sig>,
+    },
+    /// A refused write: `line` for `.refused`, `event` for the run's stderr.
+    Refused { line: String, event: String },
+}
+
+struct InFlight {
+    seq: u64,
+    /// The local file's fingerprint when it was sent (`None`: a delete).
+    local: Option<Sig>,
+    /// What was sent, when masking changed it (it is then written back).
+    masked: Option<String>,
+}
+
+#[derive(Default)]
+struct FileState {
+    /// The stored version the next sync's base is.
+    version: Option<i64>,
+    /// The fingerprint of the stored text as the local file holds it (`None`: absent).
+    stored: Option<Sig>,
+    in_flight: Option<InFlight>,
+    /// The local state last refused, not sent again until it changes.
+    refused: Option<Option<Sig>>,
+}
+
+pub struct Tracker {
+    max_bytes: u64,
+    secrets: Vec<String>,
+    index: Sig,
+    next_seq: u64,
+    files: BTreeMap<String, FileState>,
+    /// Names refused before they reach a file's state (a bad name, the index): the content last
+    /// reported.
+    reported: BTreeMap<String, Sig>,
+    refused_lines: Vec<String>,
+}
+
+/// The fingerprint of a text as a file holding it lists.
+pub fn sig(text: &str) -> Sig {
+    Sha256::digest(text.as_bytes()).into()
+}
+
+impl Tracker {
+    /// The state the runtime wrote the workspace in: every file of `job` as stored.
+    pub fn new(job: &MemoryJob, secrets: Vec<String>) -> Self {
+        let files = job
+            .files
+            .iter()
+            .map(|(file, f)| {
+                let st = FileState {
+                    version: Some(f.version),
+                    stored: Some(sig(&f.content)),
+                    ..FileState::default()
+                };
+                (file.clone(), st)
+            })
+            .collect();
+        Self {
+            max_bytes: job.max_bytes,
+            secrets,
+            index: sig(&job.index),
+            next_seq: 1,
+            files,
+            reported: BTreeMap::new(),
+            refused_lines: Vec::new(),
+        }
+    }
+
+    /// How many bytes of a file a listing must read: one past the limit shows it is over.
+    pub fn read_limit(&self) -> u64 {
+        self.max_bytes.saturating_add(1)
+    }
+
+    /// Whether a sync still waits for its ack.
+    pub fn in_flight(&self) -> bool {
+        self.files.values().any(|f| f.in_flight.is_some())
+    }
+
+    /// The `.refused` file's text.
+    pub fn refused_text(&self) -> String {
+        self.refused_lines
+            .iter()
+            .map(|l| format!("{l}\n"))
+            .collect()
+    }
+
+    fn refuse(&mut self, name: &str, reason: MemoryRefusal, message: &str) -> Effect {
+        let line = format!("{name}: {} ({message})", reason.as_str());
+        self.refused_lines.push(line.clone());
+        let over = self.refused_lines.len().saturating_sub(REFUSED_LINES);
+        self.refused_lines.drain(..over);
+        Effect::Refused {
+            line,
+            event: format!("memory: refused {name}: {}", reason.as_str()),
+        }
+    }
+
+    /// Compares a listing of the directory (file name → entry) with the stored state.
+    pub fn scan(&mut self, listing: BTreeMap<String, Seen>) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let mut present: BTreeMap<String, Seen> = BTreeMap::new();
+        for (name, seen) in listing {
+            let Some(slug) = name.strip_suffix(".md") else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let s = seen.sig();
+            let reason = if name == INDEX_FILE {
+                (s != self.index).then_some(MemoryRefusal::GeneratedIndex)
+            } else if !valid_file(slug) {
+                Some(MemoryRefusal::BadSlug)
+            } else {
+                present.insert(slug.to_owned(), seen);
+                continue;
+            };
+            let Some(reason) = reason else { continue };
+            if self.reported.get(&name) != Some(&s) {
+                self.reported.insert(name.clone(), s);
+                out.push(self.refuse(&name, reason, reason.message()));
+            }
+        }
+        let names: BTreeSet<String> = present.keys().chain(self.files.keys()).cloned().collect();
+        for file in names {
+            if let Some(e) = self.look_at(&file, present.get(&file)) {
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    fn look_at(&mut self, file: &str, seen: Option<&Seen>) -> Option<Effect> {
+        let local = seen.map(Seen::sig);
+        let base = {
+            let st = self.files.entry(file.to_owned()).or_default();
+            if st.in_flight.is_some() {
+                return None;
+            }
+            if local == st.stored {
+                st.refused = None;
+                return None;
+            }
+            if st.refused == Some(local) {
+                return None;
+            }
+            st.version
+        };
+        let (change, masked) = match seen {
+            None => (MemoryChange::Delete, None),
+            Some(seen) => match self.text_of(seen) {
+                Ok(text) => {
+                    let content = mask_text(&text, &self.secrets);
+                    let masked = (content != text).then(|| content.clone());
+                    (MemoryChange::Put { content }, masked)
+                }
+                Err(reason) => {
+                    if let Some(st) = self.files.get_mut(file) {
+                        st.refused = Some(local);
+                    }
+                    return Some(self.refuse(&format!("{file}.md"), reason, reason.message()));
+                }
+            },
+        };
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        if let Some(st) = self.files.get_mut(file) {
+            st.in_flight = Some(InFlight { seq, local, masked });
+        }
+        Some(Effect::Send(MemorySync {
+            seq,
+            file: file.to_owned(),
+            base,
+            change,
+        }))
+    }
+
+    fn text_of(&self, seen: &Seen) -> Result<String, MemoryRefusal> {
+        match seen {
+            Seen::File { size, .. } if *size > self.max_bytes => Err(MemoryRefusal::TooLarge),
+            Seen::File { data, .. } => match std::str::from_utf8(data) {
+                Ok(t) if !t.contains('\0') => Ok(t.to_owned()),
+                _ => Err(MemoryRefusal::NotText),
+            },
+            Seen::Other => Err(MemoryRefusal::NotText),
+        }
+    }
+
+    /// The server's answer to one sync. An ack the tracker does not wait for is ignored.
+    pub fn on_ack(&mut self, ack: MemoryAck) -> Vec<Effect> {
+        let Some(st) = self.files.get_mut(&ack.file) else {
+            return Vec::new();
+        };
+        if st.in_flight.as_ref().is_none_or(|f| f.seq != ack.seq) {
+            return Vec::new();
+        }
+        let Some(flight) = st.in_flight.take() else {
+            return Vec::new();
+        };
+        match ack.outcome {
+            MemoryOutcome::Stored {
+                version, content, ..
+            } => {
+                st.version = Some(version);
+                st.refused = None;
+                match content.or(flight.masked) {
+                    Some(content) => {
+                        st.stored = Some(sig(&content));
+                        vec![Effect::WriteBack {
+                            file: ack.file,
+                            content,
+                            expect: flight.local,
+                        }]
+                    }
+                    None => {
+                        st.stored = flight.local;
+                        Vec::new()
+                    }
+                }
+            }
+            MemoryOutcome::Deleted { version } => {
+                st.version = Some(version);
+                st.stored = None;
+                st.refused = None;
+                Vec::new()
+            }
+            MemoryOutcome::Refused { reason, message } => {
+                st.refused = Some(flight.local);
+                vec![self.refuse(&format!("{}.md", ack.file), reason, &message)]
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "sync_tests.rs"]
+mod tests;

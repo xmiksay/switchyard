@@ -140,6 +140,9 @@ pub struct AgentJob {
     /// `input` frames. `None`: a oneshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionJob>,
+    /// The agent's memory as of the run's start (v5, issue #65); `None`: memory is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<super::MemoryJob>,
 }
 
 /// What makes an agent job a session's run (Fáze 8).
@@ -305,6 +308,7 @@ mod tests {
                 workspace_ttl_ms: 60_000,
                 resume: Some("sess-1".into()),
             }),
+            memory: None,
         });
         let text = serde_json::to_string(&main).unwrap();
         assert_eq!(serde_json::from_str::<JobMain>(&text).unwrap(), main);

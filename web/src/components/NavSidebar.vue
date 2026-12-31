@@ -3,10 +3,12 @@
 // It holds the expiry report (#66) and the errors count (#67) for the app's life, so its badges
 // refresh like every cached list: on each write and when the tab comes back. A section's errors
 // badge is a link of its own to the filtered Errors page, laid over its row rather than inside
-// the row's link (an `<a>` cannot hold another), so the label still opens the section.
+// the row's link (an `<a>` cannot hold another), so the label still opens the section. The agents
+// row also carries the unread memory changes (#65) — a badge of its own, linking to the Memory page.
 import type { ErrorBadgeKind } from "@/api";
 import { useErrorsStore } from "@/stores/errors";
 import { useExpiringStore } from "@/stores/expiring";
+import { useMemoryUnreadStore } from "@/stores/memoryUnread";
 import { badgeLabel, badgeLink, badgeTitle } from "@/lib/errors";
 import { toneClasses } from "@/lib/tone";
 
@@ -14,17 +16,20 @@ const expiring = useExpiringStore();
 void expiring.fetch();
 const errors = useErrorsStore();
 void errors.fetch();
+const memory = useMemoryUnreadStore();
+void memory.fetch();
 
 const badgeClass = "border px-1 text-[10px] leading-4 tabular-nums";
 // A section badge is a link of its own: it shows where keyboard focus is.
-const badgeLinkClass =
-  "absolute top-1/2 right-2 -translate-y-1/2 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
+const badgeLinkClass = "hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
 
 interface NavItem {
   to: string;
   label: string;
   /** The errors badge's kind, for a section whose objects can break or fail (#67). */
   errors?: ErrorBadgeKind;
+  /** Carries the unread memory changes badge (#65). */
+  memory?: boolean;
 }
 
 const kindBadge = (item: NavItem): number => (item.errors ? errors.kindBadges[item.errors] : 0);
@@ -40,7 +45,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
       { to: "/api-calls", label: "api calls", errors: "api_call" },
       { to: "/scripts", label: "scripts", errors: "script" },
       { to: "/commands", label: "commands", errors: "command" },
-      { to: "/agents", label: "agents", errors: "agent" },
+      { to: "/agents", label: "agents", errors: "agent", memory: true },
       { to: "/skills", label: "skills", errors: "skill" },
       { to: "/endpoints", label: "endpoints", errors: "endpoint" },
       { to: "/plugins", label: "plugins" },
@@ -60,6 +65,7 @@ const groups: { heading: string; items: NavItem[] }[] = [
       { to: "/changes", label: "changes" },
       { to: "/runs", label: "runs" },
       { to: "/errors", label: "errors" },
+      { to: "/memory", label: "memory" },
       { to: "/state", label: "state" },
     ],
   },
@@ -114,13 +120,22 @@ const groups: { heading: string; items: NavItem[] }[] = [
             </template>
           </span>
         </RouterLink>
-        <RouterLink
-          v-if="item.errors && kindBadge(item) > 0"
-          :to="badgeLink(item.errors, errors.counts.kinds[item.errors])"
-          :class="[badgeClass, toneClasses('error'), badgeLinkClass]"
-          :title="badgeTitle(errors.counts.kinds[item.errors])"
-          :aria-label="badgeLabel(kindBadge(item), item.label)"
-        >{{ kindBadge(item) }}</RouterLink>
+        <span v-if="item.memory || item.errors" class="absolute top-1/2 right-2 flex -translate-y-1/2 gap-1">
+          <RouterLink
+            v-if="item.memory && memory.total > 0"
+            to="/memory"
+            :class="[badgeClass, toneClasses('read'), badgeLinkClass]"
+            :title="`${memory.total} unread memory changes`"
+            :aria-label="`${memory.total} unread memory changes`"
+          >{{ memory.total }}</RouterLink>
+          <RouterLink
+            v-if="item.errors && kindBadge(item) > 0"
+            :to="badgeLink(item.errors, errors.counts.kinds[item.errors])"
+            :class="[badgeClass, toneClasses('error'), badgeLinkClass]"
+            :title="badgeTitle(errors.counts.kinds[item.errors])"
+            :aria-label="badgeLabel(kindBadge(item), item.label)"
+          >{{ kindBadge(item) }}</RouterLink>
+        </span>
       </div>
     </div>
   </nav>

@@ -14,7 +14,9 @@
 //! A job file is created with `O_CREAT | O_EXCL | O_NOFOLLOW` in its (real) directory; a regular
 //! file already there is unlinked first, so a hard link to something outside is never written
 //! through. A directory where the file goes, or a file where a directory goes, is an error.
+//! Reads (#65: `.claude/CLAUDE.md`, the memory directory) are `O_NOFOLLOW` too (`read`).
 
+mod read;
 mod walk;
 
 use std::ffi::{CString, OsStr};
@@ -23,6 +25,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+pub(super) use read::{read_file, scan_dir};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use walk::{Last, dir_flags, kind_at, walk};
 

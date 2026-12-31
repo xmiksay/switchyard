@@ -92,6 +92,9 @@ pub fn check_agent(spec: &AgentSpec, max_budget: f64) -> Vec<String> {
     if spec.max_concurrent.is_some_and(|c| !(1..=100).contains(&c)) {
         errors.push("max_concurrent must be between 1 and 100".into());
     }
+    if let Some(m) = &spec.memory {
+        errors.extend(m.check());
+    }
     for (what, text) in [
         (
             "system_prompt",

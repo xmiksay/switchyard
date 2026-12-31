@@ -1,4 +1,4 @@
-//! Protocol v4 between the server and a runner daemon (roadmap Fáze 6, 7, 8, `docs/runners.md`):
+//! Protocol v5 between the server and a runner daemon (roadmap Fáze 6, 7, 8, `docs/runners.md`):
 //! JSON text frames over one WebSocket (`GET /runner/connect`, the runner's token in the
 //! `Authorization` header). Pure (serde, no I/O); both sides share it. An unknown frame type or
 //! field is a protocol error. v2 (Fáze 7) moved the process into a `lease`'s `setup` + `main`
@@ -6,9 +6,12 @@
 //! `setup_failed`. v3 (Fáze 8) added sessions: a lease's `agent.session`, the `input` frame (one
 //! message for the process's stdin), the `turn` frame (a turn ended) and the `chat` stream; the
 //! `input` stream is the server's own. v4 (issue #51) added the `setup` frame: how each setup step
-//! ended and the commit a `checkout` left in `HEAD`. An older `hello` gets `protocol_unsupported`.
+//! ended and the commit a `checkout` left in `HEAD`. v5 (issue #65) added an agent's memory: a
+//! lease's `agent.memory`, the `memory` frame up and the `memory_ack` frame down ([`memory`]). An
+//! older `hello` gets `protocol_unsupported`.
 
 pub mod job;
+pub mod memory;
 
 use std::collections::BTreeSet;
 
@@ -18,12 +21,15 @@ use uuid::Uuid;
 
 use crate::exec::Stream;
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 pub use job::{
     AgentJob, AgentReport, COMPARED_SUBTYPES, JobMain, JobResult, SUBTYPE_MAX_BUDGET,
     SUBTYPE_MAX_TURNS, SUBTYPE_SUCCESS, SY_SERVER_PREFIX, SessionJob, SetupReport, SetupStep,
     StreamResult, TurnReport,
+};
+pub use memory::{
+    MemoryAck, MemoryChange, MemoryFileJob, MemoryJob, MemoryOutcome, MemoryRefusal, MemorySync,
 };
 
 /// Runner → server.
@@ -68,6 +74,11 @@ pub enum RunnerFrame {
     Turn {
         lease: Uuid,
         report: TurnReport,
+    },
+    /// A memory file changed (v5, issue #65): never dropped; answered by one `memory_ack`.
+    Memory {
+        lease: Uuid,
+        sync: MemorySync,
     },
     /// Asks for a fresh runner token (sliding expiry, Rozhodnutí 6/O3).
     TokenRefresh {},
@@ -119,6 +130,8 @@ pub enum ServerFrame {
     Cancel { lease: Uuid },
     /// One message for a session process's stdin (Fáze 8). Never a credential; never logged.
     Input { lease: Uuid, seq: u64, text: String },
+    /// The answer to one `memory` frame of the lease, in their order (v5, issue #65).
+    MemoryAck { lease: Uuid, ack: MemoryAck },
     Token {
         token: String,
         expires_at: Option<DateTime<Utc>>,
@@ -149,6 +162,7 @@ impl ServerFrame {
             ServerFrame::Lease { .. } => "lease",
             ServerFrame::Cancel { .. } => "cancel",
             ServerFrame::Input { .. } => "input",
+            ServerFrame::MemoryAck { .. } => "memory_ack",
             ServerFrame::Token { .. } => "token",
             ServerFrame::Error { .. } => "error",
         }
@@ -162,7 +176,8 @@ impl std::fmt::Debug for ServerFrame {
         match self {
             ServerFrame::Lease { lease, .. }
             | ServerFrame::Cancel { lease }
-            | ServerFrame::Input { lease, .. } => {
+            | ServerFrame::Input { lease, .. }
+            | ServerFrame::MemoryAck { lease, .. } => {
                 out.field("lease", lease);
             }
             ServerFrame::Error {
@@ -195,6 +210,7 @@ impl RunnerFrame {
             RunnerFrame::Setup { .. } => "setup",
             RunnerFrame::Finish { .. } => "finish",
             RunnerFrame::Turn { .. } => "turn",
+            RunnerFrame::Memory { .. } => "memory",
             RunnerFrame::TokenRefresh {} => "token_refresh",
             RunnerFrame::TokenAck {} => "token_ack",
         }
@@ -207,7 +223,8 @@ impl RunnerFrame {
             | RunnerFrame::Event { lease, .. }
             | RunnerFrame::Setup { lease, .. }
             | RunnerFrame::Finish { lease, .. }
-            | RunnerFrame::Turn { lease, .. } => Some(*lease),
+            | RunnerFrame::Turn { lease, .. }
+            | RunnerFrame::Memory { lease, .. } => Some(*lease),
             _ => None,
         }
     }
@@ -215,9 +232,14 @@ impl RunnerFrame {
 
 /// The largest frame either side accepts for a job of `max_output_bytes` per stream: room for
 /// lossy UTF-8 and JSON escaping of both streams, `$SY_RESULT`, `$SY_STATE` and the agent's
-/// report, plus a lease's rendered agent files (at most [`MAX_AGENT_FILES_BYTES`]).
+/// report, plus a lease's rendered agent files (at most [`MAX_AGENT_FILES_BYTES`]) and memory
+/// (issue #65: the lease's snapshot, one sync and one merged ack, each at most
+/// [`crate::agent::memory::MAX_MEMORY_BYTES`]).
 pub fn max_message_bytes(max_output_bytes: u64) -> u64 {
-    64 * 1024 + 2 * MAX_AGENT_FILES_BYTES + 30 * max_output_bytes
+    64 * 1024
+        + 2 * MAX_AGENT_FILES_BYTES
+        + 3 * crate::agent::memory::MAX_MEMORY_BYTES
+        + 30 * max_output_bytes
 }
 
 /// The most a lease's agent `files` may hold together.
@@ -284,6 +306,7 @@ mod tests {
         let text = serde_json::to_string(&input).unwrap();
         assert_eq!(serde_json::from_str::<ServerFrame>(&text).unwrap(), input);
         assert_eq!(input.kind(), "input");
+        assert_eq!(PROTOCOL, 5, "v5: agent memory (issue #65)");
     }
 
     #[test]

@@ -10,7 +10,9 @@ use std::str::FromStr;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, Statement, TransactionTrait};
 use uuid::Uuid;
 
-use crate::model::{ObjectKind, StateEntry, StateLayer, StatePartition, StateWriteOutcome};
+use crate::model::{
+    DraftLayer, ObjectKind, StateEntry, StateLayer, StatePartition, StateWriteOutcome,
+};
 
 use super::state::StateStore;
 use super::state_sql::{Guard, LIVE, entry_from_row, version_of};
@@ -45,7 +47,17 @@ pub(super) async fn layer_alive(
     part: StatePartition,
     ctx: &'static str,
 ) -> Result<(), StoreError> {
-    let Some(layer) = part.layer else {
+    draft_alive(txn, part.layer, ctx).await
+}
+
+/// [`layer_alive`] of any draft layer — an agent's memory layer (issue #65) is one too, with the
+/// same lock order: this row lock first, then the memory's advisory lock.
+pub(super) async fn draft_alive(
+    txn: &DatabaseTransaction,
+    layer: Option<DraftLayer>,
+    ctx: &'static str,
+) -> Result<(), StoreError> {
+    let Some(layer) = layer else {
         return Ok(());
     };
     let row = txn
@@ -58,10 +70,11 @@ pub(super) async fn layer_alive(
     row.map(|_| ()).ok_or(StoreError::DraftLayerGone)
 }
 
-/// Deletes the draft state layers of versions `ids` — every entry and tombstone draft runs
-/// and people wrote there. Not audited in `state_changes`, which records a person's edit of
-/// one entry; a layer goes as a whole, as it does with its version's decision. The caller has
-/// updated or locked each version row first ([`layer_alive`] on lock order).
+/// Deletes every draft layer of versions `ids` — the state entries and tombstones draft runs and
+/// people wrote there, and the agent memory files and changes draft runs wrote (issue #65). Not
+/// audited in `state_changes`, which records a person's edit of one entry; a layer goes as a
+/// whole, as it does with its version's decision. The caller has updated or locked each version
+/// row first ([`layer_alive`] on lock order).
 pub(super) async fn drop_layers(
     db: &impl ConnectionTrait,
     ids: &[Uuid],
@@ -72,16 +85,19 @@ pub(super) async fn drop_layers(
     }
     // One statement for the whole set; `IN` with a placeholder per id (no array binding).
     let marks: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
-    db.execute(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        format!(
-            "DELETE FROM state_entries WHERE layer IN ({})",
-            marks.join(", ")
-        ),
-        ids.iter().map(|id| (*id).into()),
-    ))
-    .await
-    .map_err(db_err(ctx))?;
+    for table in [
+        "state_entries",
+        "agent_memory_files",
+        "agent_memory_changes",
+    ] {
+        db.execute(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            format!("DELETE FROM {table} WHERE layer IN ({})", marks.join(", ")),
+            ids.iter().map(|id| (*id).into()),
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    }
     Ok(())
 }
 

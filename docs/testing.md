@@ -92,6 +92,14 @@ the SPA's; `make verify` runs all of them after the linters.
   dumb-HTTP repository `grp/app` behind `oauth2:<token>`) plus the pack adapted to the `test`
   runner and the fake CLI, which calls `mcpjson:<endpoint>/<tool>/<base64 JSON>` from a session
   message and dumps its env to `env-dump.txt`.
+- **Agent memory tests (#65) share `tests/it/memory_support`** (a minimal agent spec, writes through
+  `MemoryStore` as a run or a person, row counts); the runner side (`agent_memory_e2e`,
+  `k8s_agents`) drives the fake CLI's memory verbs from the prompt or a session message:
+  `memwrite:<file>/<base64 content>` (through a temporary file and a rename), `memdel:<file>`,
+  `memwait:<ms>`, `memwrite-index`, `memshow:<file>` and `memrefused` (prints `.refused`); its
+  stderr names the memory directory, `MEMORY.md` and `.claude/CLAUDE.md` (one-lined, `|` for a
+  newline) and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`. A stopped session run keeps only its live
+  stderr lines (`agent_support::stream_lines(.., "stderr")`), not `exec.stderr`.
 - **Every route has a row in `tests/it/route_table.rs`** (method, path, and why it is public if
   it is): `route_authz` checks the table equals the `.route("…")` paths under `src/server` and
   walks it as an anonymous caller (`401`, `WWW-Authenticate` on bearer surfaces), a service token

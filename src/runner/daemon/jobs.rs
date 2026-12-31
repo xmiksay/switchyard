@@ -2,7 +2,9 @@
 //! `__exec` shim, its own process group and working directory, TERM → grace → KILL); `started`,
 //! each setup step's end (`setup`, protocol v4), every output line (masked against the lease's `mask` variables, then cut) and `finish` (masked and cut,
 //! `command::output::finish`) go back to the server. A `cancel` aborts the task: the dropped
-//! future kills the process group.
+//! future kills the process group. An agent with memory (issue #65, protocol v5) gets a
+//! [`MemoryIo`]: the executor's watcher's syncs go out as `memory` frames (never dropped by the
+//! queue, all before `finish`), the server's `memory_ack`s come back through [`memory_ack`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -13,18 +15,21 @@ use tokio::task::AbortHandle;
 use uuid::Uuid;
 
 use crate::command::{Captured, output};
-use crate::exec::{ExecOutcome, Job, JobExecutor, LocalExecutor, Placement, SessionIo};
+use crate::exec::{ExecOutcome, Job, JobExecutor, LocalExecutor, MemoryIo, Placement, SessionIo};
 use crate::model::Scope;
 use crate::runner::protocol::{
-    JobMain, JobResult, RunnerFrame, SetupReport, SetupStep, StreamResult, TurnReport,
+    JobMain, JobResult, MemoryAck, MemorySync, RunnerFrame, SetupReport, SetupStep, StreamResult,
+    TurnReport,
 };
 
 use super::queue::Queue;
 
-/// A lease this daemon runs: its task, and a session's stdin messages (Fáze 8).
+/// A lease this daemon runs: its task, a session's stdin messages (Fáze 8) and an agent's memory
+/// acks (issue #65).
 pub struct RunningJob {
     task: AbortHandle,
     input: Option<mpsc::Sender<String>>,
+    memory_acks: Option<mpsc::UnboundedSender<MemoryAck>>,
 }
 
 /// The leases this daemon runs right now.
@@ -66,8 +71,16 @@ pub fn start(exec: Arc<LocalExecutor>, running: Running, out: Arc<Queue>, lease:
     } else {
         (None, None)
     };
+    let with_memory = matches!(&lease.main, JobMain::Agent(a) if a.memory.is_some());
+    let (memory_acks, memory) = if with_memory {
+        let (syncs, sync_rx) = mpsc::unbounded_channel();
+        let (ack_tx, acks) = mpsc::unbounded_channel();
+        (Some(ack_tx), Some((MemoryIo { syncs, acks }, sync_rx)))
+    } else {
+        (None, None)
+    };
     let task = tokio::spawn(async move {
-        run(&exec, &out, lease, session).await;
+        run(&exec, &out, lease, session, memory).await;
         if let Ok(mut r) = done.lock() {
             r.remove(&id);
         }
@@ -77,6 +90,7 @@ pub fn start(exec: Arc<LocalExecutor>, running: Running, out: Arc<Queue>, lease:
         RunningJob {
             task: task.abort_handle(),
             input: input_tx,
+            memory_acks,
         },
     );
 }
@@ -95,6 +109,19 @@ pub fn input(running: &Running, lease: Uuid, seq: u64, text: String) {
             }
         }
         None => tracing::warn!(%lease, seq, "runner: input for a lease that is not a session here"),
+    }
+}
+
+/// Hands a memory ack to a lease's watcher; one for a lease that is not an agent with memory
+/// here is dropped.
+pub fn memory_ack(running: &Running, lease: Uuid, ack: MemoryAck) {
+    let tx = running
+        .lock()
+        .ok()
+        .and_then(|r| r.get(&lease).and_then(|j| j.memory_acks.clone()));
+    let seq = ack.seq;
+    if tx.is_none_or(|tx| tx.send(ack).is_err()) {
+        tracing::warn!(%lease, seq, "runner: a memory ack for a lease without memory here");
     }
 }
 
@@ -118,7 +145,17 @@ fn stream_result(o: output::Output) -> StreamResult {
     }
 }
 
-async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Receiver<String>>) {
+async fn run(
+    exec: &LocalExecutor,
+    out: &Queue,
+    l: Lease,
+    input: Option<mpsc::Receiver<String>>,
+    memory: Option<(MemoryIo, mpsc::UnboundedReceiver<MemorySync>)>,
+) {
+    let (memory, mut memory_rx) = match memory {
+        Some((io, rx)) => (Some(io), Some(rx)),
+        None => (None, None),
+    };
     let (lines_tx, mut lines_rx) = mpsc::channel(1024);
     let (turns_tx, mut turns_rx) = mpsc::channel::<TurnReport>(16);
     let (setup_tx, mut setup_rx) = mpsc::unbounded_channel::<SetupReport>();
@@ -145,6 +182,7 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
         lines: Some(lines_tx),
         session,
         setup_reports: Some(setup_tx),
+        memory,
     };
     // The lease's own credentials; the executor masks what it adds (a git header, the
     // operator's Claude login) out of live lines itself, and names it in `Finished::masks`.
@@ -181,8 +219,22 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
             out.push(RunnerFrame::Setup { lease, report });
         }
     };
-    let (outcome, (), (), (), ()) =
-        tokio::join!(exec.execute(job, started_tx), notify, forward, turns, setup);
+    // Masked by the watcher (the lease's secrets and the executor's own); the server masks again.
+    let memory = async {
+        if let Some(rx) = memory_rx.as_mut() {
+            while let Some(sync) = rx.recv().await {
+                out.push(RunnerFrame::Memory { lease, sync });
+            }
+        }
+    };
+    let (outcome, (), (), (), (), ()) = tokio::join!(
+        exec.execute(job, started_tx),
+        notify,
+        forward,
+        turns,
+        setup,
+        memory
+    );
     let max = l.max_output_bytes;
     // The lease's credentials and every secret the executor added (`Finished::masks`).
     let mut secrets = secrets;

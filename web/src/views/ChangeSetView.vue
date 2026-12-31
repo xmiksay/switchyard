@@ -4,7 +4,7 @@
 // screen showed — a set that moved meanwhile is refused (409) and reloaded.
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { errorMessages, errorMessage, changesApi, ApiError, type ChangeEntry, type ChangeSetDetail, type Decision } from "@/api";
+import { errorMessages, errorMessage, changesApi, ApiError, type ChangeSetDetail, type Decision } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
@@ -14,7 +14,8 @@ import StatusPill from "@/components/StatusPill.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import AccessChangeNote from "@/components/AccessChangeNote.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
-import { lineDiff, prettyData, visibleWhitespace } from "@/lib/lineDiff";
+import { prettyData } from "@/lib/lineDiff";
+import LineDiff from "@/components/code/LineDiff.vue";
 import { useDataFormat } from "@/composables/useDataFormat";
 import FormatToggle from "@/components/code/FormatToggle.vue";
 import { objectRoute, runnerLabel, splitEntries, toolsDelta } from "@/lib/changes";
@@ -54,9 +55,6 @@ const iAmAuthor = computed(
 );
 
 const { format } = useDataFormat();
-function diff(e: ChangeEntry) {
-  return lineDiff(prettyData(e.approved, format.value), prettyData(e.pending, format.value));
-}
 
 async function decide(decision: Decision): Promise<void> {
   if (!detail.value) return;
@@ -144,17 +142,7 @@ async function decide(decision: Decision): Promise<void> {
         </RouterLink>
         <FormatToggle class="ml-auto" />
       </div>
-      <pre class="mt-2 overflow-x-auto font-mono text-xs leading-5"><template
-          v-for="(line, i) in diff(e)"
-          :key="i"
-        ><span
-          :class="line.op === 'added' ? 'bg-ok/10 text-ok' : line.op === 'removed' ? 'bg-error/10 text-error' : 'text-ink-dim'"
-        >{{ line.op === "added" ? "+ " : line.op === "removed" ? "- " : "  "
-        }}<template v-for="(piece, j) in visibleWhitespace(line.text)" :key="j"
-          ><span v-if="piece.ws" class="text-ink-faint">{{ piece.text }}</span
-          ><template v-else>{{ piece.text }}</template></template
-        >
-</span></template></pre>
+      <LineDiff class="mt-2" :before="prettyData(e.approved, format)" :after="prettyData(e.pending, format)" />
     </DetailSection>
 
     <DetailSection v-if="groups.repinned.length > 0" title="re-pinned dependents">

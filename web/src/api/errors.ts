@@ -8,8 +8,9 @@ import { readPage, type ListParams, type Page } from "./pages";
 import type { ScopeKind } from "./types";
 
 /** Every badge kind can be broken: a definition by a pack rule or its plan, an instance by its
- * deleted service, a trigger by its problems, a runner offline. */
-export type ErrorStateKind = ErrorBadgeKind;
+ * deleted service, a trigger by its problems, a runner offline; plus `agent_memory` (#65), an
+ * agent's memory file merged from concurrent runs, counted on the agent's badge. */
+export type ErrorStateKind = ErrorBadgeKind | "agent_memory";
 /** `pack_rule`: what a save would refuse it for; `protocol_refused`: a runner whose last `hello`
  * was refused for its protocol; `check_failed`: the store failed while checking it (transient). */
 export type ErrorStateCode =
@@ -20,7 +21,8 @@ export type ErrorStateCode =
   | "token_expired"
   | "pack_rule"
   | "protocol_refused"
-  | "check_failed";
+  | "check_failed"
+  | "memory_conflict";
 
 export interface ErrorStateItem {
   kind: ErrorStateKind;

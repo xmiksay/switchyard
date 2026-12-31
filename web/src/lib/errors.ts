@@ -65,6 +65,7 @@ export const CODE_LABELS: Record<ErrorStateCode, string> = {
   pack_rule: "breaks a pack rule",
   protocol_refused: "protocol refused",
   check_failed: "check failed",
+  memory_conflict: "memory conflict",
 };
 
 export const EVENT_KIND_LABELS: Record<ErrorEventKind, string> = {
@@ -99,6 +100,11 @@ export function eventTone(status: ErrorEventStatus): Tone {
   }
 }
 
+/** A broken state item's kind in words: `agent_memory` reads "agent memory", `api_call` "api call". */
+export function stateKindLabel(kind: string): string {
+  return kind.replace(/_/g, " ");
+}
+
 /** The broken object's own page, where it is repaired. */
 export function stateLink(item: ErrorStateItem): RouteLocationRaw {
   const slug = { slug: item.key };
@@ -125,6 +131,9 @@ export function stateLink(item: ErrorStateItem): RouteLocationRaw {
       return { name: "api-call-detail", params: slug };
     case "skill":
       return { name: "skill-edit", params: slug };
+    // An agent's memory file merged from concurrent runs (#65): its agent's memory section.
+    case "agent_memory":
+      return { name: "agent-detail", params: slug, hash: "#memory" };
   }
 }
 

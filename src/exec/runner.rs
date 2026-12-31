@@ -10,7 +10,8 @@
 //!    inputs (`RunStore::record_setup_step`, issue #51), `event` → live output, `finish` → the
 //!    result, a lost lease → `Interrupted` (a setup step still running then is recorded
 //!    `interrupted`, as on a cancel: [`SetupWriter`]); a session's messages go out as `input` frames to the
-//!    lease's runner and its `turn` frames come back (Fáze 8).
+//!    lease's runner and its `turn` frames come back (Fáze 8); an agent's `memory` frames go to
+//!    the run's memory and their acks back out as `memory_ack` frames, in order (issue #65).
 //! 5. Dropping the future (Stop, the watchdog, a parent) sends `cancel` and frees the slot
 //!    ([`LeaseGuard`]); a late frame for the lease is then `unknown_lease`.
 
@@ -215,6 +216,10 @@ impl JobExecutor for RunnerExecutor {
             Some(io) => (Some(io.input), Some(io.turns)),
             None => (None, None),
         };
+        let (memory, mut acks) = match job.memory.take() {
+            Some(io) => (Some(io.syncs), Some(io.acks)),
+            None => (None, None),
+        };
         let mut input_seq = 0;
         let mut setup = SetupWriter::spawn(self.runs.clone(), job.run_id, job.setup.len());
         let ended = loop {
@@ -224,8 +229,27 @@ impl JobExecutor for RunnerExecutor {
                     None => std::future::pending().await,
                 }
             };
+            let ack = async {
+                match acks.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
             let msg = tokio::select! {
                 msg = assigned.msgs.recv() => msg,
+                ack = ack => {
+                    match ack {
+                        // Only to the runner holding the lease, in the order of its syncs.
+                        Some(ack) => {
+                            let frame = ServerFrame::MemoryAck { lease: runner.lease, ack };
+                            if !self.hub.send_lease(runner.lease, frame) {
+                                tracing::warn!(run_id = %job.run_id, "a memory ack found no runner");
+                            }
+                        }
+                        None => acks = None,
+                    }
+                    continue;
+                }
                 text = next => {
                     match text {
                         // Only to the runner holding the lease (`Hub::send_input`).
@@ -265,6 +289,14 @@ impl JobExecutor for RunnerExecutor {
                         let _ = tx.send(report).await;
                     }
                 }
+                LeaseMsg::Memory(sync) => match &memory {
+                    Some(tx) => {
+                        let _ = tx.send(sync);
+                    }
+                    None => {
+                        tracing::warn!(run_id = %job.run_id, "a memory sync for a job without memory; dropped");
+                    }
+                },
                 LeaseMsg::Finish(result) => {
                     guard.done = true;
                     break outcome(result, queued, runner);

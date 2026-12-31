@@ -42,6 +42,7 @@ mod m0027_oauth_tokens_family;
 pub(crate) mod m0028_error_failed_at;
 mod m0029_runner_refused_protocol;
 mod m0030_run_visibility_indexes;
+mod m0031_agent_memory;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -81,6 +82,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0028_error_failed_at::Migration),
             Box::new(m0029_runner_refused_protocol::Migration),
             Box::new(m0030_run_visibility_indexes::Migration),
+            Box::new(m0031_agent_memory::Migration),
         ]
     }
 }

@@ -7,6 +7,7 @@
 pub mod chat;
 pub mod check;
 pub mod config;
+pub mod memory;
 pub mod prompt;
 pub mod runtime;
 pub mod spec;

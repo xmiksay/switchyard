@@ -30,6 +30,7 @@ fn job() -> AgentJob {
         mcp: vec!["e".into()],
         env: BTreeMap::from([("SY_RUN_TOKEN".into(), "sy_run_x".into())]),
         session: None,
+        memory: None,
     }
 }
 
@@ -187,4 +188,113 @@ fn a_symlink_out_of_the_workspace_fails_and_nothing_is_written() {
                 .is_symlink()
         );
     }
+}
+
+fn memory_job() -> crate::runner::protocol::MemoryJob {
+    crate::runner::protocol::MemoryJob {
+        files: BTreeMap::from([(
+            "deploy".into(),
+            crate::runner::protocol::MemoryFileJob {
+                version: 2,
+                content: "# Deploy\nmigrations first".into(),
+            },
+        )]),
+        index: "# Agent memory\n\n```text\n- deploy.md — Deploy\n```\n".into(),
+        instruction: "## Memory\n\nuse it sparingly\n".into(),
+        max_files: 10,
+        max_bytes: 1000,
+    }
+}
+
+#[test]
+fn memory_is_written_with_its_block_and_auto_memory_is_off() {
+    let dir = TestDir::new("sy-cc");
+    let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
+    let rt = ClaudeCode::new(ClaudeConfig {
+        program: "/usr/local/bin/claude".into(),
+        server: "http://127.0.0.1:8080/".parse().unwrap(),
+        config_dir: None,
+        passthrough: BTreeMap::new(),
+    });
+    let read = |rel: &str| std::fs::read_to_string(ws.ws().join(rel)).unwrap_or_default();
+    // A repo's own context file and a stale memory from an earlier run.
+    ws.write_file(".claude/CLAUDE.md", "# Repo rules\n")
+        .unwrap();
+    ws.write_file(".claude/memory/stale.md", "# Old\n").unwrap();
+    let mut j = job();
+    j.memory = Some(memory_job());
+    for _ in 0..2 {
+        let p = rt.prepare(&j, &ws, BTreeMap::new()).unwrap();
+        assert_eq!(p.memory_dir.as_deref(), Some(".claude/memory"));
+        assert_eq!(p.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
+        let argv = p.argv.join(" ");
+        assert!(
+            argv.contains(r#"--settings {"autoMemoryEnabled":false} --setting-sources project"#),
+            "{argv}"
+        );
+    }
+    assert_eq!(
+        read(".claude/memory/deploy.md"),
+        "# Deploy\nmigrations first"
+    );
+    assert!(read(".claude/memory/MEMORY.md").starts_with("# Agent memory"));
+    assert!(!ws.ws().join(".claude/memory/stale.md").exists());
+    let ctx = read(".claude/CLAUDE.md");
+    assert!(ctx.starts_with("# Repo rules\n\n<!-- switchyard:memory -->\n## Memory"));
+    assert_eq!(
+        ctx.matches("<!-- switchyard:memory -->").count(),
+        1,
+        "{ctx}"
+    );
+    assert!(ctx.contains("````markdown\n# Agent memory"), "{ctx}");
+    assert!(!ctx.contains("@memory/"), "inlined, never imported: {ctx}");
+    // Memory off (a session's later run): the block and the directory go, auto-memory stays off.
+    let p = rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
+    assert!(p.memory_dir.is_none());
+    assert_eq!(p.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
+    assert!(p.argv.join(" ").contains("--settings"));
+    assert_eq!(read(".claude/CLAUDE.md"), "# Repo rules\n");
+    assert!(!ws.ws().join(".claude/memory").exists());
+    // Without a repo's file, only ours: written, then removed again.
+    std::fs::remove_file(ws.ws().join(".claude/CLAUDE.md")).unwrap();
+    rt.prepare(&j, &ws, BTreeMap::new()).unwrap();
+    assert!(read(".claude/CLAUDE.md").starts_with("<!-- switchyard:memory -->"));
+    rt.prepare(&job(), &ws, BTreeMap::new()).unwrap();
+    assert!(!ws.ws().join(".claude/CLAUDE.md").exists());
+}
+
+#[test]
+fn a_memory_directory_linked_out_is_unlinked_never_followed() {
+    let dir = TestDir::new("sy-cc");
+    let outside = dir.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("keep.md"), "# Keep\n").unwrap();
+    let rt = ClaudeCode::new(ClaudeConfig {
+        program: "/usr/local/bin/claude".into(),
+        server: "http://127.0.0.1:8080/".parse().unwrap(),
+        config_dir: None,
+        passthrough: BTreeMap::new(),
+    });
+    let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
+    std::fs::create_dir_all(ws.ws().join(".claude")).unwrap();
+    std::os::unix::fs::symlink(&outside, ws.ws().join(".claude/memory")).unwrap();
+    let mut j = job();
+    j.memory = Some(memory_job());
+    rt.prepare(&j, &ws, BTreeMap::new()).unwrap();
+    let mem = ws.ws().join(".claude/memory");
+    assert!(
+        std::fs::symlink_metadata(&mem).unwrap().is_dir(),
+        "a real directory now"
+    );
+    assert!(outside.join("keep.md").is_file(), "the target untouched");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+    // A context file linked out of the workspace fails the run.
+    let ctx = ws.ws().join(".claude/CLAUDE.md");
+    std::fs::remove_file(&ctx).unwrap();
+    std::os::unix::fs::symlink(outside.join("keep.md"), &ctx).unwrap();
+    assert!(rt.prepare(&j, &ws, BTreeMap::new()).is_err());
+    assert_eq!(
+        std::fs::read_to_string(outside.join("keep.md")).unwrap(),
+        "# Keep\n"
+    );
 }

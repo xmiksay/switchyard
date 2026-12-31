@@ -234,6 +234,12 @@ impl Executor {
                 (prompt, setup, session)
             }
         };
+        let view = super::agent_memory::memory_view(plan, agent);
+        let limits = a.memory_limits();
+        let memory = match self.memory_job(&view, limits).await {
+            Ok(m) => m,
+            Err((kind, message)) => return refused(kind, RunOutcome::Error, &message),
+        };
         let token = mint_run_token();
         let hash = crate::store::sha256_hex(token.as_bytes());
         if let Err(e) = self.stores.run().set_run_token(link.run_id, &hash).await {
@@ -281,8 +287,12 @@ impl Executor {
                 workspace_ttl_ms: s.workspace_ttl_ms,
                 resume: s.resume.clone(),
             }),
+            memory,
         };
         let (lines_tx, lines_rx) = tokio::sync::mpsc::channel(1024);
+        // Wired for every agent job: one whose memory is off is refused `disabled` per frame.
+        let (memory, server) =
+            super::agent_memory::wire(view, link.run_id, limits, secrets.clone());
         let job = Job {
             run_id: link.run_id,
             name: slug.as_str().to_owned(),
@@ -301,6 +311,7 @@ impl Executor {
             lines: Some(lines_tx),
             session: None,
             setup_reports: None,
+            memory: Some(memory),
         };
         // What the run token will see (`server::run_token`), not what its starter sees.
         let owner = self.agent_owner(agent.def.scope, spec).await;
@@ -313,16 +324,21 @@ impl Executor {
             params: agent.params.iter().map(|p| p.param.name.clone()).collect(),
         };
         self.record_inputs(&job, &secrets, &vars).await;
-        let (outcome, events_cut) = match &session {
-            Some(s) => {
-                self.dispatch_session(job, lines_rx, link, secrets.clone(), max_duration, s)
-                    .await
-            }
-            None => {
-                self.dispatch_job(job, lines_rx, link, secrets.clone(), max_duration, None)
-                    .await
+        let dispatched = async {
+            match &session {
+                Some(s) => {
+                    self.dispatch_session(job, lines_rx, link, secrets.clone(), max_duration, s)
+                        .await
+                }
+                None => {
+                    self.dispatch_job(job, lines_rx, link, secrets.clone(), max_duration, None)
+                        .await
+                }
             }
         };
+        // Every memory frame before `finish` is stored before the run's end is (issue #65).
+        let serving = server.serve(self.stores.memory());
+        let ((outcome, events_cut), ()) = tokio::join!(dispatched, serving);
         if let Some(s) = &session {
             let (mut body, ended_by) = match job_result::not_finished(outcome, &secrets, max_output)
             {

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // New/edit form for an agent (Fáze 7, 8). Scalars are fields; the output schema, setup steps and
 // subagents are JSON (`lib/agents`). A session agent (Fáze 8) has an idle timeout and a
-// workspace lifetime instead of an output schema (its result is fixed). A space agent is a draft until approved — the approval shows
+// workspace lifetime instead of an output schema (its result is fixed). Memory limits (#65) are
+// sent only when they differ from the defaults (`lib/memory::memoryLimitsOf`), so an old hash
+// holds; untouched, the loaded ones go back as they were. A space agent is a draft until approved — the approval shows
 // what it may reach (endpoints, tools, runner labels).
 import TagsField from "@/components/tags/TagsField.vue";
 import { useFormTags } from "@/composables/useFormTags";
@@ -13,6 +15,7 @@ import { useSessionStore } from "@/stores/session";
 import { AGENT_RUNTIMES, DEFAULT_RUNTIME, blankAgent, unknownPlaceholders } from "@/lib/agents";
 import { imageProblems, runnerOf } from "@/lib/runnerImage";
 import { slugError } from "@/lib/slug";
+import { MEMORY_DEFAULTS, memoryLimitsOf } from "@/lib/memory";
 import PageHeader from "@/components/PageHeader.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -43,6 +46,9 @@ const lists = ref({
 });
 const labels = ref("");
 const image = ref("");
+/** Empty: the default (the placeholder). */
+const memoryInput = ref<{ files: number | string; bytes: number | string }>({ files: "", bytes: "" });
+let loadedMemory: { spec: AgentSpec["memory"]; input: string } = { spec: undefined, input: "" };
 const errors = ref<string[]>([]);
 const loading = ref(props.mode === "edit");
 const submitting = ref(false);
@@ -67,6 +73,13 @@ function load(a: AgentSpec): void {
   };
   labels.value = a.runner.labels.join(", ");
   image.value = a.runner.image ?? "";
+  memoryInput.value = { files: a.memory?.max_files ?? "", bytes: a.memory?.max_bytes ?? "" };
+  loadedMemory = { spec: a.memory, input: JSON.stringify(memoryInput.value) };
+}
+
+function memoryOf(): AgentSpec["memory"] {
+  if (JSON.stringify(memoryInput.value) === loadedMemory.input) return loadedMemory.spec;
+  return memoryLimitsOf(memoryInput.value.files, memoryInput.value.bytes);
 }
 
 onMounted(async () => {
@@ -106,6 +119,7 @@ function collect(): string[] {
     disallowed_tools: clean(lists.value.disallowed),
     vars: clean(lists.value.vars),
     runner: runnerOf(labels.value, image.value),
+    memory: memoryOf(),
   };
   return imageProblems(form.value.runner, scope.value);
 }
@@ -251,6 +265,12 @@ async function submit(apply = false): Promise<void> {
           </p>
           <FormField label="max duration (ms)" required><input v-model.number="form.max_duration_ms" type="number" :class="fieldClass" /></FormField>
           <FormField label="queue ttl (ms)" required><input v-model.number="form.queue_ttl_ms" type="number" :class="fieldClass" /></FormField>
+          <FormField label="memory: max files (0 turns memory off)">
+            <input v-model.number="memoryInput.files" type="number" min="0" :placeholder="String(MEMORY_DEFAULTS.max_files)" :class="fieldClass" />
+          </FormField>
+          <FormField label="memory: max bytes">
+            <input v-model.number="memoryInput.bytes" type="number" min="1" :placeholder="String(MEMORY_DEFAULTS.max_bytes)" :class="fieldClass" />
+          </FormField>
         </div>
       </DetailSection>
       <div><button type="submit" :disabled="submitting" :class="primaryButtonClass">{{ submitting ? "saving…" : "save draft" }}</button>

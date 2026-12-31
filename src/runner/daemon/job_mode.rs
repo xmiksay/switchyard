@@ -174,6 +174,7 @@ async fn session(
                         bail!("the server cancelled the job");
                     }
                     ServerFrame::Input { lease, seq, text } => jobs::input(running, lease, seq, text),
+                    ServerFrame::MemoryAck { lease, ack } => jobs::memory_ack(running, lease, ack),
                     ServerFrame::Error { code, message, lease } => {
                         tracing::warn!(?code, ?lease, %message, "runner job: the server refused a frame");
                     }

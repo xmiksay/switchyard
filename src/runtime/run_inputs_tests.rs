@@ -49,6 +49,7 @@ fn job(main: JobMain) -> Job {
         lines: None,
         session: None,
         setup_reports: None,
+        memory: None,
     }
 }
 
@@ -68,6 +69,7 @@ fn agent_job(prompt: String, env: BTreeMap<String, String>) -> JobMain {
         mcp: vec!["cmds".into()],
         env,
         session: None,
+        memory: None,
     })
 }
 

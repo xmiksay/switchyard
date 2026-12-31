@@ -14,6 +14,8 @@
 //! - **Output:** each stream keeps the first `max_output_bytes` (+ the longest secret) across all
 //!   processes; with `job.lines` every line is handed on live (an agent's stdout as stream
 //!   `agent`).
+//! - **Memory** (issue #65): an agent's memory directory is synced up while it runs
+//!   (`local_memory`); the job ends after its final sweep.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -24,11 +26,11 @@ use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
+use super::local_memory::{self, MemoryWatch};
 use super::local_session;
 use super::local_steps::{append, report_step, report_unstarted, setup_failed, summary};
 use super::process::{Live, Spawn, base_env, spawn};
 use super::reader::Tap;
-use super::shim::Limits;
 use super::{
     CommandConfig, ExecOutcome, Job, JobExecutor, MAX_LINE_BYTES, OutputLine, Stream, Workspace,
     keep_for,
@@ -71,27 +73,6 @@ impl LocalExecutor {
     pub fn with_agents(mut self, runtime: Arc<dyn AgentRuntime>) -> Self {
         self.agents = Some(runtime);
         self
-    }
-
-    fn limits(&self, max: Duration, address_space: u64) -> Limits {
-        Limits {
-            nofile: 1024,
-            fsize: self.cfg.max_file_bytes,
-            address_space,
-            // A backstop under the wall clock, which is what normally ends a busy process.
-            cpu_seconds: max.as_secs() + 5,
-        }
-    }
-
-    fn tap(job: &Job, stream: Stream, keep: usize, secrets: &[String]) -> Option<Tap> {
-        job.lines.clone().map(|tx| Tap {
-            tx,
-            stream,
-            budget: job.max_output_bytes,
-            keep,
-            lossless: false,
-            mask: secrets.to_vec(),
-        })
     }
 
     async fn run(&self, job: Job, queued: Duration) -> ExecOutcome {
@@ -201,6 +182,8 @@ impl LocalExecutor {
     ) -> ExecOutcome {
         let mut job = job;
         let io = job.session.take();
+        let memory_io = job.memory.take();
+        let mut memory_dir = None;
         let mut env = base.clone();
         env.insert("SY_WORKSPACE".into(), ws.ws().display().to_string());
         let (argv, memory, agent) = match &job.main {
@@ -224,6 +207,7 @@ impl LocalExecutor {
                     Ok(p) => {
                         env = p.env;
                         secrets.extend(p.secrets);
+                        memory_dir = p.memory_dir;
                         (p.argv, self.cfg.agent_memory_bytes, Some(rt))
                     }
                     // The workspace could not be prepared (a job file through a symlink out
@@ -236,6 +220,14 @@ impl LocalExecutor {
                     }
                 }
             }
+        };
+        // Issue #65: the memory directory is synced up while the process runs.
+        let watch = match (&job.main, memory_io, memory_dir) {
+            (JobMain::Agent(a), Some(io), Some(dir)) => a
+                .memory
+                .as_ref()
+                .map(|m| MemoryWatch::new(dir, m, io, job.lines.clone(), secrets.clone())),
+            _ => None,
         };
         let max = deadline.saturating_duration_since(Instant::now());
         let keep = keep_for(job.max_output_bytes, &secrets);
@@ -331,7 +323,18 @@ impl LocalExecutor {
             },
             &self.live,
         );
-        let (ran, (), idle_closed) = tokio::join!(process, observe, converse);
+        let (process_done, memory_done) = oneshot::channel();
+        let process = async {
+            let ran = process.await;
+            let _ = process_done.send(());
+            ran
+        };
+        let memory = async {
+            if let Some(w) = watch {
+                local_memory::run(&ws, w, memory_done).await;
+            }
+        };
+        let (ran, (), idle_closed, ()) = tokio::join!(process, observe, converse, memory);
         let ran = match ran {
             Ok(r) => r,
             Err(e) => return ExecOutcome::SpawnFailed(e),

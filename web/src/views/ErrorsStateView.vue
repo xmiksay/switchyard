@@ -17,14 +17,14 @@ import { useListFilter, useTagFacet } from "@/composables/useListFilter";
 import { useListSort } from "@/composables/useListSort";
 import { listFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
-import { CODE_LABELS, codeTone, STATE_SORT, stateLink } from "@/lib/errors";
+import { CODE_LABELS, codeTone, STATE_SORT, stateKindLabel, stateLink } from "@/lib/errors";
 import type { Column } from "@/lib/table";
 
 const { sorting, set: setSort } = useListSort(STATE_SORT);
 const { filter, rows } = useListFilter((p, o) => errorsApi.state(p, o), {
   facets: [
     useTagFacet<ErrorStateItem>(),
-    listFacet("errors/state", "kind"),
+    listFacet("errors/state", "kind", "kind", stateKindLabel),
     listFacet("errors/state", "scope"),
     listFacet("errors/state", "code", "problem", (c) => CODE_LABELS[c as ErrorStateItem["code"]] ?? c),
   ],
@@ -50,6 +50,9 @@ const columns: Column[] = [
     <DataTable :columns="columns" :rows="rows" :row-key="(r) => `${r.kind}:${r.key}:${r.code}`">
       <template #cell-name="{ row }">
         <RouterLink :to="stateLink(row)" class="font-mono text-read hover:underline">{{ row.name }}</RouterLink>
+      </template>
+      <template #cell-kind="{ row }">
+        <span class="text-xs">{{ stateKindLabel(row.kind) }}</span>
       </template>
       <template #cell-scope="{ row }">
         <ScopeBadge :item="row" />

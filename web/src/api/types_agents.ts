@@ -54,6 +54,9 @@ export interface AgentSpec {
   idle_timeout_ms?: number;
   /** A session: how long the runner keeps its workspace (default 24 h). */
   workspace_ttl_ms?: number;
+  /** Memory limits (#65); absent: the defaults (`MEMORY_DEFAULTS`), so an older hash holds.
+   * `max_files: 0` turns memory off. */
+  memory?: { max_files?: number; max_bytes?: number };
 }
 
 export interface AgentView extends AgentSpec, ScopeFields {

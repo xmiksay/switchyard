@@ -1,6 +1,6 @@
 //! The frames about one lease (split from `hub/mod.rs`, Fáze 8): releasing and losing a lease,
 //! routing a runner's frame to the lease's waiter only when the lease is that runner's (R6/T12),
-//! and a session's `input` sent only to the runner that holds the lease.
+//! and a session's `input` or a memory ack sent only to the runner that holds the lease.
 
 use std::collections::BTreeSet;
 
@@ -75,13 +75,19 @@ impl Hub {
     /// Sends one message for a session's stdin to the runner holding `lease` — no other.
     /// `false` when the lease is gone or its runner has no live connection.
     pub fn send_input(&self, lease: Uuid, seq: u64, text: String) -> bool {
+        self.send_lease(lease, ServerFrame::Input { lease, seq, text })
+    }
+
+    /// Sends `frame` about `lease` (a session's `input`, a `memory_ack`) to the runner holding
+    /// the lease — no other. `false` when the lease is gone or its runner has no live connection.
+    pub fn send_lease(&self, lease: Uuid, frame: ServerFrame) -> bool {
         let inner = self.lock();
         let Some(l) = inner.leases.get(&lease) else {
             return false;
         };
-        inner.conns.get(&l.runner_id).is_some_and(|c| {
-            c.tx.send(ConnMsg::Frame(ServerFrame::Input { lease, seq, text }))
-                .is_ok()
-        })
+        inner
+            .conns
+            .get(&l.runner_id)
+            .is_some_and(|c| c.tx.send(ConnMsg::Frame(frame)).is_ok())
     }
 }

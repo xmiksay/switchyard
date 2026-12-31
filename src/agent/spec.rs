@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::memory::MemoryLimits;
 use crate::model::{CommandParam, Scope, SetupStep, Slug};
 use crate::pack::{PackCommandParam, PackRunner};
 
@@ -122,6 +123,10 @@ pub struct AgentSpec {
     /// message continues it in (default 24 h, refused for a oneshot).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_ttl_ms: Option<u64>,
+    /// Memory limits (issue #65); absent: the defaults, so an older version's hash holds.
+    /// `max_files: 0` turns memory off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryLimits>,
 }
 
 /// A session's workspace lifetime when the agent sets none.
@@ -136,6 +141,11 @@ impl AgentSpec {
 
     pub fn workspace_ttl_ms(&self) -> u64 {
         self.workspace_ttl_ms.unwrap_or(DEFAULT_WORKSPACE_TTL_MS)
+    }
+
+    /// The memory limits in force (issue #65).
+    pub fn memory_limits(&self) -> MemoryLimits {
+        self.memory.unwrap_or_default()
     }
 
     pub fn max_duration(&self) -> Duration {

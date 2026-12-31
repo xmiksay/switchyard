@@ -1,7 +1,7 @@
 //! The runner protocol from a hand-driven client (roadmap Fáze 6, "Hotovo"): a frame about
 //! another runner's lease is refused `unknown_lease` and never reaches the run, a second
 //! connection is refused, an unknown or revoked token gets `401` without an upgrade, protocols 1
-//! to 3 are unsupported (v4 is issue #51's) — recorded on the runner and shown in the Errors
+//! to 4 are unsupported (v5 is issue #65's) — recorded on the runner and shown in the Errors
 //! section until an accepted `hello` (#88) —, a runner may not write the server's `input` stream, a lease no heartbeat renews ends `interrupted` (`runner_lost`), a lease the
 //! server does not know (a restart, O2) is cancelled on `hello` and its stale frames never close
 //! the connection, and a renewed token replaces the
@@ -195,9 +195,9 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
     w.stores.runner().revoke(id).await?;
     assert_eq!(refused_status(addr, &token).await, Some(401));
     let (future, token) = register(&w, "future", Scope::Space, &[]).await?;
-    // A v1 (before Fáze 7), v2 (before Fáze 8) or v3 (before issue #51's `setup` frame)
-    // runner is refused: each was a breaking change.
-    for old in [1, 2, 3] {
+    // A v1 (before Fáze 7), v2 (before Fáze 8), v3 (before issue #51's `setup` frame) or v4
+    // (before issue #65's memory frames) runner is refused: each was a breaking change.
+    for old in [1, 2, 3, 4] {
         let (_, reply) = Raw::hello(addr, &token, old).await?;
         assert!(
             matches!(
@@ -213,7 +213,7 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
     // A known runner's refused `hello` is recorded before it is answered — the last one is the
     // record —, and the Errors section says why it is not connected (#88)...
     let seen = w.stores.runner().get(future).await?.and_then(|r| r.refused);
-    assert_eq!(seen.map(|r| r.protocol), Some(3));
+    assert_eq!(seen.map(|r| r.protocol), Some(4));
     let (status, page) = w
         .json(
             Method::GET,
@@ -235,7 +235,7 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
     assert_eq!(
         item["message"],
         json!(format!(
-            "refused: protocol v3 is older than the server's v{PROTOCOL}; upgrade the runner"
+            "refused: protocol v4 is older than the server's v{PROTOCOL}; upgrade the runner"
         )),
         "{item:#}"
     );

@@ -179,6 +179,7 @@ impl Executor {
             lines: Some(lines_tx),
             session: None,
             setup_reports: None,
+            memory: None,
         };
         let vars = super::run_inputs::EnvVars {
             reach: None,

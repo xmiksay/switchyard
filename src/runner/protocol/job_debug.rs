@@ -101,6 +101,7 @@ impl fmt::Debug for AgentJob {
             .field("mcp", &self.mcp)
             .field("env", &Redacted(&self.env))
             .field("session", &self.session)
+            .field("memory", &self.memory)
             .finish()
     }
 }
@@ -147,6 +148,19 @@ mod tests {
             mcp: vec![],
             env: env(),
             session: None,
+            memory: Some(crate::runner::protocol::MemoryJob {
+                files: BTreeMap::from([(
+                    "notes".into(),
+                    crate::runner::protocol::MemoryFileJob {
+                        version: 1,
+                        content: "# n\nhunter2-long".into(),
+                    },
+                )]),
+                index: "hunter2-long".into(),
+                instruction: String::new(),
+                max_files: 1,
+                max_bytes: 1,
+            }),
         };
         let mains = [
             JobMain::Command {

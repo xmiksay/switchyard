@@ -129,7 +129,9 @@ fn route(
             tokio::spawn(super::lease::run(Arc::clone(pool), frame, ctl));
             return;
         }
-        ServerFrame::Cancel { lease } | ServerFrame::Input { lease, .. } => *lease,
+        ServerFrame::Cancel { lease }
+        | ServerFrame::Input { lease, .. }
+        | ServerFrame::MemoryAck { lease, .. } => *lease,
         _ => return,
     };
     if let Some(tx) = leases.get(&lease) {

@@ -290,6 +290,9 @@ impl Builder<'_> {
                     "session_id": s.session_id,
                     "resumed": s.resume.is_some(),
                 })),
+                // File → version the run started with (issue #65); never the text.
+                "memory": a.memory.as_ref().map(|m| m.files.iter()
+                    .map(|(f, j)| (f.clone(), j.version)).collect::<BTreeMap<_, _>>()),
             }),
         }
     }

@@ -15,6 +15,7 @@
 pub mod checkout;
 mod config;
 mod local;
+mod local_memory;
 pub mod local_session;
 mod local_steps;
 mod process;
@@ -34,7 +35,9 @@ use uuid::Uuid;
 
 use crate::command::Captured;
 use crate::model::Scope;
-use crate::runner::protocol::{AgentReport, JobMain, SetupReport, SetupStep, TurnReport};
+use crate::runner::protocol::{
+    AgentReport, JobMain, MemoryAck, MemorySync, SetupReport, SetupStep, TurnReport,
+};
 
 pub use config::CommandConfig;
 pub use local::LocalExecutor;
@@ -113,6 +116,8 @@ pub struct Job {
     pub session: Option<SessionIo>,
     /// How each setup step ended, as it ends (the daemon's `setup` frames, issue #51).
     pub setup_reports: Option<mpsc::UnboundedSender<SetupReport>>,
+    /// An agent's memory syncs and their acks (issue #65).
+    pub memory: Option<MemoryIo>,
 }
 
 /// The two channels of a running session (Fáze 8).
@@ -121,6 +126,15 @@ pub struct SessionIo {
     pub input: mpsc::Receiver<String>,
     /// Each turn's end.
     pub turns: mpsc::Sender<TurnReport>,
+}
+
+/// The two channels of an agent's memory (issue #65), as whoever holds the job sees them: the
+/// syncs of changed files go out, one ack per sync comes back, in order. Unbounded on purpose:
+/// both ends await each other (the server's executor hands a sync on and sends acks out of one
+/// loop), so a bounded pair could stall on itself; a run's syncs are few.
+pub struct MemoryIo {
+    pub syncs: mpsc::UnboundedSender<MemorySync>,
+    pub acks: mpsc::UnboundedReceiver<MemoryAck>,
 }
 
 impl Job {

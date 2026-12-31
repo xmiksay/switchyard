@@ -281,7 +281,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `views/ErrorsView` (nav "errors", `/errors` → `/errors/state`) holds the tabs **state**
   (`views/ErrorsStateView`, `GET /api/errors/state`: what is broken now — each row links to its
   object's page, `lib/errors::stateLink` (a skill to its edit form, a runner to the runners list);
-  facets `tag`, `kind` (all eleven badge kinds), `scope`, `code` (`lib/errors::CODE_LABELS`, #88
+  facets `tag`, `kind` (all eleven badge kinds plus `agent_memory`, #65 — a memory file merged from
+  concurrent runs, counted on the agents badge and linked to the agent's `#memory` section; kinds
+  read in words, `lib/errors::stateKindLabel`), `scope`, `code` (`lib/errors::CODE_LABELS`, #88
   added `pack_rule`, `protocol_refused` — `since` is the refusal — and `check_failed`, a transient
   store failure in neutral-warning tone like `offline`); sort `kind`/`name`/`since`) and **events** (`views/ErrorsEventsView`, `GET /api/errors/events`: what failed, `at` the failure time — a run
   links to itself, a firing to its schedule, a delivery to its hook, each also to its run; facets
@@ -339,6 +341,43 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`api.withSource` in `api/client.ts`, cut and indented by `lib/rawJson`) and sent back verbatim
   (`RawJson`), never a JS `number` — while YAML holding one, or JSON outside `i64..=u64`, is refused
   (`lib/state::valueContent`). A TTL that rounds below 1 ms is refused "at least 1 millisecond".
+- **An agent's memory is a section of its page, edited at the version it was read** (#65,
+  [`agents.md`](agents.md)). `components/agents/memory/AgentMemoryPanel` is the agent page's
+  `DetailSection id="memory"` (`/agents/:slug#memory` — the Errors and Memory pages link there; the
+  router does not scroll, so `AgentDetailView` scrolls to the hash once the page has rendered). It
+  reads `GET /api/agents/{slug}/memory` (`useViewLoad`: on mount and on return) and shows usage
+  against the limits, the files (brief, version, size, changed at and by — a run links to its run,
+  a person is "you" or a short id: the API names no one —, a conflict pill), the index a run
+  starting now gets (collapsed) and the change log. A `404` (the caller may not read it: a space
+  agent's takes `agent.<slug>.read|write` or `admin`, a personal one's its owner — never another
+  user's `admin`) says so instead of an error; `max_files: 0` says memory is off. Edit, delete,
+  "new memory" and acknowledge follow the answer's `can_write` (presentation only). A file opens
+  below the table (`AgentMemoryFile`): its text, a merged one's marker lines and its two halves
+  drawn apart (`MemoryContent`, `lib/memory::conflictLines`) — a writer resolves it by editing the
+  halves into one and saving, which clears the flag. Every save sends `base_version` = the version
+  it read (`null` creates) and a delete `?base_version=`; a stale one (`409 memory_conflict`,
+  `lib/memory::staleVersion`) changes nothing: the file is read again and the stored text and
+  yours shown as a line diff (`components/code/LineDiff`, the change-set diff's renderer), to
+  "take stored and edit on" (its text, at its version) or "save mine over it" (yours, at the
+  stored version; "recreate" once deleted meanwhile). A `422` shows the refusal's message; the
+  format rules (`lib/memory::fileError`, `contentError`) are mirrored only as inline hints — the
+  server decides. `AgentMemoryChanges` is the #64 list `GET …/memory/changes` (search over file and
+  briefs, facets `kind` and `unread`, its query under `mem_` in the agent page's URL; no sort bar —
+  `useListSort` has no prefix, newest first is the default); a writer with unread changes opens it
+  filtered to `unread` unless the URL already filters it. A row's time opens its before/after diff
+  (`GET …/changes/{id}`, `MemoryChangeDiff`). A writer acknowledges the selected unread rows
+  (`{ids}`) or "all unread" — every unread change up to the newest one now (`{through_id}`, read as
+  the first row of `unread=true&limit=1`), not only the page's; who and when shows per row
+  (acknowledgement is global, not per person). Every memory write calls `invalidateLists`, so the
+  log, the Errors badges and the unread badge refresh. **The unread badge**: `stores/memoryUnread`
+  caches `GET /api/memory/unread` (only agents the caller may write), held by the nav like the
+  Errors counts — refreshed on every write and the tab's return, no polling: the agents row shows
+  `total` in read tone beside its errors badge (both laid over the row in one flex box), linking
+  to `views/MemoryView` (`/memory`, also a nav item under activity): the agents with unread
+  changes or conflicts, each opening its memory section. Draft layers (`?layer=`) are not shown in
+  the UI (the API and MCP read them). The agent form sends `memory: {max_files, max_bytes}` only
+  for a field set off its default (10 / 131072, the placeholders; `lib/memory::memoryLimitsOf`),
+  and the loaded value unchanged when untouched, so an old hash holds.
 - **A write body is built field by field where the server refuses unknown fields**
   (`deny_unknown_fields`: instances, authorizations, external apps, variables, plugin apply): a
   form never spreads a fetched view (with its `slug`, `scope`, `tags`, `broken`, …) into the body —

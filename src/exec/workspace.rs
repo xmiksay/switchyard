@@ -13,6 +13,7 @@
 //! run ends it records `.sy/expires_at` (unix seconds; `exec::local_session` sweeps it) and the
 //! `.mcp.json` goes — a continuation writes it again.
 
+use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
@@ -170,6 +171,22 @@ impl Workspace {
     /// target untouched (`ws_fs`, #60).
     pub fn remove_files(&self, dir: &str, names: &[&str]) -> Result<(), String> {
         super::ws_fs::remove_entries(&self.ws_root(), dir, names)
+    }
+
+    /// The first `max` bytes of the regular file `ws/<rel>` and its size (`None`: none there);
+    /// opened without following a link (`ws_fs`, #65).
+    pub fn read_file(&self, rel: &str, max: u64) -> Result<Option<(Vec<u8>, u64)>, String> {
+        super::ws_fs::read_file(&self.ws_root(), rel, max)
+    }
+
+    /// The directory `ws/<rel>` listed for an agent's memory (`None`: it does not exist): each
+    /// regular file's first `max` bytes; a link or other non-file is never read (`ws_fs`, #65).
+    pub fn scan_dir(
+        &self,
+        rel: &str,
+        max: u64,
+    ) -> Result<Option<BTreeMap<String, crate::agent::memory::sync::Seen>>, String> {
+        super::ws_fs::scan_dir(&self.ws_root(), rel, max)
     }
 
     /// The first `keep` bytes of a file under `.sy/` (`None`: it does not exist).

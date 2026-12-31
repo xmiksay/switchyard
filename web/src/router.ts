@@ -216,6 +216,7 @@ const routes: RouteRecordRaw[] = [
     ],
   },
 
+  { path: '/memory', name: 'memory', component: () => import('@/views/MemoryView.vue') },
   { path: '/state', name: 'state', component: () => import('@/views/StateView.vue') },
   { path: '/state/entry', name: 'state-entry', component: () => import('@/views/StateEntryView.vue') },
 

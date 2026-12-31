@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // An agent (Fáze 7): what it is, its definition as written (#51), a preview of its prompt and
 // workspace and a test run (`AgentTestPanel`). A session agent (Fáze 8) lists its sessions and
-// starts new ones; its test opens a session.
+// starts new ones; its test opens a session. Its memory (#65) is the `#memory` section — the
+// Errors page and the Memory page link there.
 import TagEditor from "@/components/tags/TagEditor.vue";
-import { onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
+import { nextTick, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import { canWrite } from "@/lib/scope";
 import { formatCost } from "@/lib/format";
@@ -23,16 +24,29 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import AgentSessionsPanel from "@/components/chat/AgentSessionsPanel.vue";
 import AgentDefinition from "@/components/agents/AgentDefinition.vue";
 import AgentTestPanel from "@/components/agents/AgentTestPanel.vue";
+import AgentMemoryPanel from "@/components/agents/memory/AgentMemoryPanel.vue";
 import { ghostButtonClass } from "@/lib/formStyle";
 
 const props = defineProps<{ slug: string }>();
 const session = useSessionStore();
 const store = useAgentsStore();
 const router = useRouter();
+const route = useRoute();
 const agent = store.bySlug(props.slug);
 const errors = ref<string[]>([]);
 
 onMounted(() => store.fetchOne(props.slug));
+
+// The router does not scroll: a link to `#memory` lands there once the page has rendered.
+watch(
+  () => Boolean(agent.value) && route.hash,
+  async (hash) => {
+    if (!hash) return;
+    await nextTick();
+    document.getElementById(hash.slice(1))?.scrollIntoView();
+  },
+  { immediate: true },
+);
 
 async function remove(apply = false): Promise<void> {
   try {
@@ -86,6 +100,9 @@ async function remove(apply = false): Promise<void> {
     </DetailSection>
     <DetailSection v-if="agent.mode === 'session'" title="sessions">
       <AgentSessionsPanel :slug="agent.slug" />
+    </DetailSection>
+    <DetailSection id="memory" title="memory">
+      <AgentMemoryPanel :slug="agent.slug" />
     </DetailSection>
     <DetailSection title="preview and test run">
       <AgentTestPanel :agent="agent" />

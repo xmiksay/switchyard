@@ -1,6 +1,7 @@
 //! Every list under the list contract (#64), by its `/api` path, with its spec (issue #80): the
 //! one table the contract data (`list_meta`) and facet values (`list_facets::lists`) read.
 
+use super::agent_memory_views::ChangeView;
 use super::authorizations::AuthorizationView;
 use super::changes::SetView;
 use super::dto::{
@@ -25,6 +26,7 @@ use super::vars::VarView;
 /// Every list under the contract, by its `/api` path.
 pub(crate) const LISTS: &[(&str, &ListSpec)] = &[
     ("agents", &AgentView::SPEC),
+    ("agents/{slug}/memory/changes", &ChangeView::SPEC),
     ("api_calls", &ApiCallView::SPEC),
     ("authorizations", &AuthorizationView::SPEC),
     ("changes", &SetView::SPEC),

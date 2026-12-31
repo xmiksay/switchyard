@@ -53,6 +53,7 @@ pub fn job(script: &str) -> Job {
         lines: None,
         session: None,
         setup_reports: None,
+        memory: None,
     }
 }
 

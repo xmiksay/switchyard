@@ -1,7 +1,8 @@
 //! Agents on the k8s pool (roadmap Fáze 9, Rozhodnutí 9): a oneshot agent with an image runs in a
 //! Job against the fake `claude` with the same result and cost as on a daemon, and only an
 //! agent's Job mounts the operator's Claude Secret; a session agent runs too, but its session
-//! cannot continue once its run ended — the workspace went with the pod.
+//! cannot continue once its run ended — the workspace went with the pod. An agent in a Job syncs
+//! its memory up like one on a daemon (issue #65).
 
 use crate::agent_support;
 use crate::k8s_support;
@@ -104,5 +105,31 @@ async fn a_session_on_k8s_ends_without_a_continuation() -> Result<()> {
     let (status, body) = session::send(&k.w, &k.w.admin_cookie, &id, "more").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
     assert_eq!(body["error"], json!("session_not_resumable"));
+    k.w.db.teardown().await
+}
+
+#[tokio::test]
+async fn an_agent_in_a_job_syncs_its_memory_up() -> Result<()> {
+    use base64::Engine;
+    let k = world().await?;
+    let text = "# From the pod\nremembered";
+    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
+    let (status, body) = agent_support::test_run(
+        &k.w,
+        &k.w.admin_cookie,
+        "reviewer",
+        json!({"vars": {"scenario": "success", "extra": format!("memwrite:pod/{b64}")}, "prompt": "PR #7"}),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {body:?}");
+    assert_eq!(body["status"], json!("succeeded"), "{body:?}");
+    assert!(body["exec"]["runner"]["job"].is_string(), "{body:#}");
+    let stored =
+        k.w.stores
+            .memory()
+            .get(&crate::memory_support::live("reviewer"), "pod")
+            .await?
+            .context("stored")?;
+    assert_eq!(stored.content.as_deref(), Some(text));
     k.w.db.teardown().await
 }

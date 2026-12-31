@@ -10,6 +10,7 @@ mod delegation_support;
 mod draft_support;
 mod exec_support;
 mod forge_support;
+mod memory_support;
 // Shared with tests/http_upstream.rs: each binary uses a different part of it.
 #[path = "mcp_control_plane_support/harness.rs"]
 mod cp_harness;
@@ -35,6 +36,13 @@ mod trigger_support;
 #[path = "oauth_support/wire.rs"]
 mod wire;
 
+mod agent_memory_api;
+mod agent_memory_e2e;
+mod agent_memory_layers;
+mod agent_memory_log;
+mod agent_memory_protocol;
+mod agent_memory_rights;
+mod agent_memory_store;
 mod agent_sessions;
 mod agent_sessions_api;
 mod agent_sessions_idle_race;

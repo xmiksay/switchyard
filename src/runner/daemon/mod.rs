@@ -232,6 +232,7 @@ async fn connected(d: &Daemon, backoff: &mut Duration) -> Result<End> {
                     ServerFrame::Input { lease, seq, text } => {
                         jobs::input(&d.running, lease, seq, text);
                     }
+                    ServerFrame::MemoryAck { lease, ack } => jobs::memory_ack(&d.running, lease, ack),
                     ServerFrame::Token { token, expires_at } => {
                         token_file::write(&d.cfg.token_file, &token)?;
                         expires = expires_at;

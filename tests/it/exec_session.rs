@@ -53,6 +53,7 @@ fn session_job(session_id: Uuid, resume: Option<&str>, prompt: &str) -> Job {
             workspace_ttl_ms: 60_000,
             resume: resume.map(str::to_owned),
         }),
+        memory: None,
     });
     job.setup = vec![SetupStep::Run {
         cwd: String::new(),

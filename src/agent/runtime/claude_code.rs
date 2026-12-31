@@ -18,18 +18,26 @@
 //!   token stays in the process environment, never on disk. No settings file: a planted one is
 //!   removed before and after the job's files are written, and a server-sent one skipped
 //!   ([`super::claude_ws`], #49).
+//! - **memory** (issue #65): the run's memory in `.claude/memory/` and its index quoted in
+//!   `.claude/CLAUDE.md` ([`super::claude_memory`]); the CLI's own auto-memory off both ways —
+//!   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `--settings {"autoMemoryEnabled":false}` — since
+//!   which one a CLI version honours varies.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::json;
 
+use super::claude_memory;
 use super::claude_ws::{drop_settings, is_settings_file};
 use super::passthrough::masked_values;
 use super::{AgentRuntime, Observed, Prepared, Seen, stream};
 use crate::exec::Workspace;
 use crate::runner::protocol::{AgentJob, AgentReport};
 use crate::secret::Secret;
+
+/// `--settings`: the CLI's native auto-memory off (issue #65).
+const AUTO_MEMORY_OFF: &str = r#"{"autoMemoryEnabled":false}"#;
 
 #[derive(Debug, Clone)]
 pub struct ClaudeConfig {
@@ -92,6 +100,10 @@ impl ClaudeCode {
             "--mcp-config".into(),
             ".mcp.json".into(),
             "--strict-mcp-config".into(),
+            // Native auto-memory off (issue #65), beside `CLAUDE_CODE_DISABLE_AUTO_MEMORY`: flag
+            // settings apply whatever `--setting-sources` names.
+            "--settings".into(),
+            AUTO_MEMORY_OFF.into(),
             // `project` stays: without it the CLI loads neither the workspace's `.claude/agents`,
             // `skills` nor `CLAUDE.md`. Its `settings.json` is removed first (`claude_ws`), so it
             // reads no project settings; `user` would add the config dir's `settings.json`.
@@ -152,6 +164,7 @@ impl AgentRuntime for ClaudeCode {
             ws.write_file(path, text)?;
         }
         ws.write_file(".mcp.json", &self.mcp_json(job))?;
+        let memory_dir = claude_memory::materialize(job.memory.as_ref(), ws)?;
         // Again, for a settings file a job path reached without the filter seeing it.
         drop_settings(ws)?;
         let mut env = base;
@@ -161,6 +174,7 @@ impl AgentRuntime for ClaudeCode {
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
             "1".into(),
         );
+        env.insert("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into());
         env.insert("SY_WORKSPACE".into(), ws.ws().display().to_string());
         let config_dir = match &self.cfg.config_dir {
             Some(dir) => dir.clone(),
@@ -177,6 +191,7 @@ impl AgentRuntime for ClaudeCode {
             argv: self.argv(job),
             env,
             secrets,
+            memory_dir,
         })
     }
 

@@ -25,6 +25,7 @@
 
 pub mod agent;
 mod agent_args;
+mod agent_memory;
 mod agent_result;
 pub mod agent_session;
 pub mod agent_session_resume;

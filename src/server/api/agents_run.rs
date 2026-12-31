@@ -117,6 +117,7 @@ pub(crate) async fn preview_as(
         "endpoints": spec.endpoints,
         "runner": {"labels": spec.runner.labels},
         "env": preview_env(&spec, slug),
+        "memory": super::agent_memory_preview::preview(state, caller, scope, &parsed, &spec).await,
     }))
 }
 

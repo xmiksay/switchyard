@@ -1,5 +1,5 @@
 //! Background data-retention sweep: deletes `runs`, finished hook deliveries, schedule
-//! firings and the audit of human state changes (`state_changes`) older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
+//! firings, the audit of human state changes (`state_changes`), acknowledged agent memory changes older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
 //! automatically, see `RunStore::purge_expired`'s own doc) and OAuth token families none of whose
 //! tokens was usable for that long (`OauthStore::purge_dead_families`), and purges
 //! expired `sessions` and their grants via `SessionStore::purge_expired`, orphaned `session`
@@ -56,6 +56,7 @@ pub fn spawn(db: DatabaseConnection, cfg: Arc<Config>) -> JoinHandle<()> {
 pub async fn sweep(db: &DatabaseConnection, retention_days: u32) {
     sweep_triggers(db, retention_days).await;
     sweep_state_changes(db, retention_days).await;
+    sweep_memory_changes(db, retention_days).await;
     sweep_oauth_tokens(db, retention_days).await;
     match RunStore::new(db.clone())
         .purge_expired(retention_days, RUN_PURGE_BATCH_SIZE)
@@ -165,6 +166,26 @@ async fn sweep_state_changes(db: &DatabaseConnection, days: u32) {
         Ok(deleted) => tracing::info!(deleted, "retention: purged state change audit rows"),
         Err(e) => {
             tracing::error!(error = %e, "retention: failed to purge state change audit rows");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
+    }
+}
+
+/// Deletes the acknowledged agent memory changes (issue #65) older than `days` (`0`: keep);
+/// unread ones stay until someone acknowledges them.
+async fn sweep_memory_changes(db: &DatabaseConnection, days: u32) {
+    if days == 0 {
+        return;
+    }
+    let before = chrono::Utc::now() - chrono::Duration::days(days.into());
+    match crate::store::MemoryStore::new(db.clone())
+        .purge_changes(before)
+        .await
+    {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged acknowledged memory changes"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge memory changes");
             crate::observe::sweep_error(crate::observe::Sweep::Retention);
         }
     }

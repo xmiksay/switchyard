@@ -31,6 +31,30 @@
       "tags": true,
       "text": true
     },
+    "agents/{slug}/memory/changes": {
+      "default_order": "desc",
+      "default_sort": "at",
+      "facets": {
+        "kind": [
+          "create",
+          "update",
+          "delete",
+          "conflict"
+        ],
+        "layer": null,
+        "unread": [
+          "true",
+          "false"
+        ]
+      },
+      "open_facets": [],
+      "sorts": [
+        "at",
+        "file"
+      ],
+      "tags": false,
+      "text": true
+    },
     "api_calls": {
       "default_order": "asc",
       "default_sort": "scope",
@@ -237,7 +261,8 @@
           "token_expired",
           "pack_rule",
           "protocol_refused",
-          "check_failed"
+          "check_failed",
+          "memory_conflict"
         ],
         "kind": [
           "endpoint",
@@ -250,7 +275,8 @@
           "script",
           "service",
           "api_call",
-          "skill"
+          "skill",
+          "agent_memory"
         ],
         "scope": [
           "space",

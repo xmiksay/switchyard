@@ -29,6 +29,9 @@
 //! request timeout), then answers `pending`. Their secrets are scope variables named in `vars`:
 //! `var.list` shows names only, and no tool sets a value.
 //!
+//! **Agent memory (issue #65)**: `agent.memory.list|get` read it, with `/api`'s rights; nothing
+//! here writes it.
+//!
 //! **Script state (issue #81)**: `state.list|get|set|ttl|delete` browse and edit what scripts stored,
 //! with `/api/state`'s rights; a `hash` entry's value is never shown.
 //!
@@ -40,6 +43,7 @@
 //! `server::api::*`'s `pub(crate)` `_for_owner` functions (see that module's own doc); this
 //! module only adapts JSON-RPC `tool_name`/`arguments` to those calls.
 
+mod agent_memory;
 mod agents;
 mod api_calls;
 mod commands;
@@ -161,6 +165,9 @@ async fn dispatch(
         return Some(o);
     }
     if let Some(o) = agents::dispatch(state, caller, name, args.clone()).await {
+        return Some(o);
+    }
+    if let Some(o) = agent_memory::dispatch(state, caller, name, args.clone()).await {
         return Some(o);
     }
     if let Some(o) = vars::dispatch(state, caller, name, &args).await {

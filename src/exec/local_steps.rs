@@ -7,11 +7,34 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::process::Ran;
-use super::{ExecOutcome, Finished, Job, LocalExecutor, Workspace, checkout};
+use super::reader::Tap;
+use super::shim::Limits;
+use super::{ExecOutcome, Finished, Job, LocalExecutor, Stream, Workspace, checkout};
 use crate::command::Captured;
 use crate::runner::protocol::{SetupReport, SetupStep};
 
 impl LocalExecutor {
+    pub(super) fn limits(&self, max: Duration, address_space: u64) -> Limits {
+        Limits {
+            nofile: 1024,
+            fsize: self.cfg.max_file_bytes,
+            address_space,
+            // A backstop under the wall clock, which is what normally ends a busy process.
+            cpu_seconds: max.as_secs() + 5,
+        }
+    }
+
+    pub(super) fn tap(job: &Job, stream: Stream, keep: usize, secrets: &[String]) -> Option<Tap> {
+        job.lines.clone().map(|tx| Tap {
+            tx,
+            stream,
+            budget: job.max_output_bytes,
+            keep,
+            lossless: false,
+            mask: secrets.to_vec(),
+        })
+    }
+
     #[allow(clippy::type_complexity)]
     pub(super) fn prepare_step(
         &self,

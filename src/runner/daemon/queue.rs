@@ -4,6 +4,8 @@
 //! effort anyway (a lease past its TTL is gone on the server, and `finish` carries the output).
 //! `started`, `finish` and the `chat` stream are never dropped: the chat is the session's
 //! transcript, which no `finish` carries, and its own budget (`max_output_bytes`) bounds it.
+//! Neither is a `memory` frame (issue #65): an agent's memory is stored only through them, and
+//! the agent's limits (files, bytes) bound what one run can have in flight.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -141,6 +143,23 @@ mod tests {
             line: "again".into(),
         });
         assert!(matches!(q.pop().await, RunnerFrame::Event { seq: 6, .. }));
+    }
+
+    #[test]
+    fn memory_frames_are_never_dropped() {
+        let q = Queue::with_cap(0);
+        let lease = Uuid::new_v4();
+        q.push(RunnerFrame::Memory {
+            lease,
+            sync: crate::runner::protocol::MemorySync {
+                seq: 1,
+                file: "notes".into(),
+                base: None,
+                change: crate::runner::protocol::MemoryChange::Delete,
+            },
+        });
+        assert_eq!(q.dropped(), 0);
+        assert!(q.try_pop().is_some());
     }
 
     #[test]

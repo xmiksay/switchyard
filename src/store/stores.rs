@@ -49,6 +49,10 @@ impl Stores {
         StateStore::new(self.db.clone())
     }
 
+    pub fn memory(&self) -> MemoryStore {
+        MemoryStore::new(self.db.clone())
+    }
+
     pub fn run(&self) -> RunStore {
         RunStore::new(self.db.clone())
     }
