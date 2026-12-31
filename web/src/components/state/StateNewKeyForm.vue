@@ -11,8 +11,7 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 import StateTtlField from "./StateTtlField.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
-import { parseStructured, structuredError } from "@/lib/structured";
-import { choiceTtl, isStale, noTtl } from "@/lib/state";
+import { choiceTtl, isStale, noTtl, valueContent } from "@/lib/state";
 
 const props = defineProps<{ partition: string }>();
 const emit = defineEmits<{ created: [StateAddr]; cancel: [] }>();
@@ -36,14 +35,14 @@ async function save(): Promise<void> {
   if (!k) problems.push("key is required");
   const t = choiceTtl(ttl.value);
   if ("error" in t) problems.push(t.error);
-  let content: { value: unknown } | { hash: string } | null = null;
+  let content: { value: unknown } | { value_json: string } | { hash: string } | null = null;
   if (mode.value === "hash") {
     if (secret.value === "") problems.push("the secret is required");
     else content = { hash: secret.value };
   } else {
-    const parsed = parseStructured(text.value);
-    if ("error" in parsed) problems.push(structuredError("value", parsed.error));
-    else content = { value: parsed.value };
+    const parsed = valueContent(text.value);
+    if ("error" in parsed) problems.push(parsed.error);
+    else content = parsed;
   }
   if (problems.length || !content || "error" in t) {
     errors.value = problems;

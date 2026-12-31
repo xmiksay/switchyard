@@ -53,7 +53,8 @@ MCP `*.list` result. **Breaking change (#64):** these lists answered a bare arra
 Every list has a default sort and order and a fixed set of sort fields. Rows that tie on the
 sort field are ordered by the row's identity (slug, id, set hash) ascending, so consecutive pages
 never overlap or skip. Text compares byte-wise; a time sorts as RFC 3339 UTC; a missing value
-sorts first ascending.
+sorts first ascending — except script state's `expires_at`, where a key that never expires sorts
+after every expiry in both orders ("never" is always last; `Listed::sorts_last`).
 
 ## Authorization
 
@@ -101,7 +102,7 @@ Sort fields marked *default* (with the default order).
 | tags (`/api/tags`, `tag.list`) — no `tag` | slug, name, description | `colour` (own\|default) | `slug` *asc*, `name` |
 | MCP grants (`/api/grants`) — no `tag` | client name, grant id | `kind` (`mcp`, the only one), `client` (`unknown client` without a name), `refreshed` (refreshed\|never) | `created_at` *desc*, `last_refreshed_at`, `client` |
 | change sets (`/api/changes`) — no `tag` | every entry's slug and kind | `kind` (object kinds; re-pinned dependents left out), `change` (created\|modified\|deleted\|repinned), `author` (a user id or `none`), `plugin` (a plugin slug or `none`); a set matches a value when any entry carries it | `updated_at` (its newest entry) *desc* |
-| script state (`/api/state`, `state.list`, #81) — no `tag`; `partition` (`space` default \| `personal` \| `draft:<version id>`, one value) picks the rows first | namespace, key | `namespace`, `mode` (value\|hash), `origin` (own\|inherited) | `namespace` *asc* (then key), `key`, `updated_at`, `expires_at`, `version` |
+| script state (`/api/state`, `state.list`, #81) — no `tag`; `partition` (`space` when absent \| `personal` \| `draft:<version id>`, one value; an empty or `null` one is refused) picks the rows first | namespace, key | `namespace`, `mode` (value\|hash), `origin` (own\|inherited) | `namespace` *asc* (then key), `key`, `updated_at`, `expires_at` (a key that never expires last, *asc* and *desc* alike), `version` |
 | runs (`/api/runs`, `run.list`) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own), `endpoint`, `status`, `outcome` | `created_at` *desc* |
 | broken state (`/api/errors/state`, #67) — `tag` per object kind | kind, name, code, message | `kind` (endpoint\|command\|agent\|instance\|hook\|schedule\|runner), `scope`, `code` (plan_failed\|service_deleted\|trigger_problems\|offline\|token_expired) | `kind` *asc* (then name), `name`, `since` |
 | failures (`/api/errors/events`, #67) — no `tag`; one `UNION ALL` paged in SQL; a run's `code`/`message` is its run-level `errors[]` entry (no `index`: its own failure, a cancel, the watchdog), else its first item's — a call the script tolerated (`api_try`) is never the cause of a run that failed for its own reason; a session started by a test (or under one) stays a test however it is continued (not listed) | a run's endpoint, target, tool, status and error kinds/messages; a firing's schedule, status, error; a delivery's hook, status, error, event type, delivery id | `kind` (run\|firing\|delivery), `scope`, `status` (failed\|timed_out\|interrupted\|expired\|refused\|missed), `target` — the badge kind an event counts on (endpoint\|script\|command\|agent\|instance\|hook\|schedule\|runner; a run by its `target_kind`, `api_call` and nested `endpoint` → endpoint; a firing → schedule; a delivery → hook; instance and runner match none) | `at` *desc* |

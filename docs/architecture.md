@@ -357,7 +357,10 @@ and still has the author it was authorized against (the partition's `DraftLayer`
 the layer with it, or makes the edit see the version decided or taken over and answer `404`); a person's delete of a key the layer does not see
 writes no tombstone. `PUT` without `ttl_ms` keeps the expiry read under the same lock
 (`StateTtl::Keep`); `PATCH` (MCP `state.ttl`) requires `ttl_ms`; `expected_version` on `PUT`,
-`PATCH` and `DELETE` (a query parameter there) is checked under the lock (`409`). An entry answers with `writable`. The audit row:
+`PATCH` and `DELETE` (a query parameter there) is checked under the lock (`409`); one check
+(`script_state_args::check_expected`) lets only `PUT` take `0` (only if absent). The MCP tools
+take the same argument types (`script_state_args`: the address plus the HTTP body), and a blank
+`partition` is refused, never read as the space. An entry answers with `writable`. The audit row:
 actor, partition (`scope_kind`, `owner_id`, `layer`), namespace, key, `op`
 (`set`|`delete`|`ttl`), mode and new version, never the value; no foreign keys (the record outlives
 the user and the version), purged after `SY_RETENTION_DAYS` (its own retention step).

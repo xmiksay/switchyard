@@ -14,8 +14,7 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import CodeEditor from "@/components/code/CodeEditor.vue";
 import StateTtlField from "./StateTtlField.vue";
 import { fieldClass, ghostButtonClass, primaryButtonClass, writeButtonClass } from "@/lib/formStyle";
-import { formatStructured, parseStructured, structuredError } from "@/lib/structured";
-import { choiceTtl, isGone, isStale, noTtl, sameTtl, STALE_MESSAGE, ttlFromExpiry } from "@/lib/state";
+import { choiceTtl, isGone, isStale, noTtl, sameTtl, STALE_MESSAGE, ttlFromExpiry, valueContent, valueEditText } from "@/lib/state";
 
 const props = defineProps<{ entry: StateEntry; addr: StateAddr }>();
 const emit = defineEmits<{ saved: [StateEntry]; deleted: []; reload: []; gone: [] }>();
@@ -44,7 +43,7 @@ watch(
 );
 
 function startEdit(): void {
-  text.value = formatStructured(props.entry.value ?? null);
+  text.value = valueEditText(props.entry);
   errors.value = [];
   editing.value = true;
 }
@@ -69,12 +68,12 @@ async function run(what: "value" | "ttl" | "delete", write: () => Promise<StateE
 }
 
 function saveValue(): void {
-  const parsed = parseStructured(text.value);
-  if ("error" in parsed) {
-    errors.value = [structuredError("value", parsed.error)];
+  const content = valueContent(text.value);
+  if ("error" in content) {
+    errors.value = [content.error];
     return;
   }
-  void run("value", () => stateApi.set(props.addr, { value: parsed.value, expected_version: props.entry.version }));
+  void run("value", () => stateApi.set(props.addr, { ...content, expected_version: props.entry.version }));
 }
 
 function replaceSecret(): void {

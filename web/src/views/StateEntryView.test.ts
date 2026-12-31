@@ -80,7 +80,7 @@ describe("StateEntryView", () => {
     await w.find("textarea").setValue('{"page": 8}');
     await w.find("textarea").element.closest("form")!.dispatchEvent(new Event("submit"));
     await flushPromises();
-    expect(set).toHaveBeenCalledWith({ partition: "space", namespace: "crm", key: "cursor" }, { value: { page: 8 }, expected_version: 4 });
+    expect(set).toHaveBeenCalledWith({ partition: "space", namespace: "crm", key: "cursor" }, { value_json: '{"page": 8}', expected_version: 4 });
     expect(w.find("[role=alert]").text()).toContain(STALE_MESSAGE);
 
     get.mockResolvedValue(entry({ version: 6, value: { page: 9 } }));
@@ -160,9 +160,42 @@ describe("StateEntryView", () => {
   });
 
   it("always sends ttl_ms on PATCH, null for no expiry", async () => {
-    const patch = vi.spyOn(api, "patch").mockResolvedValue(entry());
+    const patch = vi.spyOn(api, "withSource").mockResolvedValue({ body: entry(), text: "{}" });
     await stateApi.retime(addr, null);
-    expect(patch).toHaveBeenCalledWith(expect.stringContaining("/api/state/entry?"), { ttl_ms: null, expected_version: undefined });
-    expect(Object.keys(patch.mock.calls[0]![1] as object)).toContain("ttl_ms");
+    expect(patch).toHaveBeenCalledWith("PATCH", expect.stringContaining("/api/state/entry?"), { ttl_ms: null, expected_version: undefined });
+    expect(Object.keys(patch.mock.calls[0]![2] as object)).toContain("ttl_ms");
+  });
+
+  it("shows, edits and sends an integer beyond 2^53 exactly", async () => {
+    const BIG = "12345678901234567891";
+    const json = (version: number, value: string) =>
+      `{"expires_at":null,"inherited":false,"key":"cursor","mode":"value","namespace":"crm","partition":"space","updated_at":"2026-01-10T12:00:00Z","value":${value},"version":${version},"writable":true}`;
+    const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => Promise.resolve(new Response(json(4, `{"id":${BIG}}`), { status: 200 })));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const router = createRouter({ history: createMemoryHistory(), routes: [
+          { path: "/state/entry", component: StateEntryView },
+          { path: "/:any(.*)", component: { template: "<div />" } },
+        ],
+      });
+      await router.push("/state/entry?partition=space&namespace=crm&key=cursor");
+      const w = mount(StateEntryView, { global: { plugins: [router, createPinia()] } });
+      await flushPromises();
+      expect(w.find("[data-test=exact-value]").text()).toContain(BIG);
+
+      await w.findAll("button").find((b) => b.text() === "edit value")!.trigger("click");
+      expect((w.find("textarea").element as HTMLTextAreaElement).value).toBe(`{\n  "id": ${BIG}\n}`);
+      fetch.mockResolvedValueOnce(new Response(json(5, `{"id":${BIG}1}`), { status: 200 }));
+      await w.find("textarea").setValue(`{"id": ${BIG}1}`);
+      await w.find("textarea").element.closest("form")!.dispatchEvent(new Event("submit"));
+      await flushPromises();
+      const [url, init] = fetch.mock.calls[1]!;
+      expect(url).toBe("/api/state/entry?partition=space&namespace=crm&key=cursor");
+      expect(init.method).toBe("PUT");
+      expect(init.body).toBe(`{"value":{"id": ${BIG}1},"expected_version":4}`);
+      expect(w.find("[data-test=exact-value]").text()).toContain(`${BIG}1`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

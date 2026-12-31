@@ -1,6 +1,7 @@
 //! `GET /api/state/partitions` (issue #81): the state partitions a caller may pick — the space,
 //! its own personal one, and every draft layer it may read (its own drafts; `admin`: all) that
-//! holds state or may (a pending script or command, what a draft run writes from) — each with its
+//! holds state or may (a pending script, command, agent or endpoint: what a draft run's layer
+//! belongs to, so an empty one is listed too, issue #86) — each with its
 //! own key count and whether the caller may change it.
 
 use crate::authz;
@@ -9,6 +10,16 @@ use crate::server::state::AppState;
 
 use super::script_state_views::{PartitionRef, PartitionView, PartitionsView};
 use super::{ApiError, Caller};
+
+/// The kinds whose pending version a draft run takes its state layer from
+/// (`draft_run::layer_of`: the tested script or command, the agent, or the endpoint a test run
+/// goes through).
+fn holds_layer(kind: ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::Script | ObjectKind::Command | ObjectKind::Agent | ObjectKind::Endpoint
+    )
+}
 
 /// The partitions the caller may read.
 pub(crate) async fn partitions_as(
@@ -54,10 +65,7 @@ pub(crate) async fn partitions_as(
         .await
         .map_err(ApiError::from_store)?
         .into_iter()
-        .filter(|v| {
-            layers.contains_key(&v.version_id)
-                || matches!(v.kind, ObjectKind::Script | ObjectKind::Command)
-        });
+        .filter(|v| layers.contains_key(&v.version_id) || holds_layer(v.kind));
     for v in pending {
         let realm = authz::StateRealm::Draft { author: v.author };
         if authz::can_read_state(p, realm).is_err() {

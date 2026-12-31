@@ -3,8 +3,9 @@
 // `admin`'s only): a listing never
 // carries a value, an entry read carries one only in mode `value` — a `hash` entry is replaced or
 // deleted, never shown. An entry is named by query parameters (free text, never path segments).
-import { api } from "./client";
-import type { ReadOpts } from "./client";
+import { api, RawJson } from "./client";
+import type { ReadOpts, WithSource } from "./client";
+import { jsonMember } from "@/lib/rawJson";
 import { readPage } from "./pages";
 import type { ListParams, Page } from "./pages";
 import type { ObjectKind } from "./changes";
@@ -49,6 +50,9 @@ export interface StateEntry extends StateKeyView {
   writable: boolean;
   /** Only in mode `value` (a JSON `null` is a value); a `hash` entry never has one. */
   value?: unknown;
+  /** Client-side: `value`'s JSON text exactly as the server sent it — an integer beyond 2^53 is
+   * exact here only (#86). */
+  value_json?: string;
 }
 
 export interface StateAddr {
@@ -57,9 +61,10 @@ export interface StateAddr {
   key: string;
 }
 
-/** `PUT`'s body: exactly one of `value` / `hash`. `ttl_ms` absent keeps the expiry, `null` drops it;
+/** `PUT`'s body: exactly one of `value` / `hash` — or `value_json`, valid JSON text sent as `value`
+ * verbatim (no JS number rounds it). `ttl_ms` absent keeps the expiry, `null` drops it;
  * `expected_version` is the version the editor loaded (`0`: only if absent). */
-export type StateSetBody = ({ value: unknown } | { hash: string }) & {
+export type StateSetBody = ({ value: unknown } | { value_json: string } | { hash: string }) & {
   ttl_ms?: number | null;
   expected_version?: number;
 };
@@ -69,15 +74,30 @@ export function entryPath(a: StateAddr): string {
   return `/api/state/entry?${sp.toString()}`;
 }
 
+/** The entry with its value's source text (a `value` entry). */
+function withValueJson({ body, text }: WithSource<StateEntry>): StateEntry {
+  const value_json = body.mode === "value" ? jsonMember(text, "value") : undefined;
+  return value_json === undefined ? body : { ...body, value_json };
+}
+
+/** A body with `value_json` spliced in as `value`, the rest serialized as usual. */
+function setPayload(body: StateSetBody): unknown {
+  if (!("value_json" in body)) return body;
+  const { value_json, ...rest } = body;
+  const others = JSON.stringify(rest).slice(1, -1);
+  return new RawJson(`{"value":${value_json}${others ? `,${others}` : ""}}`);
+}
+
 export const stateApi = {
   partitions: (opts?: ReadOpts): Promise<StatePartitions> => api.get("/api/state/partitions", opts),
   page: (partition: string, params: ListParams, opts?: ReadOpts): Promise<Page<StateKeyView>> =>
     readPage<StateKeyView>("/api/state", { ...params, partition }, opts),
-  get: (a: StateAddr, opts?: ReadOpts): Promise<StateEntry> => api.get(entryPath(a), opts),
-  set: (a: StateAddr, body: StateSetBody): Promise<StateEntry> => api.put(entryPath(a), body),
+  get: (a: StateAddr, opts?: ReadOpts): Promise<StateEntry> => api.withSource<StateEntry>("GET", entryPath(a), undefined, opts).then(withValueJson),
+  set: (a: StateAddr, body: StateSetBody): Promise<StateEntry> =>
+    api.withSource<StateEntry>("PUT", entryPath(a), setPayload(body)).then(withValueJson),
   /** `PATCH`: `ttl_ms` is required (`null`: no expiry), so it is always sent. */
   retime: (a: StateAddr, ttl_ms: number | null, expected_version?: number): Promise<StateEntry> =>
-    api.patch(entryPath(a), { ttl_ms, expected_version }),
+    api.withSource<StateEntry>("PATCH", entryPath(a), { ttl_ms, expected_version }).then(withValueJson),
   /** `DELETE`: `expected_version` (a query parameter) makes it a compare-and-delete. */
   remove: (a: StateAddr, expected_version?: number): Promise<void> =>
     api.delete(expected_version === undefined ? entryPath(a) : `${entryPath(a)}&expected_version=${expected_version}`),

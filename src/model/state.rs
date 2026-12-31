@@ -82,11 +82,20 @@ pub struct StateEntry {
 }
 
 /// What a write stores. `Hash` carries the plaintext; the store hashes it before it touches the
-/// database.
-#[derive(Debug, Clone, PartialEq)]
+/// database, and its `Debug` never prints it.
+#[derive(Clone, PartialEq)]
 pub enum StateWrite {
     Value(Value),
     Hash(String),
+}
+
+impl std::fmt::Debug for StateWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Value(v) => f.debug_tuple("Value").field(v).finish(),
+            Self::Hash(_) => f.write_str("Hash(***)"),
+        }
+    }
 }
 
 impl StateWrite {
@@ -202,4 +211,17 @@ pub struct StateLayer {
     pub slug: Slug,
     /// `None`: drafted by the CLI (or the author was deleted).
     pub author: Option<Uuid>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hash_write_never_debug_prints_its_plaintext() {
+        let shown = format!("{:?}", StateWrite::Hash("s3cret-pin-4711".into()));
+        assert_eq!(shown, "Hash(***)");
+        let value = format!("{:?}", StateWrite::Value(Value::from(1)));
+        assert!(value.contains('1'), "a value is no secret: {value}");
+    }
 }

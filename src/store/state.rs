@@ -145,8 +145,13 @@ impl StateStore {
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         layer_alive(&txn, part, ctx).await?;
         lock_owner(&txn, part.scope, ctx).await?;
-        if let Some(e) = expected {
-            let (version, live) = version_of(&txn, part, namespace, key).await?;
+        // One read under the lock serves the guard and a layer's tombstone alike.
+        let seen = if expected.is_some() || part.layer.is_some() {
+            Some(version_of(&txn, part, namespace, key).await?)
+        } else {
+            None
+        };
+        if let (Some(e), Some((version, live))) = (expected, seen) {
             // A missing key is `Missing` whatever the guard says: nothing to compare against.
             if !live {
                 return Ok(StateDeleteOutcome::Missing);
@@ -162,8 +167,7 @@ impl StateStore {
                 StateDeleteOutcome::Missing
             }
         };
-        if part.layer.is_some() {
-            let (_, live) = version_of(&txn, part, namespace, key).await?;
+        if let (Some(_), Some((_, live))) = (part.layer, seen) {
             if !live && audit.is_some() {
                 // Nothing to hide: dropping `txn` rolls back, no tombstone, no audit row.
                 return Ok(StateDeleteOutcome::Missing);

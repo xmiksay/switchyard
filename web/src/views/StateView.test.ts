@@ -13,6 +13,9 @@ const parts: StatePartitions = {
     { partition: "space", kind: "space", keys: 1, writable: false },
     { partition: "personal", kind: "personal", keys: 0, writable: true },
     { partition: "draft:v1", kind: "draft", keys: 1, writable: true, version_id: "v1", object_kind: "script", slug: "sync", author: "a" },
+    // A pending endpoint's or agent's layer is offered before anything wrote to it (#86).
+    { partition: "draft:v2", kind: "draft", keys: 0, writable: true, version_id: "v2", object_kind: "endpoint", slug: "ops", author: "a" },
+    { partition: "draft:v3", kind: "draft", keys: 0, writable: false, version_id: "v3", object_kind: "agent", slug: "triage", author: "b" },
   ],
 };
 
@@ -60,6 +63,8 @@ describe("StateView", () => {
       "space (1)",
       "personal (yours) (0)",
       "draft · script sync · by a (1)",
+      "draft · endpoint ops · by a (0)",
+      "draft · agent triage · by b (0)",
     ]);
     expect(w.find("tbody").text()).toContain("inherited");
     expect(w.findAll("button").map((b) => b.text())).toContain("add key");
@@ -69,6 +74,14 @@ describe("StateView", () => {
     expect(router.currentRoute.value.fullPath).toBe("/state");
     expect(page).toHaveBeenLastCalledWith("space", {}, expect.anything());
     expect(w.findAll("button").map((b) => b.text())).not.toContain("add key");
+  });
+
+  it("browses an empty layer of a pending endpoint and may add its first key", async () => {
+    const { w, page } = await mountView("/state?partition=draft:v2");
+    expect(page).toHaveBeenLastCalledWith("draft:v2", {}, expect.anything());
+    expect(w.text()).not.toContain("not available");
+    expect(w.text()).toContain("0 of 1000 keys");
+    expect(w.findAll("button").map((b) => b.text())).toContain("add key");
   });
 
   it("creates a key only if absent (expected_version 0)", async () => {

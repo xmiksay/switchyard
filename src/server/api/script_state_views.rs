@@ -1,5 +1,5 @@
 //! The wire shapes of `/api/state` (issue #81) and how a request names a partition:
-//! `partition=space` (default), `personal` (the caller's own — nobody names another user's) or
+//! `partition=space` (default when absent; an empty one is refused), `personal` (the caller's own — nobody names another user's) or
 //! `draft:<version id>` (a pending version's layer). Resolving one checks that the caller may
 //! read it ([`authz::can_read_state`]); a partition it may not is `404`, like a missing one.
 
@@ -30,7 +30,7 @@ pub(crate) enum PartitionRef {
 impl PartitionRef {
     pub(crate) fn parse(s: &str) -> Result<Self, ApiError> {
         match s {
-            "" | "space" => Ok(Self::Space),
+            "space" => Ok(Self::Space),
             "personal" => Ok(Self::Personal),
             _ => s
                 .strip_prefix("draft:")
@@ -73,7 +73,7 @@ pub(crate) async fn resolve(
     caller: &Caller,
     raw: Option<&str>,
 ) -> Result<Resolved, ApiError> {
-    let name = PartitionRef::parse(raw.unwrap_or_default())?;
+    let name = raw.map_or(Ok(PartitionRef::Space), PartitionRef::parse)?;
     let (part, realm) = match name {
         PartitionRef::Space => (StatePartition::from(Scope::Space), StateRealm::Space),
         PartitionRef::Personal => {
@@ -254,6 +254,10 @@ impl Listed for StateKeyView {
             _ => self.id(),
         }
     }
+    fn sorts_last(&self, field: &str) -> bool {
+        // A key that never expires is "never": after every expiry, ascending or descending.
+        field == "expires_at" && self.expires_at.is_none()
+    }
     fn id(&self) -> String {
         format!("{}\u{0}{}", self.namespace, self.key)
     }
@@ -273,8 +277,7 @@ mod tests {
         ] {
             assert_eq!(PartitionRef::parse(&p.label()).unwrap(), p);
         }
-        assert_eq!(PartitionRef::parse("").unwrap(), PartitionRef::Space);
-        for bad in ["user", "draft:", "draft:nope", "personal:x"] {
+        for bad in ["", "user", "draft:", "draft:nope", "personal:x"] {
             assert!(matches!(
                 PartitionRef::parse(bad),
                 Err(ApiError::BadRequest(_))
@@ -308,6 +311,34 @@ mod tests {
             Some(&Value::Null),
             "a JSON null is a value"
         );
+    }
+
+    #[test]
+    fn a_key_that_never_expires_sorts_last_both_ways() {
+        let never: StateKeyView = row(StateMode::Value, None).into();
+        let mut soon = never.clone();
+        soon.key = "soon".into();
+        soon.expires_at = Some(Utc::now());
+        let mut later = never.clone();
+        later.key = "later".into();
+        later.expires_at = soon.expires_at.map(|t| t + chrono::Duration::hours(1));
+        for (order, want) in [
+            ("asc", ["soon", "later", "k"]),
+            ("desc", ["later", "soon", "k"]),
+        ] {
+            let q = super::super::list_query::ListQuery::parse(
+                &StateKeyView::SPEC,
+                [
+                    ("sort".to_owned(), "expires_at".to_owned()),
+                    ("order".to_owned(), order.to_owned()),
+                ],
+            )
+            .unwrap();
+            let rows = vec![never.clone(), later.clone(), soon.clone()];
+            let page = super::super::list_page::apply(&q, rows);
+            let got: Vec<&str> = page.items.iter().map(|r| r.key.as_str()).collect();
+            assert_eq!(got, want, "{order}");
+        }
     }
 
     #[test]

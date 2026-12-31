@@ -1,7 +1,9 @@
 // Presentation helpers for the State page (#81). The server enforces every right itself; hiding a
 // control is a convenience, never a control.
 import { ApiError } from "@/api";
-import type { MeView, StateAddr, StatePartitionView } from "@/api";
+import type { MeView, StateAddr, StateEntry, StatePartitionView } from "@/api";
+import { hasUnsafeInteger, prettyJsonSource } from "./rawJson";
+import { formatStructured, parseStructured, structuredError } from "./structured";
 
 /** The server's TTL ceiling (`script::state::MAX_TTL_MS`, 100 years). */
 export const MAX_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000;
@@ -20,7 +22,8 @@ export function ttlMs(amount: string, unit: TtlUnit): { ms: number } | { error: 
   const per = TTL_UNITS.find((u) => u.unit === unit)?.ms ?? 1_000;
   if (amount.trim() === "" || !Number.isFinite(n) || n <= 0) return { error: "TTL must be a positive number" };
   const ms = Math.round(n * per);
-  if (ms < 1 || ms > MAX_TTL_MS) return { error: "TTL must be at most 100 years" };
+  if (ms < 1) return { error: "TTL must be at least 1 millisecond" };
+  if (ms > MAX_TTL_MS) return { error: "TTL must be at most 100 years" };
   return { ms };
 }
 
@@ -115,4 +118,27 @@ export function sortFromQuery(query: Record<string, unknown>): { sort: StateSort
   if (sort !== "namespace") params.sort = sort;
   if (order === "desc") params.order = "desc";
   return { sort, order, params };
+}
+
+/** A value entry's value as exact JSON text when a JS number would round it (an integer beyond
+ * 2^53), else null: the value reads and edits as usual. */
+export function exactValueText(e: StateEntry): string | null {
+  return e.value_json !== undefined && hasUnsafeInteger(e.value_json) ? prettyJsonSource(e.value_json) : null;
+}
+
+/** The text a value editor starts from: the exact JSON where it must be, else the usual format. */
+export function valueEditText(e: StateEntry): string {
+  return exactValueText(e) ?? formatStructured(e.value ?? null);
+}
+
+/** What a value editor sends: JSON text verbatim (nothing rounded), YAML as its parsed value. */
+export function valueContent(text: string): { value_json: string } | { value: unknown } | { error: string } {
+  const parsed = parseStructured(text);
+  if ("error" in parsed) return { error: structuredError("value", parsed.error) };
+  try {
+    JSON.parse(text);
+    return { value_json: text.trim() };
+  } catch {
+    return { value: parsed.value };
+  }
 }

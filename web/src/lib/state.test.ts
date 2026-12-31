@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/api";
-import type { MeView, StatePartitionView } from "@/api";
-import { choiceTtl, entryRoute, isGone, isStale, MAX_TTL_MS, noTtl, partitionLabel, partitionName, sameTtl, sortFromQuery, ttlFromExpiry, ttlMs } from "./state";
+import type { MeView, StateEntry, StatePartitionView } from "@/api";
+import { choiceTtl, exactValueText, valueContent, valueEditText, entryRoute, isGone, isStale, MAX_TTL_MS, noTtl, partitionLabel, partitionName, sameTtl, sortFromQuery, ttlFromExpiry, ttlMs } from "./state";
 
 const me = { id: "11111111-aaaa-bbbb-cccc-000000000000" } as MeView;
 const draft = (author?: string): StatePartitionView => ({
@@ -30,7 +30,9 @@ describe("state helpers", () => {
     expect(ttlMs("0", "min")).toHaveProperty("error");
     expect(ttlMs("", "d")).toHaveProperty("error");
     expect(ttlMs("abc", "d")).toHaveProperty("error");
-    expect(ttlMs(String(MAX_TTL_MS / 86_400_000 + 1), "d")).toHaveProperty("error");
+    expect(ttlMs(String(MAX_TTL_MS / 86_400_000 + 1), "d")).toEqual({ error: "TTL must be at most 100 years" });
+    expect(ttlMs("0.0001", "s")).toEqual({ error: "TTL must be at least 1 millisecond" });
+    expect(ttlMs("0.001", "s")).toEqual({ ms: 1 });
     expect(choiceTtl({ expires: false, amount: "x", unit: "s" })).toEqual({ ttl: null });
     expect(choiceTtl({ expires: true, amount: "2", unit: "min" })).toEqual({ ttl: 120_000 });
   });
@@ -74,5 +76,29 @@ describe("state helpers", () => {
     expect(partitionName("draft:0123456789abcdef")).toBe("draft layer · 01234567");
     expect(isGone(new ApiError(404, ["not found"]))).toBe(true);
     expect(isGone(new ApiError(409, ["changed"]))).toBe(false);
+  });
+
+  it("keep a value exact when a JS number would round it", () => {
+    const BIG = "12345678901234567891";
+    const entry = (value_json: string): StateEntry => ({
+      partition: "space",
+      namespace: "n",
+      key: "k",
+      mode: "value",
+      version: 1,
+      expires_at: null,
+      updated_at: "2026-01-01T00:00:00Z",
+      inherited: false,
+      writable: true,
+      value: JSON.parse(value_json) as unknown,
+      value_json,
+    });
+    expect(exactValueText(entry(`{"id":${BIG}}`))).toBe(`{\n  "id": ${BIG}\n}`);
+    expect(valueEditText(entry(`{"id":${BIG}}`))).toBe(`{\n  "id": ${BIG}\n}`);
+    expect(exactValueText(entry('{"id":7}'))).toBeNull();
+    expect(valueContent(` {"id": ${BIG}}\n`)).toEqual({ value_json: `{"id": ${BIG}}` });
+    expect(valueContent("id: 7")).toEqual({ value: { id: 7 } });
+    expect(valueContent("1e999")).toHaveProperty("error");
+    expect(valueContent("")).toHaveProperty("error");
   });
 });

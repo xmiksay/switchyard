@@ -42,15 +42,15 @@ function loginRedirect(): never {
   throw new ApiError(401, ["redirecting to /login"]);
 }
 
-async function parseBody(res: Response): Promise<unknown> {
+async function parseBody(res: Response): Promise<{ payload: unknown; text: string }> {
   const text = await res.text();
-  if (!text) return null;
+  if (!text) return { payload: null, text };
   try {
-    return JSON.parse(text);
+    return { payload: JSON.parse(text), text };
   } catch {
     // The 401 rejection built by `Caller`'s extractor is plain text, not JSON — see
     // `server::identity`. Anything else non-JSON is treated the same way: no structured body.
-    return null;
+    return { payload: null, text };
   }
 }
 
@@ -73,25 +73,40 @@ export interface ReadOpts {
   background?: boolean;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, opts: ReadOpts = {}): Promise<T> {
+/** A request body already serialized: JSON text sent as is (a value a JS number would round). */
+export class RawJson {
+  constructor(readonly text: string) {}
+}
+
+/** A response both parsed and as the text it came as. */
+export interface WithSource<T> {
+  body: T;
+  text: string;
+}
+
+async function send<T>(method: string, path: string, body?: unknown, opts: ReadOpts = {}): Promise<WithSource<T>> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
     headers: body !== undefined ? { "Content-Type": "application/json" } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body instanceof RawJson ? body.text : body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   if (res.status === 401) {
     if (opts.background) throw new ApiError(401, ["session ended"]);
     loginRedirect();
   }
-  if (res.status === 204) return undefined as T;
+  if (res.status === 204) return { body: undefined as T, text: "" };
 
-  const payload = await parseBody(res);
+  const { payload, text } = await parseBody(res);
   if (!res.ok) {
     throw new ApiError(res.status, messagesFrom(payload, res.statusText || `HTTP ${res.status}`), payload);
   }
-  return payload as T;
+  return { body: payload as T, text };
+}
+
+async function request<T>(method: string, path: string, body?: unknown, opts: ReadOpts = {}): Promise<T> {
+  return (await send<T>(method, path, body, opts)).body;
 }
 
 export const api = {
@@ -100,6 +115,9 @@ export const api = {
   put: <T>(path: string, body?: unknown): Promise<T> => request<T>("PUT", path, body),
   patch: <T>(path: string, body?: unknown): Promise<T> => request<T>("PATCH", path, body),
   delete: <T = void>(path: string): Promise<T> => request<T>("DELETE", path),
+  /** A request that also keeps the response text (numbers a JS `number` would round). */
+  withSource: <T>(method: "GET" | "PUT" | "PATCH", path: string, body?: unknown, opts?: ReadOpts): Promise<WithSource<T>> =>
+    send<T>(method, path, body, opts),
 };
 
 /** Options of a definition write. `apply` asks the server to save and approve a space change at

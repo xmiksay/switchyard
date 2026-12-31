@@ -13,7 +13,7 @@ use crate::model::{StateMode, StatePartition, StateTtl, StateWriteOutcome};
 
 use super::state::StateStore;
 use super::state_layers::layer_alive;
-use super::state_sql::{EFFECTIVE, Guard, address, lock_owner, own_keys, version_of};
+use super::state_sql::{EFFECTIVE, Guard, TOMBSTONE, address, lock_owner, own_keys, version_of};
 use super::stmt;
 use super::{StoreError, db_err};
 
@@ -29,54 +29,54 @@ pub(super) struct Upsert<'a> {
     pub guard: Guard,
 }
 
-/// Whether the live entry `p` sees at the address is a row of its own — in a draft layer, not
-/// the scope's read through. `live` false: there is none.
-async fn own_live(
-    txn: &DatabaseTransaction,
-    p: StatePartition,
-    namespace: &str,
-    key: &str,
+/// What a write needs to know of the entry `p` sees at the address, read once under the
+/// caller's lock.
+struct Seen {
+    /// Its version; `0` when there is none.
+    version: i64,
+    /// A live entry is there (a layer's tombstone is none).
     live: bool,
-) -> Result<bool, StoreError> {
-    if !live || p.layer.is_none() {
-        return Ok(live);
-    }
-    let ctx = "state::write";
-    let row = txn
-        .query_one(stmt(
-            &format!("SELECT layer {EFFECTIVE}"),
-            address(p, namespace, key),
-        ))
-        .await
-        .map_err(db_err(ctx))?;
-    Ok(match row {
-        Some(r) => r
-            .try_get::<Option<uuid::Uuid>>("", "layer")
-            .map_err(db_err(ctx))?
-            .is_some(),
-        None => false,
-    })
+    /// The live entry is a row of `p`'s own — in a draft layer, not the scope's read through.
+    own: bool,
+    /// Its expiry — what [`StateTtl::Keep`] keeps.
+    expires_at: Option<DateTime<FixedOffset>>,
 }
 
-/// The expiry [`StateTtl::Keep`] keeps: the live entry's, read under the caller's lock.
-async fn kept_expiry(
+async fn seen(
     txn: &DatabaseTransaction,
     p: StatePartition,
     namespace: &str,
     key: &str,
-) -> Result<Option<DateTime<FixedOffset>>, StoreError> {
+) -> Result<Seen, StoreError> {
     let ctx = "state::write";
     let row = txn
         .query_one(stmt(
-            &format!("SELECT expires_at {EFFECTIVE}"),
+            &format!("SELECT mode, version, layer, expires_at {EFFECTIVE}"),
             address(p, namespace, key),
         ))
         .await
         .map_err(db_err(ctx))?;
-    match row {
-        Some(r) => r.try_get("", "expires_at").map_err(db_err(ctx)),
-        None => Ok(None),
-    }
+    let Some(r) = row else {
+        return Ok(Seen {
+            version: 0,
+            live: false,
+            own: false,
+            expires_at: None,
+        });
+    };
+    let mode: String = r.try_get("", "mode").map_err(db_err(ctx))?;
+    let live = mode != TOMBSTONE;
+    let layer: Option<uuid::Uuid> = r.try_get("", "layer").map_err(db_err(ctx))?;
+    Ok(Seen {
+        version: if live {
+            r.try_get("", "version").map_err(db_err(ctx))?
+        } else {
+            0
+        },
+        live,
+        own: live && (p.layer.is_none() || layer.is_some()),
+        expires_at: r.try_get("", "expires_at").map_err(db_err(ctx))?,
+    })
 }
 
 /// One guarded upsert; the caller holds the lock and commits.
@@ -86,19 +86,17 @@ pub(super) async fn write_in(
 ) -> Result<StateWriteOutcome, StoreError> {
     let ctx = "state::write";
     let owner = u.owner;
-    let (old_version, live) = version_of(txn, owner, u.namespace, u.key).await?;
-    if !u.guard.allows(old_version, live) {
+    let at = seen(txn, owner, u.namespace, u.key).await?;
+    if !u.guard.allows(at.version, at.live) {
         return Ok(StateWriteOutcome::VersionMismatch);
     }
     // A layer copying a read-through entry into itself creates a key of its own.
-    if !own_live(txn, owner, u.namespace, u.key, live).await?
-        && own_keys(txn, owner).await? >= u.max_keys
-    {
+    if !at.own && own_keys(txn, owner).await? >= u.max_keys {
         return Ok(StateWriteOutcome::KeyLimit);
     }
     let (ttl_ms, kept) = match u.ttl {
         StateTtl::Set(ttl) => (ttl, None),
-        StateTtl::Keep => (None, kept_expiry(txn, owner, u.namespace, u.key).await?),
+        StateTtl::Keep => (None, at.expires_at.filter(|_| at.live)),
     };
     let row = txn
         .query_one(stmt(
@@ -165,12 +163,8 @@ impl StateStore {
         lock_owner(&txn, part.scope, ctx).await?;
         for w in writes {
             let full = format!("{}/{}", w.namespace, w.key);
-            if let Some(expect) = w.expect {
-                let (version, live) = version_of(&txn, part, &w.namespace, &w.key).await?;
-                if !Guard::Expect(expect).allows(version, live) {
-                    return Ok(BatchOutcome::Conflict(full));
-                }
-            }
+            // A write checks its own guard on the one read `write_in` makes; a delete reads here.
+            let guard = w.expect.map_or(Guard::Always, Guard::Expect);
             match &w.value {
                 Some(v) => {
                     let out = write_in(
@@ -184,7 +178,7 @@ impl StateStore {
                             hash: None,
                             ttl: StateTtl::Set(None),
                             max_keys,
-                            guard: Guard::Always,
+                            guard,
                         },
                     )
                     .await?;
@@ -196,7 +190,15 @@ impl StateStore {
                         }
                     }
                 }
-                None => delete_in(&txn, part, &w.namespace, &w.key).await?,
+                None => {
+                    if let Some(expect) = w.expect {
+                        let (version, live) = version_of(&txn, part, &w.namespace, &w.key).await?;
+                        if !Guard::Expect(expect).allows(version, live) {
+                            return Ok(BatchOutcome::Conflict(full));
+                        }
+                    }
+                    delete_in(&txn, part, &w.namespace, &w.key).await?;
+                }
             }
         }
         txn.commit().await.map_err(db_err(ctx))?;

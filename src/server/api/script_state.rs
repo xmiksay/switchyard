@@ -10,13 +10,14 @@
 //!   `ttl_ms` (absent: keep the entry's expiry; `null`: none) and `expected_version` (CAS, `0`:
 //!   only if absent).
 //! - `PATCH /api/state/entry` — `{ttl_ms}`, required (`null`: no expiry), `expected_version`
-//!   optional.
+//!   optional, `≥ 1`.
 //! - `DELETE /api/state/entry` — `204`; `expected_version` (query parameter, optional, `≥ 1`)
 //!   makes it a compare-and-delete; a missing key is `404` whatever it says.
 //!
-//! A stale `expected_version` is `409`, a negative one (or a delete's `0`) `422`. Every route
-//! refuses an unknown query parameter (`400`, like the list contract) or body field (`422`): a
-//! misspelled `partition` must never fall back to the space. An entry comes back with `writable`
+//! A stale `expected_version` is `409`, a negative one (or a re-time's or delete's `0`) `422`
+//! ([`check_expected`]). Every route refuses an unknown query parameter (`400`, like the list
+//! contract) or body field (`422`), and an empty `partition=` (`400`): a misspelled or blank
+//! `partition` must never fall back to the space. An entry comes back with `writable`
 //! (the caller may change its partition). An edit of a draft layer whose version was
 //! decided meanwhile is `404`, like a missing partition.
 //!
@@ -31,14 +32,16 @@ use axum::{Json, Router};
 use serde_json::Value;
 
 use crate::model::{StateDeleteOutcome, StateTtl, StateWrite, StateWriteOutcome};
-use crate::script::state::{StateOp, WriteOpts, expected_in_range, ttl_in_range, validate};
+use crate::script::state::{StateOp, WriteOpts, ttl_in_range, validate};
 use crate::server::state::AppState;
 use crate::store::StateEdit;
 
 use super::list_page::{Listed, apply};
 use super::list_query::{ListQuery, Page};
-use super::script_state_args::NoParams;
-pub(crate) use super::script_state_args::{EntryAddr, StateDelete, StateRetime, StateSet, present};
+pub(crate) use super::script_state_args::{
+    BLANK_PARTITION, EntryAddr, StateDelete, StateRetime, StateSet, blank_in_args,
+};
+use super::script_state_args::{Guarded, NoParams, blank_in_query, check_expected};
 use super::script_state_partitions::partitions_as;
 use super::script_state_views::{
     PartitionsView, Resolved, StateEntryView, StateKeyView, edit_err, resolve,
@@ -111,10 +114,8 @@ fn check_ttl(ttl: Option<i64>) -> Result<(), ApiError> {
         .map_err(|m| ApiError::Unprocessable(vec![m]))
 }
 
-fn check_expected(expected: Option<i64>) -> Result<(), ApiError> {
-    expected
-        .map_or(Ok(()), expected_in_range)
-        .map_err(|m| ApiError::Unprocessable(vec![m]))
+fn expected(v: Option<i64>, op: Guarded) -> Result<(), ApiError> {
+    check_expected(v, op).map_err(|m| ApiError::Unprocessable(vec![m]))
 }
 
 fn conflict() -> ApiError {
@@ -175,7 +176,7 @@ pub(crate) async fn set_as(
     r.check_writable(caller)?;
     let write = match (body.value, body.hash) {
         (Some(v), None) => StateWrite::Value(v),
-        (None, Some(h)) => StateWrite::Hash(h),
+        (None, Some(h)) => StateWrite::Hash(h.0),
         _ => {
             return Err(ApiError::Unprocessable(vec![
                 "give exactly one of value (JSON) or hash (the plaintext to hash)".into(),
@@ -189,7 +190,7 @@ pub(crate) async fn set_as(
         StateTtl::Keep => None,
     };
     check_write(state, a, &write, checked)?;
-    check_expected(body.expected_version)?;
+    expected(body.expected_version, Guarded::Set)?;
     let out = state
         .stores()
         .state()
@@ -218,7 +219,7 @@ pub(crate) async fn retime_as(
         ApiError::Unprocessable(vec!["ttl_ms is required; null removes the expiry".into()])
     })?;
     check_ttl(ttl)?;
-    check_expected(body.expected_version)?;
+    expected(body.expected_version, Guarded::Existing)?;
     let out = state
         .stores()
         .state()
@@ -243,13 +244,7 @@ pub(crate) async fn delete_as(
     let a = &d.addr();
     let r = resolve(state, caller, a.partition.as_deref()).await?;
     r.check_writable(caller)?;
-    check_expected(d.expected_version)?;
-    if d.expected_version == Some(0) {
-        return Err(ApiError::Unprocessable(vec![
-            "expected_version 0 (only if absent) means nothing for a delete; give the entry's version"
-                .into(),
-        ]));
-    }
+    expected(d.expected_version, Guarded::Existing)?;
     let out = state
         .stores()
         .state()
@@ -268,6 +263,9 @@ async fn list(
     caller: Caller,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Page<StateKeyView>>, ApiError> {
+    if blank_in_query(raw.as_deref()) {
+        return Err(ApiError::BadRequest(BLANK_PARTITION.into()));
+    }
     let q = ListQuery::from_raw(&StateKeyView::SPEC, raw.as_deref())?;
     Ok(Json(list_as(&state, &caller, &q).await?))
 }

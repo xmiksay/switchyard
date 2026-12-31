@@ -14,12 +14,13 @@ import LoadingState from "@/components/LoadingState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import StatusPill from "@/components/StatusPill.vue";
 import DataViewer from "@/components/code/DataViewer.vue";
+import HighlightedPre from "@/components/code/HighlightedPre.vue";
 import StateEntryEdit from "@/components/state/StateEntryEdit.vue";
 import { useViewLoad } from "@/composables/useViewLoad";
 import { formatDateTime } from "@/lib/format";
 import { relativeExpiry } from "@/lib/expiring";
 import { invalidateLists } from "@/lib/freshness";
-import { isGone, partitionName, queryString } from "@/lib/state";
+import { exactValueText, isGone, partitionName, queryString } from "@/lib/state";
 
 const route = useRoute();
 const router = useRouter();
@@ -29,6 +30,7 @@ const addr = computed<StateAddr>(() => ({
   key: queryString(route.query.key),
 }));
 const entry = ref<StateEntry | null>(null);
+const exactText = computed(() => (entry.value ? exactValueText(entry.value) : null));
 const gone = ref(false);
 
 const { error, load } = useViewLoad(
@@ -98,6 +100,10 @@ function deleted(): void {
       <p v-if="entry.mode === 'hash'" class="text-sm text-ink-dim" data-test="hash-hidden">
         A hash entry's value is never shown — a script checks it with <span class="font-mono">state_compare</span>. Replace or delete it.
       </p>
+      <template v-else-if="exactText !== null">
+        <p class="mb-2 text-xs text-ink-faint">Shown as JSON, exactly: it holds integers beyond JavaScript's precision.</p>
+        <HighlightedPre :segments="[{ text: exactText, lang: 'json' }]" class="border border-border bg-surface" data-test="exact-value" />
+      </template>
       <DataViewer v-else :value="entry.value" null-label="null" />
     </DetailSection>
 

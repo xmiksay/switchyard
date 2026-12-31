@@ -7,7 +7,6 @@
 //! memory over the composed rows ([`apply`]) — a space list is its approved rows overlaid with
 //! pending versions, which no single query holds.
 
-use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::model::{ScopeKind, TagKind};
@@ -26,8 +25,14 @@ pub(crate) trait Listed {
     /// The values this row carries for facet `key` (one of `SPEC.facets`); empty matches none.
     fn facet(&self, key: &str) -> Vec<String>;
     /// The row's key for sort field `field` (one of `SPEC.sorts`); compared as text, so a time
-    /// is RFC 3339 in UTC and a missing value is empty (first ascending).
+    /// is RFC 3339 in UTC and a missing value is empty (first ascending) — unless
+    /// [`Self::sorts_last`] says otherwise.
     fn sort_key(&self, field: &str) -> String;
+    /// The row has no value for `field` and goes after every row that has one, in either order
+    /// (a state entry that never expires, issue #86).
+    fn sorts_last(&self, _field: &str) -> bool {
+        false
+    }
     /// Unique within the list: the tie-break that keeps pages from overlapping.
     fn id(&self) -> String;
 }
@@ -80,28 +85,25 @@ fn matches<V: Listed>(q: &ListQuery, row: &V) -> bool {
 
 /// Filters (text and facets — not tags), sorts and cuts the window: the pure half.
 pub(crate) fn apply<V: Listed>(q: &ListQuery, rows: Vec<V>) -> Page<V> {
-    let mut keyed: Vec<(String, String, V)> = rows
+    let mut keyed: Vec<(bool, String, String, V)> = rows
         .into_iter()
         .filter(|r| matches(q, r))
-        .map(|r| (r.sort_key(q.sort), r.id(), r))
+        .map(|r| (r.sorts_last(q.sort), r.sort_key(q.sort), r.id(), r))
         .collect();
     keyed.sort_by(|a, b| {
-        let by_field = a.0.cmp(&b.0);
+        let by_field = a.1.cmp(&b.1);
         let by_field = match q.order {
             Order::Asc => by_field,
             Order::Desc => by_field.reverse(),
         };
-        match by_field {
-            Ordering::Equal => a.1.cmp(&b.1),
-            other => other,
-        }
+        a.0.cmp(&b.0).then(by_field).then_with(|| a.2.cmp(&b.2))
     });
     let total = keyed.len() as u64;
     let items = keyed
         .into_iter()
         .skip(usize::try_from(q.offset).unwrap_or(usize::MAX))
         .take(usize::try_from(q.limit).unwrap_or(usize::MAX))
-        .map(|(_, _, r)| r)
+        .map(|(_, _, _, r)| r)
         .collect();
     q.page(items, total)
 }
