@@ -70,20 +70,24 @@ async fn a_draft_decided_while_its_command_runs_gets_none_of_its_state() -> Resu
         .context("the draft's version")?;
 
     let decide = async {
-        until_running(&w, "gated").await?;
-        let set = versioning::load_set(&w.stores, layer)
-            .await?
-            .context("its change set")?;
-        versioning::reject(
-            &w.stores,
-            &Approver::for_tests(w.admin_id),
-            layer,
-            &set.hash,
-        )
-        .await
-        .map_err(|e| anyhow!("rejecting: {e}"))?;
-        std::fs::write(&gate, b"go").context("opening the gate")?;
-        anyhow::Ok(())
+        let decided = async {
+            until_running(&w, "gated").await?;
+            let set = versioning::load_set(&w.stores, layer)
+                .await?
+                .context("its change set")?;
+            versioning::reject(
+                &w.stores,
+                &Approver::for_tests(w.admin_id),
+                layer,
+                &set.hash,
+            )
+            .await
+            .map_err(|e| anyhow!("rejecting: {e}"))
+        }
+        .await;
+        // Open the gate however that went: a failure above fails the test, never hangs the run.
+        let opened = std::fs::write(&gate, b"go").context("opening the gate");
+        decided.and(opened)
     };
     let ((_, body), decided) =
         tokio::join!(test_run(&w, &w.admin_cookie, "gated", json!({})), decide);

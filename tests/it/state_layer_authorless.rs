@@ -273,7 +273,8 @@ async fn deleting_the_author_drops_an_entry_committed_while_it_waited() -> Resul
 
 /// m0026 deletes what decided drafts and deleted authors left before #85 — the layers of
 /// versions no longer pending, and of authorless ones a draft run wrote to — and keeps a live
-/// draft's layer and a CLI proposal's (authorless, never run as a draft), which an admin edits.
+/// draft's layer, a CLI proposal's (authorless, never run as a draft), which an admin edits, and
+/// one an admin edited after a CLI proposal took an author's run draft over.
 #[tokio::test]
 async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
     let db = ScratchDb::create().await?;
@@ -303,18 +304,21 @@ async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
         ))
         .await?;
     // ... and the draft run that wrote to it: only an author's draft can have had one.
+    draft_run(&db.conn, orphan).await?;
+    // An author's draft run, then a CLI takeover (which empties the layer), then an admin's
+    // edit over `/api/state` — audited after the run started: the admin's layer, kept.
+    let taken = pending_layer(&stores, a, "taken").await?;
+    draft_run(&db.conn, taken).await?;
+    repropose(&stores, None, "taken", "2").await?;
     db.conn
         .execute(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "INSERT INTO runs (scope_kind, tool_name, target_kind, target_slug, caller_kind, \
-             caller_id, request_id, execution_start, definition_snapshot, definition_digest, \
-             input_redacted, status, channel, deadline_at, finished_at, draft, state_layer) \
-             VALUES ('space', 'orphaned', 'script', 'orphaned', 'session', 'x', 'r', now(), \
-             '{}', 'd', '{}', 'succeeded', 'test', now(), now(), true, $1)",
-            [orphan.into()],
+            "INSERT INTO state_changes (actor_id, scope_kind, layer, namespace, key, op, mode) \
+             VALUES ($1, 'space', $2, 'ns', 'left', 'set', 'value')",
+            [a.into(), taken.into()],
         ))
         .await?;
-    for layer in [decided, orphan, live, seeded] {
+    for layer in [decided, orphan, live, seeded, taken] {
         insert_entry(&db.conn, layer, "left").await?;
     }
 
@@ -331,7 +335,28 @@ async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
         1,
         "a CLI proposal's layer"
     );
+    assert_eq!(
+        layer_rows(&db.conn, taken).await?,
+        1,
+        "an admin's edit after a CLI takeover"
+    );
     db.teardown().await
+}
+
+/// A finished draft run of `layer`, started a minute ago — before anything the test does next.
+async fn draft_run(conn: &impl ConnectionTrait, layer: Uuid) -> Result<()> {
+    conn.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO runs (scope_kind, tool_name, target_kind, target_slug, caller_kind, \
+         caller_id, request_id, execution_start, definition_snapshot, definition_digest, \
+         input_redacted, status, channel, deadline_at, finished_at, draft, state_layer, \
+         created_at) \
+         VALUES ('space', 'x', 'script', 'x', 'session', 'x', 'r', now(), '{}', 'd', '{}', \
+         'succeeded', 'test', now(), now(), true, $1, now() - interval '1 minute')",
+        [layer.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 /// The id of the pending version of the space script `slug`.

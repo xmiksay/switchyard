@@ -35,6 +35,10 @@ use super::{StoreError, db_err, parse_slug};
 /// write waiting here for a long proposal holds no advisory lock, so the space's other state
 /// writes never queue behind it. The entries' foreign key takes `FOR KEY SHARE` on the same row,
 /// which this transaction's `FOR SHARE` already covers.
+/// The liveness predicate of a layer: `$1` its version, `$2` the author it was authorized for.
+const ALIVE: &str = "SELECT 1 AS one FROM versions \
+     WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2";
+
 pub(super) async fn layer_alive(
     txn: &DatabaseTransaction,
     part: StatePartition,
@@ -45,9 +49,7 @@ pub(super) async fn layer_alive(
     };
     let row = txn
         .query_one(stmt(
-            "SELECT 1 AS one FROM versions \
-             WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2 \
-             FOR SHARE",
+            &format!("{ALIVE} FOR SHARE"),
             vec![layer.version.into(), layer.author.into()],
         ))
         .await
@@ -149,6 +151,10 @@ impl StateStore {
     /// The live entries of `keys` in `part` — a command's `state.read` — in one statement, so
     /// one snapshot across every key (and in a layer, after [`layer_alive`]). A key absent, or
     /// hidden by the layer's tombstone, is missing from the map.
+    ///
+    /// The layer-over-scope rule must match [`super::state_sql::EFFECTIVE`] (layer row first,
+    /// then the scope's): stated again here because that fragment is one key's `LIMIT 1`, while
+    /// this picks per key with `DISTINCT ON` over a key list.
     pub async fn get_many(
         &self,
         part: impl Into<StatePartition>,
@@ -189,10 +195,10 @@ impl StateStore {
         Ok(out)
     }
 
-    /// A `hash` write's unlocked pre-check, before it pays for the KDF: `VersionMismatch` for a
-    /// `cas` that has already lost its race, [`StoreError::DraftLayerGone`] for a layer that is
-    /// no longer the write's. Both are only short-circuits — the write re-checks them under its
-    /// locks.
+    /// A `hash` write's unlocked pre-check, before it pays for the KDF: in a draft layer
+    /// [`StoreError::DraftLayerGone`] for a layer that is no longer the write's, elsewhere
+    /// `VersionMismatch` for a `cas` that has already lost its race. Both are only short-circuits
+    /// — the write re-checks them under its locks.
     pub(super) async fn before_hashing(
         &self,
         part: StatePartition,
@@ -201,31 +207,24 @@ impl StateStore {
         guard: Guard,
     ) -> Result<Option<StateWriteOutcome>, StoreError> {
         let ctx = "state::before_hashing";
-        let expect = matches!(guard, Guard::Expect(_));
-        let lost = |(version, live)| {
-            (!guard.allows(version, live)).then_some(StateWriteOutcome::VersionMismatch)
-        };
         if let Some(layer) = part.layer {
-            // Unlocked, like the `cas` check below: a dead layer is refused without paying for
-            // argon2. Only a short-circuit — the layer may die right after; the write's
-            // [`layer_alive`] under its locks stays authoritative.
+            // Only the alive check, no `cas` pre-read: unlocked, a takeover committing between
+            // the two reads would let this read the new author's entry (#84). The write's
+            // [`layer_alive`] and guard under its locks stay authoritative.
             let alive = self
                 .db
-                .query_one(stmt(
-                    "SELECT 1 AS one FROM versions \
-                     WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2",
-                    vec![layer.version.into(), layer.author.into()],
-                ))
+                .query_one(stmt(ALIVE, vec![layer.version.into(), layer.author.into()]))
                 .await
                 .map_err(db_err(ctx))?;
-            if alive.is_none() {
-                return Err(StoreError::DraftLayerGone);
+            return alive.map(|_| None).ok_or(StoreError::DraftLayerGone);
+        }
+        if let Guard::Expect(_) = guard {
+            let (version, live) = version_of(&self.db, part, namespace, key).await?;
+            if !guard.allows(version, live) {
+                return Ok(Some(StateWriteOutcome::VersionMismatch));
             }
         }
-        if !expect {
-            return Ok(None);
-        }
-        Ok(lost(version_of(&self.db, part, namespace, key).await?))
+        Ok(None)
     }
 
     /// Every draft layer that holds a row, with its live keys (a layer of tombstones only: `0`).

@@ -318,9 +318,12 @@ zápisů běhů během upgradu (spouštěj ho mimo špičku, nebo předtím prom
 ## 15. Upgrade na mazání vrstev stavu draftů (#85)
 
 **Migrace m0026 vrstvy stavu draftů uklidí jen jednou**: smaže řádky vrstev verzí, které už
-nečekají, a vrstev verzí bez autora, do kterých zapsal draft běh (smazaný autor). Vrstva draftu
-bez autora z CLI (`make seed`, `import --space`, plugin) zůstane, stejně jako vrstva smazaného
-autora, do které psal jen přes `/api/state` nebo jejíž draft běhy už smazala retence — ta zmizí
-s rozhodnutím o draftu. Během rolling deploye může starý pod do už rozhodnuté vrstvy ještě
+nečekají, a vrstev verzí bez autora, do kterých zapsal draft běh (smazaný autor) a do kterých
+po startu posledního draft běhu nikdo nezapsal přes `/api/state` (žádný novější řádek
+`state_changes`). Vrstva draftu bez autora z CLI (`make seed`, `import --space`, plugin) zůstane;
+zůstane i vrstva draftu, který po draft běhu autora převzal návrh z CLI a do jehož (převzetím
+vyprázdněné) vrstvy pak zapsal admin. Zůstane také vrstva smazaného autora, do které psal jen přes `/api/state`,
+jejíž draft běhy už smazala retence, nebo do které po posledním běhu zapsal admin (autorovy
+položky pak zůstanou vedle adminových) — ta zmizí s rozhodnutím o draftu. Během rolling deploye může starý pod do už rozhodnuté vrstvy ještě
 zapisovat, dokud neskončí; takové řádky m0026 nevidí a zůstanou (mrtvé: rozhodnutou vrstvu nic
 nečte).

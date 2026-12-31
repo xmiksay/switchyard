@@ -270,7 +270,8 @@ impl UserStore {
     ///
     /// The drafts lock comes first, as in a proposal or a decision (which may detach this user's
     /// personal rows from a space endpoint): taken later, after those rows, it could deadlock
-    /// against one, and without it a proposal could hand a draft to this user mid-deletion.
+    /// against one, and without it a proposal could hand a draft to this user mid-deletion. It is
+    /// held across the whole deletion — fine, a user's deletion is rare.
     pub async fn delete(&self, id: Uuid) -> Result<(), StoreError> {
         let err = db_err("user::delete");
         let txn = self.db.begin().await.map_err(&err)?;
