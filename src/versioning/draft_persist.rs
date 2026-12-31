@@ -29,7 +29,7 @@ pub(super) async fn persist<C: Conn>(tx: &Stores<C>, heads: &Heads) -> Result<()
     for head in order.iter().filter_map(|k| heads.0.get(k)) {
         match (&head.pending, head.op) {
             (Some(p), Op::Insert) => versions.insert(p).await?,
-            (Some(p), Op::Update) => versions.update_pending(p).await?,
+            (Some(p), Op::Update) => versions.update_pending(p, head.stored_author).await?,
             _ => {}
         }
     }

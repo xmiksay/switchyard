@@ -45,7 +45,9 @@ impl ApiError {
     /// `tracing::error!`.
     pub fn from_store(err: StoreError) -> Self {
         match err {
-            StoreError::NotFound => ApiError::NotFound("not found".to_owned()),
+            StoreError::NotFound | StoreError::DraftLayerGone => {
+                ApiError::NotFound("not found".to_owned())
+            }
             StoreError::Conflict(message) => ApiError::BadRequest(message),
             StoreError::Malformed(_) | StoreError::Db | StoreError::Internal(_) => {
                 ApiError::Internal

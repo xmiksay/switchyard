@@ -132,7 +132,7 @@ impl Resolved {
 pub(crate) fn edit_err(r: &Resolved) -> impl Fn(StoreError) -> ApiError {
     let name = r.name;
     move |e| match e {
-        StoreError::NotFound => missing(name),
+        StoreError::NotFound | StoreError::DraftLayerGone => missing(name),
         e => ApiError::from_store(e),
     }
 }

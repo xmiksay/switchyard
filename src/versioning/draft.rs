@@ -193,6 +193,7 @@ async fn upsert<C: Conn>(
         pending: None,
         op: Op::Keep,
         withdrawn: None,
+        stored_author: None,
     });
     if let Some(p) = head.pending.as_mut() {
         // A version records only its last editor, and four-eyes bars exactly that author: an

@@ -220,8 +220,8 @@ impl<'a> StateHost<'a> {
 }
 
 fn internal(e: crate::store::StoreError) -> Value {
-    // Only a draft run's layer answers `NotFound`: decided or taken over since it started.
-    if matches!(e, crate::store::StoreError::NotFound) {
+    // A draft run's layer, decided or taken over since it started.
+    if matches!(e, crate::store::StoreError::DraftLayerGone) {
         return refusal(
             crate::model::DRAFT_LAYER_GONE,
             crate::model::DRAFT_LAYER_GONE_MESSAGE,

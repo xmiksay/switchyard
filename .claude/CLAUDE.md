@@ -340,7 +340,9 @@ A draft layer does not change hands (#84): another editor taking over a pending 
 its layer in the propose transaction (`VersionStore::update_pending`), and every read and write of
 a layer — a draft run's `state_*`/`$SY_STATE` (refused `draft_layer_gone`) and `/api/state` (`404`)
 — re-checks the author it was authorized for (`model::DraftLayer`) under the version row's lock
-(`state_layers::layer_alive`).
+(`state_layers::layer_alive`, refusal `StoreError::DraftLayerGone`). Every decision (approve,
+reject, discard, withdraw) drops the layer in its transaction, and deleting a user drops their
+drafts' layers (#85).
 
 **The Errors section (#67)** is `GET /api/errors/state|events|count` (`api::errors`): broken **state** computed live and gone once fixed
 (endpoints/commands/agents that fail to plan and broken instances — cached per scope and `definitions_generation`, `ErrorStateCache`, single-flight: one build per (scope, generation) that concurrent requests share —,

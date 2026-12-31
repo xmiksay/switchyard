@@ -311,7 +311,7 @@ impl Executor {
                 "state_key_limit",
                 "the state key limit (SY_STATE_MAX_KEYS) was reached; nothing was written".into(),
             ),
-            Err(crate::store::StoreError::NotFound) => fail(
+            Err(crate::store::StoreError::DraftLayerGone) => fail(
                 body,
                 crate::model::DRAFT_LAYER_GONE,
                 format!(

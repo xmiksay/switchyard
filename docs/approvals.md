@@ -140,9 +140,15 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   kterého byla autorizována (`DraftLayer`: draft běh autora při startu, `/api/state` autora, jak
   ho viděl), a ověří ho spolu se stavem `pending` pod zámkem řádku verze (`FOR SHARE`,
   `state_layers::layer_alive`). Běh, který ještě běží, když draft převezme jiný editor (nebo když
-  se o něm rozhodne), tak už do vrstvy nic nezapíše ani z ní nic nepřečte: skript dostane
-  `draft_layer_gone`, command skončí chybou `draft_layer_gone` a nezapíše nic, `/api/state`
-  odpoví `404`. Pořadí zámků: řádek verze, pak (zápis) advisory zámek prostoru, pak položky;
+  se o něm rozhodne), tak do vrstvy nic nezapíše ani z ní nic nepřečte, dokud se okolnosti
+  nezmění: skript dostane `draft_layer_gone`, command skončí chybou `draft_layer_gone` a
+  nezapíše nic, `/api/state` odpoví `404`. Kontrola je „verze je `pending` a autorem je ten, pro
+  koho běh startoval", ne epocha vrstvy: převezme-li draft B a pak zpět A, běh A spuštěný před
+  převzetím kontrolou zase projde — vidí ale jen to, co A zapsal od návratu (obě převzetí vrstvu
+  vyprázdnila), nic z dat B (#85). Každé rozhodnutí — schválení, zamítnutí, zahození i stažení
+  (withdraw: `ON DELETE CASCADE` na verzi) — smaže řádky vrstvy ve své transakci; smazání
+  uživatele smaže vrstvy jeho draftů (drafty zůstanou bez autora, `drop_layers_of_author`), jinak
+  by je zdědil další návrh bez autora (CLI), který změnu autora nevidí. Pořadí zámků: řádek verze, pak (zápis) advisory zámek prostoru, pak položky;
   převzetí i rozhodnutí zamknou řádek verze (`UPDATE`) před smazáním položek a advisory zámek
   stavu neberou — cyklus nevznikne a zápis čekající na dlouhý návrh nedrží zámek prostoru.
 - Run nese `draft`, id verzí, na kterých běžel, a vrstvu stavu.

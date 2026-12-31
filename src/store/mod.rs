@@ -161,6 +161,10 @@ pub enum StoreError {
     /// The requested row doesn't exist.
     #[error("not found")]
     NotFound,
+    /// A draft state layer is no longer the operation's: its version was decided, or another
+    /// author took the draft over (issue #84, `state_layers::layer_alive`).
+    #[error("the draft's state layer is gone")]
+    DraftLayerGone,
     /// A row exists whose stored value can't be decoded into its `model::` shape — a
     /// malformed JSONB array, an unparseable slug/origin/URL, or a `location`/`kind` string
     /// outside the set the DB `CHECK` constraint should have enforced.

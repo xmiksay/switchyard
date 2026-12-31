@@ -177,23 +177,16 @@ impl<C: Conn> VersionStore<C> {
     /// which waits for every reader and writer of the layer holding it `FOR SHARE`
     /// (`state_layers::layer_alive`) — so what they wrote is committed and deleted here — and
     /// makes every later one wait for this transaction, re-read the new author and be refused.
-    /// The previous author is read without a lock: the caller holds the drafts lock
-    /// (`VersionStore::lock`), under which every author is written (a deleted user's
-    /// `ON DELETE SET NULL` aside, which only ever makes the layer's runs refused).
-    pub(crate) async fn update_pending(&self, rec: &VersionRecord) -> Result<(), StoreError> {
+    /// `previous` is the author the caller read under the drafts lock (`VersionStore::lock`,
+    /// `versioning::Heads`), under which every author is written. A change to or from `None` (a
+    /// CLI proposal) is a change too; a deleted user's `ON DELETE SET NULL` is not one this sees,
+    /// so the user's deletion drops their layers itself (`state_layers::drop_layers_of_author`).
+    pub(crate) async fn update_pending(
+        &self,
+        rec: &VersionRecord,
+        previous: Option<Uuid>,
+    ) -> Result<(), StoreError> {
         let ctx = "version::update_pending";
-        let previous = self
-            .db
-            .query_one(Statement::from_sql_and_values(
-                self.db.get_database_backend(),
-                "SELECT author_id FROM versions WHERE id = $1",
-                [rec.id.into()],
-            ))
-            .await
-            .map_err(db_err(ctx))?
-            .ok_or(StoreError::NotFound)?
-            .try_get::<Option<Uuid>>("", "author_id")
-            .map_err(db_err(ctx))?;
         versions::ActiveModel {
             id: Set(rec.id),
             deleted: Set(rec.deleted),

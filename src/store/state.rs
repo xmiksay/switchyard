@@ -21,7 +21,7 @@
 //! version's decision (`VersionStore::close`) and is emptied when another author takes the draft
 //! over (`VersionStore::update_pending`, issue #84); every read and write of a layer re-checks,
 //! under the version row's lock, that it is still pending and its author's
-//! (`state_layers::layer_alive`) — refused [`StoreError::NotFound`] otherwise.
+//! (`state_layers::layer_alive`) — refused [`StoreError::DraftLayerGone`] otherwise.
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 
@@ -60,7 +60,11 @@ impl StateStore {
             &format!("SELECT mode, value, version {EFFECTIVE}"),
             address(part, namespace, key),
         );
-        let row = self.read_one(part, query, "state::get").await?;
+        let row = self
+            .read(part, query, "state::get")
+            .await?
+            .into_iter()
+            .next();
         Ok(row.map(|r| entry_from_row(&r)).transpose()?.flatten())
     }
 
@@ -131,7 +135,8 @@ impl StateStore {
 
     /// [`Self::delete`], recording a person's deletion of a live entry in the same transaction.
     /// A person (`audit`) deletes from a draft layer only a live key; a script's tombstone is
-    /// written either way — both only while the layer is its author's (`layer_alive`). `expected` (a person's compare-and-delete) is checked under the lock.
+    /// written either way — both only while the layer is its author's (`layer_alive`).
+    /// `expected` (a person's compare-and-delete) is checked under the lock.
     pub(super) async fn delete_with(
         &self,
         part: StatePartition,
@@ -226,7 +231,9 @@ impl StateStore {
             &format!("SELECT mode, hash {EFFECTIVE}"),
             address(part, namespace, key),
         );
-        let row = self.read_one(part, query, "state::compare").await?;
+        let row = (self.read(part, query, "state::compare").await?)
+            .into_iter()
+            .next();
         let Some(row) = row else {
             return Ok(StateCompareOutcome::Missing);
         };
@@ -282,16 +289,11 @@ impl StateStore {
         let (value, hash) = match write {
             StateWrite::Value(v) => (Some(v), None),
             StateWrite::Hash(plain) => {
-                // A `cas` that has already lost its race must not pay for a KDF. This unlocked
-                // pre-read only short-circuits; the guard is re-checked under the lock below. Not
-                // in a layer, whose entries are read only after `layer_alive` (issue #84).
-                if let Guard::Expect(_) = guard
-                    && owner.layer.is_none()
-                {
-                    let (old_version, live) = version_of(&self.db, owner, namespace, key).await?;
-                    if !guard.allows(old_version, live) {
-                        return Ok(StateWriteOutcome::VersionMismatch);
-                    }
+                // The KDF is expensive: a `cas` that has already lost its race, or any write to
+                // a draft layer that is no longer the run's (issue #84), must not pay for it.
+                // This pre-check only short-circuits; both are re-checked under the locks below.
+                if let Some(refusal) = self.before_hashing(owner, namespace, key, guard).await? {
+                    return Ok(refusal);
                 }
                 let hashed = tokio::task::spawn_blocking(move || hash_secret(&plain))
                     .await

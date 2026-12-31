@@ -22,14 +22,14 @@ fn value(n: i64) -> StateWrite {
     StateWrite::Value(json!(n))
 }
 
-/// A pending space script's version id — a real layer key (`state_entries.layer` references it).
-async fn pending_layer(stores: &Stores, user: uuid::Uuid, slug: &str) -> Result<uuid::Uuid> {
-    let script = ScriptDef {
+/// A space script `slug` running `source`.
+pub(crate) fn space_script(slug: &str, source: &str) -> Result<ScriptDef> {
+    Ok(ScriptDef {
         access: switchyard::model::Access::Write,
         output_schema: serde_json::json!({}),
         scope: Scope::Space,
         slug: slug.parse()?,
-        source: "1".into(),
+        source: source.into(),
         params: vec![],
         instances: Default::default(),
         budgets: Budgets::default(),
@@ -37,7 +37,16 @@ async fn pending_layer(stores: &Stores, user: uuid::Uuid, slug: &str) -> Result<
         endpoints: Default::default(),
         commands: Default::default(),
         agents: Default::default(),
-    };
+    })
+}
+
+/// A pending space script's version id — a real layer key (`state_entries.layer` references it).
+pub(crate) async fn pending_layer(
+    stores: &Stores,
+    user: uuid::Uuid,
+    slug: &str,
+) -> Result<uuid::Uuid> {
+    let script = space_script(slug, "1")?;
     v::propose(stores, user, vec![v::script(&script)]).await?;
     let set = versioning::change_sets(stores)
         .await?
@@ -143,8 +152,11 @@ async fn a_draft_layer_reads_through_and_keeps_its_writes() -> Result<()> {
     assert!(state.get(Scope::Space, "ns", "gone").await?.is_some());
     // A run still holding the layer is refused, reading or writing (issue #84).
     let read = state.get(draft, "ns", "live").await;
-    assert!(matches!(read, Err(StoreError::NotFound)), "{read:?}");
+    assert!(matches!(read, Err(StoreError::DraftLayerGone)), "{read:?}");
     let write = state.set(draft, "ns", "late", value(3), None, KEYS).await;
-    assert!(matches!(write, Err(StoreError::NotFound)), "{write:?}");
+    assert!(
+        matches!(write, Err(StoreError::DraftLayerGone)),
+        "{write:?}"
+    );
     db.teardown().await
 }

@@ -156,11 +156,17 @@ async fn an_edit_authorized_against_the_old_author_is_refused() -> Result<()> {
             None,
         )
         .await;
-    assert!(matches!(set, Err(StoreError::NotFound)), "{set:?}");
+    assert!(matches!(set, Err(StoreError::DraftLayerGone)), "{set:?}");
     let retime = state.retime_by(edit(a_id), None, 100, None).await;
-    assert!(matches!(retime, Err(StoreError::NotFound)), "{retime:?}");
+    assert!(
+        matches!(retime, Err(StoreError::DraftLayerGone)),
+        "{retime:?}"
+    );
     let delete = state.delete_by(edit(a_id), None).await;
-    assert!(matches!(delete, Err(StoreError::NotFound)), "{delete:?}");
+    assert!(
+        matches!(delete, Err(StoreError::DraftLayerGone)),
+        "{delete:?}"
+    );
     assert_eq!(layer_rows(&h, layer).await?, 0, "nothing of A's landed");
 
     // Through the API A is told the partition is gone; the new author writes as before.

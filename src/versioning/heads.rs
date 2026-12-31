@@ -30,6 +30,10 @@ pub(crate) struct Head {
     pub op: Op,
     /// A pending version of a never-approved object that was withdrawn.
     pub withdrawn: Option<Uuid>,
+    /// The pending version's author as stored when the heads were read (under the drafts lock,
+    /// `VersionStore::lock`), before this proposal names a new one: `update_pending` empties the
+    /// draft state layer when they differ (issue #84).
+    pub stored_author: Option<Uuid>,
 }
 
 impl Head {
@@ -58,9 +62,13 @@ impl Heads {
                 pending: None,
                 op: Op::Keep,
                 withdrawn: None,
+                stored_author: None,
             });
             match v.status {
-                VersionStatus::Pending => head.pending = Some(v),
+                VersionStatus::Pending => {
+                    head.stored_author = v.author;
+                    head.pending = Some(v);
+                }
                 VersionStatus::Approved => head.approved = Some(v),
                 _ => {}
             }

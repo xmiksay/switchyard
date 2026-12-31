@@ -92,7 +92,10 @@ async fn a_run_of_the_previous_author_is_refused_after_a_takeover() -> Result<()
         expect: None,
     }];
     let applied = state.apply_batch(part(a_id), &batch, 100).await;
-    assert!(matches!(applied, Err(StoreError::NotFound)), "{applied:?}");
+    assert!(
+        matches!(applied, Err(StoreError::DraftLayerGone)),
+        "{applied:?}"
+    );
     assert_eq!(layer_rows(&h, layer).await?, 0, "nothing of A's run landed");
 
     // B's own runs use the layer as before.

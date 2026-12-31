@@ -1,6 +1,7 @@
 //! Draft layers of the state store (issue #81): which pending versions have one, how many keys
 //! each holds, and — for every read and write of one — whether the layer still exists and still
-//! belongs to the author the operation was authorized for (issue #84).
+//! belongs to the author the operation was authorized for (issue #84); the reads of a partition
+//! that go through that check, and a `hash` write's pre-check before its KDF.
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -8,21 +9,23 @@ use std::str::FromStr;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, Statement, TransactionTrait};
 use uuid::Uuid;
 
-use crate::model::{ObjectKind, StateLayer, StatePartition};
+use crate::model::{ObjectKind, StateEntry, StateLayer, StatePartition, StateWriteOutcome};
 
 use super::state::StateStore;
-use super::state_sql::{LIVE, stmt};
+use super::state_sql::{Guard, LIVE, entry_from_row, stmt, version_of};
 use super::{StoreError, db_err, parse_slug};
 
 /// Every operation on a draft layer — a draft run's `state_*` and `$SY_STATE` batch, a person's
 /// `/api/state` read or edit — goes on only while its version is pending and still has the author
 /// the operation was authorized for ([`crate::model::DraftLayer::author`], issue #84), checked
 /// inside the operation's transaction. `FOR SHARE` holds the version row until it commits, so a
-/// decision's `UPDATE versions` (`VersionStore::close`) or a new author's edit of the draft
-/// (`VersionStore::update_pending`) waits for it and then deletes the layer with the write in it;
+/// decision's `UPDATE versions` (`VersionStore::close`), a withdrawal's `DELETE` (whose
+/// `ON DELETE CASCADE` takes the layer), a new author's edit of the draft
+/// (`VersionStore::update_pending`) or the author's deletion ([`drop_layers_of_author`]) waits
+/// for it and then deletes the layer with the write in it;
 /// one that updated the row first makes this wait, re-read the row as no longer pending or
-/// another's and refuse ([`StoreError::NotFound`]) — nothing outlives its layer or lands in (or is
-/// read from) someone else's. The scope's partition (no layer) always exists.
+/// another's and refuse ([`StoreError::DraftLayerGone`]) — nothing outlives its layer or lands in
+/// (or is read from) someone else's. The scope's partition (no layer) always exists.
 ///
 /// Lock order: an operation takes this row lock **first**, then (a write) the per-scope advisory
 /// lock, then touches the layer's entries; a decision or a takeover locks the version row (its
@@ -48,30 +51,36 @@ pub(super) async fn layer_alive(
         ))
         .await
         .map_err(db_err(ctx))?;
-    row.map(|_| ()).ok_or(StoreError::NotFound)
+    row.map(|_| ()).ok_or(StoreError::DraftLayerGone)
+}
+
+/// Deletes the draft layers of every pending version `user` authored, in `txn` — called before
+/// the user's row goes, whose `ON DELETE SET NULL` would leave those versions authorless with
+/// the layers still full: a later authorless edit (a CLI proposal) keeps the author `NULL`, so
+/// `VersionStore::update_pending` would see no change and hand the deleted user's state on.
+/// The versions are locked first (`FOR NO KEY UPDATE`), the lock order of [`layer_alive`].
+pub(super) async fn drop_layers_of_author(
+    txn: &DatabaseTransaction,
+    user: Uuid,
+    ctx: &'static str,
+) -> Result<(), StoreError> {
+    txn.execute(stmt(
+        "WITH authored AS (SELECT id FROM versions \
+            WHERE author_id = $1 AND status = 'pending' FOR NO KEY UPDATE) \
+         DELETE FROM state_entries WHERE layer IN (SELECT id FROM authored)",
+        vec![user.into()],
+    ))
+    .await
+    .map_err(db_err(ctx))?;
+    Ok(())
 }
 
 impl StateStore {
-    /// One read of `part`. In a draft layer it runs after [`layer_alive`] in one transaction: the
-    /// version row's lock keeps a takeover's emptying of the layer out until the read is done.
-    pub(super) async fn read_one(
-        &self,
-        part: StatePartition,
-        query: Statement,
-        ctx: &'static str,
-    ) -> Result<Option<QueryResult>, StoreError> {
-        if part.layer.is_none() {
-            return self.db.query_one(query).await.map_err(db_err(ctx));
-        }
-        let txn = self.db.begin().await.map_err(db_err(ctx))?;
-        layer_alive(&txn, part, ctx).await?;
-        let row = txn.query_one(query).await.map_err(db_err(ctx))?;
-        txn.commit().await.map_err(db_err(ctx))?;
-        Ok(row)
-    }
-
-    /// [`Self::read_one`] for a query of many rows.
-    pub(super) async fn read_all(
+    /// One read query of `part` (at most one row, or many). In a draft layer it runs after
+    /// [`layer_alive`] in one transaction: the version row's lock keeps a decision's or a
+    /// takeover's emptying of the layer out until the read is done. One statement, so the rows
+    /// it returns are one snapshot.
+    pub(super) async fn read(
         &self,
         part: StatePartition,
         query: Statement,
@@ -85,6 +94,82 @@ impl StateStore {
         let rows = txn.query_all(query).await.map_err(db_err(ctx))?;
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(rows)
+    }
+
+    /// The live entries of `keys` in `part` — a command's `state.read` — in one statement, so
+    /// one snapshot across every key (and in a layer, after [`layer_alive`]). A key absent, or
+    /// hidden by the layer's tombstone, is missing from the map.
+    pub async fn get_many(
+        &self,
+        part: impl Into<StatePartition>,
+        keys: &[(&str, &str)],
+    ) -> Result<BTreeMap<(String, String), StateEntry>, StoreError> {
+        let ctx = "state::get_many";
+        let part = part.into();
+        if keys.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut values: Vec<sea_orm::Value> =
+            vec![part.scope.owner_id().into(), part.layer_id().into()];
+        let mut pairs = Vec::with_capacity(keys.len());
+        for (namespace, key) in keys {
+            pairs.push(format!("(${}, ${})", values.len() + 1, values.len() + 2));
+            values.push((*namespace).into());
+            values.push((*key).into());
+        }
+        let query = stmt(
+            &format!(
+                "SELECT DISTINCT ON (namespace, key) namespace, key, mode, value, version \
+                 FROM state_entries \
+                 WHERE owner_id IS NOT DISTINCT FROM $1 AND (layer = $2 OR layer IS NULL) \
+                   AND {LIVE} AND (namespace, key) IN ({}) \
+                 ORDER BY namespace, key, layer NULLS LAST",
+                pairs.join(", ")
+            ),
+            values,
+        );
+        let mut out = BTreeMap::new();
+        for r in &self.read(part, query, ctx).await? {
+            let namespace: String = r.try_get("", "namespace").map_err(db_err(ctx))?;
+            let key: String = r.try_get("", "key").map_err(db_err(ctx))?;
+            if let Some(entry) = entry_from_row(r)? {
+                out.insert((namespace, key), entry);
+            }
+        }
+        Ok(out)
+    }
+
+    /// A `hash` write's unlocked pre-check, before it pays for the KDF: `VersionMismatch` for a
+    /// `cas` that has already lost its race, [`StoreError::DraftLayerGone`] for a layer that is
+    /// no longer the write's. Both are only short-circuits — the write re-checks them under its
+    /// locks.
+    pub(super) async fn before_hashing(
+        &self,
+        part: StatePartition,
+        namespace: &str,
+        key: &str,
+        guard: Guard,
+    ) -> Result<Option<StateWriteOutcome>, StoreError> {
+        let ctx = "state::before_hashing";
+        let expect = matches!(guard, Guard::Expect(_));
+        let lost = |(version, live)| {
+            (!guard.allows(version, live)).then_some(StateWriteOutcome::VersionMismatch)
+        };
+        if part.layer.is_none() {
+            if !expect {
+                return Ok(None);
+            }
+            return Ok(lost(version_of(&self.db, part, namespace, key).await?));
+        }
+        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        layer_alive(&txn, part, ctx).await?;
+        let outcome = if expect {
+            lost(version_of(&txn, part, namespace, key).await?)
+        } else {
+            None
+        };
+        txn.commit().await.map_err(db_err(ctx))?;
+        Ok(outcome)
     }
 
     /// Every draft layer that holds a row, with its live keys (a layer of tombstones only: `0`).

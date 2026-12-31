@@ -7,7 +7,7 @@
 //! the value. A read or edit of a draft layer re-checks, under the version row's lock, that its
 //! version is still pending and still has the author it was authorized against (the partition's
 //! [`crate::model::DraftLayer`], `state_layers::layer_alive`): a layer decided or taken over
-//! meanwhile is [`StoreError::NotFound`].
+//! meanwhile is [`StoreError::DraftLayerGone`].
 
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, TransactionTrait};
@@ -137,7 +137,7 @@ impl StateStore {
             ),
             vec![part.scope.owner_id().into(), part.layer_id().into()],
         );
-        let rows = self.read_all(part, query, "state::list").await?;
+        let rows = self.read(part, query, "state::list").await?;
         let mut out = Vec::with_capacity(rows.len());
         for r in &rows {
             out.extend(state_row(r, part, false)?);
@@ -159,7 +159,11 @@ impl StateStore {
             ),
             address(part, namespace, key),
         );
-        let row = self.read_one(part, query, "state::row").await?;
+        let row = self
+            .read(part, query, "state::row")
+            .await?
+            .into_iter()
+            .next();
         match row {
             Some(r) => state_row(&r, part, true),
             None => Ok(None),

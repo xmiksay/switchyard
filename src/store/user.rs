@@ -295,6 +295,9 @@ impl UserStore {
             .exec(&txn)
             .await
             .map_err(&err)?;
+        // Their drafts stay (authorless) for others to take over; what their draft runs stored
+        // does not (issue #85).
+        super::state_layers::drop_layers_of_author(&txn, id, "user::delete").await?;
         let res = users::Entity::delete_by_id(id)
             .exec(&txn)
             .await

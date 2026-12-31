@@ -315,10 +315,19 @@ editor takes the draft over (#84): `VersionStore::update_pending` updates (so lo
 row and then empties the layer when the author changes, in the propose transaction. A layered
 `StatePartition` carries a `DraftLayer` — the version and the author the operation was
 authorized for (a draft run's `DraftPlanInfo::layer`, fixed when it starts) — and every read and
-write of it (`StateStore::get`/`compare`/`list`/`row` through `read_one`/`read_all`, every
+write of it (`StateStore::get`/`get_many`/`compare`/`list`/`row` through `StateStore::read` —
+one statement, so a command's `state.read` (`get_many`) is one snapshot across its keys —, every
 write, `apply_batch`) first runs `state_layers::layer_alive`: `FOR SHARE` on the version row,
-still `pending` and still that author, else `StoreError::NotFound` — a script sees
-`draft_layer_gone`, a draft command's `$SY_STATE` fails `draft_layer_gone` and writes nothing.
+still `pending` and still that author, else `StoreError::DraftLayerGone` — a script sees
+`draft_layer_gone`, a draft command's `$SY_STATE` fails `draft_layer_gone` and writes nothing,
+`/api/state` answers `404`. A `hash` write checks it (and a `cas` its guard) before the KDF too
+(`StateStore::before_hashing`), so a dead layer costs no argon2. Every decision drops the layer
+in its transaction (`VersionStore::close` for approve/reject/discard, the `ON DELETE CASCADE` of
+a withdrawn version), and `UserStore::delete` drops the layers of the user's pending versions
+(`state_layers::drop_layers_of_author`) before `ON DELETE SET NULL` makes them authorless.
+`update_pending` compares the new author with the one `versioning::Heads` read under the drafts
+lock (`Head::stored_author`). No layer epoch: a run whose author takes the draft back after
+another's takeover passes the check again and sees only its author's own writes since.
 Lock order: that row lock, then the per-scope advisory lock, then the entries; a decision or a
 takeover locks the row by its `UPDATE` (`FOR NO KEY UPDATE`, compatible with the entries'
 foreign-key `FOR KEY SHARE`) before deleting the entries and never takes the advisory lock.

@@ -16,8 +16,8 @@ use api_support::{Harness, admin, setup, setup_with};
 use switchyard::model::{DraftLayer, Scope, StatePartition, StateTtl, StateWrite};
 use switchyard::store::{StateEdit, StoreError};
 
-/// Decides the change set holding `version` (`approve` | `reject`) as the admin.
-async fn decide(h: &Harness, version: &str, decision: &str) -> Result<()> {
+/// Decides the change set holding `version` (`approve` | `reject` | `discard`) as the admin.
+pub(crate) async fn decide(h: &Harness, version: &str, decision: &str) -> Result<()> {
     let (status, sets) = admin(h, Method::GET, "/api/changes?limit=500", None).await;
     anyhow::ensure!(status == StatusCode::OK, "{sets:?}");
     let set = sets["items"]
@@ -104,11 +104,17 @@ async fn a_decided_versions_layer_is_gone_for_reads_and_edits() -> Result<()> {
             None,
         )
         .await;
-    assert!(matches!(set, Err(StoreError::NotFound)), "{set:?}");
+    assert!(matches!(set, Err(StoreError::DraftLayerGone)), "{set:?}");
     let retime = state.retime_by(at, None, 100, None).await;
-    assert!(matches!(retime, Err(StoreError::NotFound)), "{retime:?}");
+    assert!(
+        matches!(retime, Err(StoreError::DraftLayerGone)),
+        "{retime:?}"
+    );
     let delete = state.delete_by(at, None).await;
-    assert!(matches!(delete, Err(StoreError::NotFound)), "{delete:?}");
+    assert!(
+        matches!(delete, Err(StoreError::DraftLayerGone)),
+        "{delete:?}"
+    );
     // Nothing of either layer survives its decision.
     let left = count(
         &h,

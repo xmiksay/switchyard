@@ -22,22 +22,31 @@ pub(crate) struct StateRead {
     pub versions: BTreeMap<String, i64>,
 }
 
-/// The `read` keys' values; a refusal is `(error kind, message)` — `draft_layer_gone` when a
-/// draft run's layer was decided or taken over before the job left (issue #84), else `state`.
+/// The `read` keys' values, read together as one snapshot (`StateStore::get_many`); a refusal is
+/// `(error kind, message)` — `draft_layer_gone` when a draft run's layer was decided or taken
+/// over before the job left (issue #84), else `state`.
 pub(crate) async fn read(
     store: &StateStore,
     part: StatePartition,
     decl: &StateDecl,
 ) -> Result<StateRead, (&'static str, String)> {
-    let mut out = StateRead::default();
+    let mut keys = Vec::with_capacity(decl.read.len());
     for full in &decl.read {
         let (ns, key) =
             split_state_key(full).ok_or_else(|| ("state", format!("bad state key {full:?}")))?;
-        let entry = store.get(part, ns, key).await.map_err(|e| match e {
-            StoreError::NotFound => (DRAFT_LAYER_GONE, DRAFT_LAYER_GONE_MESSAGE.to_owned()),
-            e => ("state", format!("reading state {full:?}: {e}")),
+        keys.push((full, ns, key));
+    }
+    let addresses: Vec<(&str, &str)> = keys.iter().map(|(_, ns, key)| (*ns, *key)).collect();
+    let mut entries = store
+        .get_many(part, &addresses)
+        .await
+        .map_err(|e| match e {
+            StoreError::DraftLayerGone => (DRAFT_LAYER_GONE, DRAFT_LAYER_GONE_MESSAGE.to_owned()),
+            e => ("state", format!("reading state: {e}")),
         })?;
-        match entry {
+    let mut out = StateRead::default();
+    for (full, ns, key) in keys {
+        match entries.remove(&(ns.to_owned(), key.to_owned())) {
             None => {
                 out.versions.insert(full.clone(), 0);
             }
