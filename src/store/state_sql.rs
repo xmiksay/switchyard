@@ -3,11 +3,12 @@
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult, Statement};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult};
 use serde_json::Value;
 
 use crate::model::{StateEntry, StateMode, StatePartition};
 
+use super::stmt;
 use super::{StoreError, db_err};
 
 /// First key of the two-key advisory lock — keeps state locks apart from any other advisory lock
@@ -50,10 +51,6 @@ pub(super) fn address(p: StatePartition, namespace: &str, key: &str) -> Vec<sea_
         key.into(),
         p.layer_id().into(),
     ]
-}
-
-pub(super) fn stmt(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
-    Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
 }
 
 pub(super) fn parse_mode(s: &str) -> Result<StateMode, StoreError> {

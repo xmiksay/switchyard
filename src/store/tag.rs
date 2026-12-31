@@ -15,7 +15,7 @@ use crate::entity::{object_tags, tags};
 use crate::model::{ObjectKey, ObjectKind, Slug, TagColor, TagDef, TagKind};
 
 use super::conn::Conn;
-use super::spec_rows::stmt;
+use super::stmt;
 use super::tag_backing;
 use super::{StoreError, db_err, parse_slug};
 

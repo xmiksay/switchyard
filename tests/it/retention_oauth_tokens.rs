@@ -21,6 +21,8 @@ async fn insert(db: &ScratchDb, user: uuid::Uuid, n: usize, row: Row) -> Result<
     let (family, created, access, refresh, revoked) = row;
     let family = format!("00000000-0000-0000-0000-0000000000{family}");
     let at = |days: i32| format!("now() + make_interval(days => {days})");
+    // A row without a refresh token has neither its hash nor its expiry (`insert_token`).
+    let refresh_hash = refresh.map_or_else(|| "NULL".to_owned(), |_| format!("'r-{n}'"));
     let refresh = refresh.map_or_else(|| "NULL".to_owned(), at);
     db.conn
         .execute(Statement::from_string(
@@ -28,7 +30,7 @@ async fn insert(db: &ScratchDb, user: uuid::Uuid, n: usize, row: Row) -> Result<
             format!(
                 "INSERT INTO oauth_tokens (access_token_hash, refresh_token_hash, client_id, \
                  user_id, family_id, revoked, created_at, access_expires_at, refresh_expires_at) \
-                 VALUES ('a-{n}', 'r-{n}', '{CLIENT}', '{user}', '{family}', {revoked}, \
+                 VALUES ('a-{n}', {refresh_hash}, '{CLIENT}', '{user}', '{family}', {revoked}, \
                  {}, {}, {refresh})",
                 at(created),
                 at(access)
@@ -75,7 +77,7 @@ async fn dead_families_go_whole_and_live_ones_keep_every_row() -> Result<()> {
         // days ago) ended 40 days ago — purged.
         ("d4", -70, -70, Some(-40), true),
         ("d4", -45, -45, Some(-15), false),
-        // e5: access only, expired 40 days ago — purged.
+        // e5: access only (no refresh token), expired 40 days ago — purged.
         ("e5", -40, -40, None, false),
     ];
     for (n, row) in rows.into_iter().enumerate() {
@@ -97,5 +99,39 @@ async fn dead_families_go_whole_and_live_ones_keep_every_row() -> Result<()> {
     insert(&db, user, 100, ("f6", -400, -400, Some(-370), true)).await?;
     retention::sweep(&db.conn, 0).await;
     assert_eq!(rows_of(&db, "f6").await?, 1);
+    db.teardown().await
+}
+
+/// The purge deletes in batches of whole families and still reaches every dead one.
+#[tokio::test]
+async fn the_purge_goes_through_every_batch() -> Result<()> {
+    let db = ScratchDb::create().await?;
+    let user = db.create_user().await?;
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO oauth_clients (id, client_name, redirect_uris) VALUES ('{CLIENT}', 'c', '[]')"
+        ))
+        .await?;
+    let rows: [Row; 5] = [
+        ("a1", -100, -100, Some(-70), true),
+        ("a1", -99, -99, Some(-69), false),
+        ("b2", -90, -90, Some(-60), false),
+        ("c3", -80, -80, Some(-50), false),
+        ("d4", -1, 1, Some(29), false),
+    ];
+    for (n, row) in rows.into_iter().enumerate() {
+        insert(&db, user, n, row).await?;
+    }
+
+    let before = chrono::Utc::now() - chrono::Duration::days(30);
+    let deleted = switchyard::store::OauthStore::new(db.conn.clone())
+        .purge_dead_families(before, 1)
+        .await?;
+    assert_eq!(deleted, 4, "every row of the three dead families");
+    let mut left = Vec::new();
+    for family in ["a1", "b2", "c3", "d4"] {
+        left.push((family, rows_of(&db, family).await?));
+    }
+    assert_eq!(left, [("a1", 0), ("b2", 0), ("c3", 0), ("d4", 1)]);
     db.teardown().await
 }

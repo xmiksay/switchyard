@@ -34,9 +34,9 @@ use super::state_admin::{Audit, record};
 use super::state_layers::layer_alive;
 use super::state_sql::{
     EFFECTIVE, Guard, LIVE, TOMBSTONE, address, entry_from_row, hash_secret, lock_owner,
-    parse_mode, stmt, verify, version_of,
+    parse_mode, verify, version_of,
 };
-use super::{StoreError, db_err};
+use super::{StoreError, db_err, stmt};
 
 #[derive(Clone)]
 pub struct StateStore {

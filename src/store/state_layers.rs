@@ -13,7 +13,8 @@ use uuid::Uuid;
 use crate::model::{ObjectKind, StateEntry, StateLayer, StatePartition, StateWriteOutcome};
 
 use super::state::StateStore;
-use super::state_sql::{Guard, LIVE, entry_from_row, stmt, version_of};
+use super::state_sql::{Guard, LIVE, entry_from_row, version_of};
+use super::stmt;
 use super::{StoreError, db_err, parse_slug};
 
 /// The liveness predicate of a layer: `$1` its version, `$2` the author it was authorized for.

@@ -26,6 +26,12 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// trips rather than one row at a time.
 const RUN_PURGE_BATCH_SIZE: u64 = 5_000;
 
+/// OAuth token families deleted per `DELETE` in [`OauthStore::purge_dead_families`]'s loop. A
+/// family holds one row per rotation — up to ~720 for a client refreshing its hourly access token
+/// for the whole 30-day lifetime, a few for most — so a batch stays within a few
+/// [`RUN_PURGE_BATCH_SIZE`]s of rows even in the worst case.
+const OAUTH_PURGE_BATCH_FAMILIES: u64 = 20;
+
 /// Spawns the sweep loop on the current Tokio runtime and returns its handle so the caller can
 /// `.abort()` it during shutdown. `tokio::time::interval`'s first tick fires immediately, so the
 /// first sweep runs shortly after startup rather than waiting a full [`SWEEP_INTERVAL`].
@@ -173,7 +179,7 @@ async fn sweep_oauth_tokens(db: &DatabaseConnection, days: u32) {
     }
     let before = chrono::Utc::now() - chrono::Duration::days(days.into());
     match OauthStore::new(db.clone())
-        .purge_dead_families(before)
+        .purge_dead_families(before, OAUTH_PURGE_BATCH_FAMILIES)
         .await
     {
         Ok(0) => {}

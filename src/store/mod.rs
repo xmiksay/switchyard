@@ -197,6 +197,12 @@ pub(crate) fn db_err(context: &'static str) -> impl Fn(DbErr) -> StoreError {
     }
 }
 
+/// A raw Postgres statement with positional values — the one form every hand-written query in
+/// the stores takes.
+pub(crate) fn stmt(sql: &str, values: Vec<sea_orm::Value>) -> sea_orm::Statement {
+    sea_orm::Statement::from_sql_and_values(sea_orm::DbBackend::Postgres, sql, values)
+}
+
 pub(crate) fn parse_slug(s: &str) -> Result<Slug, StoreError> {
     Slug::from_str(s).map_err(|e| StoreError::Malformed(format!("invalid slug {s:?}: {e}")))
 }

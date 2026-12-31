@@ -55,15 +55,32 @@ pub(super) fn check_password(stored: Option<&str>, password: &Secret) -> Result<
     }
 }
 
+/// At most this many argon2 verifies run at once. Each takes ~19 MiB and tens of milliseconds of
+/// CPU, so a burst of logins must queue here rather than fill Tokio's blocking pool (up to 512
+/// threads) with them (#76).
+const MAX_CONCURRENT_VERIFIES: usize = 4;
+
+static VERIFY_SLOTS: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(MAX_CONCURRENT_VERIFIES);
+
 /// [`check_password`] on a blocking thread: argon2 takes tens of milliseconds of CPU, which must
-/// not stall a Tokio worker (#76). Owned arguments, since the closure outlives the borrow.
+/// not stall a Tokio worker (#76). A slot of [`VERIFY_SLOTS`] is held until the verify ends — the
+/// permit moves into the closure, so a caller that gives up waiting does not free it early.
+/// Owned arguments, since the closure outlives the borrow.
 pub(super) async fn check_password_blocking(
     stored: Option<String>,
     password: Secret,
 ) -> Result<bool, StoreError> {
-    tokio::task::spawn_blocking(move || check_password(stored.as_deref(), &password))
+    let permit = VERIFY_SLOTS
+        .acquire()
         .await
-        .map_err(|e| StoreError::Internal(format!("password verification task failed: {e}")))?
+        .map_err(|e| StoreError::Internal(format!("password verification slots closed: {e}")))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        check_password(stored.as_deref(), &password)
+    })
+    .await
+    .map_err(|e| StoreError::Internal(format!("password verification task failed: {e}")))?
 }
 
 /// How many times [`dummy_verify`] ran per password — the proof a miss goes through it. Keyed by
@@ -161,6 +178,19 @@ mod tests {
         assert!(check(Some(&hash), "right").await.unwrap());
         assert!(!check(Some(&hash), "wrong").await.unwrap());
         assert!(!check(None, "right").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_verify_waits_for_a_free_slot() {
+        let held = VERIFY_SLOTS
+            .acquire_many(MAX_CONCURRENT_VERIFIES as u32)
+            .await
+            .unwrap();
+        let check = tokio::spawn(check_password_blocking(None, Secret::for_tests("slots")));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!check.is_finished(), "no slot is free, so no verify runs");
+        drop(held);
+        assert!(!check.await.unwrap().unwrap());
     }
 
     #[test]

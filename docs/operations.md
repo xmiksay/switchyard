@@ -332,3 +332,16 @@ Migrace běží jednou a pro každou čekající verzi bez autora může projít
 Během rolling deploye zápis do rozhodnuté vrstvy odmítá už i stará verze z `master`; mezera je
 jinde: starý pod, který smaže uživatele až po doběhnutí m0026, vrstvy jeho draftů nesmaže
 (neumí to) a ty zůstanou až do rozhodnutí o draftu. Mazání uživatelů během deploye odlož.
+
+## 16. Upgrade na zpevnění OAuth tokenů (#76)
+
+**Migrace m0027 staví index `ix_oauth_tokens_family` obyčejně, ne `CONCURRENTLY`**: po dobu
+stavby jsou zápisy do `oauth_tokens` zablokované (výměny kódů a refresh tokenů počkají). Na
+malé tabulce je to okamžik; velkou tabulku upgraduj mimo špičku.
+
+**První průchod retence po upgradu smaže historické mrtvé rodiny tokenů** — všechny, jejichž
+žádný token nebyl použitelný déle než `SY_RETENTION_DAYS` (dřív se nemazaly vůbec). Maže po
+dávkách celých rodin (`OauthStore::purge_dead_families`), takže velký backlog nedrží jednu
+dlouhou transakci, jen první průchod potrvá déle. Hned po upgradu také skončí MCP granty, jejichž
+rodina je za absolutní životností 30 dní, i když klient přestal obnovovat a refresh řádek by
+ještě platil; klient se přihlásí znovu.

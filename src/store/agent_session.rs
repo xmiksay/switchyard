@@ -8,19 +8,14 @@
 //! ended session claims it for a continuation under the row's lock, so two racing messages start
 //! one run.
 
-use sea_orm::{
-    ConnectionTrait, DatabaseBackend, DatabaseConnection, QueryResult, Statement, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, TransactionTrait};
 use uuid::Uuid;
 
 use super::agent_session_rows::{SESSION_COLS, message, session};
+use super::stmt;
 use super::{StoreError, db_err};
 use crate::model::agent_session::{MAX_QUEUED_MESSAGES, NewSession, Posted};
 use crate::model::{AgentMessage, AgentSession, MessageAuthor};
-
-pub(super) fn stmt(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
-    Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values)
-}
 
 #[derive(Clone)]
 pub struct AgentSessionStore {

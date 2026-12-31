@@ -190,11 +190,13 @@ Switchyard app registrace v IdP vystavuje scope `api://switchyard/access` a je d
    s časem příkazu (`statement_timestamp()`), ne se začátkem transakce — výměna, která čekala na
    zámek rodiny či uživatele déle, než token platil, ho odmítne. Rodina starší než 30 dní od
    prvního vydání (`ABSOLUTE_FAMILY_TTL_DAYS`) je odmítnuta **před** spálením tokenu: nic se
-   nevydá ani neodvolá a další předložení není reuse. **Žádné okno tolerance:** opakovaný refresh
+   nevydá, odmítnutí se nepočítá jako reuse, ale rodina tím končí — odvolá se celá (její poslední
+   access token přestane platit a MCP grant odejde s retencí jako u každé odvolané rodiny).
+   Refresh řádek bez expirace (bez refresh tokenu) se nerotuje. **Žádné okno tolerance:** opakovaný refresh
    téhož tokenu (klient ztratil odpověď nebo poslal požadavek znovu, než první doběhl) je reuse
    a odvolá celou rodinu — uživatel se přihlásí znovu. Retence (`SY_RETENTION_DAYS`) maže rodinu
    tokenů jen celou, až žádný její token nebyl použitelný déle než retenci (m0027
-   `ix_oauth_tokens_family`).
+   `ix_oauth_tokens_family`), po dávkách rodin.
 
 ---
 
@@ -395,7 +397,9 @@ Schvalování (definer rights, balíčky, hash) a verze space věcí (piny, sady
   rotate`, `switchyard secrets status` ověří, že pod starým kid nic nezbylo, pak starý klíč
   odebrat. Rotace je idempotentní, běží i za chodu serveru a nečitelné hodnoty nikdy nemaže.
 - **MCP grant (2b, O5)** nemá vlastní strop životnosti: žije, dokud žije OAuth rodina tokenů
-  (absolutně 30 dní); retention ho smaže hodinu po zániku posledního tokenu. Revoke v UI
+  (absolutně 30 dní); retention ho smaže hodinu poté, co žádný jeho token není použitelný —
+  odvolaný, nebo s prošlým access tokenem a refresh tokenem prošlým či z rodiny za absolutní
+  životností (i když klient přestal obnovovat a refresh řádek by ještě platil). Revoke v UI
   („MCP klienti“) ho smaže okamžitě i s jeho tokeny.
 
 ## 9. Chyby, které musí UI ukázat srozumitelně

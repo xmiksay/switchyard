@@ -13,7 +13,8 @@ use crate::model::{StateMode, StatePartition, StateTtl, StateWriteOutcome};
 
 use super::state::StateStore;
 use super::state_layers::layer_alive;
-use super::state_sql::{EFFECTIVE, Guard, address, lock_owner, own_keys, stmt, version_of};
+use super::state_sql::{EFFECTIVE, Guard, address, lock_owner, own_keys, version_of};
+use super::stmt;
 use super::{StoreError, db_err};
 
 pub(super) struct Upsert<'a> {

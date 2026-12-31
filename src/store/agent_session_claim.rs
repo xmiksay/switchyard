@@ -8,7 +8,8 @@
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use uuid::Uuid;
 
-use super::agent_session::{AgentSessionStore, stmt};
+use super::agent_session::AgentSessionStore;
+use super::stmt;
 use super::{StoreError, db_err};
 
 /// Ends a claimed session again (`$1` session, `$2` the run it had when claimed), unless a run

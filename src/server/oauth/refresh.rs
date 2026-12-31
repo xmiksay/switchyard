@@ -4,7 +4,8 @@
 //! [`crate::store::OauthStore::rotate_refresh_token`] implements rotation and reuse detection
 //! (RFC 9700 §6.1) and the family's absolute lifetime
 //! ([`ABSOLUTE_FAMILY_TTL_DAYS`](crate::store::ABSOLUTE_FAMILY_TTL_DAYS) from its first issuance,
-//! refused before the presented token is burned): presenting an already-rotated-away (`revoked`)
+//! refused before the presented token is burned and nothing is minted, but the family is revoked
+//! then — it is over): presenting an already-rotated-away (`revoked`)
 //! refresh token — or losing a race to rotate it — revokes its whole family; a token presented
 //! with another client's `client_id` is not rotated.
 //!

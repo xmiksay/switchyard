@@ -35,6 +35,14 @@
 //! prove nothing; holding one row at most does. `tests/it/oauth_family_lock` drives the grant
 //! delete into a rotation that holds step 3.
 //!
+//! The new pair's insert also references its `oauth_clients` row (`ON DELETE CASCADE`), and that
+//! key check comes *after* the burned row — the argument above holds only because no code path
+//! deletes a client today. One that does must lock the client first in every redemption (a step
+//! between 3 and 4) or it can deadlock with one. The bulk deletes among themselves — the
+//! retention purges, `delete_all_for_user`, a grant's cascade — are not ordered either and may
+//! deadlock with each other; Postgres detects that and fails one side (the sweep logs it and
+//! retries on its next pass, `user disable` reports the error and can be run again).
+//!
 //! A code's owner and grant are only known from its row, so [`OauthStore::redeem_code`] reads it
 //! unlocked first (both columns never change); its replay path runs in a transaction of its own
 //! that takes only 1 and 4.
@@ -47,7 +55,9 @@ use std::time::Duration;
 
 use chrono::Utc;
 use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
-use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+};
 use uuid::Uuid;
 
 use crate::entity::{grants, oauth_codes, oauth_tokens, users};
@@ -58,11 +68,30 @@ use super::oauth_tokens::{
     ABSOLUTE_FAMILY_TTL_DAYS, IssuedOauthToken, TokenGrant, begin_read_committed, insert_token,
     lock_family, revoke_family_in,
 };
-use super::{StoreError, db_err, sha256_hex};
+use super::{StoreError, db_err, sha256_hex, stmt};
 
 /// The time an expiry is compared with — this statement's start, see the module doc.
 fn statement_time() -> SimpleExpr {
     Expr::cust("statement_timestamp()")
+}
+
+/// Whether family `$1` began less than `$2` days ([`ABSOLUTE_FAMILY_TTL_DAYS`]) before this
+/// statement. Its first row cannot change under the family lock.
+const FAMILY_YOUNG: &str = "(SELECT min(f.created_at) FROM oauth_tokens f WHERE f.family_id = $1) \
+     > statement_timestamp() - make_interval(days => $2)";
+
+/// [`FAMILY_YOUNG`] on its own, inside the rotation that holds the family's lock.
+async fn family_young(txn: &DatabaseTransaction, family_id: Uuid) -> Result<bool, StoreError> {
+    let ctx = "oauth::family_young";
+    txn.query_one(stmt(
+        &format!("SELECT {FAMILY_YOUNG} AS young"),
+        vec![family_id.into(), ABSOLUTE_FAMILY_TTL_DAYS.into()],
+    ))
+    .await
+    .map_err(db_err(ctx))?
+    .ok_or_else(|| StoreError::Internal(format!("{ctx}: no row")))?
+    .try_get("", "young")
+    .map_err(db_err(ctx))
 }
 
 /// What [`OauthStore::redeem_code`] made of a presented code.
@@ -190,7 +219,8 @@ impl OauthStore {
 
     /// Rotates a refresh token of `client_id` exactly once. `Ok(None)` for "no such token",
     /// "another client's", "expired", a family past [`ABSOLUTE_FAMILY_TTL_DAYS`], and a disabled
-    /// user or revoked grant alike — none of them burns the token. A **revoked**
+    /// user or revoked grant alike — none of them burns the token or mints one; a family past its
+    /// lifetime is revoked whole (not as reuse: it is over either way). A **revoked**
     /// token is different, whichever client presents it: it was already rotated away (or its
     /// family killed), so presenting it again is reuse — the whole family is revoked (RFC 9700
     /// §6.1, see `oauth_tokens`' module doc) before `Ok(None)`. The loser of two concurrent
@@ -231,21 +261,25 @@ impl OauthStore {
             txn.commit().await.map_err(db_err(ctx))?;
             return Ok(None);
         }
+        if !family_young(&txn, current.family_id).await? {
+            // Past its absolute lifetime: refused before the burn — nothing is minted and this is
+            // no reuse — but the family ends here, so its last access token stops resolving and
+            // its MCP grant goes with the next retention sweep like any revoked family's.
+            revoke_family_in(&txn, current.family_id).await?;
+            txn.commit().await.map_err(db_err(ctx))?;
+            return Ok(None);
+        }
         let won = oauth_tokens::Entity::update_many()
             .col_expr(oauth_tokens::Column::Revoked, Expr::value(true))
             .filter(oauth_tokens::Column::Id.eq(current.id))
             .filter(oauth_tokens::Column::Revoked.eq(false))
-            .filter(
-                Condition::any()
-                    .add(oauth_tokens::Column::RefreshExpiresAt.is_null())
-                    .add(Expr::col(oauth_tokens::Column::RefreshExpiresAt).gt(statement_time())),
-            )
-            // The family's absolute lifetime, refused before the burn: its first row cannot
-            // change under the family lock, and a too old family keeps the presented token
-            // unburned (no successor to revoke again, no reuse when it is presented again).
+            // A row without a refresh expiry has no refresh token (`insert_token`), so it never
+            // gets here; were one forged, it is refused rather than read as "never expires".
+            .filter(Expr::col(oauth_tokens::Column::RefreshExpiresAt).gt(statement_time()))
+            // Again in the burn: a family that crossed its limit since `family_young` stays
+            // unburned, and its next presentation revokes it above.
             .filter(Expr::cust_with_values(
-                "(SELECT min(f.created_at) FROM oauth_tokens f WHERE f.family_id = $1) \
-                 > statement_timestamp() - make_interval(days => $2)",
+                FAMILY_YOUNG,
                 [
                     sea_orm::Value::from(current.family_id),
                     ABSOLUTE_FAMILY_TTL_DAYS.into(),
@@ -256,7 +290,7 @@ impl OauthStore {
             .map_err(db_err(ctx))?;
         let issued = match won.into_iter().next() {
             Some(row) => Some(rotate_in(&txn, row).await?),
-            None => None, // expired, or the family past its absolute lifetime
+            None => None, // expired, or past its lifetime since `family_young`
         };
         txn.commit().await.map_err(db_err(ctx))?;
         Ok(issued)

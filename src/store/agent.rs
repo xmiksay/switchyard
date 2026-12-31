@@ -13,7 +13,8 @@ use crate::authz::scope_rules::Reference;
 use crate::model::{Scope, Slug};
 
 use super::conn::{Conn, Writes};
-use super::spec_rows::{Rows, stmt};
+use super::spec_rows::Rows;
+use super::stmt;
 use super::{EndpointStore, InstanceStore, StoreError, check_reference, db_err, parse_slug};
 
 fn malformed(kind: &str) -> impl Fn(serde_json::Error) -> StoreError + '_ {

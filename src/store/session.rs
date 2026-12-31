@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::entity::{sessions, users};
 
-use super::{StoreError, db_err, sha256_hex};
+use super::{ABSOLUTE_FAMILY_TTL_DAYS, StoreError, db_err, sha256_hex, stmt};
 
 /// The user behind a resolved session, and the IdP grant it refreshes from (`None` for a
 /// password login). What the user may do is decided later, by `server::principal::load_principal`.
@@ -143,21 +143,25 @@ impl SessionStore {
         Ok(via_grants.rows_affected() + direct.rows_affected)
     }
 
-    /// Retention (R2b/O5): an MCP grant whose OAuth tokens are all gone — revoked, or past the
-    /// family's absolute lifetime and purged — for more than an hour serves nobody. Returns the
+    /// Retention (R2b/O5): an MCP grant none of whose OAuth tokens has been usable for more than
+    /// an hour serves nobody — each revoked, or its access token expired and its refresh token
+    /// expired or its family past [`ABSOLUTE_FAMILY_TTL_DAYS`] (a family the client stopped
+    /// refreshing ends there even while its last refresh row would still be in date). Returns the
     /// ids deleted (the caller purges their cached tokens).
     pub async fn purge_idle_mcp(&self) -> Result<Vec<Uuid>, StoreError> {
         let rows = self
             .db
-            .query_all(sea_orm::Statement::from_string(
-                self.db.get_database_backend(),
+            .query_all(stmt(
                 "DELETE FROM grants g WHERE g.kind = 'mcp' \
                  AND g.created_at < now() - interval '1 hour' \
                  AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id \
-                     AND NOT t.revoked AND (t.refresh_expires_at > now() - interval '1 hour' \
-                         OR t.access_expires_at > now() - interval '1 hour')) \
-                 RETURNING g.id"
-                    .to_owned(),
+                     AND NOT t.revoked AND (t.access_expires_at > now() - interval '1 hour' \
+                         OR (t.refresh_expires_at > now() - interval '1 hour' \
+                             AND (SELECT min(f.created_at) FROM oauth_tokens f \
+                                  WHERE f.family_id = t.family_id) \
+                                 > now() - interval '1 hour' - make_interval(days => $1)))) \
+                 RETURNING g.id",
+                vec![ABSOLUTE_FAMILY_TTL_DAYS.into()],
             ))
             .await
             .map_err(db_err("grant::purge_idle_mcp"))?;

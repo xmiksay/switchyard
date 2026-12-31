@@ -6,7 +6,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{ConnectionTrait, DatabaseBackend, QueryResult, Statement, TransactionTrait};
 use uuid::Uuid;
 
-use super::agent_session::{AgentSessionStore, stmt};
+use super::agent_session::AgentSessionStore;
+use super::stmt;
 use super::{StoreError, db_err};
 use crate::model::{AgentMessage, AgentSession, MessageAuthor, Scope, SessionPhase};
 use crate::runner::protocol::TurnReport;

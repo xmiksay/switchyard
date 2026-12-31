@@ -7,7 +7,7 @@ use sea_orm::ConnectionTrait;
 
 use crate::model::TagKind;
 
-use super::spec_rows::stmt;
+use super::stmt;
 use super::{StoreError, db_err};
 
 /// Every taggable kind's live table and its `object_key` expression (`t` is the table), as

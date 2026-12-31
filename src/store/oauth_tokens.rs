@@ -6,8 +6,8 @@
 //! [`OauthStore::rotate_refresh_token`] (in `oauth_redeem`, with the code redemption) revokes
 //! the presented row and issues a fresh pair in the same family; if the *same*
 //! (already-revoked) refresh token is ever presented again — proof someone is replaying a
-//! stolen token — [`OauthStore::revoke_family`] kills every token descended from that
-//! authorization, not just the one being reused. There is **no grace window**: a client that
+//! stolen token — the rotation revokes the whole family under its lock (`revoke_family_in`),
+//! every token descended from that authorization, not just the one being reused. There is **no grace window**: a client that
 //! retries a refresh while its first attempt is still committing (or whose response was lost)
 //! presents a rotated-away token, and the whole family is revoked — the user signs in again.
 //! Telling such a retry from a thief's replay would need the old token to stay usable for a
@@ -32,8 +32,7 @@ use crate::entity::oauth_tokens;
 
 use super::oauth::OauthStore;
 use super::service_token::generate_plaintext;
-use super::state_sql::stmt;
-use super::{StoreError, db_err, sha256_hex};
+use super::{StoreError, db_err, sha256_hex, stmt};
 
 /// Advisory lock class of a token family (`lock_family`).
 const FAMILY_LOCK_CLASS: i32 = 0x5359_4F46; // "SYOF"
@@ -114,16 +113,6 @@ impl OauthStore {
         insert_token(&self.db, grant, Uuid::new_v4(), access_ttl, refresh_ttl).await
     }
 
-    /// Revokes every token descended from `family_id` — the whole-family response to
-    /// detected refresh-token reuse.
-    pub async fn revoke_family(&self, family_id: Uuid) -> Result<(), StoreError> {
-        let ctx = "oauth::revoke_family";
-        let txn = begin_read_committed(&self.db, ctx).await?;
-        lock_family(&txn, family_id).await?;
-        revoke_family_in(&txn, family_id).await?;
-        txn.commit().await.map_err(db_err(ctx))
-    }
-
     /// `user disable`: every OAuth token of the user is deleted, so MCP clients must sign in
     /// again (and are refused while the account stays disabled). No family lock: `disable` sets
     /// `disabled_at` first, which waits for every redemption holding the user's row `FOR SHARE`
@@ -145,20 +134,46 @@ impl OauthStore {
     /// of [`ABSOLUTE_FAMILY_TTL_DAYS`]) and its revoked rows (reuse detection); for a purged one,
     /// "unknown token" is the answer its dead tokens got anyway. No new row can join such a family
     /// meanwhile: a rotation needs a live refresh token of it.
-    pub async fn purge_dead_families(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
-        let res = self
-            .db
-            .execute(stmt(
-                "DELETE FROM oauth_tokens WHERE family_id IN ( \
-                     SELECT family_id FROM oauth_tokens GROUP BY family_id \
-                     HAVING GREATEST(MAX(access_expires_at), \
-                                     LEAST(COALESCE(MAX(refresh_expires_at), MAX(access_expires_at)), \
-                                           MIN(created_at) + make_interval(days => $2))) < $1)",
-                vec![before.into(), ABSOLUTE_FAMILY_TTL_DAYS.into()],
-            ))
-            .await
-            .map_err(db_err("oauth::purge_dead_families"))?;
-        Ok(res.rows_affected())
+    ///
+    /// At most `batch_families` families per `DELETE`, so a large backlog (the first sweep after
+    /// the upgrade) never holds one long transaction; returns the rows deleted.
+    pub async fn purge_dead_families(
+        &self,
+        before: DateTime<Utc>,
+        batch_families: u64,
+    ) -> Result<u64, StoreError> {
+        let ctx = "oauth::purge_dead_families";
+        if batch_families == 0 {
+            return Ok(0);
+        }
+        let limit = i64::try_from(batch_families).unwrap_or(i64::MAX);
+        let mut total = 0u64;
+        loop {
+            let row = self
+                .db
+                .query_one(stmt(
+                    "WITH dead AS ( \
+                         SELECT family_id FROM oauth_tokens GROUP BY family_id \
+                         HAVING GREATEST(MAX(access_expires_at), \
+                                LEAST(COALESCE(MAX(refresh_expires_at), MAX(access_expires_at)), \
+                                      MIN(created_at) + make_interval(days => $2))) < $1 \
+                         LIMIT $3), \
+                     gone AS (DELETE FROM oauth_tokens \
+                              WHERE family_id IN (SELECT family_id FROM dead) RETURNING 1) \
+                     SELECT (SELECT count(*) FROM dead) AS families, \
+                            (SELECT count(*) FROM gone) AS deleted",
+                    vec![before.into(), ABSOLUTE_FAMILY_TTL_DAYS.into(), limit.into()],
+                ))
+                .await
+                .map_err(db_err(ctx))?
+                .ok_or_else(|| StoreError::Internal(format!("{ctx}: no count row")))?;
+            let families: i64 = row.try_get("", "families").map_err(db_err(ctx))?;
+            let deleted: i64 = row.try_get("", "deleted").map_err(db_err(ctx))?;
+            total += u64::try_from(deleted).unwrap_or(0);
+            if families < limit {
+                return Ok(total);
+            }
+        }
     }
 
     /// `Ok(None)` for "no such token", "revoked" and "expired" alike.

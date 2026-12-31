@@ -8,7 +8,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use uuid::Uuid;
 
 use super::oauth::OauthStore;
-use super::state_sql::stmt;
+use super::stmt;
 use super::{StoreError, db_err};
 
 /// One OAuth client acting for a user, and when it must sign in again.

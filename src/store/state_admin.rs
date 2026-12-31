@@ -23,9 +23,9 @@ use super::state::StateStore;
 use super::state_batch::{Upsert, write_in};
 use super::state_layers::layer_alive;
 use super::state_sql::{
-    EFFECTIVE, Guard, LIVE, TOMBSTONE, address, lock_owner, own_keys, parse_mode, stmt,
+    EFFECTIVE, Guard, LIVE, TOMBSTONE, address, lock_owner, own_keys, parse_mode,
 };
-use super::{StoreError, db_err};
+use super::{StoreError, db_err, stmt};
 
 /// Who changed an entry and how — the part of its audit row the write path does not know.
 #[derive(Debug, Clone, Copy)]

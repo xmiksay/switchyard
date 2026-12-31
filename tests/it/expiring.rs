@@ -323,7 +323,12 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
         ))
         .await?;
     let killed = issue(gone.id, a, None).await?;
-    oauth.revoke_family(killed.family_id).await?;
+    h.db.conn
+        .execute_unprepared(&format!(
+            "UPDATE oauth_tokens SET revoked = true WHERE family_id = '{}'",
+            killed.family_id
+        ))
+        .await?;
     oauth
         .issue_token_for_tests(
             TokenGrant {

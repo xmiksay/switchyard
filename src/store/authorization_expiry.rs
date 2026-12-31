@@ -9,7 +9,7 @@ use crate::model::Scope;
 
 use super::authorization::AuthorizationStore;
 use super::conn::Conn;
-use super::state_sql::stmt;
+use super::stmt;
 use super::{StoreError, db_err};
 
 /// An unrevoked authorization with an expiry.

@@ -217,11 +217,15 @@ async fn reusing_a_rotated_refresh_token_revokes_the_whole_family() -> Result<()
     h.db.teardown().await
 }
 
-/// Issue #76: the absolute lifetime is refused before the burn — the presented token stays as it
-/// was (no successor minted and revoked again), and presenting it again is not reuse.
+/// Issue #76: the absolute lifetime is refused before the burn — no successor is minted — and
+/// the family ends there: revoked whole, so its last access token stops resolving too (and its
+/// MCP grant goes with retention). Presenting the token again changes nothing.
 #[tokio::test]
-async fn a_family_older_than_the_absolute_ttl_is_refused_without_burning_the_token() -> Result<()> {
-    let (h, _access, refresh_token) = setup_with_initial_pair().await?;
+async fn a_family_older_than_the_absolute_ttl_is_refused_and_revoked_without_minting() -> Result<()>
+{
+    let (h, access, refresh_token) = setup_with_initial_pair().await?;
+    let oauth = Stores::for_tests(h.db.conn.clone()).oauth();
+    assert!(oauth.resolve_access_token(&access).await?.is_some());
 
     // Backdate every row belonging to this token's family so its origin looks 31 days old —
     // there is no store API to do this (rows are always inserted with `now()`), and doing it
@@ -245,7 +249,7 @@ async fn a_family_older_than_the_absolute_ttl_is_refused_without_burning_the_tok
         h.db.conn
             .query_one(Statement::from_string(
                 h.db.conn.get_database_backend(),
-                "SELECT count(*) AS n, bool_or(revoked) AS revoked FROM oauth_tokens",
+                "SELECT count(*) AS n, bool_and(revoked) AS revoked FROM oauth_tokens",
             ))
             .await?
             .expect("a row");
@@ -254,10 +258,28 @@ async fn a_family_older_than_the_absolute_ttl_is_refused_without_burning_the_tok
             row.try_get::<i64>("", "n")?,
             row.try_get::<bool>("", "revoked")?
         ),
-        (1, false),
-        "the one pair stays unburned and nothing was minted"
+        (1, true),
+        "the one pair is revoked and nothing was minted"
+    );
+    assert!(
+        oauth.resolve_access_token(&access).await?.is_none(),
+        "the family's last access token is dead"
     );
 
+    h.db.teardown().await
+}
+
+/// A refresh row without an expiry has no refresh token in practice (`insert_token`); one forged
+/// with a hash is refused, never read as "never expires" (#76).
+#[tokio::test]
+async fn a_refresh_token_without_an_expiry_is_refused() -> Result<()> {
+    let (h, _access, refresh_token) = setup_with_initial_pair().await?;
+    h.db.conn
+        .execute_unprepared("UPDATE oauth_tokens SET refresh_expires_at = NULL")
+        .await?;
+    let (status, doc) = refresh(&h, &refresh_token).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(doc["error"], serde_json::json!("invalid_grant"));
     h.db.teardown().await
 }
 

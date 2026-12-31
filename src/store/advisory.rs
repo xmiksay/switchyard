@@ -5,7 +5,7 @@
 
 use sea_orm::ConnectionTrait;
 
-use super::state_sql::stmt;
+use super::stmt;
 use super::{StoreError, db_err};
 
 /// Takes `(class, hashtext(key))` until the transaction `txn` ends; on a pool connection it would

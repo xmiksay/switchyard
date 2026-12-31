@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::run::{RunCall, RunDetail, RunStore, RunVisibility};
-use super::state_sql::stmt;
+use super::stmt;
 use super::{StoreError, db_err};
 use crate::runner::protocol::SetupReport;
 

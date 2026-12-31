@@ -5,15 +5,12 @@
 //! caller reserves `max_budget_usd` for each one still going).
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use super::run::RunStore;
+use super::stmt;
 use super::{StoreError, db_err};
-
-fn stmt(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
-    Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values)
-}
 
 /// The agent run a run token belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]

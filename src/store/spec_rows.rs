@@ -1,18 +1,15 @@
 //! The rows of a `spec` table (`skills`, `agents`; roadmap Fáze 7) — a scope, a slug, the version
 //! a space row came from and the whole definition as JSON. Raw SQL so one helper serves both.
 
-use sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement};
+use sea_orm::{ConnectionTrait, QueryResult};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::model::{Scope, Slug};
 
 use super::conn::{Conn, Writes};
+use super::stmt;
 use super::{StoreError, db_err, parse_slug, slug_taken};
-
-pub(super) fn stmt(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
-    Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
-}
 
 fn scope_of_row(r: &QueryResult, ctx: &'static str) -> Result<Scope, StoreError> {
     let owner: Option<Uuid> = r.try_get("", "owner_id").map_err(db_err(ctx))?;
