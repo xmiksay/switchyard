@@ -9,7 +9,8 @@
 //! zip does not carry is reduced to its text ([`unlink`]). `{{version}}` in any file becomes the
 //! server's `CARGO_PKG_VERSION`.
 //!
-//! The archive (root directory `switchyard/`, so `unzip -d ~/.claude/skills/` installs it) is
+//! The archive (root directory `switchyard/`, so `rm -rf ~/.claude/skills/switchyard && unzip -d
+//! ~/.claude/skills/ switchyard.zip` installs or replaces it) is
 //! built once per process and is the same bytes every time ([`zip`]).
 
 pub mod zip;
@@ -18,6 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
+use axum::body::Bytes;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
@@ -52,10 +54,13 @@ const DOCS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Every file of the skill: its path inside the zip → its text, version filled in.
+/// Every file of the skill: its path inside the zip → its text, version filled in. Only
+/// `*.md` is taken, so a stray file in the folder (`.DS_Store`, an editor's swap file) is neither
+/// shipped nor able to fail the bundle as not UTF-8. (`rust-embed`'s `#[include]` would need its
+/// `include-exclude` feature and the `globset` crate.)
 pub fn files() -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
-    for name in SkillFiles::iter() {
+    for name in SkillFiles::iter().filter(|n| n.ends_with(".md")) {
         let file = SkillFiles::get(&name).with_context(|| format!("skill file {name}"))?;
         let text = std::str::from_utf8(&file.data)
             .with_context(|| format!("skill file {name} is not UTF-8"))?;
@@ -94,17 +99,18 @@ fn unlink(text: &str, shipped: &[&str]) -> String {
     .into_owned()
 }
 
-fn build() -> Result<Vec<u8>> {
+fn build() -> Result<Bytes> {
     let entries = files()?
         .into_iter()
         .map(|(path, text)| (path, text.into_bytes()))
         .collect();
-    zip::write(&entries)
+    zip::write(&entries).map(Bytes::from)
 }
 
 /// The archive, built on first use. A failure (a build without `skills/`, which `rust-embed`
-/// would already refuse to compile) is kept as its message and answered `500` every time.
-static BUNDLE: LazyLock<Result<Vec<u8>, String>> =
+/// would already refuse to compile) is kept as its message and answered `500` every time. `Bytes`,
+/// so a download clones a reference count, not the archive.
+static BUNDLE: LazyLock<Result<Bytes, String>> =
     LazyLock::new(|| build().map_err(|e| format!("{e:#}")));
 
 /// `GET /skill/switchyard.zip` — reads no cookie or bearer.

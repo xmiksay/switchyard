@@ -415,10 +415,7 @@ per-endpoint grants (`service_token_endpoints`; empty = every endpoint) or `cont
 grant; each item's `routine` flag marks what needs no action) — the caller's own items, the space's to an `admin`, never another user's (`authz::lists_expiry`). `restricted` is a real
 column — inferring it from "has grants" would *widen* a token whose one granted endpoint is deleted.
 
-**The client skill (#48)** is `GET /skill/switchyard.zip` (public, `server::skill`): `skills/switchyard/`
-(`SKILL.md` + `reference/*.md`, `{{version}}` = `CARGO_PKG_VERSION`) plus `docs/scripting*.md` shipped verbatim,
-embedded at compile time (the Dockerfiles copy both); a test fails until it names every control-plane tool and
-`BINDING_NAMES` entry, so a new one is documented there.
+**The client skill (#48)**, `GET /skill/switchyard.zip` (public, `server::skill`), zips `skills/switchyard/` + `docs/scripting*.md` at compile time; a test makes it name every control-plane tool and `BINDING_NAMES` entry.
 
 The admin JSON API is `server::api`, the endpoint HTTP API `server::api::v1` (every refusal the
 same `404 {"error":"not_found"}`); the route table is [`architecture.md`](../docs/architecture.md)'s `server` row.

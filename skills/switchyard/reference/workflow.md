@@ -4,7 +4,8 @@ The control plane is bare `POST https://<host>/mcp`, reachable only with a token
 **control plane** (UI: **tokens**) or an OAuth connection made for `https://<host>/mcp`. It
 writes exactly what the `/api` admin API writes, with your rights — personal at once, space only
 as a draft. It never approves, never shows or sets a credential or a variable's value, and has
-no tool for instances, hooks, schedules, plugins, tokens or runners.
+no tool that creates or changes instances, hooks, schedules, plugins, tokens or runners
+(instances are listable: `instance.list`).
 
 ## The loop
 

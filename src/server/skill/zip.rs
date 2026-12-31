@@ -105,7 +105,8 @@ fn put32(out: &mut Vec<u8>, v: u32) {
 
 /// Reads a STORE-only archive back through its central directory, checking every entry's CRC
 /// against its data. Only the tests read archives (this module's and the skill route's
-/// integration test); it is public for the latter.
+/// integration test); it is public for the latter, so it reads any STORE archive correctly —
+/// an archive comment, and central entries with extra fields or comments, are skipped.
 pub fn read(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     use anyhow::ensure;
 
@@ -117,8 +118,12 @@ pub fn read(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
         let b = zip.get(at..at + 4).context("truncated")?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
-    let eocd = zip.len().checked_sub(22).context("no end record")?;
-    ensure!(u32_at(eocd)? == END_OF_CENTRAL_DIR, "no end record");
+    // The end record is the last 22 bytes plus an archive comment of at most 64 KiB.
+    let last = zip.len().checked_sub(22).context("no end record")?;
+    let eocd = (last.saturating_sub(usize::from(u16::MAX))..=last)
+        .rev()
+        .find(|&at| u32_at(at).ok() == Some(END_OF_CENTRAL_DIR))
+        .context("no end record")?;
     let count = usize::from(u16_at(eocd + 10)?);
     let mut at = u32_at(eocd + 16)? as usize;
     let mut out = BTreeMap::new();
@@ -128,6 +133,8 @@ pub fn read(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
         let crc = u32_at(at + 16)?;
         let size = u32_at(at + 24)? as usize;
         let name_len = usize::from(u16_at(at + 28)?);
+        let extra_len = usize::from(u16_at(at + 30)?);
+        let comment_len = usize::from(u16_at(at + 32)?);
         let local = u32_at(at + 42)? as usize;
         let name = std::str::from_utf8(zip.get(at + 46..at + 46 + name_len).context("name")?)?;
         ensure!(u32_at(local)? == LOCAL_HEADER, "bad local header");
@@ -137,7 +144,7 @@ pub fn read(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
         let data = zip.get(start..start + size).context("data")?;
         ensure!(crc32(data) == crc, "{name}: CRC mismatch");
         out.insert(name.to_owned(), data.to_vec());
-        at += 46 + name_len;
+        at += 46 + name_len + extra_len + comment_len;
     }
     Ok(out)
 }
@@ -166,6 +173,45 @@ mod tests {
         assert_eq!(write(&entries)?, zip);
         // Entries are laid out in name order.
         assert_eq!(&zip[30..40], b"a/first.md");
+        Ok(())
+    }
+
+    /// What another writer may add: a central entry's extra field and comment, an archive
+    /// comment. Patched into our own archive, which then reads back the same.
+    #[test]
+    fn central_extras_and_comments_are_skipped() -> Result<()> {
+        let entries: BTreeMap<String, Vec<u8>> = [
+            ("a".to_owned(), b"one".to_vec()),
+            ("b".to_owned(), b"two".to_vec()),
+        ]
+        .into_iter()
+        .collect();
+        let plain = write(&entries)?;
+        let central_offset = u32::from_le_bytes([
+            plain[plain.len() - 6],
+            plain[plain.len() - 5],
+            plain[plain.len() - 4],
+            plain[plain.len() - 3],
+        ]) as usize;
+        let mut zip = plain[..central_offset].to_vec();
+        let mut at = central_offset;
+        for _ in 0..entries.len() {
+            let name_len = usize::from(u16::from_le_bytes([plain[at + 28], plain[at + 29]]));
+            let mut header = plain[at..at + 46 + name_len].to_vec();
+            header[30..32].copy_from_slice(&4u16.to_le_bytes());
+            header[32..34].copy_from_slice(&3u16.to_le_bytes());
+            zip.extend_from_slice(&header);
+            zip.extend_from_slice(&[0xCA, 0xFE, 0, 0]); // an empty extra block
+            zip.extend_from_slice(b"hey");
+            at += 46 + name_len;
+        }
+        let central_size = u32::try_from(zip.len() - central_offset)?;
+        let mut end = plain[plain.len() - 22..].to_vec();
+        end[12..16].copy_from_slice(&central_size.to_le_bytes());
+        end[20..22].copy_from_slice(&5u16.to_le_bytes());
+        zip.extend_from_slice(&end);
+        zip.extend_from_slice(b"notes");
+        assert_eq!(read(&zip)?, entries);
         Ok(())
     }
 

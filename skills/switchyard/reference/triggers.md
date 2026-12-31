@@ -23,7 +23,8 @@ has no hook or schedule tool**: you write and test the target script, a human wi
 
 Testing: in `script.test` `event()` is `()`, so only the no-event path runs. Test the event path
 with a real delivery or a **replay** (UI: the hook's page, replay; `POST /api/hooks/{slug}/replay`
-with a stored `delivery` id or a pasted `{headers, body}`; not over MCP). A replay is a test run
+with `{"delivery": <id>}` of a stored delivery or `{"payload": {headers, body}}`; not over
+MCP). A replay is a test run
 of the script — its draft if the caller authored a pending one — with `delivery_id: "replay:…"`;
 verification is skipped.
 

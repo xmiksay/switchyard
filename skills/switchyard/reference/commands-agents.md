@@ -111,8 +111,9 @@ credential.
   per-user daily limit) are checked before anything is written.
 - Prompts and skill text are stored verbatim and become another agent's instructions: never
   copy upstream data or run output into them.
-- A runner whose CLI was logged in without `CLAUDE_CONFIG_DIR` adds a "configuration file not
-  found" warning to every run's stderr; it is the runner host's setup, not your definition.
+- A "Claude configuration file not found" warning in a run's stderr means the runner's CLI was
+  logged in without its `CLAUDE_CONFIG_DIR`. It is the runner host's setup, not your definition:
+  the daemon already warns about it in its own log at startup — hand it to the runner's operator.
 
 ### Sessions (`mode: session`)
 
@@ -120,7 +121,8 @@ An interactive chat: the run stays `running` while it waits for input (phase `wa
 A message to a live session queues (at most 10); to an ended one it **continues** the session
 (new run, same workspace, while `workspace_ttl_ms` lasts) — refused when the approved
 definition changed since. Sessions are read with `agent.<slug>.read`, written with
-`agent.<slug>.write` (or as owner). A script's `agent_send()` reaches only a session it started.
+`agent.<slug>.write` or `admin` (a personal agent's: its owner). A script's `agent_send()`
+reaches only a session it started.
 
 ### Memory
 

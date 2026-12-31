@@ -18,7 +18,7 @@ step, the page and the exact values, and ask. Pages are named as the UI's naviga
 | Register a **runner** | admin (space) / owner (personal) | **runners** | Name, labels; the token is shown once with the daemon command. Labels a command or agent will ask for. |
 | Edit or acknowledge **agent memory** | `agent.<slug>.write` / admin / owner | **agents** → the agent → memory; **memory** lists unread changes | — |
 | Edit **script state** | see rights | **state** | Also possible over MCP (`state.set` …) with the same rights. |
-| Continue a **session** agent's chat | `agent.<slug>.write` / owner | **agents** → the agent → sessions | `agent.test` only starts it. |
+| Continue a **session** agent's chat | `agent.<slug>.write` / admin (space) / owner (personal) | **agents** → the agent → sessions | `agent.test` only starts it. |
 | See **broken** definitions and failures | member (own), admin (space) | **errors** | — |
 
 ## Possible over MCP after all

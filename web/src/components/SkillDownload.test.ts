@@ -9,7 +9,7 @@ describe("SkillDownload", () => {
     const link = w.get("a");
     expect(link.attributes("href")).toBe("/skill/switchyard.zip");
     expect(link.attributes("download")).toBeDefined();
-    expect(w.text()).toContain("unzip -d ~/.claude/skills/ switchyard.zip");
+    expect(w.text()).toContain("rm -rf ~/.claude/skills/switchyard && unzip -d ~/.claude/skills/ switchyard.zip");
     expect(w.text()).toContain("~/.claude/skills/switchyard/");
   });
 });
