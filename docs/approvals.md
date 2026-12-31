@@ -135,8 +135,16 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   Nový autor začíná s prázdnou vrstvou (čtení dál propadá do ostrého stavu); autor, který
   upravuje vlastní draft, i kaskádové přepnutí pinů (autor zůstává) vrstvu ponechají. Smazání
   se nezapisuje do `state_changes` (ten audituje úpravy jednotlivých položek člověkem), stejně
-  jako zánik vrstvy rozhodnutím. Úprava vrstvy přes `/api/state` znovu ověří autora pod zámkem
-  své transakce; převzatý draft ji odmítne (`404`).
+  jako zánik vrstvy rozhodnutím. **Každá** operace nad vrstvou — `state_*` draft běhu, dávka
+  `$SY_STATE` draft commandu na jeho konci, čtení i úprava přes `/api/state` — nese autora, pro
+  kterého byla autorizována (`DraftLayer`: draft běh autora při startu, `/api/state` autora, jak
+  ho viděl), a ověří ho spolu se stavem `pending` pod zámkem řádku verze (`FOR SHARE`,
+  `state_layers::layer_alive`). Běh, který ještě běží, když draft převezme jiný editor (nebo když
+  se o něm rozhodne), tak už do vrstvy nic nezapíše ani z ní nic nepřečte: skript dostane
+  `draft_layer_gone`, command skončí chybou `draft_layer_gone` a nezapíše nic, `/api/state`
+  odpoví `404`. Pořadí zámků: řádek verze, pak (zápis) advisory zámek prostoru, pak položky;
+  převzetí i rozhodnutí zamknou řádek verze (`UPDATE`) před smazáním položek a advisory zámek
+  stavu neberou — cyklus nevznikne a zápis čekající na dlouhý návrh nedrží zámek prostoru.
 - Run nese `draft`, id verzí, na kterých běžel, a vrstvu stavu.
 
 ## Rozhodnutí 2d

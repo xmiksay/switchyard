@@ -50,7 +50,10 @@ async fn run(w: &nested_support::World, name: &str, args: Value, draft: bool) ->
     let mut plan = switchyard::resolve::build_package_plan(&w.stores, Scope::Space, &item).await?;
     if draft {
         plan.draft = Some(switchyard::resolve::draft::DraftPlanInfo {
-            layer: uuid::Uuid::new_v4(),
+            layer: switchyard::model::DraftLayer {
+                version: uuid::Uuid::new_v4(),
+                author: None,
+            },
             instances: Default::default(),
             endpoints: Default::default(),
             commands: Default::default(),

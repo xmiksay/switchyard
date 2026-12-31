@@ -337,8 +337,10 @@ only, no `admin` read; draft layer: author/`admin` read and write). Edits go thr
 script path's locked write (`store::state_admin`) and append a value-free audit row to
 `state_changes` (m0024) in the same transaction; a `hash` entry's value is never returned.
 A draft layer does not change hands (#84): another editor taking over a pending version empties
-its layer in the propose transaction (`VersionStore::update_pending`), and a layer edit re-checks
-the author it was authorized against under its lock (`state_layers::layer_alive`).
+its layer in the propose transaction (`VersionStore::update_pending`), and every read and write of
+a layer — a draft run's `state_*`/`$SY_STATE` (refused `draft_layer_gone`) and `/api/state` (`404`)
+— re-checks the author it was authorized for (`model::DraftLayer`) under the version row's lock
+(`state_layers::layer_alive`).
 
 **The Errors section (#67)** is `GET /api/errors/state|events|count` (`api::errors`): broken **state** computed live and gone once fixed
 (endpoints/commands/agents that fail to plan and broken instances — cached per scope and `definitions_generation`, `ErrorStateCache`, single-flight: one build per (scope, generation) that concurrent requests share —,

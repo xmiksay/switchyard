@@ -208,7 +208,10 @@ fn a_draft_refuses_unapproved_and_out_of_reach_instances() {
     let crm: Slug = "crm".parse().unwrap();
     let mut with = |d: DraftInstance| {
         plan.draft = Some(DraftPlanInfo {
-            layer: uuid::Uuid::nil(),
+            layer: crate::model::DraftLayer {
+                version: uuid::Uuid::nil(),
+                author: None,
+            },
             instances: BTreeMap::from([(crm.clone(), d)]),
             endpoints: BTreeMap::new(),
             commands: BTreeMap::new(),

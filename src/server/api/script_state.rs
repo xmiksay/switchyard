@@ -30,7 +30,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::Value;
 
-use crate::authz::StateRealm;
 use crate::model::{StateDeleteOutcome, StateTtl, StateWrite, StateWriteOutcome};
 use crate::script::state::{StateOp, WriteOpts, expected_in_range, ttl_in_range, validate};
 use crate::server::state::AppState;
@@ -80,7 +79,7 @@ pub(crate) async fn list_as(
         .state()
         .list(r.part)
         .await
-        .map_err(ApiError::from_store)?;
+        .map_err(edit_err(&r))?;
     Ok(apply(
         &q,
         rows.into_iter().map(StateKeyView::from).collect(),
@@ -102,7 +101,7 @@ async fn read(state: &AppState, r: &Resolved, a: &EntryAddr) -> Result<StateEntr
         .state()
         .row(r.part, &a.namespace, &a.key)
         .await
-        .map_err(ApiError::from_store)?
+        .map_err(edit_err(r))?
         .ok_or_else(|| entry_missing(a))?;
     Ok(StateEntryView::new(r.name, r.can_write, row))
 }
@@ -152,10 +151,6 @@ fn edit<'a>(caller: &Caller, r: &Resolved, a: &'a EntryAddr) -> StateEdit<'a> {
         part: r.part,
         namespace: &a.namespace,
         key: &a.key,
-        layer_author: match r.realm {
-            StateRealm::Draft { author } => author,
-            StateRealm::Space | StateRealm::Personal(_) => None,
-        },
     }
 }
 

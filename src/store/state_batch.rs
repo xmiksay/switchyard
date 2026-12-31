@@ -2,7 +2,8 @@
 //! upsert inside a transaction that already holds the per-scope lock (`StateStore::set`/`cas`
 //! and the batch share it); [`StateStore::apply_batch`] applies a command's `$SY_STATE` writes —
 //! all or nothing, in one transaction under the lock, each key whose value the run read checked
-//! against the version it read (CAS), so a run that raced another writer changes nothing.
+//! against the version it read (CAS), so a run that raced another writer changes nothing — and, in
+//! a draft layer, only while the layer is still the run's (`state_layers::layer_alive`).
 
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -11,6 +12,7 @@ use serde_json::Value;
 use crate::model::{StateMode, StatePartition, StateTtl, StateWriteOutcome};
 
 use super::state::StateStore;
+use super::state_layers::layer_alive;
 use super::state_sql::{EFFECTIVE, Guard, address, lock_owner, own_keys, stmt, version_of};
 use super::{StoreError, db_err};
 
@@ -118,7 +120,7 @@ pub(super) async fn write_in(
                 u.hash.into(),
                 ttl_ms.into(),
                 owner.scope.kind().as_db().into(),
-                owner.layer.into(),
+                owner.layer_id().into(),
                 kept.into(),
             ],
         ))
@@ -157,6 +159,8 @@ impl StateStore {
     ) -> Result<BatchOutcome, StoreError> {
         let ctx = "state::apply_batch";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        // A draft command's layer may have been decided or taken over while it ran (issue #84).
+        layer_alive(&txn, part, ctx).await?;
         lock_owner(&txn, part.scope, ctx).await?;
         for w in writes {
             let full = format!("{}/{}", w.namespace, w.key);

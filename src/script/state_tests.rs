@@ -157,3 +157,10 @@ async fn without_a_store_every_operation_is_unavailable() {
         _ => panic!("expected a refusal"),
     }
 }
+
+#[test]
+fn a_gone_draft_layer_is_its_own_refusal_and_other_store_errors_stay_internal() {
+    use crate::store::StoreError;
+    assert_eq!(kind(internal(StoreError::NotFound)), "draft_layer_gone");
+    assert_eq!(kind(internal(StoreError::Db)), "internal");
+}

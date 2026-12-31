@@ -1,11 +1,11 @@
-//! Draft layers of the state store as a person sees them (issue #81): which pending versions
-//! have one, how many keys each holds, and — for a person's edit — whether the layer still
-//! exists when the write lands.
+//! Draft layers of the state store (issue #81): which pending versions have one, how many keys
+//! each holds, and — for every read and write of one — whether the layer still exists and still
+//! belongs to the author the operation was authorized for (issue #84).
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, Statement, TransactionTrait};
 use uuid::Uuid;
 
 use crate::model::{ObjectKind, StateLayer, StatePartition};
@@ -14,18 +14,26 @@ use super::state::StateStore;
 use super::state_sql::{LIVE, stmt};
 use super::{StoreError, db_err, parse_slug};
 
-/// A person's edit of a draft layer goes on only while its version is pending and still has the
-/// author the edit was authorized against (`author`, issue #84), checked inside the edit's
-/// transaction. `FOR SHARE` holds the version row until the edit commits, so a decision's
-/// `UPDATE versions` (`VersionStore::close`) or a new author's edit of the draft
-/// (`VersionStore::update_pending`) waits for it and then deletes the layer with the edit in it;
+/// Every operation on a draft layer — a draft run's `state_*` and `$SY_STATE` batch, a person's
+/// `/api/state` read or edit — goes on only while its version is pending and still has the author
+/// the operation was authorized for ([`crate::model::DraftLayer::author`], issue #84), checked
+/// inside the operation's transaction. `FOR SHARE` holds the version row until it commits, so a
+/// decision's `UPDATE versions` (`VersionStore::close`) or a new author's edit of the draft
+/// (`VersionStore::update_pending`) waits for it and then deletes the layer with the write in it;
 /// one that updated the row first makes this wait, re-read the row as no longer pending or
-/// another's and refuse ([`StoreError::NotFound`]) — the edit never outlives its layer or lands
-/// in someone else's. The scope's partition (no layer) always exists.
+/// another's and refuse ([`StoreError::NotFound`]) — nothing outlives its layer or lands in (or is
+/// read from) someone else's. The scope's partition (no layer) always exists.
+///
+/// Lock order: an operation takes this row lock **first**, then (a write) the per-scope advisory
+/// lock, then touches the layer's entries; a decision or a takeover locks the version row (its
+/// `UPDATE`, `FOR NO KEY UPDATE`) before it deletes the entries and never takes the state advisory
+/// lock. Both reach a layer's entries only through its version row, so no cycle can form; and a
+/// write waiting here for a long proposal holds no advisory lock, so the space's other state
+/// writes never queue behind it. The entries' foreign key takes `FOR KEY SHARE` on the same row,
+/// which this transaction's `FOR SHARE` already covers.
 pub(super) async fn layer_alive(
     txn: &DatabaseTransaction,
     part: StatePartition,
-    author: Option<Uuid>,
     ctx: &'static str,
 ) -> Result<(), StoreError> {
     let Some(layer) = part.layer else {
@@ -36,7 +44,7 @@ pub(super) async fn layer_alive(
             "SELECT 1 AS one FROM versions \
              WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2 \
              FOR SHARE",
-            vec![layer.into(), author.into()],
+            vec![layer.version.into(), layer.author.into()],
         ))
         .await
         .map_err(db_err(ctx))?;
@@ -44,6 +52,41 @@ pub(super) async fn layer_alive(
 }
 
 impl StateStore {
+    /// One read of `part`. In a draft layer it runs after [`layer_alive`] in one transaction: the
+    /// version row's lock keeps a takeover's emptying of the layer out until the read is done.
+    pub(super) async fn read_one(
+        &self,
+        part: StatePartition,
+        query: Statement,
+        ctx: &'static str,
+    ) -> Result<Option<QueryResult>, StoreError> {
+        if part.layer.is_none() {
+            return self.db.query_one(query).await.map_err(db_err(ctx));
+        }
+        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        layer_alive(&txn, part, ctx).await?;
+        let row = txn.query_one(query).await.map_err(db_err(ctx))?;
+        txn.commit().await.map_err(db_err(ctx))?;
+        Ok(row)
+    }
+
+    /// [`Self::read_one`] for a query of many rows.
+    pub(super) async fn read_all(
+        &self,
+        part: StatePartition,
+        query: Statement,
+        ctx: &'static str,
+    ) -> Result<Vec<QueryResult>, StoreError> {
+        if part.layer.is_none() {
+            return self.db.query_all(query).await.map_err(db_err(ctx));
+        }
+        let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        layer_alive(&txn, part, ctx).await?;
+        let rows = txn.query_all(query).await.map_err(db_err(ctx))?;
+        txn.commit().await.map_err(db_err(ctx))?;
+        Ok(rows)
+    }
+
     /// Every draft layer that holds a row, with its live keys (a layer of tombstones only: `0`).
     pub async fn layers(&self) -> Result<BTreeMap<Uuid, u64>, StoreError> {
         let ctx = "state::layers";

@@ -257,7 +257,8 @@ if !state_cas("github", "processed", version, ids, #{ttl: days(7)}).await? {
 operations per run — every `state_compare` and every `"hash"`-mode `state_set` / `state_cas`. Namespaces and keys are 1–256
 bytes. A refusal is an `Err` with one of these kinds: `invalid_argument`, `value_too_large`,
 `key_limit`, `compare_limit`, `budget_exceeded`, `hash_not_readable`, `not_hash`,
-`state_unavailable` (no database behind the run — unit tests only), `internal`.
+`draft_layer_gone` (a draft run whose draft was decided or taken over by another author since it
+started, #84), `state_unavailable` (no database behind the run — unit tests only), `internal`.
 
 State is data, not a definition: it is neither versioned nor part of a pack.
 
@@ -280,7 +281,10 @@ layer does not change hands with its draft (#84): when another editor edits a pe
 place and so becomes its author, the layer is emptied in the same transaction (not audited in
 `state_changes`, like a layer that dies with its decision) — the new author's draft runs start
 from an empty layer reading through to the space. The author editing their own draft again, or a
-cascade re-pinning it, keeps the layer.
+cascade re-pinning it, keeps the layer. A draft run still going when its draft is taken over (or
+decided) loses the layer: every further `state_*` call of it fails with
+`Err(#{kind: "draft_layer_gone", ..})`, reads included, and a draft command's `$SY_STATE` is not
+applied (its run fails `draft_layer_gone`) — nothing it fetched reaches the new author.
 Nobody names another user's personal partition — an `admin` does not read it either; a partition
 the caller may not read (or a version that is not pending) is `404` (MCP: a "not found" tool
 error). Reading a space partition a caller may not change is `403` on a write.
@@ -308,8 +312,8 @@ read before fails. In a draft layer, a write or re-time of an entry read through
 copies it into the layer — the space's state never changes, and the copy is a new key of the
 layer under `SY_STATE_MAX_KEYS` (for a draft run's `state_set` too). A draft layer whose version
 is approved, rejected or discarded is gone: reads and edits answer `404`, an edit racing the
-decision included — and so is an edit racing a change of the draft's author: the author it was
-authorized against is re-checked under the write's lock.
+decision included — and so is a read or edit racing a change of the draft's author: the author it
+was authorized against is re-checked under the version row's lock.
 
 **Audit.** Every human change is a row of `state_changes`, written in the change's own
 transaction: who (`actor_id`), when, the partition, namespace, key, operation (`set`, `delete`,

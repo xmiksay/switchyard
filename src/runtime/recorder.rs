@@ -63,7 +63,7 @@ pub fn new_run(run: RunStart<'_>) -> NewRun {
         execution_start: run.execution_start,
         draft: run.plan.draft.is_some(),
         versions: json!(run.plan.versions),
-        state_layer: run.plan.draft.as_ref().map(|d| d.layer),
+        state_layer: run.plan.draft.as_ref().map(|d| d.layer.version),
         parent_run_id: run.parent_run_id,
         channel: run.channel,
         review_lineage: run.review_lineage,

@@ -15,7 +15,7 @@ use super::{ObjectKind, Scope, Slug};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatePartition {
     pub scope: Scope,
-    pub layer: Option<Uuid>,
+    pub layer: Option<DraftLayer>,
 }
 
 impl From<Scope> for StatePartition {
@@ -23,6 +23,30 @@ impl From<Scope> for StatePartition {
         Self { scope, layer: None }
     }
 }
+
+impl StatePartition {
+    /// The pending version whose layer this is (`state_entries.layer`), if any.
+    pub fn layer_id(&self) -> Option<Uuid> {
+        self.layer.map(|l| l.version)
+    }
+}
+
+/// A draft layer as one operation reaches it: the pending version and the author the operation
+/// was authorized for — a draft run's author when it started, or the author `/api/state` saw
+/// (`None`: a CLI-authored draft). Every operation on the layer re-checks both under a lock
+/// (`store::state_layers`), so a draft decided or taken over by another author meanwhile
+/// (issue #84) refuses it instead of handing one author's state to the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DraftLayer {
+    pub version: Uuid,
+    pub author: Option<Uuid>,
+}
+
+/// The refusal kind of a draft run's state operation once its layer is no longer its own.
+pub const DRAFT_LAYER_GONE: &str = "draft_layer_gone";
+/// Its message: the draft was decided, or another author took it over (issue #84).
+pub const DRAFT_LAYER_GONE_MESSAGE: &str = "the draft's state layer is gone: the draft was \
+     decided, or another author took it over since this run started";
 
 /// How an entry is stored. Serialized as the `state_entries.mode` column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

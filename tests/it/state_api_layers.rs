@@ -13,7 +13,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use api_support::{Harness, admin, setup, setup_with};
-use switchyard::model::{Scope, StatePartition, StateTtl, StateWrite};
+use switchyard::model::{DraftLayer, Scope, StatePartition, StateTtl, StateWrite};
 use switchyard::store::{StateEdit, StoreError};
 
 /// Decides the change set holding `version` (`approve` | `reject`) as the admin.
@@ -83,14 +83,16 @@ async fn a_decided_versions_layer_is_gone_for_reads_and_edits() -> Result<()> {
     // The store refuses an edit whose layer was decided after the partition was resolved.
     let gone = StatePartition {
         scope: Scope::Space,
-        layer: decided.first().copied(),
+        layer: decided.first().map(|&version| DraftLayer {
+            version,
+            author: Some(h.admin_id),
+        }),
     };
     let at = StateEdit {
         actor: Some(h.admin_id),
         part: gone,
         namespace: "ns",
         key: "k",
-        layer_author: Some(h.admin_id),
     };
     let state = h.stores.state();
     let set = state

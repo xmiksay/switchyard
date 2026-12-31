@@ -4,10 +4,10 @@
 //! the per-scope advisory lock and the fresh version (a running script's `state_cas` with the old
 //! one fails) hold alike. Every edit writes its audit row (`state_changes`, m0024) in the write's
 //! own transaction: who, the partition, namespace, key, operation, mode and new version — never
-//! the value. An edit of a draft layer re-checks, under the lock, that its version is still
-//! pending and still has the author the edit was authorized against
-//! (`state_layers::layer_alive`): a layer decided or taken over meanwhile is
-//! [`StoreError::NotFound`].
+//! the value. A read or edit of a draft layer re-checks, under the version row's lock, that its
+//! version is still pending and still has the author it was authorized against (the partition's
+//! [`crate::model::DraftLayer`], `state_layers::layer_alive`): a layer decided or taken over
+//! meanwhile is [`StoreError::NotFound`].
 
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, TransactionTrait};
@@ -32,8 +32,6 @@ use super::{StoreError, db_err};
 pub(super) struct Audit {
     pub actor: Option<Uuid>,
     pub op: StateChangeOp,
-    /// A draft layer's author as authorized ([`StateEdit::layer_author`]).
-    pub layer_author: Option<Uuid>,
 }
 
 /// The entry a person edits: who they are and where it lives.
@@ -44,10 +42,6 @@ pub struct StateEdit<'a> {
     pub part: StatePartition,
     pub namespace: &'a str,
     pub key: &'a str,
-    /// In a draft layer: the author of its pending version the edit was authorized against
-    /// (`None`: a CLI-authored draft). Re-checked under the write's lock, so a draft that
-    /// changed hands meanwhile refuses the edit (issue #84). Ignored outside a layer.
-    pub layer_author: Option<Uuid>,
 }
 
 impl StateEdit<'_> {
@@ -55,7 +49,6 @@ impl StateEdit<'_> {
         Some(Audit {
             actor: self.actor,
             op,
-            layer_author: self.layer_author,
         })
     }
 }
@@ -78,7 +71,7 @@ pub(super) async fn record(
             audit.actor.into(),
             part.scope.kind().as_db().into(),
             part.scope.owner_id().into(),
-            part.layer.into(),
+            part.layer_id().into(),
             namespace.into(),
             key.into(),
             audit.op.as_str().into(),
@@ -133,21 +126,18 @@ impl StateStore {
     /// Every live entry `part` sees, ordered by namespace and key, without values: a layer's own
     /// entries over the scope's it reads through (its tombstones hide them).
     pub async fn list(&self, part: StatePartition) -> Result<Vec<StateRow>, StoreError> {
-        let rows = self
-            .db
-            .query_all(stmt(
-                &format!(
-                    "SELECT DISTINCT ON (namespace, key) \
+        let query = stmt(
+            &format!(
+                "SELECT DISTINCT ON (namespace, key) \
                         namespace, key, mode, version, expires_at, updated_at, layer \
                      FROM state_entries \
                      WHERE owner_id IS NOT DISTINCT FROM $1 AND (layer IS NULL OR layer = $2) \
                        AND {LIVE} \
                      ORDER BY namespace, key, layer NULLS LAST"
-                ),
-                vec![part.scope.owner_id().into(), part.layer.into()],
-            ))
-            .await
-            .map_err(db_err("state::list"))?;
+            ),
+            vec![part.scope.owner_id().into(), part.layer_id().into()],
+        );
+        let rows = self.read_all(part, query, "state::list").await?;
         let mut out = Vec::with_capacity(rows.len());
         for r in &rows {
             out.extend(state_row(r, part, false)?);
@@ -162,17 +152,14 @@ impl StateStore {
         namespace: &str,
         key: &str,
     ) -> Result<Option<StateRow>, StoreError> {
-        let row = self
-            .db
-            .query_one(stmt(
-                &format!(
-                    "SELECT namespace, key, mode, value, version, expires_at, updated_at, layer \
-                     {EFFECTIVE}"
-                ),
-                address(part, namespace, key),
-            ))
-            .await
-            .map_err(db_err("state::row"))?;
+        let query = stmt(
+            &format!(
+                "SELECT namespace, key, mode, value, version, expires_at, updated_at, layer \
+                 {EFFECTIVE}"
+            ),
+            address(part, namespace, key),
+        );
+        let row = self.read_one(part, query, "state::row").await?;
         match row {
             Some(r) => state_row(&r, part, true),
             None => Ok(None),
@@ -234,8 +221,8 @@ impl StateStore {
         let ctx = "state::retime";
         let part = at.part;
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        layer_alive(&txn, part, ctx).await?;
         lock_owner(&txn, part.scope, ctx).await?;
-        layer_alive(&txn, part, at.layer_author, ctx).await?;
         let Some(r) = txn
             .query_one(stmt(
                 &format!("SELECT mode, value, hash, version {EFFECTIVE}"),

@@ -10,8 +10,10 @@ use serde_json::json;
 use common::ScratchDb;
 use common::versions as v;
 use switchyard::authz::Approver;
-use switchyard::model::{Budgets, Scope, ScriptDef, StatePartition, StateWrite, StateWriteOutcome};
-use switchyard::store::{StateStore, Stores};
+use switchyard::model::{
+    Budgets, DraftLayer, Scope, ScriptDef, StatePartition, StateWrite, StateWriteOutcome,
+};
+use switchyard::store::{StateStore, StoreError, Stores};
 use switchyard::versioning;
 
 const KEYS: u64 = 2;
@@ -55,7 +57,10 @@ async fn a_draft_layer_reads_through_and_keeps_its_writes() -> Result<()> {
     let layer = pending_layer(&stores, user, "drafty").await?;
     let draft = StatePartition {
         scope: Scope::Space,
-        layer: Some(layer),
+        layer: Some(DraftLayer {
+            version: layer,
+            author: Some(user),
+        }),
     };
 
     state
@@ -129,9 +134,17 @@ async fn a_draft_layer_reads_through_and_keeps_its_writes() -> Result<()> {
         .await
         .map_err(|e| anyhow!("{e}"))?;
     assert_eq!(
-        state.get(draft, "ns", "live").await?.and_then(|e| e.value),
+        state
+            .get(Scope::Space, "ns", "live")
+            .await?
+            .and_then(|e| e.value),
         Some(json!(1))
     );
-    assert!(state.get(draft, "ns", "gone").await?.is_some());
+    assert!(state.get(Scope::Space, "ns", "gone").await?.is_some());
+    // A run still holding the layer is refused, reading or writing (issue #84).
+    let read = state.get(draft, "ns", "live").await;
+    assert!(matches!(read, Err(StoreError::NotFound)), "{read:?}");
+    let write = state.set(draft, "ns", "late", value(3), None, KEYS).await;
+    assert!(matches!(write, Err(StoreError::NotFound)), "{write:?}");
     db.teardown().await
 }

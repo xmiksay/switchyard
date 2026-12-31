@@ -23,7 +23,7 @@ mod sandbox_tests;
 #[path = "script/state_tests.rs"]
 mod state_tests;
 #[path = "script/support.rs"]
-mod support;
+pub(crate) mod support;
 
 use std::time::Duration;
 

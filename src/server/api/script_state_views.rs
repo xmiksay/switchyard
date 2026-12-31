@@ -9,7 +9,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::authz::{self, Denied, StateRealm};
-use crate::model::{ObjectKind, Scope, StateMode, StatePartition, StateRow, VersionStatus};
+use crate::model::{
+    DraftLayer, ObjectKind, Scope, StateMode, StatePartition, StateRow, VersionStatus,
+};
 use crate::server::state::AppState;
 use crate::store::StoreError;
 
@@ -87,9 +89,13 @@ pub(crate) async fn resolve(
                 .map_err(ApiError::from_store)?
                 .filter(|v| v.status == VersionStatus::Pending)
                 .ok_or_else(|| missing(name))?;
+            // Every read and edit through it re-checks this author under a lock (issue #84).
             let part = StatePartition {
                 scope: Scope::Space,
-                layer: Some(id),
+                layer: Some(DraftLayer {
+                    version: id,
+                    author: version.author,
+                }),
             };
             (
                 part,
@@ -121,7 +127,8 @@ impl Resolved {
     }
 }
 
-/// A store error of an edit in `r`: a draft layer decided meanwhile is the partition missing.
+/// A store error of a read or edit in `r`: a draft layer decided or taken over meanwhile is the
+/// partition missing.
 pub(crate) fn edit_err(r: &Resolved) -> impl Fn(StoreError) -> ApiError {
     let name = r.name;
     move |e| match e {

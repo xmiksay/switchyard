@@ -26,7 +26,7 @@ use crate::versioning::content::Content;
 
 use super::access::{self, Kind};
 use super::convert::parse_slug;
-use super::draft_run::{approved_containers, mark_draft, set_entries};
+use super::draft_run::{approved_containers, layer_of, mark_draft, set_entries};
 use super::drafts::{self, shown_content};
 use super::{ApiError, Caller};
 
@@ -156,7 +156,7 @@ async fn draft_plan(
         .map_err(|e| ApiError::Validation(vec![e]))?
         .map_err(ApiError::BadRequest)?;
     let containing = approved_containers(state).await?;
-    mark_draft(&mut plan, caller, &changes, &containing, current.id);
+    mark_draft(&mut plan, caller, &changes, &containing, layer_of(current));
     Ok(Some(plan))
 }
 

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use crate::authz;
-use crate::model::{Access, ObjectKey, ObjectKind, Scope, Slug, VersionRecord};
+use crate::model::{Access, DraftLayer, ObjectKey, ObjectKind, Scope, Slug, VersionRecord};
 use crate::resolve::EndpointPlan;
 use crate::resolve::draft::{DraftEndpoint, DraftInstance, DraftPlanInfo, DraftRefusal};
 use crate::resolve::plan::{PlannedAuth, ToolTarget};
@@ -61,7 +61,7 @@ pub(crate) async fn draft_plan(
             "a draft runs only for the author of its current pending version".into(),
         )
     })?;
-    let layer = current.id;
+    let layer = layer_of(current);
     let stores = state.stores();
     let pending: Vec<Uuid> = [&tgt.pending, &ep.pending]
         .into_iter()
@@ -115,7 +115,8 @@ pub(crate) async fn draft_package_plan(
         .map_err(|e| ApiError::Validation(vec![e]))?
         .map_err(ApiError::BadRequest)?;
     let containing = approved_containers(state).await?;
-    mark_draft(&mut plan, caller, &changes, &containing, current.id);
+    let layer = layer_of(current);
+    mark_draft(&mut plan, caller, &changes, &containing, layer);
     Ok(Some(plan))
 }
 
@@ -141,6 +142,15 @@ pub(super) async fn set_entries(
     Ok((versions, changes))
 }
 
+/// The state layer a draft run of `current` uses: its id and the author it runs for — whom
+/// every state operation of the run re-checks (issue #84).
+pub(super) fn layer_of(current: &VersionRecord) -> DraftLayer {
+    DraftLayer {
+        version: current.id,
+        author: current.author,
+    }
+}
+
 /// Classifies every instance and endpoint `plan` reaches — and, recursively, those of the
 /// endpoints it reaches, all under the one state layer of the draft (roadmap 2d).
 pub(super) fn mark_draft(
@@ -148,7 +158,7 @@ pub(super) fn mark_draft(
     caller: &Caller,
     changes: &BTreeMap<ObjectKey, ChangeKind>,
     containing: &[Container],
-    layer: Uuid,
+    layer: DraftLayer,
 ) {
     let mut instances = BTreeMap::new();
     for (slug, planned) in &plan.instances {

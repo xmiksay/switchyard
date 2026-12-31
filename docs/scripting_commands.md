@@ -137,6 +137,7 @@ successful run (zero exit, a conforming result, its state writes applied).
 | `output_schema_violation` | `$SY_RESULT` is not JSON, too large, or the schema refuses it. |
 | `setup_failed` | A setup step failed; the script never ran. |
 | `state_conflict` / `state_invalid` / `state` | A `$SY_STATE` key changed since it was read / an undeclared key or bad JSON / a read key could not be read. Nothing was written. |
+| `draft_layer_gone` | A draft run's draft was decided or taken over by another author (#84) before its state was read or its `$SY_STATE` applied. Nothing was written. |
 | `timeout` | The process passed `max_duration` and was killed; also `stdout`, `stderr` so far. |
 | `spawn_failed` | The runner could not start the process (its working directory, the shim). A missing program is a finished process with exit code 127 and the reason in `stderr`. |
 | `runners_disabled` | A personal command while personal runners are off. |

@@ -14,10 +14,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use api_support::{Harness, admin, approve_all, setup, with_cookie};
-use switchyard::model::{Scope, StatePartition, StateTtl, StateWrite};
+use switchyard::model::{DraftLayer, Scope, StatePartition, StateTtl, StateWrite};
 use switchyard::store::{StateEdit, StoreError};
 
-async fn layer_rows(h: &Harness, layer: Uuid) -> Result<i64> {
+pub(crate) async fn layer_rows(h: &Harness, layer: Uuid) -> Result<i64> {
     let row =
         h.db.conn
             .query_one(Statement::from_sql_and_values(
@@ -31,7 +31,7 @@ async fn layer_rows(h: &Harness, layer: Uuid) -> Result<i64> {
 }
 
 /// `cookie` saves the space script `stash` with `source`; its pending version's id.
-async fn edit_stash(h: &Harness, cookie: &str, source: &str) -> Result<Uuid> {
+pub(crate) async fn edit_stash(h: &Harness, cookie: &str, source: &str) -> Result<Uuid> {
     let body = json!({"output_schema": {}, "access": "read", "source": source});
     let (status, resp) =
         with_cookie(h, cookie, Method::PUT, "/api/scripts/stash", Some(body)).await;
@@ -43,7 +43,7 @@ async fn edit_stash(h: &Harness, cookie: &str, source: &str) -> Result<Uuid> {
 }
 
 /// `cookie`'s draft run of `stash` through the space endpoint `stashes`: its value.
-async fn draft_run(h: &Harness, cookie: &str) -> Result<Value> {
+pub(crate) async fn draft_run(h: &Harness, cookie: &str) -> Result<Value> {
     let body = json!({"args": {}, "endpoint": "stashes"});
     let (status, run) = with_cookie(
         h,
@@ -64,9 +64,8 @@ async fn keys(h: &Harness, cookie: &str, layer: Uuid) -> (StatusCode, Value) {
     (status, list["total"].clone())
 }
 
-#[tokio::test]
-async fn a_new_author_starts_from_an_empty_layer() -> Result<()> {
-    let h = setup().await?;
+/// The approved space script `stash` on the space endpoint `stashes`.
+pub(crate) async fn stash_world(h: &Harness) -> Result<()> {
     for (path, body) in [
         (
             "/api/scripts",
@@ -78,10 +77,17 @@ async fn a_new_author_starts_from_an_empty_layer() -> Result<()> {
             json!({"slug": "stashes", "scope": "space", "items": [{"script": "stash"}]}),
         ),
     ] {
-        let (status, resp) = admin(&h, Method::POST, path, Some(body)).await;
+        let (status, resp) = admin(h, Method::POST, path, Some(body)).await;
         anyhow::ensure!(status == StatusCode::CREATED, "{path}: {resp:?}");
     }
-    approve_all(&h).await;
+    approve_all(h).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_author_starts_from_an_empty_layer() -> Result<()> {
+    let h = setup().await?;
+    stash_world(&h).await?;
     let (_, a) = h.cookie_for(&["member", "editor"]).await?;
     let (_, b) = h.cookie_for(&["member", "editor"]).await?;
 
@@ -128,16 +134,17 @@ async fn an_edit_authorized_against_the_old_author_is_refused() -> Result<()> {
     let body = json!({"output_schema": {}, "source": "2"});
     let (status, resp) = with_cookie(&h, &b, Method::PUT, "/api/scripts/handed", Some(body)).await;
     assert_eq!(status, StatusCode::OK, "{resp:?}");
-    let part = StatePartition {
-        scope: Scope::Space,
-        layer: Some(layer),
-    };
     let edit = |author: Uuid| StateEdit {
         actor: Some(author),
-        part,
+        part: StatePartition {
+            scope: Scope::Space,
+            layer: Some(DraftLayer {
+                version: layer,
+                author: Some(author),
+            }),
+        },
         namespace: "ns",
         key: "k",
-        layer_author: Some(author),
     };
     let state = h.stores.state();
     let set = state

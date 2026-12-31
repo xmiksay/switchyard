@@ -67,8 +67,9 @@ pub enum DraftCommand {
 /// The draft half of a plan.
 #[derive(Debug, Clone)]
 pub struct DraftPlanInfo {
-    /// The pending version whose state layer the run reads through and writes to (R2c/T9).
-    pub layer: Uuid,
+    /// The pending version whose state layer the run reads through and writes to (R2c/T9), with
+    /// the author the run started for — every state operation re-checks both (issue #84).
+    pub layer: crate::model::DraftLayer,
     pub instances: BTreeMap<Slug, DraftInstance>,
     pub endpoints: BTreeMap<Slug, DraftEndpoint>,
     pub commands: BTreeMap<Slug, DraftCommand>,

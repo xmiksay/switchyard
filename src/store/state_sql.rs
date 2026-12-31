@@ -48,7 +48,7 @@ pub(super) fn address(p: StatePartition, namespace: &str, key: &str) -> Vec<sea_
         p.scope.owner_id().into(),
         namespace.into(),
         key.into(),
-        p.layer.into(),
+        p.layer_id().into(),
     ]
 }
 
@@ -136,7 +136,7 @@ pub(super) async fn own_keys<C: ConnectionTrait>(
                 "SELECT count(*) AS n FROM state_entries WHERE owner_id IS NOT DISTINCT FROM $1 \
                  AND layer IS NOT DISTINCT FROM $2 AND mode <> 'tombstone' AND {LIVE}"
             ),
-            vec![p.scope.owner_id().into(), p.layer.into()],
+            vec![p.scope.owner_id().into(), p.layer_id().into()],
         ))
         .await
         .map_err(db_err(ctx))?;

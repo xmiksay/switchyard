@@ -141,7 +141,7 @@ impl Executor {
         let state_read =
             match command_state::read(&self.stores.state(), part, &command.def.state).await {
                 Ok(r) => r,
-                Err(message) => return refused("state", RunOutcome::Error, &message),
+                Err((kind, message)) => return refused(kind, RunOutcome::Error, &message),
             };
         // Recorded by name only (`runtime::run_inputs::STATE`): state may hold a token.
         let state_vars: BTreeSet<String> = state_read.env.keys().cloned().collect();
@@ -310,6 +310,14 @@ impl Executor {
                 body,
                 "state_key_limit",
                 "the state key limit (SY_STATE_MAX_KEYS) was reached; nothing was written".into(),
+            ),
+            Err(crate::store::StoreError::NotFound) => fail(
+                body,
+                crate::model::DRAFT_LAYER_GONE,
+                format!(
+                    "{}; nothing was written",
+                    crate::model::DRAFT_LAYER_GONE_MESSAGE
+                ),
             ),
             Err(e) => fail(body, "state_unavailable", e.to_string()),
         }

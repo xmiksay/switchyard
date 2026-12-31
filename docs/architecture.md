@@ -311,8 +311,17 @@ also counts against the run's `max_calls`. State is data, not a definition — n
 a pack. A **draft layer** (`layer`, a pending version id, 2c) lets a
 draft run read through to the space's state while its writes and deletions (`tombstone` rows) stay
 in the layer, across runs of the same version, until the version is decided — or until another
-editor takes the draft over (#84): `VersionStore::update_pending` locks the version row and
-empties the layer when the author changes, in the propose transaction.
+editor takes the draft over (#84): `VersionStore::update_pending` updates (so locks) the version
+row and then empties the layer when the author changes, in the propose transaction. A layered
+`StatePartition` carries a `DraftLayer` — the version and the author the operation was
+authorized for (a draft run's `DraftPlanInfo::layer`, fixed when it starts) — and every read and
+write of it (`StateStore::get`/`compare`/`list`/`row` through `read_one`/`read_all`, every
+write, `apply_batch`) first runs `state_layers::layer_alive`: `FOR SHARE` on the version row,
+still `pending` and still that author, else `StoreError::NotFound` — a script sees
+`draft_layer_gone`, a draft command's `$SY_STATE` fails `draft_layer_gone` and writes nothing.
+Lock order: that row lock, then the per-scope advisory lock, then the entries; a decision or a
+takeover locks the row by its `UPDATE` (`FOR NO KEY UPDATE`, compatible with the entries'
+foreign-key `FOR KEY SHARE`) before deleting the entries and never takes the advisory lock.
 
 **People browse and edit state** (issue #81) through `/api/state` and the control plane's
 `state.list|get|set|ttl|delete` (`server::api::script_state`, `script_state_views`, `script_state_args`,
@@ -326,7 +335,7 @@ entry's value is never returned. Each edit goes through the script path's locked
 `state_cas` loses to; a write that copies a read-through entry into a draft layer is a new key of
 the layer) and appends its audit row to **`state_changes`** (m0024) in the same
 transaction. An edit of a draft layer re-checks under the lock that its version is still pending
-and still has the author it was authorized against (`StateEdit::layer_author`;
+and still has the author it was authorized against (the partition's `DraftLayer`;
 `state_layers::layer_alive`, `FOR SHARE` on the `versions` row, so the decision's
 `VersionStore::close` or a new author's `update_pending` either waits for the edit and deletes
 the layer with it, or makes the edit see the version decided or taken over and answer `404`); a person's delete of a key the layer does not see

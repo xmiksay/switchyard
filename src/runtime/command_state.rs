@@ -10,8 +10,10 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::model::setup::{split_state_key, state_var};
-use crate::model::{StateDecl, StateMode, StatePartition};
-use crate::store::{BatchWrite, StateStore};
+use crate::model::{
+    DRAFT_LAYER_GONE, DRAFT_LAYER_GONE_MESSAGE, StateDecl, StateMode, StatePartition,
+};
+use crate::store::{BatchWrite, StateStore, StoreError};
 
 /// What the run read: the variables for the lease and the versions (0: absent).
 #[derive(Debug, Default)]
@@ -20,25 +22,29 @@ pub(crate) struct StateRead {
     pub versions: BTreeMap<String, i64>,
 }
 
+/// The `read` keys' values; a refusal is `(error kind, message)` — `draft_layer_gone` when a
+/// draft run's layer was decided or taken over before the job left (issue #84), else `state`.
 pub(crate) async fn read(
     store: &StateStore,
     part: StatePartition,
     decl: &StateDecl,
-) -> Result<StateRead, String> {
+) -> Result<StateRead, (&'static str, String)> {
     let mut out = StateRead::default();
     for full in &decl.read {
-        let (ns, key) = split_state_key(full).ok_or_else(|| format!("bad state key {full:?}"))?;
-        let entry = store
-            .get(part, ns, key)
-            .await
-            .map_err(|e| format!("reading state {full:?}: {e}"))?;
+        let (ns, key) =
+            split_state_key(full).ok_or_else(|| ("state", format!("bad state key {full:?}")))?;
+        let entry = store.get(part, ns, key).await.map_err(|e| match e {
+            StoreError::NotFound => (DRAFT_LAYER_GONE, DRAFT_LAYER_GONE_MESSAGE.to_owned()),
+            e => ("state", format!("reading state {full:?}: {e}")),
+        })?;
         match entry {
             None => {
                 out.versions.insert(full.clone(), 0);
             }
             Some(e) if e.mode == StateMode::Hash => {
-                return Err(format!(
-                    "state {full:?} is a hash entry, which cannot be read"
+                return Err((
+                    "state",
+                    format!("state {full:?} is a hash entry, which cannot be read"),
                 ));
             }
             Some(e) => {

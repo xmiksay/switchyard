@@ -18,7 +18,10 @@
 //! writing a `tombstone` there — so unapproved code never overwrites state approved runs read.
 //! The key limit counts the layer's own keys (a write that copies a read-through entry into the
 //! layer creates one); the per-scope lock covers its writes too. The layer dies with its
-//! version's decision (`VersionStore::close`).
+//! version's decision (`VersionStore::close`) and is emptied when another author takes the draft
+//! over (`VersionStore::update_pending`, issue #84); every read and write of a layer re-checks,
+//! under the version row's lock, that it is still pending and its author's
+//! (`state_layers::layer_alive`) — refused [`StoreError::NotFound`] otherwise.
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 
@@ -52,14 +55,12 @@ impl StateStore {
         namespace: &str,
         key: &str,
     ) -> Result<Option<StateEntry>, StoreError> {
-        let row = self
-            .db
-            .query_one(stmt(
-                &format!("SELECT mode, value, version {EFFECTIVE}"),
-                address(part.into(), namespace, key),
-            ))
-            .await
-            .map_err(db_err("state::get"))?;
+        let part = part.into();
+        let query = stmt(
+            &format!("SELECT mode, value, version {EFFECTIVE}"),
+            address(part, namespace, key),
+        );
+        let row = self.read_one(part, query, "state::get").await?;
         Ok(row.map(|r| entry_from_row(&r)).transpose()?.flatten())
     }
 
@@ -129,9 +130,8 @@ impl StateStore {
     }
 
     /// [`Self::delete`], recording a person's deletion of a live entry in the same transaction.
-    /// A person (`audit`) deletes from a draft layer only a live key, and only while the layer's
-    /// version is pending ([`StoreError::NotFound`] otherwise); a script's tombstone is written
-    /// either way. `expected` (a person's compare-and-delete) is checked under the lock.
+    /// A person (`audit`) deletes from a draft layer only a live key; a script's tombstone is
+    /// written either way — both only while the layer is its author's (`layer_alive`). `expected` (a person's compare-and-delete) is checked under the lock.
     pub(super) async fn delete_with(
         &self,
         part: StatePartition,
@@ -142,10 +142,8 @@ impl StateStore {
     ) -> Result<StateDeleteOutcome, StoreError> {
         let ctx = "state::delete";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        layer_alive(&txn, part, ctx).await?;
         lock_owner(&txn, part.scope, ctx).await?;
-        if let Some(a) = audit {
-            layer_alive(&txn, part, a.layer_author, ctx).await?;
-        }
         if let Some(e) = expected {
             let (version, live) = version_of(&txn, part, namespace, key).await?;
             // A missing key is `Missing` whatever the guard says: nothing to compare against.
@@ -223,14 +221,12 @@ impl StateStore {
         key: &str,
         candidate: &str,
     ) -> Result<StateCompareOutcome, StoreError> {
-        let row = self
-            .db
-            .query_one(stmt(
-                &format!("SELECT mode, hash {EFFECTIVE}"),
-                address(part.into(), namespace, key),
-            ))
-            .await
-            .map_err(db_err("state::compare"))?;
+        let part = part.into();
+        let query = stmt(
+            &format!("SELECT mode, hash {EFFECTIVE}"),
+            address(part, namespace, key),
+        );
+        let row = self.read_one(part, query, "state::compare").await?;
         let Some(row) = row else {
             return Ok(StateCompareOutcome::Missing);
         };
@@ -287,8 +283,11 @@ impl StateStore {
             StateWrite::Value(v) => (Some(v), None),
             StateWrite::Hash(plain) => {
                 // A `cas` that has already lost its race must not pay for a KDF. This unlocked
-                // pre-read only short-circuits; the guard is re-checked under the lock below.
-                if let Guard::Expect(_) = guard {
+                // pre-read only short-circuits; the guard is re-checked under the lock below. Not
+                // in a layer, whose entries are read only after `layer_alive` (issue #84).
+                if let Guard::Expect(_) = guard
+                    && owner.layer.is_none()
+                {
                     let (old_version, live) = version_of(&self.db, owner, namespace, key).await?;
                     if !guard.allows(old_version, live) {
                         return Ok(StateWriteOutcome::VersionMismatch);
@@ -303,10 +302,8 @@ impl StateStore {
 
         let ctx = "state::write";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
+        layer_alive(&txn, owner, ctx).await?;
         lock_owner(&txn, owner.scope, ctx).await?;
-        if let Some(a) = audit {
-            layer_alive(&txn, owner, a.layer_author, ctx).await?;
-        }
 
         let row = super::state_batch::write_in(
             &txn,

@@ -173,17 +173,20 @@ impl<C: Conn> VersionStore<C> {
     /// Its id is also its draft state layer's (design §5), so a new author would inherit what
     /// the previous author's draft runs stored — possibly fetched with their delegated
     /// credentials (issue #84). When the author changes, the layer is emptied in the same
-    /// transaction. The row is locked first (`FOR UPDATE`): a person's `/api/state` edit of the
-    /// layer holds it `FOR SHARE` (`state_layers::layer_alive`), so an edit that got there first
-    /// commits before the layer is emptied, and one that comes later re-reads the new author and
-    /// is refused.
+    /// transaction, after the row's `UPDATE`: that takes the row's `FOR NO KEY UPDATE` lock,
+    /// which waits for every reader and writer of the layer holding it `FOR SHARE`
+    /// (`state_layers::layer_alive`) — so what they wrote is committed and deleted here — and
+    /// makes every later one wait for this transaction, re-read the new author and be refused.
+    /// The previous author is read without a lock: the caller holds the drafts lock
+    /// (`VersionStore::lock`), under which every author is written (a deleted user's
+    /// `ON DELETE SET NULL` aside, which only ever makes the layer's runs refused).
     pub(crate) async fn update_pending(&self, rec: &VersionRecord) -> Result<(), StoreError> {
         let ctx = "version::update_pending";
         let previous = self
             .db
             .query_one(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
-                "SELECT author_id FROM versions WHERE id = $1 FOR UPDATE",
+                "SELECT author_id FROM versions WHERE id = $1",
                 [rec.id.into()],
             ))
             .await
@@ -191,9 +194,6 @@ impl<C: Conn> VersionStore<C> {
             .ok_or(StoreError::NotFound)?
             .try_get::<Option<Uuid>>("", "author_id")
             .map_err(db_err(ctx))?;
-        if previous != rec.author {
-            self.drop_layer(rec.id, ctx).await?;
-        }
         versions::ActiveModel {
             id: Set(rec.id),
             deleted: Set(rec.deleted),
@@ -206,19 +206,35 @@ impl<C: Conn> VersionStore<C> {
         }
         .update(&self.db)
         .await
-        .map_err(db_err("version::update_pending"))?;
+        .map_err(db_err(ctx))?;
+        if previous != rec.author {
+            self.drop_layers(&[rec.id], ctx).await?;
+        }
         self.replace_pins(rec).await
     }
 
-    /// Deletes the draft state layer of version `id` — every entry and tombstone draft runs and
-    /// people wrote there. Not audited in `state_changes`, which records a person's edit of one
-    /// entry; the layer goes as a whole, as it does with its version's decision.
-    pub(super) async fn drop_layer(&self, id: Uuid, ctx: &'static str) -> Result<(), StoreError> {
+    /// Deletes the draft state layers of versions `ids` — every entry and tombstone draft runs
+    /// and people wrote there. Not audited in `state_changes`, which records a person's edit of
+    /// one entry; a layer goes as a whole, as it does with its version's decision. The caller has
+    /// updated (so locked) each version row first (`state_layers::layer_alive` on lock order).
+    pub(super) async fn drop_layers(
+        &self,
+        ids: &[Uuid],
+        ctx: &'static str,
+    ) -> Result<(), StoreError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        // One statement for the whole set; `IN` with a placeholder per id (no array binding).
+        let marks: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
         self.db
             .execute(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
-                "DELETE FROM state_entries WHERE layer = $1",
-                [id.into()],
+                format!(
+                    "DELETE FROM state_entries WHERE layer IN ({})",
+                    marks.join(", ")
+                ),
+                ids.iter().map(|id| (*id).into()),
             ))
             .await
             .map_err(db_err(ctx))?;

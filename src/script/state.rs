@@ -12,7 +12,8 @@
 //!   because the KDF is far more expensive than the call it rides on. A wall-clock
 //!   deadline already in the past terminates the script instead of answering.
 //! - **Errors** are the same tagged `{kind, message}` object `api()` uses, so a script handles
-//!   both with one idiom.
+//!   both with one idiom. A draft run whose draft was decided or taken over by another author
+//!   since it started gets `draft_layer_gone` for every further state operation (issue #84).
 
 use crate::model::Scope;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -41,8 +42,8 @@ pub struct StateAccess {
     pub store: StateStore,
     pub scope: Scope,
     /// A draft run's state layer (roadmap 2c): reads fall through to `scope`'s state, writes and
-    /// deletions stay in the layer.
-    pub layer: Option<uuid::Uuid>,
+    /// deletions stay in the layer — while the layer is still its author's (issue #84).
+    pub layer: Option<crate::model::DraftLayer>,
     pub limits: StateLimits,
 }
 
@@ -219,6 +220,13 @@ impl<'a> StateHost<'a> {
 }
 
 fn internal(e: crate::store::StoreError) -> Value {
+    // Only a draft run's layer answers `NotFound`: decided or taken over since it started.
+    if matches!(e, crate::store::StoreError::NotFound) {
+        return refusal(
+            crate::model::DRAFT_LAYER_GONE,
+            crate::model::DRAFT_LAYER_GONE_MESSAGE,
+        );
+    }
     // The store already logged the underlying error; the script sees only that it failed.
     tracing::warn!(error = %e, "script state operation failed");
     refusal("internal", "state store operation failed")
