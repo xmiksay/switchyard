@@ -54,7 +54,9 @@ pub struct WriteOpts {
     pub mode: StateMode,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// A script's or a person's state operation. Its `Debug` is hand-written: a `hash`-mode value and
+/// a `state_compare` candidate are plaintext secrets, so no value is ever printed.
+#[derive(Clone, PartialEq)]
 pub enum StateOp {
     Get {
         ns: String,
@@ -82,6 +84,51 @@ pub enum StateOp {
         value: Value,
         opts: WriteOpts,
     },
+}
+
+impl std::fmt::Debug for StateOp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const HIDDEN: &str = "***";
+        match self {
+            Self::Get { ns, key } => f
+                .debug_struct("Get")
+                .field("ns", ns)
+                .field("key", key)
+                .finish(),
+            Self::Delete { ns, key } => f
+                .debug_struct("Delete")
+                .field("ns", ns)
+                .field("key", key)
+                .finish(),
+            Self::Set { ns, key, opts, .. } => f
+                .debug_struct("Set")
+                .field("ns", ns)
+                .field("key", key)
+                .field("value", &HIDDEN)
+                .field("opts", opts)
+                .finish(),
+            Self::Compare { ns, key, .. } => f
+                .debug_struct("Compare")
+                .field("ns", ns)
+                .field("key", key)
+                .field("candidate", &HIDDEN)
+                .finish(),
+            Self::Cas {
+                ns,
+                key,
+                expected,
+                opts,
+                ..
+            } => f
+                .debug_struct("Cas")
+                .field("ns", ns)
+                .field("key", key)
+                .field("expected", expected)
+                .field("value", &HIDDEN)
+                .field("opts", opts)
+                .finish(),
+        }
+    }
 }
 
 pub struct StateCall {
@@ -325,7 +372,7 @@ pub fn ttl_in_range(ttl_ms: i64) -> Result<(), String> {
 /// An `expected_version`'s range: `0` (absent) or a version.
 pub fn expected_in_range(expected: i64) -> Result<(), String> {
     if expected < 0 {
-        Err("expected_version must be 0 or a version".to_owned())
+        Err("expected_version must be 0 (only if absent) or a version".to_owned())
     } else {
         Ok(())
     }

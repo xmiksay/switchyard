@@ -13,7 +13,9 @@ use crate::model::{StateMode, StatePartition, StateTtl, StateWriteOutcome};
 
 use super::state::StateStore;
 use super::state_layers::layer_alive;
-use super::state_sql::{EFFECTIVE, Guard, TOMBSTONE, address, lock_owner, own_keys, version_of};
+use super::state_sql::{
+    EFFECTIVE, Guard, TOMBSTONE, address, lock_owner, own_keys, parse_mode, version_of,
+};
 use super::stmt;
 use super::{StoreError, db_err};
 
@@ -66,6 +68,10 @@ async fn seen(
     };
     let mode: String = r.try_get("", "mode").map_err(db_err(ctx))?;
     let live = mode != TOMBSTONE;
+    if live {
+        // A malformed mode fails here, as it did when the version was read through `version_of`.
+        parse_mode(&mode)?;
+    }
     let layer: Option<uuid::Uuid> = r.try_get("", "layer").map_err(db_err(ctx))?;
     Ok(Seen {
         version: if live {

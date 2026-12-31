@@ -168,6 +168,8 @@ describe("StateEntryView", () => {
 
   it("shows, edits and sends an integer beyond 2^53 exactly", async () => {
     const BIG = "12345678901234567891";
+    // Above 2^53 yet within u64, so the server keeps it exact too.
+    const NEXT = "9007199254740993";
     const json = (version: number, value: string) =>
       `{"expires_at":null,"inherited":false,"key":"cursor","mode":"value","namespace":"crm","partition":"space","updated_at":"2026-01-10T12:00:00Z","value":${value},"version":${version},"writable":true}`;
     const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => Promise.resolve(new Response(json(4, `{"id":${BIG}}`), { status: 200 })));
@@ -185,15 +187,15 @@ describe("StateEntryView", () => {
 
       await w.findAll("button").find((b) => b.text() === "edit value")!.trigger("click");
       expect((w.find("textarea").element as HTMLTextAreaElement).value).toBe(`{\n  "id": ${BIG}\n}`);
-      fetch.mockResolvedValueOnce(new Response(json(5, `{"id":${BIG}1}`), { status: 200 }));
-      await w.find("textarea").setValue(`{"id": ${BIG}1}`);
+      fetch.mockResolvedValueOnce(new Response(json(5, `{"id":${NEXT}}`), { status: 200 }));
+      await w.find("textarea").setValue(`{"id": ${NEXT}}`);
       await w.find("textarea").element.closest("form")!.dispatchEvent(new Event("submit"));
       await flushPromises();
       const [url, init] = fetch.mock.calls[1]!;
       expect(url).toBe("/api/state/entry?partition=space&namespace=crm&key=cursor");
       expect(init.method).toBe("PUT");
-      expect(init.body).toBe(`{"value":{"id": ${BIG}1},"expected_version":4}`);
-      expect(w.find("[data-test=exact-value]").text()).toContain(`${BIG}1`);
+      expect(init.body).toBe(`{"value":{"id": ${NEXT}},"expected_version":4}`);
+      expect(w.find("[data-test=exact-value]").text()).toContain(NEXT);
     } finally {
       vi.unstubAllGlobals();
     }

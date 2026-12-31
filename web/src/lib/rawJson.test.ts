@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasUnsafeInteger, jsonMember, prettyJsonSource } from "./rawJson";
+import { hasUnsafeInteger, integerBeyond64, jsonMember, prettyJsonSource } from "./rawJson";
 
 const BIG = "12345678901234567891";
 
@@ -25,5 +25,11 @@ describe("raw JSON", () => {
     expect(hasUnsafeInteger(`{"id":${BIG}}`)).toBe(true);
     expect(hasUnsafeInteger("[-9007199254740993]")).toBe(true);
     expect(hasUnsafeInteger(`{"id":9007199254740991,"f":1e300,"s":"${BIG}"}`)).toBe(false);
+  });
+
+  it("finds integers outside i64..=u64", () => {
+    expect(integerBeyond64(`[${BIG},18446744073709551615,-9223372036854775808,1e30,"${BIG}0"]`)).toBeUndefined();
+    expect(integerBeyond64('{"a":1,"b":18446744073709551616}')).toBe("18446744073709551616");
+    expect(integerBeyond64("-9223372036854775809")).toBe("-9223372036854775809");
   });
 });

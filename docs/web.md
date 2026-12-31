@@ -279,6 +279,11 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `expected_version` = the version the page loaded; a `409` shows "changed meanwhile — reload"
   instead of the server's text and keeps the entry shown, and reload resets the forms. "add key"
   (`StateNewKeyForm`) sends `expected_version: 0`, so an existing key is refused, not overwritten.
+  Valid JSON is sent as typed (`value_json`, so `8.0` stays a float); YAML as its parsed value. An
+  integer beyond 2^53 (a script's `u64` id) is shown and edited as exact JSON text — read with its source
+  (`api.withSource` in `api/client.ts`, cut and indented by `lib/rawJson`) and sent back verbatim
+  (`RawJson`), never a JS `number` — while YAML holding one, or JSON outside `i64..=u64`, is refused
+  (`lib/state::valueContent`). A TTL that rounds below 1 ms is refused "at least 1 millisecond".
 - **A write body is built field by field where the server refuses unknown fields**
   (`deny_unknown_fields`: instances, authorizations, external apps, variables, plugin apply): a
   form never spreads a fetched view (with its `slug`, `scope`, `tags`, `broken`, …) into the body —

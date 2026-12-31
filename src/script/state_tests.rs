@@ -168,3 +168,38 @@ fn a_gone_draft_layer_is_its_own_refusal_and_other_store_errors_stay_internal() 
     assert_eq!(kind(internal(StoreError::NotFound)), "internal");
     assert_eq!(kind(internal(StoreError::Db)), "internal");
 }
+
+#[test]
+fn debug_never_prints_a_value_or_candidate() {
+    let secret = "hunter2-plaintext";
+    let hash = WriteOpts {
+        ttl_ms: Some(1000),
+        mode: StateMode::Hash,
+    };
+    let ops = [
+        StateOp::Set {
+            ns: "ns".into(),
+            key: "k".into(),
+            value: json!(secret),
+            opts: hash.clone(),
+        },
+        StateOp::Cas {
+            ns: "ns".into(),
+            key: "k".into(),
+            expected: 7,
+            value: json!({ "nested": secret }),
+            opts: hash,
+        },
+        StateOp::Compare {
+            ns: "ns".into(),
+            key: "k".into(),
+            candidate: secret.into(),
+        },
+    ];
+    for op in &ops {
+        let shown = format!("{op:?} {op:#?}");
+        assert!(!shown.contains(secret), "{shown}");
+        assert!(shown.contains("***") && shown.contains("\"k\""), "{shown}");
+    }
+    assert!(format!("{:?}", ops[1]).contains("expected: 7"));
+}

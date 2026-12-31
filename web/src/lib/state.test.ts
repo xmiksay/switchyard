@@ -101,4 +101,17 @@ describe("state helpers", () => {
     expect(valueContent("1e999")).toHaveProperty("error");
     expect(valueContent("")).toHaveProperty("error");
   });
+
+  it("refuses integers the server or YAML would not keep exact", () => {
+    const BIG = "12345678901234567891";
+    expect(valueContent("18446744073709551615")).toEqual({ value_json: "18446744073709551615" });
+    expect(valueContent("-9223372036854775808")).toEqual({ value_json: "-9223372036854775808" });
+    expect(valueContent('{"id": 18446744073709551616}')).toEqual({
+      error: "value: 18446744073709551616 is outside the 64-bit integer range and would not be stored exactly",
+    });
+    expect(valueContent("[-9223372036854775809]")).toHaveProperty("error");
+    expect(valueContent(`id: ${BIG}`)).toEqual({ error: "value: an integer beyond 2^53 would be rounded in YAML; enter the value as JSON" });
+    expect(valueContent(`id: "${BIG}"`)).toEqual({ value: { id: BIG } });
+    expect(valueContent("ids:\n  - 9007199254740991")).toEqual({ value: { ids: [9007199254740991] } });
+  });
 });

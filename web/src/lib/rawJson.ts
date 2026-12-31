@@ -96,3 +96,15 @@ export function hasUnsafeInteger(src: string): boolean {
     return /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
   });
 }
+
+const I64_MIN = -(2n ** 63n);
+const U64_MAX = 2n ** 64n - 1n;
+
+/** The first integer in `src` outside `i64..=u64`, which the server could keep only as a float. */
+export function integerBeyond64(src: string): string | undefined {
+  for (const tok of tokens(src)) {
+    const text = src.slice(tok.start, tok.end);
+    if (/^-?\d+$/.test(text) && (BigInt(text) < I64_MIN || BigInt(text) > U64_MAX)) return text;
+  }
+  return undefined;
+}

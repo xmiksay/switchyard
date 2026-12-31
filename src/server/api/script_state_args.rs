@@ -117,10 +117,7 @@ pub(crate) enum Guarded {
 pub(crate) fn check_expected(expected: Option<i64>, op: Guarded) -> Result<(), String> {
     match (expected, op) {
         (None, _) => Ok(()),
-        (Some(v), Guarded::Set) if v >= 0 => Ok(()),
-        (Some(_), Guarded::Set) => {
-            Err("expected_version must be 0 (only if absent) or a version".into())
-        }
+        (Some(v), Guarded::Set) => crate::script::state::expected_in_range(v),
         (Some(v), Guarded::Existing) if v >= 1 => Ok(()),
         (Some(_), Guarded::Existing) => Err(
             "expected_version must be the entry's version (≥ 1); 0 (only if absent) is for a set"

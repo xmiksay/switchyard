@@ -2,7 +2,8 @@
 // control is a convenience, never a control.
 import { ApiError } from "@/api";
 import type { MeView, StateAddr, StateEntry, StatePartitionView } from "@/api";
-import { hasUnsafeInteger, prettyJsonSource } from "./rawJson";
+import { parse } from "yaml";
+import { hasUnsafeInteger, integerBeyond64, prettyJsonSource } from "./rawJson";
 import { formatStructured, parseStructured, structuredError } from "./structured";
 
 /** The server's TTL ceiling (`script::state::MAX_TTL_MS`, 100 years). */
@@ -131,14 +132,29 @@ export function valueEditText(e: StateEntry): string {
   return exactValueText(e) ?? formatStructured(e.value ?? null);
 }
 
-/** What a value editor sends: JSON text verbatim (nothing rounded), YAML as its parsed value. */
+/** Whether a parsed YAML value (integers as bigint) holds one a JS number would round. */
+function hasUnsafeBigInt(v: unknown): boolean {
+  if (typeof v === "bigint") return !Number.isSafeInteger(Number(v));
+  if (Array.isArray(v)) return v.some(hasUnsafeBigInt);
+  return typeof v === "object" && v !== null && Object.values(v).some(hasUnsafeBigInt);
+}
+
+/** What a value editor sends: JSON text verbatim (nothing rounded), YAML as its parsed value. An
+ * integer the server cannot keep exact (outside i64..=u64), or one YAML would round (beyond 2^53),
+ * is refused rather than silently changed. */
 export function valueContent(text: string): { value_json: string } | { value: unknown } | { error: string } {
   const parsed = parseStructured(text);
   if ("error" in parsed) return { error: structuredError("value", parsed.error) };
   try {
     JSON.parse(text);
-    return { value_json: text.trim() };
   } catch {
+    // Valid YAML (parsed above), so this parse succeeds; it only re-reads integers exactly.
+    if (hasUnsafeBigInt(parse(text, { schema: "core", intAsBigInt: true })))
+      return { error: "value: an integer beyond 2^53 would be rounded in YAML; enter the value as JSON" };
     return { value: parsed.value };
   }
+  const beyond = integerBeyond64(text);
+  if (beyond !== undefined)
+    return { error: `value: ${beyond} is outside the 64-bit integer range and would not be stored exactly` };
+  return { value_json: text.trim() };
 }
