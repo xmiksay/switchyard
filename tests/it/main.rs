@@ -177,6 +177,7 @@ mod state_api;
 mod state_api_edits;
 mod state_api_layers;
 mod state_layer;
+mod state_layer_author;
 mod state_mcp;
 mod state_store;
 mod state_strict;

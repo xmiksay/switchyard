@@ -169,7 +169,31 @@ impl<C: Conn> VersionStore<C> {
     }
 
     /// Rewrites a pending version's content, hash, author and pins in place (its id stays).
+    ///
+    /// Its id is also its draft state layer's (design §5), so a new author would inherit what
+    /// the previous author's draft runs stored — possibly fetched with their delegated
+    /// credentials (issue #84). When the author changes, the layer is emptied in the same
+    /// transaction. The row is locked first (`FOR UPDATE`): a person's `/api/state` edit of the
+    /// layer holds it `FOR SHARE` (`state_layers::layer_alive`), so an edit that got there first
+    /// commits before the layer is emptied, and one that comes later re-reads the new author and
+    /// is refused.
     pub(crate) async fn update_pending(&self, rec: &VersionRecord) -> Result<(), StoreError> {
+        let ctx = "version::update_pending";
+        let previous = self
+            .db
+            .query_one(Statement::from_sql_and_values(
+                self.db.get_database_backend(),
+                "SELECT author_id FROM versions WHERE id = $1 FOR UPDATE",
+                [rec.id.into()],
+            ))
+            .await
+            .map_err(db_err(ctx))?
+            .ok_or(StoreError::NotFound)?
+            .try_get::<Option<Uuid>>("", "author_id")
+            .map_err(db_err(ctx))?;
+        if previous != rec.author {
+            self.drop_layer(rec.id, ctx).await?;
+        }
         versions::ActiveModel {
             id: Set(rec.id),
             deleted: Set(rec.deleted),
@@ -184,6 +208,21 @@ impl<C: Conn> VersionStore<C> {
         .await
         .map_err(db_err("version::update_pending"))?;
         self.replace_pins(rec).await
+    }
+
+    /// Deletes the draft state layer of version `id` — every entry and tombstone draft runs and
+    /// people wrote there. Not audited in `state_changes`, which records a person's edit of one
+    /// entry; the layer goes as a whole, as it does with its version's decision.
+    pub(super) async fn drop_layer(&self, id: Uuid, ctx: &'static str) -> Result<(), StoreError> {
+        self.db
+            .execute(Statement::from_sql_and_values(
+                self.db.get_database_backend(),
+                "DELETE FROM state_entries WHERE layer = $1",
+                [id.into()],
+            ))
+            .await
+            .map_err(db_err(ctx))?;
+        Ok(())
     }
 
     /// Removes a pending version of an object that was never approved (its draft is withdrawn).

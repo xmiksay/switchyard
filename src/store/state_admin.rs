@@ -5,7 +5,9 @@
 //! one fails) hold alike. Every edit writes its audit row (`state_changes`, m0024) in the write's
 //! own transaction: who, the partition, namespace, key, operation, mode and new version — never
 //! the value. An edit of a draft layer re-checks, under the lock, that its version is still
-//! pending (`state_layers::layer_alive`): a layer decided meanwhile is [`StoreError::NotFound`].
+//! pending and still has the author the edit was authorized against
+//! (`state_layers::layer_alive`): a layer decided or taken over meanwhile is
+//! [`StoreError::NotFound`].
 
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, TransactionTrait};
@@ -30,6 +32,8 @@ use super::{StoreError, db_err};
 pub(super) struct Audit {
     pub actor: Option<Uuid>,
     pub op: StateChangeOp,
+    /// A draft layer's author as authorized ([`StateEdit::layer_author`]).
+    pub layer_author: Option<Uuid>,
 }
 
 /// The entry a person edits: who they are and where it lives.
@@ -40,6 +44,10 @@ pub struct StateEdit<'a> {
     pub part: StatePartition,
     pub namespace: &'a str,
     pub key: &'a str,
+    /// In a draft layer: the author of its pending version the edit was authorized against
+    /// (`None`: a CLI-authored draft). Re-checked under the write's lock, so a draft that
+    /// changed hands meanwhile refuses the edit (issue #84). Ignored outside a layer.
+    pub layer_author: Option<Uuid>,
 }
 
 impl StateEdit<'_> {
@@ -47,6 +55,7 @@ impl StateEdit<'_> {
         Some(Audit {
             actor: self.actor,
             op,
+            layer_author: self.layer_author,
         })
     }
 }
@@ -226,7 +235,7 @@ impl StateStore {
         let part = at.part;
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, part.scope, ctx).await?;
-        layer_alive(&txn, part, ctx).await?;
+        layer_alive(&txn, part, at.layer_author, ctx).await?;
         let Some(r) = txn
             .query_one(stmt(
                 &format!("SELECT mode, value, hash, version {EFFECTIVE}"),

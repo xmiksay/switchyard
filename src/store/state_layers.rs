@@ -14,15 +14,18 @@ use super::state::StateStore;
 use super::state_sql::{LIVE, stmt};
 use super::{StoreError, db_err, parse_slug};
 
-/// A person's edit of a draft layer goes on only while its version is pending, checked inside
-/// the edit's transaction. `FOR SHARE` holds the version row until the edit commits, so the
-/// decision's `UPDATE versions` (`VersionStore::close`) waits for it and then deletes the layer
-/// with the edit in it; a decision that updated the row first makes this wait, re-read the row
-/// as no longer pending and refuse ([`StoreError::NotFound`]) — the edit never outlives its
-/// layer. The scope's partition (no layer) always exists.
+/// A person's edit of a draft layer goes on only while its version is pending and still has the
+/// author the edit was authorized against (`author`, issue #84), checked inside the edit's
+/// transaction. `FOR SHARE` holds the version row until the edit commits, so a decision's
+/// `UPDATE versions` (`VersionStore::close`) or a new author's edit of the draft
+/// (`VersionStore::update_pending`) waits for it and then deletes the layer with the edit in it;
+/// one that updated the row first makes this wait, re-read the row as no longer pending or
+/// another's and refuse ([`StoreError::NotFound`]) — the edit never outlives its layer or lands
+/// in someone else's. The scope's partition (no layer) always exists.
 pub(super) async fn layer_alive(
     txn: &DatabaseTransaction,
     part: StatePartition,
+    author: Option<Uuid>,
     ctx: &'static str,
 ) -> Result<(), StoreError> {
     let Some(layer) = part.layer else {
@@ -30,8 +33,10 @@ pub(super) async fn layer_alive(
     };
     let row = txn
         .query_one(stmt(
-            "SELECT 1 AS one FROM versions WHERE id = $1 AND status = 'pending' FOR SHARE",
-            vec![layer.into()],
+            "SELECT 1 AS one FROM versions \
+             WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2 \
+             FOR SHARE",
+            vec![layer.into(), author.into()],
         ))
         .await
         .map_err(db_err(ctx))?;

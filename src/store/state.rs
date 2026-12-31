@@ -143,8 +143,8 @@ impl StateStore {
         let ctx = "state::delete";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, part.scope, ctx).await?;
-        if audit.is_some() {
-            layer_alive(&txn, part, ctx).await?;
+        if let Some(a) = audit {
+            layer_alive(&txn, part, a.layer_author, ctx).await?;
         }
         if let Some(e) = expected {
             let (version, live) = version_of(&txn, part, namespace, key).await?;
@@ -304,8 +304,8 @@ impl StateStore {
         let ctx = "state::write";
         let txn = self.db.begin().await.map_err(db_err(ctx))?;
         lock_owner(&txn, owner.scope, ctx).await?;
-        if audit.is_some() {
-            layer_alive(&txn, owner, ctx).await?;
+        if let Some(a) = audit {
+            layer_alive(&txn, owner, a.layer_author, ctx).await?;
         }
 
         let row = super::state_batch::write_in(

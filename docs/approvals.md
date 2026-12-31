@@ -128,6 +128,15 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
 - **Stav draft běhu (O1):** vrstva draftu klíčovaná id čekající verze (design §5). Čtení
   propadá do ostrého stavu, zápisy a mazání (tombstone) zůstávají ve vrstvě napříč běhy
   téže verze; vrstva zanikne rozhodnutím o verzi. Limit klíčů platí zvlášť pro vrstvu.
+  **Změna autora vrstvu vyprázdní (#84):** čekající verze se upravuje na místě (id = vrstva
+  zůstává) a autorem je poslední editor; převezme-li draft jiný editor, vrstva se smaže v téže
+  transakci návrhu (`VersionStore::update_pending`), dřív než ji nový autor může číst — jinak by
+  četl, co uložily draft běhy předchozího autora (třeba stažené jeho delegovanými credentials).
+  Nový autor začíná s prázdnou vrstvou (čtení dál propadá do ostrého stavu); autor, který
+  upravuje vlastní draft, i kaskádové přepnutí pinů (autor zůstává) vrstvu ponechají. Smazání
+  se nezapisuje do `state_changes` (ten audituje úpravy jednotlivých položek člověkem), stejně
+  jako zánik vrstvy rozhodnutím. Úprava vrstvy přes `/api/state` znovu ověří autora pod zámkem
+  své transakce; převzatý draft ji odmítne (`404`).
 - Run nese `draft`, id verzí, na kterých běžel, a vrstvu stavu.
 
 ## Rozhodnutí 2d

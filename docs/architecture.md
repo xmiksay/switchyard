@@ -310,7 +310,9 @@ retention sweep (`server::retention`). Limits: `SY_STATE_MAX_VALUE_BYTES` (64 Ki
 also counts against the run's `max_calls`. State is data, not a definition — not versioned, not in
 a pack. A **draft layer** (`layer`, a pending version id, 2c) lets a
 draft run read through to the space's state while its writes and deletions (`tombstone` rows) stay
-in the layer, across runs of the same version, until the version is decided.
+in the layer, across runs of the same version, until the version is decided — or until another
+editor takes the draft over (#84): `VersionStore::update_pending` locks the version row and
+empties the layer when the author changes, in the propose transaction.
 
 **People browse and edit state** (issue #81) through `/api/state` and the control plane's
 `state.list|get|set|ttl|delete` (`server::api::script_state`, `script_state_views`, `script_state_args`,
@@ -324,9 +326,10 @@ entry's value is never returned. Each edit goes through the script path's locked
 `state_cas` loses to; a write that copies a read-through entry into a draft layer is a new key of
 the layer) and appends its audit row to **`state_changes`** (m0024) in the same
 transaction. An edit of a draft layer re-checks under the lock that its version is still pending
-(`state_layers::layer_alive`, `FOR SHARE` on the `versions` row, so the decision's
-`VersionStore::close` either waits for the edit and deletes the layer with it, or makes the edit
-see the version decided and answer `404`); a person's delete of a key the layer does not see
+and still has the author it was authorized against (`StateEdit::layer_author`;
+`state_layers::layer_alive`, `FOR SHARE` on the `versions` row, so the decision's
+`VersionStore::close` or a new author's `update_pending` either waits for the edit and deletes
+the layer with it, or makes the edit see the version decided or taken over and answer `404`); a person's delete of a key the layer does not see
 writes no tombstone. `PUT` without `ttl_ms` keeps the expiry read under the same lock
 (`StateTtl::Keep`); `PATCH` (MCP `state.ttl`) requires `ttl_ms`; `expected_version` on `PUT`,
 `PATCH` and `DELETE` (a query parameter there) is checked under the lock (`409`). An entry answers with `writable`. The audit row:

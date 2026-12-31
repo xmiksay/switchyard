@@ -90,6 +90,7 @@ async fn a_decided_versions_layer_is_gone_for_reads_and_edits() -> Result<()> {
         part: gone,
         namespace: "ns",
         key: "k",
+        layer_author: Some(h.admin_id),
     };
     let state = h.stores.state();
     let set = state

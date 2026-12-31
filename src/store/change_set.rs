@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, Statement};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use uuid::Uuid;
 
 use crate::entity::{change_sets, versions};
@@ -68,14 +68,7 @@ impl<C: Conn> VersionStore<C> {
             .map_err(db_err("version::close"))?;
         // A draft's state layer dies with its version's decision (design §5).
         for layer in pending {
-            self.db
-                .execute(Statement::from_sql_and_values(
-                    self.db.get_database_backend(),
-                    "DELETE FROM state_entries WHERE layer = $1",
-                    [(*layer).into()],
-                ))
-                .await
-                .map_err(db_err("version::close"))?;
+            self.drop_layer(*layer, "version::close").await?;
         }
         Ok(id)
     }
