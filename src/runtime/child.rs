@@ -14,7 +14,7 @@ use crate::model::{Budgets, Scope, Slug};
 use crate::resolve::EndpointPlan;
 use crate::resolve::draft::DraftEndpoint;
 use crate::resolve::plan::PlannedTool;
-use crate::store::{RunChannel, RunOutcome};
+use crate::store::{RunChannel, RunOutcome, RunState};
 
 use super::registry::RunEvent;
 use super::run::{Body, RunLink, Started};
@@ -86,14 +86,16 @@ impl Executor {
         inner: &str,
     ) -> Body {
         let plan = &*spec.plan;
+        let refused = |kind: &str, outcome, message| Body {
+            kind: Some(kind.into()),
+            ..Body::error(outcome, message)
+        };
         let Some(nested) = plan.nested.get(endpoint) else {
-            return Body::error(
-                RunOutcome::Error,
-                format!(
-                    "nested endpoint {:?} is not on this plan",
-                    endpoint.as_str()
-                ),
+            let message = format!(
+                "nested endpoint {:?} is not on this plan",
+                endpoint.as_str()
             );
+            return refused("nested_endpoint_missing", RunOutcome::Error, message);
         };
         // Defence in depth: every entry point already filtered on the same gate.
         if !tool
@@ -101,10 +103,11 @@ impl Executor {
             .iter()
             .all(|e| crate::authz::owner_may_call(&spec.who, e))
         {
-            return Body::error(RunOutcome::Denied, format!("unknown tool {:?}", tool.name));
+            let message = format!("unknown tool {:?}", tool.name);
+            return refused("unknown_tool", RunOutcome::Denied, message);
         }
         if let Some(refusal) = draft_refusal(plan, endpoint) {
-            return Body::error(RunOutcome::Denied, refusal);
+            return refused("draft_call_denied", RunOutcome::Denied, refusal);
         }
         let child = ChildCall {
             plan: Arc::clone(nested),
@@ -117,14 +120,46 @@ impl Executor {
         match self.run_child(spec, started, link, child).await {
             Ok(r) => Body {
                 outcome: r.outcome.unwrap_or(RunOutcome::Error),
+                kind: Some(child_kind(&r).into()),
                 value: r.value,
                 error: r.error,
                 failure: r.failure,
                 ..Body::default()
             },
-            Err(e) => Body::error(RunOutcome::Error, e.to_string()),
+            Err(e) => refused("nested_start_failed", RunOutcome::Error, e.to_string()),
         }
     }
+}
+
+/// The kind of a nested tool's failure, for its parent's run-level entry (#88): the child's
+/// own — its job's verdict, its script's failure, its first failed call — or how it ended.
+fn child_kind(r: &RunResult) -> String {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    text(r.exec.as_ref().and_then(|e| e.get("error_kind")))
+        .or_else(|| {
+            let kind = r
+                .failure
+                .as_ref()
+                .and_then(|f| serde_json::to_value(f.kind).ok());
+            text(kind.as_ref())
+        })
+        .or_else(|| {
+            let error = r
+                .calls
+                .iter()
+                .find_map(|c| super::error_object::of_outcome(&c.outcome));
+            text(error.as_ref().and_then(|e| e.get("kind")))
+        })
+        .unwrap_or_else(|| {
+            match r.status {
+                RunState::TimedOut => "timeout",
+                RunState::Cancelled => "cancelled",
+                RunState::Interrupted => "interrupted",
+                RunState::Expired => "expired",
+                _ => "nested_failed",
+            }
+            .to_owned()
+        })
 }
 
 /// What a child run is started with.
@@ -258,4 +293,42 @@ pub(crate) async fn script_endpoint(
         "run_status": result.status,
         "outcome": result.outcome,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::script::ScriptFailure;
+
+    fn result(status: RunState) -> RunResult {
+        RunResult {
+            run_id: uuid::Uuid::nil(),
+            status,
+            outcome: Some(RunOutcome::Error),
+            value: None,
+            error: Some("x".into()),
+            failure: None,
+            calls: Vec::new(),
+            usage: Default::default(),
+            exec: None,
+        }
+    }
+
+    #[test]
+    fn a_nested_failure_carries_the_childs_kind() {
+        let job = RunResult {
+            exec: Some(json!({"error_kind": "missing_var"})),
+            ..result(RunState::Failed)
+        };
+        assert_eq!(child_kind(&job), "missing_var");
+        let script = RunResult {
+            failure: Some(ScriptFailure::runtime("boom")),
+            ..result(RunState::Failed)
+        };
+        assert_eq!(child_kind(&script), "runtime");
+        assert_eq!(child_kind(&result(RunState::TimedOut)), "timeout");
+        assert_eq!(child_kind(&result(RunState::Failed)), "nested_failed");
+    }
 }

@@ -14,6 +14,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::runners;
+use crate::model::runner::RefusedHello;
 use crate::model::{Runner, Scope};
 
 use super::service_token::{display_prefix, generate_plaintext};
@@ -212,7 +213,8 @@ impl RunnerStore {
         to_model(row)
     }
 
-    /// Records a `hello` (and that the runner was seen).
+    /// Records an accepted `hello` (and that the runner was seen); a refusal recorded before
+    /// is cleared.
     pub async fn hello(&self, id: Uuid, hello: serde_json::Value) -> Result<(), StoreError> {
         runners::Entity::update_many()
             .col_expr(runners::Column::LastHello, Expr::value(hello))
@@ -220,10 +222,31 @@ impl RunnerStore {
                 runners::Column::LastSeenAt,
                 Expr::current_timestamp().into(),
             )
+            .col_expr(
+                runners::Column::RefusedProtocol,
+                Expr::value(Option::<i32>::None),
+            )
+            .col_expr(
+                runners::Column::RefusedAt,
+                Expr::value(Option::<sea_orm::prelude::DateTimeWithTimeZone>::None),
+            )
             .filter(runners::Column::Id.eq(id))
             .exec(&self.db)
             .await
             .map_err(db_err("runner::hello"))?;
+        Ok(())
+    }
+
+    /// Records a `hello` refused for its `protocol` (#88), until an accepted one clears it.
+    pub async fn refused_hello(&self, id: Uuid, protocol: u32) -> Result<(), StoreError> {
+        let protocol = i32::try_from(protocol).unwrap_or(i32::MAX);
+        runners::Entity::update_many()
+            .col_expr(runners::Column::RefusedProtocol, Expr::value(protocol))
+            .col_expr(runners::Column::RefusedAt, Expr::current_timestamp().into())
+            .filter(runners::Column::Id.eq(id))
+            .exec(&self.db)
+            .await
+            .map_err(db_err("runner::refused_hello"))?;
         Ok(())
     }
 
@@ -305,5 +328,12 @@ fn to_model(row: runners::Model) -> Result<Runner, StoreError> {
         last_seen_at: row.last_seen_at.map(|d| d.with_timezone(&Utc)),
         last_hello: row.last_hello,
         k8s: row.kind == "k8s",
+        refused: match (row.refused_protocol, row.refused_at) {
+            (Some(protocol), Some(at)) => Some(RefusedHello {
+                protocol: protocol.unsigned_abs(),
+                at: at.with_timezone(&Utc),
+            }),
+            _ => None,
+        },
     })
 }

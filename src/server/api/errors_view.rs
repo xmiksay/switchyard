@@ -9,7 +9,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::model::{Scope, TagKind};
-use crate::store::{ErrorEvent, ErrorEventKind, ErrorTarget};
+use crate::store::{ErrorEvent, ErrorEventKind, ErrorTarget, FAILED_STATUSES};
 
 use super::access::ScopeView;
 use super::list_page::{Listed, scope_str};
@@ -33,14 +33,19 @@ pub enum StateKind {
     Hook,
     /// Enabled, with stored `problems`: every firing is refused.
     Schedule,
-    /// Not connected (one refused for an old protocol included: nothing records that), or its
-    /// token expired.
+    /// Not connected, its `hello` refused for its protocol, or its token expired.
     Runner,
+    /// Breaks a pack rule (`versioning::problems`), like the four below.
+    Script,
+    Service,
+    ApiCall,
+    Skill,
 }
 
 impl StateKind {
-    pub const ALL: [&'static str; 7] = [
-        "endpoint", "command", "agent", "instance", "hook", "schedule", "runner",
+    pub const ALL: [&'static str; 11] = [
+        "endpoint", "command", "agent", "instance", "hook", "schedule", "runner", "script",
+        "service", "api_call", "skill",
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -57,6 +62,10 @@ impl StateKind {
             Self::Hook => ErrorTarget::Hook,
             Self::Schedule => ErrorTarget::Schedule,
             Self::Runner => ErrorTarget::Runner,
+            Self::Script => ErrorTarget::Script,
+            Self::Service => ErrorTarget::Service,
+            Self::ApiCall => ErrorTarget::ApiCall,
+            Self::Skill => ErrorTarget::Skill,
         }
     }
 
@@ -70,7 +79,27 @@ impl StateKind {
             Self::Hook => TagKind::Hook,
             Self::Schedule => TagKind::Schedule,
             Self::Runner => TagKind::Runner,
+            Self::Script => TagKind::Script,
+            Self::Service => TagKind::Service,
+            Self::ApiCall => TagKind::ApiCall,
+            Self::Skill => TagKind::Skill,
         }
+    }
+
+    /// The kind of a definition `versioning::problems` names; `None` for one the Errors section
+    /// has no kind for.
+    pub fn of_definition(kind: TagKind) -> Option<Self> {
+        Some(match kind {
+            TagKind::Endpoint => Self::Endpoint,
+            TagKind::Command => Self::Command,
+            TagKind::Agent => Self::Agent,
+            TagKind::Instance => Self::Instance,
+            TagKind::Script => Self::Script,
+            TagKind::Service => Self::Service,
+            TagKind::ApiCall => Self::ApiCall,
+            TagKind::Skill => Self::Skill,
+            _ => return None,
+        })
     }
 }
 
@@ -83,15 +112,25 @@ pub enum StateCode {
     Offline,
     /// A runner whose token expired: it cannot connect until it gets a new one.
     TokenExpired,
+    /// A definition that breaks a pack rule (what a save would refuse it for, #88).
+    PackRule,
+    /// A runner whose last `hello` was refused for its protocol (#88).
+    ProtocolRefused,
+    /// A definition the store failed on while it was checked (#88): skipped, checked again by the
+    /// next request.
+    CheckFailed,
 }
 
 impl StateCode {
-    pub const ALL: [&'static str; 5] = [
+    pub const ALL: [&'static str; 8] = [
         "plan_failed",
         "service_deleted",
         "trigger_problems",
         "offline",
         "token_expired",
+        "pack_rule",
+        "protocol_refused",
+        "check_failed",
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -172,44 +211,24 @@ impl Listed for StateItem {
         }
     }
     fn id(&self) -> String {
-        format!("{}:{}", self.kind.as_str(), self.key)
+        // An endpoint may both fail to plan and break a pack rule.
+        format!("{}:{}:{}", self.kind.as_str(), self.key, self.code.as_str())
     }
 }
-
-/// The event kinds, as `kind` takes them.
-pub const EVENT_KINDS: [&str; 3] = ["run", "firing", "delivery"];
-/// Every failed status of any event kind, as `status` takes them.
-pub const EVENT_STATUSES: [&str; 6] = [
-    "failed",
-    "timed_out",
-    "interrupted",
-    "expired",
-    "refused",
-    "missed",
-];
 
 pub const EVENTS_SPEC: ListSpec = ListSpec {
     tags: false,
     text: true,
     facets: &[
-        Facet::of("kind", &EVENT_KINDS),
+        Facet::of("kind", &ErrorEventKind::NAMES),
         SCOPE,
-        Facet::of("status", &EVENT_STATUSES),
+        Facet::of("status", &FAILED_STATUSES),
         Facet::of("target", &ErrorTarget::NAMES),
     ],
     sorts: &["at"],
     default_sort: "at",
     default_order: Order::Desc,
 };
-
-pub fn event_kind(s: &str) -> Option<ErrorEventKind> {
-    match s {
-        "run" => Some(ErrorEventKind::Run),
-        "firing" => Some(ErrorEventKind::Firing),
-        "delivery" => Some(ErrorEventKind::Delivery),
-        _ => None,
-    }
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EventItem {
@@ -250,7 +269,7 @@ impl From<ErrorEvent> for EventItem {
             ErrorEventKind::Firing | ErrorEventKind::Delivery => (None, e.error),
         };
         Self {
-            kind: EVENT_KINDS[e.kind as usize],
+            kind: e.kind.as_str(),
             id: e.id,
             at: e.at,
             scope: e.scope.into(),
@@ -285,6 +304,10 @@ mod tests {
             StateKind::Hook,
             StateKind::Schedule,
             StateKind::Runner,
+            StateKind::Script,
+            StateKind::Service,
+            StateKind::ApiCall,
+            StateKind::Skill,
         ]
         .into_iter()
         .enumerate()
@@ -302,11 +325,11 @@ mod tests {
             StateCode::TriggerProblems,
             StateCode::Offline,
             StateCode::TokenExpired,
+            StateCode::PackRule,
+            StateCode::ProtocolRefused,
+            StateCode::CheckFailed,
         ] {
             assert_eq!(json!(c), json!(c.as_str()));
-        }
-        for k in EVENT_KINDS {
-            assert_eq!(EVENT_KINDS[event_kind(k).map_or(9, |k| k as usize)], k);
         }
     }
 }

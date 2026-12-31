@@ -241,17 +241,20 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
 - **Errors is one nav entry with two pages, a badge per section, nothing to dismiss** (#67).
   `views/ErrorsView` (nav "errors", `/errors` → `/errors/state`) holds the tabs **state**
   (`views/ErrorsStateView`, `GET /api/errors/state`: what is broken now — each row links to its
-  object's page, `lib/errors::stateLink`; facets `tag`, `kind`, `scope`, `code`; sort `kind`/`name`/
-  `since`) and **events** (`views/ErrorsEventsView`, `GET /api/errors/events`: what failed — a run
+  object's page, `lib/errors::stateLink` (a skill to its edit form, a runner to the runners list);
+  facets `tag`, `kind` (all eleven badge kinds), `scope`, `code` (`lib/errors::CODE_LABELS`, #88
+  added `pack_rule`, `protocol_refused` — `since` is the refusal — and `check_failed`, a transient
+  store failure in neutral-warning tone like `offline`); sort `kind`/`name`/`since`) and **events** (`views/ErrorsEventsView`, `GET /api/errors/events`: what failed, `at` the failure time — a run
   links to itself, a firing to its schedule, a delivery to its hook, each also to its run; facets
   `kind`, `target` (the kind a badge counts the event on — `lib/errors::EVENT_TARGETS`, without
-  instance and runner, which never fail an event), `scope`, `status`; newest or oldest first), both
+  instance, runner, service, api_call and skill, which only break: a method's runs count on their
+  endpoint), `scope`, `status`; newest or oldest first), both
   `useListFilter` lists with the sort in the URL (`composables/useListSort`,
-  `components/filters/ListSort`; the State page keeps its own, #81).
+  `components/filters/ListSort`; the State page's key list uses the same pair, #88).
   `stores/errors` caches `GET /api/errors/count`; the nav holds it like the expiry report, so its
   badges refresh on every write and the tab's return, and opening the section re-reads it — no
-  polling. **Each section whose objects can break or fail** — endpoints, scripts, commands, agents,
-  instances, hooks, schedules, runners (`NavItem.errors`) — **has its own badge**: that kind's
+  polling. **Each section whose objects can break or fail** — services, instances, api calls,
+  scripts, commands, agents, skills, endpoints, hooks, schedules, runners (`NavItem.errors`) — **has its own badge**: that kind's
   `state + events` (`stores/errors::kindBadges`), error tone, hidden at zero, titled "N broken, M
   failed". The badge is a link of its own, laid over the row beside the section's link (an `<a>`
   cannot hold another), so the label still opens the section and the badge opens the Errors page
@@ -259,7 +262,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   broken state (it stays until repaired and explains the failures it causes), else
   `/errors/events?target=<kind>`. Its `aria-label` names count and section ("N errors in
   scripts", `lib/errors::badgeLabel`) and it shows a focus outline. A run's detail lists its
-  `errors[]` (`components/RunErrorList`): the failed items, then the run's own failure (no index).
+  `errors[]` (`components/RunErrorList`): the failed items, then the run's own failure (no index);
+  a run the server ended outside its body (a lost or revoked runner) records one bare run-level
+  object instead, read as a one-row list (`lib/runErrors::runErrorList`, #88).
   The **Errors item keeps the total** badge
   (`state + events`, the tabs' counts, not a link of its own): the sections are spread over three
   nav groups, so one number says at a glance that anything is wrong. The server decides whose
@@ -280,8 +285,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`lib/state::partitionLabel`) — kept in the URL as `?partition=` (left out for `space`; picking another one drops the filter, since
   namespaces differ). `components/state/StateKeyList` (keyed by partition) is a #64 list: `q`, the
   `namespace` facet (offered from the shown page), `mode`, and `origin` in a draft layer, plus a
-  sort select (`sort`, `order` in the URL, `lib/state::sortFromQuery`; a sort change goes back to
-  the first page); an inherited key is marked. A row opens `views/StateEntryView`
+  sort bar (`components/filters/ListSort` + `composables/useListSort` over
+  `lib/state::STATE_SORT` — the Errors lists' pair; `sort`, `order` in the URL, a sort change goes
+  back to the first page); an inherited key is marked. A row opens `views/StateEntryView`
   (`/state/entry?partition=&namespace=&key=` — free text, so never path segments): metadata, the
   value in `DataViewer` (a `value` entry only; a `hash` entry shows that it is never shown) and,
   only where the partition is `writable`, `components/state/StateEntryEdit` — the value in

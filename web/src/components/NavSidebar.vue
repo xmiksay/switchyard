@@ -33,15 +33,15 @@ const groups: { heading: string; items: NavItem[] }[] = [
   {
     heading: "definitions",
     items: [
-      { to: "/services", label: "services" },
+      { to: "/services", label: "services", errors: "service" },
       { to: "/instances", label: "instances", errors: "instance" },
       { to: "/authorizations", label: "authorizations" },
       { to: "/external-apps", label: "external apps" },
-      { to: "/api-calls", label: "api calls" },
+      { to: "/api-calls", label: "api calls", errors: "api_call" },
       { to: "/scripts", label: "scripts", errors: "script" },
       { to: "/commands", label: "commands", errors: "command" },
       { to: "/agents", label: "agents", errors: "agent" },
-      { to: "/skills", label: "skills" },
+      { to: "/skills", label: "skills", errors: "skill" },
       { to: "/endpoints", label: "endpoints", errors: "endpoint" },
       { to: "/plugins", label: "plugins" },
       { to: "/tags", label: "tags" },

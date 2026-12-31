@@ -7,8 +7,20 @@ import type { ReadOpts } from "./client";
 import { readPage, type ListParams, type Page } from "./pages";
 import type { ScopeKind } from "./types";
 
-export type ErrorStateKind = "endpoint" | "command" | "agent" | "instance" | "hook" | "schedule" | "runner";
-export type ErrorStateCode = "plan_failed" | "service_deleted" | "trigger_problems" | "offline" | "token_expired";
+/** Every badge kind can be broken: a definition by a pack rule or its plan, an instance by its
+ * deleted service, a trigger by its problems, a runner offline. */
+export type ErrorStateKind = ErrorBadgeKind;
+/** `pack_rule`: what a save would refuse it for; `protocol_refused`: a runner whose last `hello`
+ * was refused for its protocol; `check_failed`: the store failed while checking it (transient). */
+export type ErrorStateCode =
+  | "plan_failed"
+  | "service_deleted"
+  | "trigger_problems"
+  | "offline"
+  | "token_expired"
+  | "pack_rule"
+  | "protocol_refused"
+  | "check_failed";
 
 export interface ErrorStateItem {
   kind: ErrorStateKind;
@@ -20,7 +32,8 @@ export interface ErrorStateItem {
   name: string;
   code: ErrorStateCode;
   message: string;
-  /** Runners only: their last contact (or creation, if they never connected). */
+  /** Runners only: their last contact (or creation, if they never connected), when their token
+   * expired, or when their protocol was refused. */
   since: string | null;
   tags: string[];
 }
@@ -32,6 +45,7 @@ export interface ErrorEventItem {
   kind: ErrorEventKind;
   /** The run's, firing's or delivery's id. */
   id: string;
+  /** When it failed: a run's end (else its creation), a delivery's end (else its receipt), a firing's time. */
   at: string;
   scope: ScopeKind;
   owner_id?: string;
@@ -52,7 +66,18 @@ export interface ErrorEventItem {
 }
 
 /** The object kinds a badge counts on (`ErrorTarget` on the server); also the events list's `target` facet. */
-export type ErrorBadgeKind = "endpoint" | "script" | "command" | "agent" | "instance" | "hook" | "schedule" | "runner";
+export type ErrorBadgeKind =
+  | "endpoint"
+  | "script"
+  | "command"
+  | "agent"
+  | "instance"
+  | "hook"
+  | "schedule"
+  | "runner"
+  | "service"
+  | "api_call"
+  | "skill";
 
 /** One kind's badge: its broken state items and its failed events. */
 export interface ErrorKindCount {

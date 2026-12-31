@@ -4,16 +4,23 @@
 
 use std::collections::BTreeSet;
 
-use sea_orm::sea_query::{Alias, Expr, Order, Query, SelectStatement, UnionType};
+use sea_orm::sea_query::{Alias, Expr, Order, Query, SelectStatement, SimpleExpr, UnionType};
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, QueryTrait, Select};
 
-use crate::entity::{hook_deliveries, runs, schedule_firings};
+use crate::entity::{hook_deliveries, hooks, runs, schedule_firings, schedules};
 
-use super::error_events::{
-    DELIVERY_FAILED, ErrorEventFilter, ErrorEventKind, FIRING_FAILED, RUN_FAILED, RunOwners,
-};
+use super::error_events::{ErrorEventFilter, RunOwners, TriggerSlugs};
+use super::error_events_kind::{DELIVERY_FAILED, ErrorEventKind, FIRING_FAILED, RUN_FAILED};
 use super::error_events_target::ErrorTarget;
 use super::run::visibility_cond;
+
+/// When a run failed (#88): its end, or its start while it has none. m0028's `ix_runs_failed`
+/// is on this expression, so the newest-first page walks the index.
+pub(super) const RUN_AT: &str = "COALESCE(runs.finished_at, runs.created_at)";
+/// When a delivery failed: its last attempt's end, or its arrival while it has none (m0028's
+/// `ix_hook_deliveries_failed`).
+pub(super) const DELIVERY_AT: &str =
+    "COALESCE(hook_deliveries.finished_at, hook_deliveries.received_at)";
 
 pub(super) const FIRING_SUBJECT: &str =
     "(SELECT s.slug FROM schedules s WHERE s.id = schedule_firings.schedule_id)";
@@ -89,6 +96,28 @@ fn owners_cond(owners: &RunOwners) -> Option<Condition> {
     (owners.space || owners.user.is_some()).then_some(any)
 }
 
+/// `cond`, kept to the rows of the triggers `which` names: `fk IN (SELECT id FROM <trigger>
+/// WHERE slug IN (…))` (a hook's or schedule's slug is unique).
+fn of_triggers<T>(
+    cond: Condition,
+    fk: impl ColumnTrait,
+    trigger: T,
+    which: &TriggerSlugs,
+) -> Condition
+where
+    T: sea_orm::sea_query::IntoTableRef,
+{
+    let TriggerSlugs::Only(slugs) = which else {
+        return cond;
+    };
+    let ids = Query::select()
+        .expr(Expr::col(Alias::new("id")))
+        .from(trigger)
+        .and_where(Expr::col(Alias::new("slug")).is_in(slugs.iter().cloned()))
+        .to_owned();
+    cond.add(fk.in_subquery(ids))
+}
+
 /// The largest offset Postgres takes (`bigint`); anything past it is past every row anyway.
 pub(super) fn sql_offset(offset: u64) -> u64 {
     offset.min(i64::MAX.unsigned_abs())
@@ -99,7 +128,7 @@ fn keys_of<E: EntityTrait>(
     q: Select<E>,
     kind: ErrorEventKind,
     id: E::Column,
-    at: E::Column,
+    at: SimpleExpr,
 ) -> SelectStatement {
     q.select_only()
         .column_as(Expr::cust(format!("{}", kind as i32)), "kind")
@@ -114,20 +143,14 @@ impl ErrorEventFilter {
     /// and only `limit` light rows come back, whatever the offset. `None`: no source applies.
     pub(super) fn page_keys(&self, offset: u64, limit: u64) -> Option<SelectStatement> {
         let sources = [
-            self.runs().map(|q| {
-                keys_of(
-                    q,
-                    ErrorEventKind::Run,
-                    runs::Column::Id,
-                    runs::Column::CreatedAt,
-                )
-            }),
+            self.runs()
+                .map(|q| keys_of(q, ErrorEventKind::Run, runs::Column::Id, Expr::cust(RUN_AT))),
             self.firings().map(|q| {
                 keys_of(
                     q,
                     ErrorEventKind::Firing,
                     schedule_firings::Column::Id,
-                    schedule_firings::Column::FiredAt,
+                    Expr::col((schedule_firings::Entity, schedule_firings::Column::FiredAt)).into(),
                 )
             }),
             self.deliveries().map(|q| {
@@ -135,7 +158,7 @@ impl ErrorEventFilter {
                     q,
                     ErrorEventKind::Delivery,
                     hook_deliveries::Column::Id,
-                    hook_deliveries::Column::ReceivedAt,
+                    Expr::cust(DELIVERY_AT),
                 )
             }),
         ];
@@ -195,7 +218,7 @@ impl ErrorEventFilter {
     }
 
     pub(super) fn firings(&self) -> Option<Select<schedule_firings::Entity>> {
-        if !self.triggers
+        if self.schedules.is_none()
             || !self.wants(ErrorEventKind::Firing)
             || !self.wants_target(ErrorTarget::Schedule)
         {
@@ -212,11 +235,17 @@ impl ErrorEventFilter {
         let cond = Condition::all()
             .add(failed)
             .add(text_cond(&text, &self.terms));
+        let cond = of_triggers(
+            cond,
+            schedule_firings::Column::ScheduleId,
+            schedules::Entity,
+            &self.schedules,
+        );
         Some(schedule_firings::Entity::find().filter(cond))
     }
 
     pub(super) fn deliveries(&self) -> Option<Select<hook_deliveries::Entity>> {
-        if !self.triggers
+        if self.hooks.is_none()
             || !self.wants(ErrorEventKind::Delivery)
             || !self.wants_target(ErrorTarget::Hook)
         {
@@ -234,6 +263,12 @@ impl ErrorEventFilter {
         let cond = Condition::all()
             .add(failed)
             .add(text_cond(&text, &self.terms));
+        let cond = of_triggers(
+            cond,
+            hook_deliveries::Column::HookId,
+            hooks::Entity,
+            &self.hooks,
+        );
         Some(hook_deliveries::Entity::find().filter(cond))
     }
 }
@@ -274,20 +309,39 @@ mod tests {
     }
 
     #[test]
-    fn the_literals_repeat_m0025s_index_predicates() {
+    fn the_literals_repeat_the_index_predicates() {
         let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let up: Vec<String> = crate::migration::m0025_error_indexes::UP
+        // m0028 re-keyed the runs and deliveries indexes by when they failed; the firings one
+        // is still m0025's.
+        let m28: Vec<String> = crate::migration::m0028_error_failed_at::UP
             .iter()
             .map(|s| squash(s))
             .collect();
-        for (i, all) in [&RUN_FAILED[..], &FIRING_FAILED, &DELIVERY_FAILED]
-            .into_iter()
-            .enumerate()
-        {
+        let m25 = squash(crate::migration::m0025_error_indexes::UP[1]);
+        let runs = m28
+            .iter()
+            .find(|s| s.starts_with("CREATE INDEX ix_runs_failed"));
+        let deliveries = m28
+            .iter()
+            .find(|s| s.starts_with("CREATE INDEX ix_hook_deliveries_failed"));
+        for (index, all, at) in [
+            (runs, &RUN_FAILED[..], "COALESCE(finished_at, created_at)"),
+            (Some(&m25), &FIRING_FAILED, "(fired_at)"),
+            (
+                deliveries,
+                &DELIVERY_FAILED,
+                "COALESCE(finished_at, received_at)",
+            ),
+        ] {
+            let index = index.map(String::as_str).unwrap_or_default();
             let literal = format!("WHERE {}", failed_in("status", all));
-            assert!(up[i].contains(&literal), "{literal} in {}", up[i]);
+            assert!(index.contains(&literal), "{literal} in {index}");
+            assert!(index.contains(at), "{at} in {index}");
         }
-        assert!(up[0].contains(&squash("AND channel <> 'test' AND NOT draft")));
+        let unqualified = |s: &str| s.replace("runs.", "").replace("hook_deliveries.", "");
+        assert!(runs.is_some_and(|s| s.contains(&unqualified(RUN_AT))));
+        assert!(deliveries.is_some_and(|s| s.contains(&unqualified(DELIVERY_AT))));
+        assert!(runs.is_some_and(|s| s.contains("AND channel <> 'test' AND NOT draft")));
         assert!(NOT_A_TRY.starts_with("runs.channel <> 'test' AND NOT runs.draft"));
     }
 

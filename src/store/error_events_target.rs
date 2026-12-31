@@ -7,7 +7,8 @@
 //! nested endpoint's tool on that endpoint — and a method (`api_call`, an instance's method
 //! called through an endpoint) on `endpoint` too: the endpoint is the object a caller reached
 //! and the one the run is listed under; an instance has no run log of its own. A firing counts
-//! on its schedule, a delivery on its hook. An instance or a runner has broken state only.
+//! on its schedule, a delivery on its hook. An instance, a runner, a service, an api_call (as a
+//! definition: its runs count on their endpoint) and a skill have broken state only.
 
 use std::collections::BTreeMap;
 
@@ -30,10 +31,13 @@ pub enum ErrorTarget {
     Hook,
     Schedule,
     Runner,
+    Service,
+    ApiCall,
+    Skill,
 }
 
 impl ErrorTarget {
-    pub const ALL: [ErrorTarget; 8] = [
+    pub const ALL: [ErrorTarget; 11] = [
         Self::Endpoint,
         Self::Script,
         Self::Command,
@@ -42,10 +46,14 @@ impl ErrorTarget {
         Self::Hook,
         Self::Schedule,
         Self::Runner,
+        Self::Service,
+        Self::ApiCall,
+        Self::Skill,
     ];
     /// [`Self::ALL`] as the wire takes them (the `target` facet, the badge's `kinds`).
-    pub const NAMES: [&'static str; 8] = [
+    pub const NAMES: [&'static str; 11] = [
         "endpoint", "script", "command", "agent", "instance", "hook", "schedule", "runner",
+        "service", "api_call", "skill",
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -63,7 +71,13 @@ impl ErrorTarget {
             Self::Script => &["script"],
             Self::Command => &["command"],
             Self::Agent => &["agent"],
-            Self::Instance | Self::Hook | Self::Schedule | Self::Runner => &[],
+            Self::Instance
+            | Self::Hook
+            | Self::Schedule
+            | Self::Runner
+            | Self::Service
+            | Self::ApiCall
+            | Self::Skill => &[],
         }
     }
 
@@ -142,7 +156,7 @@ mod tests {
             assert_eq!(t as usize, i);
             assert_eq!(ErrorTarget::parse(t.as_str()), Some(t));
         }
-        assert_eq!(ErrorTarget::parse("api_call"), None);
+        assert_eq!(ErrorTarget::parse("api_calls"), None);
     }
 
     #[test]

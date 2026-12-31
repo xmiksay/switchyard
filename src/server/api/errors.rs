@@ -4,8 +4,9 @@
 //! errors) and `GET /api/errors/count` (the navigation badges: [`Counts`]). Both lists follow
 //! the #64 contract. Read-only, nothing to acknowledge; session only, like every `/api` route.
 //!
-//! **Whose items** is `authz::lists_errors` (state, firings, deliveries: the caller's own
-//! personal items and the space's to an `admin`, never another user's) and
+//! **Whose items** is `authz::lists_errors` (state: the caller's own personal items and the
+//! space's to an `admin`, never another user's), `authz::error_triggers` (firings and
+//! deliveries: every one to an `admin`, a trigger's to its `review` claim's holder) and
 //! `authz::lists_error_runs` (runs: the space's and the caller's own, then narrowed by the run
 //! log's own visibility, `access::run_visibility`).
 
@@ -16,14 +17,14 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 
-use crate::authz;
-use crate::model::{Scope, ScopeKind};
+use crate::authz::{self, ErrorTriggers};
+use crate::model::{Scope, ScopeKind, TriggerKind};
 use crate::server::state::AppState;
-use crate::store::{ErrorEventFilter, ErrorTarget, RunOwners};
+use crate::store::{ErrorEventFilter, ErrorEventKind, ErrorTarget, RunOwners, TriggerSlugs};
 
 use super::errors_state::collect;
 use super::errors_tags::page_state;
-use super::errors_view::{EVENTS_SPEC, EventItem, StateItem, event_kind};
+use super::errors_view::{EVENTS_SPEC, EventItem, StateItem};
 use super::list_page::Listed;
 use super::list_query::{ListQuery, Order, Page};
 use super::object_tags::Tagged;
@@ -58,11 +59,22 @@ fn event_filter(caller: &Caller, q: &ListQuery) -> ErrorEventFilter {
             .and_then(|s| s.owner_id()),
     };
     let values = |key: &str| q.values(key).into_iter().flatten();
+    // Triggers are space-only (Fáze H).
+    let triggers = |kind| match authz::error_triggers(p, kind) {
+        _ if only == Some(ScopeKind::Personal) => TriggerSlugs::default(),
+        ErrorTriggers::All => TriggerSlugs::All,
+        ErrorTriggers::Only(slugs) => {
+            TriggerSlugs::Only(slugs.into_iter().map(|s| s.as_str().to_owned()).collect())
+        }
+    };
     ErrorEventFilter {
         runs: (owners.space || owners.user.is_some())
             .then(|| (super::access::run_visibility(caller), owners)),
-        triggers: only != Some(ScopeKind::Personal) && authz::lists_errors(p, &Scope::Space),
-        kinds: values("kind").filter_map(|k| event_kind(k)).collect(),
+        schedules: triggers(TriggerKind::Schedule),
+        hooks: triggers(TriggerKind::Hook),
+        kinds: values("kind")
+            .filter_map(|k| ErrorEventKind::parse(k))
+            .collect(),
         statuses: values("status").cloned().collect(),
         targets: values("target")
             .filter_map(|t| ErrorTarget::parse(t))

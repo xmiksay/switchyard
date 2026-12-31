@@ -42,9 +42,21 @@ const event = (over: Partial<ErrorEventItem>): ErrorEventItem => ({
 
 describe("errors", () => {
   it("label every state code, an expired runner token as broken", () => {
-    expect(STATE_CODES.map((c) => CODE_LABELS[c])).toEqual(["fails to plan", "service deleted", "trigger problems", "offline", "token expired"]);
+    expect(STATE_CODES.map((c) => CODE_LABELS[c])).toEqual([
+      "fails to plan",
+      "service deleted",
+      "trigger problems",
+      "offline",
+      "token expired",
+      "breaks a pack rule",
+      "protocol refused",
+      "check failed",
+    ]);
     expect(codeTone("token_expired")).toBe("error");
+    expect(codeTone("protocol_refused")).toBe("error");
+    expect(codeTone("pack_rule")).toBe("error");
     expect(codeTone("offline")).toBe("partial");
+    expect(codeTone("check_failed")).toBe("partial");
   });
 
   it("link each broken object to its own page", () => {
@@ -56,6 +68,10 @@ describe("errors", () => {
       { name: "hook-detail", params: { slug: "a-hook" } },
       { name: "schedule-detail", params: { slug: "a-schedule" } },
       { name: "runners" },
+      { name: "script-detail", params: { slug: "a-script" } },
+      { name: "service-detail", params: { slug: "a-service" } },
+      { name: "api-call-detail", params: { slug: "a-api_call" } },
+      { name: "skill-edit", params: { slug: "a-skill" } },
     ]);
   });
 
@@ -78,7 +94,7 @@ describe("errors", () => {
 
   it("start every badge kind at zero; the target facet leaves out the kinds that never fail an event", () => {
     expect(noErrors()).toEqual({ kinds: Object.fromEntries(BADGE_KINDS.map((k) => [k, { state: 0, events: 0 }])), state: 0, events: 0 });
-    expect(BADGE_KINDS.filter((k) => !EVENT_TARGETS.includes(k))).toEqual(["instance", "runner"]);
+    expect(BADGE_KINDS.filter((k) => !EVENT_TARGETS.includes(k))).toEqual(["instance", "runner", "service", "api_call", "skill"]);
   });
 
   it("link a badge to what is broken of its kind, or to its failures when nothing is", () => {

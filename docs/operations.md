@@ -315,6 +315,11 @@ předložení použitého kódu zneplatní tokeny, které z něj vznikly.
 zablokované. Na malé databázi je to okamžik; na velké tabulce `runs` počítej s krátkou pauzou
 zápisů běhů během upgradu (spouštěj ho mimo špičku, nebo předtím promaž staré běhy retencí).
 
+**Migrace m0028 (#88) přestaví indexy `ix_runs_failed` a `ix_hook_deliveries_failed`** na
+výraz „kdy selhal“ (`COALESCE(finished_at, …)`) — opět obyčejně, ne `CONCURRENTLY`, takže platí
+totéž co pro m0025: krátká pauza zápisů do `runs` a `hook_deliveries`, velkou databázi
+upgraduj mimo špičku. Migrace m0029 jen přidá dva nullable sloupce do `runners`.
+
 ## 15. Upgrade na mazání vrstev stavu draftů (#85)
 
 **Migrace m0026 vrstvy stavu draftů uklidí jen jednou**: smaže řádky vrstev verzí, které už

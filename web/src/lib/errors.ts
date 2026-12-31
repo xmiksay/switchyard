@@ -15,14 +15,48 @@ import type {
 import type { SortSpec } from "./listSort";
 import type { Tone } from "./tone";
 
-export const STATE_KINDS: readonly ErrorStateKind[] = ["endpoint", "command", "agent", "instance", "hook", "schedule", "runner"];
-export const STATE_CODES: readonly ErrorStateCode[] = ["plan_failed", "service_deleted", "trigger_problems", "offline", "token_expired"];
+export const STATE_KINDS: readonly ErrorStateKind[] = [
+  "endpoint",
+  "command",
+  "agent",
+  "instance",
+  "hook",
+  "schedule",
+  "runner",
+  "script",
+  "service",
+  "api_call",
+  "skill",
+];
+export const STATE_CODES: readonly ErrorStateCode[] = [
+  "plan_failed",
+  "service_deleted",
+  "trigger_problems",
+  "offline",
+  "token_expired",
+  "pack_rule",
+  "protocol_refused",
+  "check_failed",
+];
 export const EVENT_KINDS: readonly ErrorEventKind[] = ["run", "firing", "delivery"];
 export const EVENT_STATUSES: readonly ErrorEventStatus[] = ["failed", "timed_out", "interrupted", "expired", "refused", "missed"];
 
 /** The kinds a nav badge counts on, in `GET /api/errors/count`'s `kinds`. */
-export const BADGE_KINDS: readonly ErrorBadgeKind[] = ["endpoint", "script", "command", "agent", "instance", "hook", "schedule", "runner"];
-/** The events list's `target` facet: instances and runners only break, they never fail an event. */
+export const BADGE_KINDS: readonly ErrorBadgeKind[] = [
+  "endpoint",
+  "script",
+  "command",
+  "agent",
+  "instance",
+  "hook",
+  "schedule",
+  "runner",
+  "service",
+  "api_call",
+  "skill",
+];
+/** The events list's `target` facet as offered: instances, runners, services, api_calls (a
+ * method's runs count on their endpoint) and skills only break, they never fail an event. */
 export const EVENT_TARGETS: readonly ErrorBadgeKind[] = ["endpoint", "script", "command", "agent", "hook", "schedule"];
 
 /** The counts before the first read: every kind at zero, like the server's answer with nothing wrong. */
@@ -52,6 +86,9 @@ export const CODE_LABELS: Record<ErrorStateCode, string> = {
   trigger_problems: "trigger problems",
   offline: "offline",
   token_expired: "token expired",
+  pack_rule: "breaks a pack rule",
+  protocol_refused: "protocol refused",
+  check_failed: "check failed",
 };
 
 export const EVENT_KIND_LABELS: Record<ErrorEventKind, string> = {
@@ -64,9 +101,10 @@ export const EVENT_KIND_LABELS: Record<ErrorEventKind, string> = {
 export const STATE_SORT: SortSpec<"kind" | "name" | "since"> = { sorts: ["kind", "name", "since"], sort: "kind", order: "asc" };
 export const EVENTS_SORT: SortSpec<"at"> = { sorts: ["at"], sort: "at", order: "desc" };
 
-/** An offline runner may just be stopped; everything else is broken. */
+/** An offline runner may just be stopped and a failed check is retried by the next read;
+ * everything else is broken. */
 export function codeTone(code: ErrorStateCode): Tone {
-  return code === "offline" ? "partial" : "error";
+  return code === "offline" || code === "check_failed" ? "partial" : "error";
 }
 
 export function eventTone(status: ErrorEventStatus): Tone {
@@ -102,6 +140,14 @@ export function stateLink(item: ErrorStateItem): RouteLocationRaw {
       return { name: "schedule-detail", params: slug };
     case "runner":
       return { name: "runners" };
+    case "script":
+      return { name: "script-detail", params: slug };
+    case "service":
+      return { name: "service-detail", params: slug };
+    case "api_call":
+      return { name: "api-call-detail", params: slug };
+    case "skill":
+      return { name: "skill-edit", params: slug };
   }
 }
 

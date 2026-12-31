@@ -107,10 +107,19 @@ pub(crate) struct Writes {
 }
 
 impl Writes {
-    pub(crate) async fn bump<C: ConnectionTrait>(&self, conn: &C) -> Result<(), StoreError> {
-        if !self.deferred_bump {
-            MetaStore::bump_generation_in(conn).await?;
+    /// Bumps the generation for a write in `scope`: a personal one leaves the space's alone.
+    pub(crate) async fn bump<C: ConnectionTrait>(
+        &self,
+        conn: &C,
+        scope: Scope,
+    ) -> Result<(), StoreError> {
+        if self.deferred_bump {
+            return Ok(());
         }
+        match scope {
+            Scope::Space => MetaStore::bump_generation_in(conn).await?,
+            Scope::User(_) => MetaStore::bump_personal_generation_in(conn).await?,
+        };
         Ok(())
     }
 

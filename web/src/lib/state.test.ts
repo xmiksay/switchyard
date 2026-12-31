@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/api";
 import type { MeView, StateEntry, StatePartitionView } from "@/api";
-import { choiceTtl, exactValueText, valueContent, valueEditText, entryRoute, isGone, isStale, MAX_TTL_MS, noTtl, partitionLabel, partitionName, sameTtl, sortFromQuery, ttlFromExpiry, ttlMs } from "./state";
+import { choiceTtl, exactValueText, valueContent, valueEditText, entryRoute, isGone, isStale, MAX_TTL_MS, noTtl, partitionLabel, partitionName, sameTtl, STATE_SORT, stateSortLabel, ttlFromExpiry, ttlMs } from "./state";
+import { sortFromQuery, sortQuery } from "./listSort";
 
 const me = { id: "11111111-aaaa-bbbb-cccc-000000000000" } as MeView;
 const draft = (author?: string): StatePartitionView => ({
@@ -37,14 +38,16 @@ describe("state helpers", () => {
     expect(choiceTtl({ expires: true, amount: "2", unit: "min" })).toEqual({ ttl: 120_000 });
   });
 
-  it("read the sort from the query, defaults left out of the request", () => {
-    expect(sortFromQuery({})).toEqual({ sort: "namespace", order: "asc", params: {} });
-    expect(sortFromQuery({ sort: "updated_at", order: "desc" })).toEqual({
+  it("read and write the sort through the shared list sort, defaults left out", () => {
+    expect(sortFromQuery({}, STATE_SORT)).toEqual({ sort: "namespace", order: "asc", params: {} });
+    expect(sortFromQuery({ sort: "updated_at", order: "desc" }, STATE_SORT)).toEqual({
       sort: "updated_at",
       order: "desc",
       params: { sort: "updated_at", order: "desc" },
     });
-    expect(sortFromQuery({ sort: "value", order: "sideways" })).toEqual({ sort: "namespace", order: "asc", params: {} });
+    expect(sortFromQuery({ sort: "value", order: "sideways" }, STATE_SORT)).toEqual({ sort: "namespace", order: "asc", params: {} });
+    expect(sortQuery({ partition: "personal", offset: "50" }, { sort: "namespace", order: "desc" }, STATE_SORT)).toEqual({ partition: "personal", order: "desc" });
+    expect(stateSortLabel("updated_at")).toBe("updated");
   });
 
   it("address an entry by query parameters, free text encoded", () => {

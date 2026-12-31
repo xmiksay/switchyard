@@ -3,10 +3,14 @@
 //! (`schedule_firings`) and hook deliveries that ended badly (`hook_deliveries`). Nothing is
 //! stored for the section itself, so an event disappears with its row (`server::retention`).
 //!
-//! Each source is filtered and counted in SQL (partial indexes of m0025); a page is one
-//! `UNION ALL` of the sources' keys `(kind, id, at)` ordered, offset and limited in Postgres
-//! (`ErrorEventFilter::page_keys`), then the page's rows read by id — memory stays one page
-//! however deep the offset.
+//! Each source is filtered and counted in SQL (partial indexes of m0025, re-keyed by m0028); a
+//! page is one `UNION ALL` of the sources' keys `(kind, id, at)` ordered, offset and limited in
+//! Postgres (`ErrorEventFilter::page_keys`), then the page's rows read by id — memory stays one
+//! page however deep the offset.
+//!
+//! An event is dated by when it failed (#88): a run by its `finished_at` (its `created_at` while
+//! it has none), a delivery by its `finished_at` (its `received_at` likewise), a firing by its
+//! `fired_at` — a failed firing never runs, so it fails when it fires.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,23 +27,10 @@ use uuid::Uuid;
 use crate::entity::{hook_deliveries, runs, schedule_firings};
 use crate::model::Scope;
 
-use super::error_events_sql::{DELIVERY_SUBJECT, FIRING_SUBJECT};
+use super::error_events_kind::ErrorEventKind;
+use super::error_events_sql::{DELIVERY_AT, DELIVERY_SUBJECT, FIRING_SUBJECT};
 use super::error_events_target::ErrorTarget;
 use super::{RunVisibility, StoreError, db_err};
-
-/// A run that ended in one of these failed (a cancel is someone's decision, not a failure).
-pub const RUN_FAILED: [&str; 4] = ["failed", "timed_out", "interrupted", "expired"];
-/// A firing in one of these started no run.
-pub const FIRING_FAILED: [&str; 2] = ["refused", "missed"];
-/// A delivery in one of these ended without a successful run.
-pub const DELIVERY_FAILED: [&str; 2] = ["failed", "refused"];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ErrorEventKind {
-    Run,
-    Firing,
-    Delivery,
-}
 
 /// One failure. `subject` is what failed: a run's target slug, a firing's schedule slug, a
 /// delivery's hook slug.
@@ -73,13 +64,35 @@ pub struct RunOwners {
     pub user: Option<Uuid>,
 }
 
+/// Which space triggers' firings or deliveries: every one, or only those of these slugs (none
+/// when empty — the default).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TriggerSlugs {
+    All,
+    Only(BTreeSet<String>),
+}
+
+impl Default for TriggerSlugs {
+    fn default() -> Self {
+        Self::Only(BTreeSet::new())
+    }
+}
+
+impl TriggerSlugs {
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::Only(s) if s.is_empty())
+    }
+}
+
 /// What a caller is shown and what the query keeps.
 #[derive(Debug, Clone)]
 pub struct ErrorEventFilter {
     /// `None`: no runs at all.
     pub runs: Option<(RunVisibility, RunOwners)>,
-    /// Firings and deliveries (space-only triggers).
-    pub triggers: bool,
+    /// Whose firings (space-only schedules).
+    pub schedules: TriggerSlugs,
+    /// Whose deliveries (space-only hooks).
+    pub hooks: TriggerSlugs,
     /// Empty: every kind.
     pub kinds: BTreeSet<ErrorEventKind>,
     /// Empty: every target (the badge kind an event counts on, [`ErrorTarget`]).
@@ -101,6 +114,7 @@ struct RunRow {
     id: Uuid,
     owner_id: Option<Uuid>,
     created_at: DateTimeWithTimeZone,
+    finished_at: Option<DateTimeWithTimeZone>,
     status: String,
     target_slug: String,
     errors: Option<Value>,
@@ -127,12 +141,6 @@ struct KeyRow {
     kind: i32,
     id: Uuid,
 }
-
-const KINDS: [ErrorEventKind; 3] = [
-    ErrorEventKind::Run,
-    ErrorEventKind::Firing,
-    ErrorEventKind::Delivery,
-];
 
 pub(super) async fn count_of<E>(db: &DatabaseConnection, q: Option<Select<E>>) -> Result<u64, DbErr>
 where
@@ -179,7 +187,12 @@ impl ErrorEventStore {
             .await
             .map_err(&err)?
             .into_iter()
-            .filter_map(|k| Some((*KINDS.get(usize::try_from(k.kind).ok()?)?, k.id)))
+            .filter_map(|k| {
+                Some((
+                    *ErrorEventKind::ALL.get(usize::try_from(k.kind).ok()?)?,
+                    k.id,
+                ))
+            })
             .collect();
         let ids = |kind| -> Vec<Uuid> {
             keys.iter()
@@ -208,6 +221,7 @@ impl ErrorEventStore {
                 runs::Column::Id,
                 runs::Column::OwnerId,
                 runs::Column::CreatedAt,
+                runs::Column::FinishedAt,
                 runs::Column::Status,
                 runs::Column::TargetSlug,
                 runs::Column::Errors,
@@ -254,7 +268,7 @@ impl ErrorEventStore {
             .filter(hook_deliveries::Column::Id.is_in(ids))
             .select_only()
             .column(hook_deliveries::Column::Id)
-            .column_as(hook_deliveries::Column::ReceivedAt, "at")
+            .column_as(Expr::cust(DELIVERY_AT), "at")
             .column(hook_deliveries::Column::Status)
             .column_as(Expr::cust(DELIVERY_SUBJECT), "subject")
             .column(hook_deliveries::Column::RunId)
@@ -278,7 +292,8 @@ fn run_event(r: RunRow) -> ErrorEvent {
     ErrorEvent {
         kind: ErrorEventKind::Run,
         id: r.id,
-        at: r.created_at.into(),
+        // When it failed: the same `RUN_AT` the page is ordered by.
+        at: r.finished_at.unwrap_or(r.created_at).into(),
         scope: r.owner_id.map_or(Scope::Space, Scope::User),
         status: r.status,
         subject: r.target_slug,
@@ -366,12 +381,5 @@ mod tests {
             .map(|e| e.id.as_u128())
             .collect();
         assert_eq!(ids, vec![2, 5, 1]);
-    }
-
-    #[test]
-    fn kinds_index_by_their_discriminant() {
-        for (i, k) in KINDS.iter().enumerate() {
-            assert_eq!(*k as usize, i);
-        }
     }
 }

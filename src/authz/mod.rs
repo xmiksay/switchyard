@@ -44,7 +44,7 @@ pub use drafts::{
     can_write_external_app, draft_call, may_run_unapproved_application, may_run_unapproved_command,
     may_test_command,
 };
-pub use errors::{lists_error_runs, lists_errors};
+pub use errors::{ErrorTriggers, error_triggers, lists_error_runs, lists_errors};
 pub use expiry::lists_expiry;
 pub use perms::{Perms, Role};
 pub use plugins::{can_manage_plugins, can_read_plugins};

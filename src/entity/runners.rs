@@ -25,6 +25,9 @@ pub struct Model {
     pub last_seen_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub last_hello: Option<Json>,
+    /// The protocol version of its last refused `hello` (m0029, #88); cleared by an accepted one.
+    pub refused_protocol: Option<i32>,
+    pub refused_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

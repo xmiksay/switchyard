@@ -70,17 +70,23 @@ describe("NavSidebar's errors badges", () => {
   });
 
   it("each section shows its kind's state plus events, linked to the filtered Errors page", async () => {
-    const counts = errorCounts(3, 6, {
+    const counts = errorCounts(6, 6, {
       endpoint: { state: 1, events: 2 },
       script: { state: 0, events: 4 },
       instance: { state: 1, events: 0 },
       runner: { state: 1, events: 0 },
+      service: { state: 1, events: 0 },
+      api_call: { state: 1, events: 0 },
+      skill: { state: 1, events: 0 },
     });
     const w = await mountNav(emptyReport, counts);
     const badges = w.findAll("a[title]").map((a) => [a.attributes("href"), a.text(), a.attributes("title")]);
     expect(badges).toEqual([
+      ["/errors/state?kind=service", "1", "1 broken, 0 failed"],
       ["/errors/state?kind=instance", "1", "1 broken, 0 failed"],
+      ["/errors/state?kind=api_call", "1", "1 broken, 0 failed"],
       ["/errors/events?target=script", "4", "0 broken, 4 failed"],
+      ["/errors/state?kind=skill", "1", "1 broken, 0 failed"],
       ["/errors/state?kind=endpoint", "3", "1 broken, 2 failed"],
       ["/errors/state?kind=runner", "1", "1 broken, 0 failed"],
     ]);

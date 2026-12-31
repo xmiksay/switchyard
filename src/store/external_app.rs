@@ -114,7 +114,7 @@ impl<C: Conn> ExternalAppStore<C> {
             .insert(&txn)
             .await
             .map_err(db_err("external_app::create"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, app.scope).await?;
         txn.commit().await.map_err(db_err("external_app::create"))
     }
 
@@ -135,7 +135,7 @@ impl<C: Conn> ExternalAppStore<C> {
             .update(&txn)
             .await
             .map_err(db_err("external_app::update"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, app.scope).await?;
         txn.commit().await.map_err(db_err("external_app::update"))
     }
 
@@ -174,7 +174,7 @@ impl<C: Conn> ExternalAppStore<C> {
                 "external_app::delete",
                 format!("external app {:?}", slug.as_str()),
             ))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("external_app::delete"))
     }
 

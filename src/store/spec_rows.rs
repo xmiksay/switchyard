@@ -185,7 +185,7 @@ impl<C: Conn> Rows<C> {
             "spec::delete",
             format!("{} {:?}", self.kind, slug.as_str()),
         ))?;
-        w.bump(&txn).await?;
+        w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("spec::delete"))
     }
 }

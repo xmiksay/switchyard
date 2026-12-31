@@ -61,6 +61,10 @@ async function mountAt(url: string, state: ErrorStateItem[] = [], events: ErrorE
       { path: "/hooks/:slug", name: "hook-detail", component: stub },
       { path: "/schedules/:slug", name: "schedule-detail", component: stub },
       { path: "/runners", name: "runners", component: stub },
+      { path: "/scripts/:slug", name: "script-detail", component: stub },
+      { path: "/services/:slug", name: "service-detail", component: stub },
+      { path: "/api-calls/:slug", name: "api-call-detail", component: stub },
+      { path: "/skills/:slug/edit", name: "skill-edit", component: stub },
       { path: "/runs/:id", name: "run-detail", component: stub },
     ],
   });
@@ -104,17 +108,34 @@ describe("Errors › state", () => {
       ["hook", "gh"],
       ["schedule", "nightly"],
       ["runner", "r-1"],
+      ["script", "sync"],
+      ["service", "crm-api"],
+      ["api_call", "get-item"],
+      ["skill", "triage"],
     ];
     const { w } = await mountAt("/errors/state", kinds.map(([k, key]) => broken(k, key)));
-    expect(hrefs(w)).toEqual(["/endpoints/ep", "/commands/cmd", "/agents/bot", "/instances/crm/edit", "/hooks/gh", "/schedules/nightly", "/runners"]);
+    expect(hrefs(w)).toEqual([
+      "/endpoints/ep",
+      "/commands/cmd",
+      "/agents/bot",
+      "/instances/crm/edit",
+      "/hooks/gh",
+      "/schedules/nightly",
+      "/runners",
+      "/scripts/sync",
+      "/services/crm-api",
+      "/api-calls/get-item",
+      "/skills/triage/edit",
+    ]);
     expect(w.text()).toContain("fails to plan");
     expect(w.text()).toContain("runner is broken");
   });
 
   it("navigates on a facet and a new sort, and reloads with them", async () => {
     const { w, router, stateRead } = await mountAt("/errors/state?offset=50", [broken("hook", "gh")]);
-    const chip = w.findAll("button").find((b) => b.text() === "trigger problems")!;
-    await chip.trigger("click");
+    // Eleven kinds and eight codes: the facets show as checkbox panels, not chips.
+    const box = w.findAll("label").find((l) => l.text() === "trigger problems")!;
+    await box.find("input").setValue(true);
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ code: "trigger_problems" });
     expect(stateRead).toHaveBeenLastCalledWith({ code: ["trigger_problems"] }, expect.anything());
@@ -123,6 +144,17 @@ describe("Errors › state", () => {
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ code: "trigger_problems", sort: "name" });
     expect(stateRead).toHaveBeenLastCalledWith({ code: ["trigger_problems"], sort: "name" }, expect.anything());
+  });
+
+  it("shows the #88 problems: a pack rule, a refused protocol since its refusal, a failed check", async () => {
+    const { w } = await mountAt("/errors/state", [
+      { ...broken("script", "sync"), code: "pack_rule", message: "above the ceiling" },
+      { ...broken("runner", "r-1"), code: "protocol_refused", message: "refused: protocol v3, server needs v4" },
+      { ...broken("skill", "triage"), code: "check_failed", message: "could not be checked" },
+    ]);
+    const text = w.text();
+    for (const s of ["breaks a pack rule", "protocol refused", "refused: protocol v3, server needs v4", "check failed"]) expect(text).toContain(s);
+    expect(w.findAll("tbody tr")[1]!.text()).not.toContain("—");
   });
 
   it("says nothing is broken when the list is empty", async () => {

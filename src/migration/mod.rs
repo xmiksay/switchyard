@@ -39,6 +39,8 @@ mod m0024_state_changes;
 pub(crate) mod m0025_error_indexes;
 mod m0026_orphan_state_layers;
 mod m0027_oauth_tokens_family;
+pub(crate) mod m0028_error_failed_at;
+mod m0029_runner_refused_protocol;
 
 pub use sea_orm_migration::MigratorTrait;
 
@@ -75,6 +77,8 @@ impl MigratorTrait for Migrator {
             Box::new(m0025_error_indexes::Migration),
             Box::new(m0026_orphan_state_layers::Migration),
             Box::new(m0027_oauth_tokens_family::Migration),
+            Box::new(m0028_error_failed_at::Migration),
+            Box::new(m0029_runner_refused_protocol::Migration),
         ]
     }
 }

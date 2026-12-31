@@ -148,7 +148,7 @@ impl<C: Conn> AuthorizationStore<C> {
             .insert(&txn)
             .await
             .map_err(db_err("authorization::create"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, auth.scope).await?;
         txn.commit().await.map_err(db_err("authorization::create"))
     }
 
@@ -173,7 +173,7 @@ impl<C: Conn> AuthorizationStore<C> {
             .update(&txn)
             .await
             .map_err(db_err("authorization::update"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, auth.scope).await?;
         txn.commit().await.map_err(db_err("authorization::update"))
     }
 
@@ -205,7 +205,7 @@ impl<C: Conn> AuthorizationStore<C> {
             .update(&txn)
             .await
             .map_err(db_err("authorization::set_credential"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit()
             .await
             .map_err(db_err("authorization::set_credential"))?;
@@ -228,7 +228,7 @@ impl<C: Conn> AuthorizationStore<C> {
         .update(&txn)
         .await
         .map_err(db_err("authorization::revoke"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit()
             .await
             .map_err(db_err("authorization::revoke"))?;
@@ -249,7 +249,7 @@ impl<C: Conn> AuthorizationStore<C> {
                 "authorization::delete",
                 format!("authorization {:?}", slug.as_str()),
             ))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit()
             .await
             .map_err(db_err("authorization::delete"))?;

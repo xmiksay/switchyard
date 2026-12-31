@@ -111,6 +111,15 @@ pub struct Runner {
     pub last_hello: Option<serde_json::Value>,
     /// The k8s pool's system row (Fáze 9, `kind = k8s`): no token, configured by the environment.
     pub k8s: bool,
+    /// Its last `hello` refused for its protocol, since no `hello` was accepted (#88).
+    pub refused: Option<RefusedHello>,
+}
+
+/// A `hello` `/runner/connect` refused as `protocol_unsupported`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefusedHello {
+    pub protocol: u32,
+    pub at: DateTime<Utc>,
 }
 
 /// The k8s pool's row's name; no daemon may take it.

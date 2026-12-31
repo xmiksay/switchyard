@@ -57,6 +57,19 @@ describe("StateView", () => {
     );
   });
 
+  it("sorts through the shared list sort: a new sort keeps the partition, drops the offset and reloads", async () => {
+    const { w, router, page } = await mountView("/state?partition=personal&offset=50");
+    await w.find("#state-sort").setValue("updated_at");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ partition: "personal", sort: "updated_at" });
+    expect(page).toHaveBeenLastCalledWith("personal", { sort: "updated_at" }, expect.anything());
+
+    await w.findAll("button").find((b) => b.text() === "ascending")!.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ partition: "personal", sort: "updated_at", order: "desc" });
+    expect(page).toHaveBeenLastCalledWith("personal", { sort: "updated_at", order: "desc" }, expect.anything());
+  });
+
   it("labels draft layers, marks inherited keys and gates 'add key' on writable", async () => {
     const { w, router, page } = await mountView("/state?partition=draft:v1");
     expect(w.findAll("#state-partition option").map((o) => o.text())).toEqual([

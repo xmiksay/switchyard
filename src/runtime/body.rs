@@ -29,7 +29,7 @@ pub(crate) struct Body {
     /// What a command's process did (`runs.exec`).
     pub(crate) exec: Option<Value>,
     /// The run-level error's `kind` when the body knows one better than its script failure's.
-    pub(crate) kind: Option<&'static str>,
+    pub(crate) kind: Option<Box<str>>,
     /// `error` is the run's one api_call's own failure, already an item of `runs.errors`.
     pub(crate) error_in_calls: bool,
 }
@@ -53,7 +53,10 @@ impl Executor {
     pub(super) async fn body(&self, spec: &RunSpec, started: &Started, link: &RunLink<'_>) -> Body {
         let plan = &*spec.plan;
         let Some(tool) = plan.tool(&spec.tool) else {
-            return Body::error(RunOutcome::Error, format!("unknown tool {:?}", spec.tool));
+            return Body {
+                kind: Some("unknown_tool".into()),
+                ..Body::error(RunOutcome::Error, format!("unknown tool {:?}", spec.tool))
+            };
         };
         let credentials = RunCredentials::new(
             Arc::clone(&self.minter),
@@ -105,7 +108,7 @@ impl Executor {
                             outcome: RunOutcome::Error,
                             failure: Some(crate::script::ScriptFailure::runtime(error.clone())),
                             error: Some(error),
-                            kind: Some("output_schema_violation"),
+                            kind: Some("output_schema_violation".into()),
                             ..Body::default()
                         },
                     },
@@ -125,7 +128,7 @@ impl Executor {
                     && link.mark_write().await.is_err()
                 {
                     return Body {
-                        kind: Some("write_not_marked"),
+                        kind: Some("write_not_marked".into()),
                         ..Body::error(RunOutcome::Error, WRITE_NOT_MARKED.to_owned())
                     };
                 }
@@ -207,6 +210,7 @@ impl Body {
             Some(exec) => exec.get("error_kind").cloned().unwrap_or(Value::Null),
             None => self
                 .kind
+                .as_deref()
                 .map(Value::from)
                 .or_else(|| {
                     self.failure
@@ -266,7 +270,7 @@ mod tests {
             Some(json!({"kind": "runtime", "message": "Runtime: boom"}))
         );
         let schema = Body {
-            kind: Some("output_schema_violation"),
+            kind: Some("output_schema_violation".into()),
             failure: Some(ScriptFailure::runtime("x")),
             ..Body::error(RunOutcome::Error, "output_schema_violation: x".into())
         };

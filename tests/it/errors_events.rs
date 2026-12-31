@@ -19,7 +19,8 @@ use switchyard::store::{
 use crate::api_support::{self, Harness, setup};
 use crate::errors_state::{get, names, set};
 
-/// A finished run of `target` in `scope`, `minutes` ago.
+/// A run of `target` in `scope` that finished `minutes` ago. It started the earlier the later it
+/// finished, so a list dated by the start (not by when it failed, #88) would come out reversed.
 async fn run(
     h: &Harness,
     scope: Scope,
@@ -40,7 +41,8 @@ async fn run(
     let id = h.stores.run().create(&new, &finish, &[]).await?;
     h.db.conn
         .execute_unprepared(&format!(
-            "UPDATE runs SET created_at = now() - interval '{minutes} minutes' WHERE id = '{id}'"
+            "UPDATE runs SET created_at = now() - interval '1 day' + interval '{minutes} minutes', \
+             finished_at = now() - interval '{minutes} minutes' WHERE id = '{id}'"
         ))
         .await?;
     Ok(id)
@@ -124,11 +126,12 @@ pub(crate) async fn triggers(h: &Harness) -> Result<()> {
             .unwrap_or_default();
         h.stores.delivery().finish(id, status, error).await?;
     }
-    // Firings by when they fired, deliveries by when they came in.
+    // Firings by when they fired, deliveries by when they ended (#88), not when they came in.
     h.db.conn
         .execute_unprepared(
             "UPDATE schedule_firings SET fired_at = now() - interval '90 minutes'; \
-             UPDATE hook_deliveries SET received_at = now() - interval '45 minutes'",
+             UPDATE hook_deliveries SET received_at = now() - interval '1 day', \
+                    finished_at = now() - interval '45 minutes'",
         )
         .await?;
     Ok(())

@@ -50,6 +50,7 @@ mod import_space;
 pub mod snapshot;
 pub mod validate;
 pub(crate) mod validate_credentials;
+mod validate_subject;
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-// Errors › state (#67): objects broken now — endpoints, commands and agents that fail to plan,
-// instances whose service is gone, triggers with problems, runners offline. Each links to its own
+// Errors › state (#67, #88): objects broken now — definitions that fail to plan or break a pack
+// rule, instances whose service is gone, triggers with problems, runners offline, refused for their
+// protocol or with an expired token (a definition the store failed to check shows as
+// `check_failed` until the next read). Each links to its own
 // page, where it is repaired; once fixed it leaves the list by itself. Filtered, sorted and paged
 // by the server (#64).
 import { errorsApi, type ErrorStateItem } from "@/api";
@@ -42,10 +44,10 @@ const columns: Column[] = [
 <template>
   <ListFilters :filter="filter" placeholder="filter by name or message…" label="loading broken state">
     <template #empty>
-      <EmptyState title="nothing is broken" hint="Every endpoint, command and agent plans, every instance has its service, every trigger is fine and every runner is connected." />
+      <EmptyState title="nothing is broken" hint="Every definition plans and keeps the pack rules, every instance has its service, every trigger is fine and every runner is connected." />
     </template>
     <ListSort id="errors-state-sort" :sorts="STATE_SORT.sorts" :sort="sorting.sort" :order="sorting.order" @set="setSort" />
-    <DataTable :columns="columns" :rows="rows" :row-key="(r) => `${r.kind}:${r.key}`">
+    <DataTable :columns="columns" :rows="rows" :row-key="(r) => `${r.kind}:${r.key}:${r.code}`">
       <template #cell-name="{ row }">
         <RouterLink :to="stateLink(row)" class="font-mono text-read hover:underline">{{ row.name }}</RouterLink>
       </template>

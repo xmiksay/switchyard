@@ -311,7 +311,8 @@ impl UserStore {
         if res.rows_affected == 0 {
             return Err(StoreError::NotFound);
         }
-        MetaStore::bump_generation_in(&txn).await?;
+        // Only their personal definitions went: the space's generation stays.
+        MetaStore::bump_personal_generation_in(&txn).await?;
         txn.commit().await.map_err(err)
     }
 

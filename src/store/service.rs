@@ -79,7 +79,7 @@ impl<C: Conn> ServiceStore<C> {
             .insert(&txn)
             .await
             .map_err(db_err("service::create"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, service.scope).await?;
         txn.commit().await.map_err(db_err("service::create"))
     }
 
@@ -93,7 +93,7 @@ impl<C: Conn> ServiceStore<C> {
             .update(&txn)
             .await
             .map_err(db_err("service::update"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, service.scope).await?;
         txn.commit().await.map_err(db_err("service::update"))
     }
 
@@ -139,7 +139,7 @@ impl<C: Conn> ServiceStore<C> {
             .exec(&txn)
             .await
             .map_err(&in_use)?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("service::delete"))
     }
 

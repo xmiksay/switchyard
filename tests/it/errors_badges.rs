@@ -102,7 +102,8 @@ async fn badges_count_per_kind_and_the_target_facet_narrows_the_list() -> Result
     assert_eq!(
         listed,
         [
-            "agent", "command", "endpoint", "hook", "instance", "runner", "schedule", "script"
+            "agent", "api_call", "command", "endpoint", "hook", "instance", "runner", "schedule",
+            "script", "service", "skill"
         ],
         "every kind, zeros included"
     );
@@ -147,11 +148,15 @@ async fn badges_count_per_kind_and_the_target_facet_narrows_the_list() -> Result
     }
     let page = get(&h, &h.admin_cookie, "/api/errors/events?target=script").await;
     assert_eq!(page["total"], 2, "both of the script's runs");
+    // `api_call` is a badge kind of its own (#88: a definition breaking a pack rule), but a
+    // method's run counts on its endpoint, so no event matches it.
+    let page = get(&h, &h.admin_cookie, "/api/errors/events?target=api_call").await;
+    assert_eq!(page["total"], 0, "{page:#}");
     let (status, _) = api_support::with_cookie(
         &h,
         &h.admin_cookie,
         Method::GET,
-        "/api/errors/events?target=api_call",
+        "/api/errors/events?target=api_calls",
         None,
     )
     .await;

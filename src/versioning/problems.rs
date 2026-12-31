@@ -1,12 +1,14 @@
-//! What is wrong with the space as it stands (issue #52): the pack rules over every space
-//! definition and a plan for every space endpoint, command and agent — keyed, so a check can
-//! tell a problem a change introduces from one the space already had ([`introduced`]).
+//! What is wrong with a scope as it stands (issue #52): the pack rules over every definition and
+//! a plan for every endpoint, command and agent ([`scan`]) — for the space keyed, so a check can
+//! tell a problem a change introduces from one the space already had ([`introduced`]); for the
+//! Errors section (#88) by the object each is about.
 
 use std::collections::BTreeMap;
 
-use crate::model::{EndpointItem, Scope};
+use crate::model::{EndpointItem, Scope, Slug, TagKind};
+use crate::pack::ValidationError;
 use crate::resolve::ResolveError;
-use crate::store::{Conn, Stores};
+use crate::store::{Conn, StoreError, Stores};
 
 /// Every problem, by a key → its message; a problem is the same when its key is ([`plan_key`]).
 /// A pack rule's key is its message: it names the object and the item, and the pack check
@@ -29,57 +31,97 @@ fn plan_key(object: &str, err: &ResolveError) -> String {
     }
 }
 
-/// The space's problems in `stores`. `Err` only when the definitions cannot be read.
-pub async fn space_problems<C: Conn>(stores: &Stores<C>) -> Result<Problems, Vec<String>> {
-    let store = |e: &dyn std::fmt::Display| vec![e.to_string()];
-    let mut out = Problems::new();
-    for message in crate::pack::snapshot::scope_problems(stores, Scope::Space)
-        .await
-        .map_err(|e| store(&e))?
-    {
-        out.insert(message.clone(), message);
+/// The definition a problem is about.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Subject {
+    pub kind: TagKind,
+    pub slug: String,
+}
+
+impl Subject {
+    fn new(kind: TagKind, slug: &Slug) -> Self {
+        Self {
+            kind,
+            slug: slug.as_str().to_owned(),
+        }
     }
-    let mut plan_failed = |key: String, err: ResolveError| match err {
-        ResolveError::Store(e) => Err(vec![e]),
-        err => {
-            out.insert(plan_key(&key, &err), format!("{key}: {err}"));
-            Ok(())
-        }
+
+    /// `endpoint "a"`: how a message names it.
+    fn label(&self) -> String {
+        format!("{} {:?}", self.kind.as_str(), self.slug)
+    }
+}
+
+/// One thing [`scan`] found.
+#[derive(Debug)]
+pub enum Found {
+    /// A pack rule the scope breaks; `None` for one about no single definition.
+    PackRule(Option<Subject>, ValidationError),
+    /// An endpoint, command or agent that fails to plan.
+    PlanFailed(Subject, ResolveError),
+    /// The store failed while planning it: not checked. The error stays for the caller to log
+    /// or refuse with — never for a client.
+    Unchecked(Subject, String),
+}
+
+/// Everything wrong with `scope`'s definitions: the pack rules over all of them, and a plan for
+/// every endpoint, command and agent — what an approval checks the space against and what the
+/// Errors section lists (#88). `Err` only when the definitions cannot be read.
+pub async fn scan<C: Conn>(stores: &Stores<C>, scope: Scope) -> Result<Vec<Found>, StoreError> {
+    let mut out: Vec<Found> = crate::pack::snapshot::scope_problems(stores, scope)
+        .await?
+        .into_iter()
+        .map(|e| {
+            let subject = e.subject().map(|(kind, slug)| Subject {
+                kind,
+                slug: slug.to_owned(),
+            });
+            Found::PackRule(subject, e)
+        })
+        .collect();
+    let mut planned = |subject: Subject, plan: Result<(), ResolveError>| match plan {
+        Ok(()) => {}
+        Err(ResolveError::Store(e)) => out.push(Found::Unchecked(subject, e)),
+        Err(err) => out.push(Found::PlanFailed(subject, err)),
     };
-    for e in stores
-        .endpoint()
-        .list_all(Scope::Space)
-        .await
-        .map_err(|e| store(&e))?
-    {
-        if let Err(err) = crate::resolve::build_plan(stores, Scope::Space, &e.slug).await {
-            plan_failed(format!("endpoint {:?}", e.slug.as_str()), err)?;
-        }
+    for e in stores.endpoint().list_all(scope).await? {
+        let plan = crate::resolve::build_plan(stores, scope, &e.slug).await;
+        planned(Subject::new(TagKind::Endpoint, &e.slug), plan.map(drop));
     }
     // A command no endpoint lists still runs through scripts and test runs (Fáze 4): its
     // setup instances must plan too (`token`/`app` instances only).
-    for c in stores
-        .command()
-        .list_all(Scope::Space)
-        .await
-        .map_err(|e| store(&e))?
-    {
+    for c in stores.command().list_all(scope).await? {
         let item = EndpointItem::Command(c.slug.clone());
-        if let Err(err) = crate::resolve::build_package_plan(stores, Scope::Space, &item).await {
-            plan_failed(format!("command {:?}", c.slug.as_str()), err)?;
-        }
+        let plan = crate::resolve::build_package_plan(stores, scope, &item).await;
+        planned(Subject::new(TagKind::Command, &c.slug), plan.map(drop));
     }
-    // Every space agent plans (Fáze 7): nothing it reaches is delegated or personal, its setup
+    // Every agent plans (Fáze 7): nothing it reaches is delegated or personal, its setup
     // instances stay on their origins.
-    for a in stores
-        .agent()
-        .list_all(Scope::Space)
+    for a in stores.agent().list_all(scope).await? {
+        let plan = crate::resolve::agent::agent_package(stores, scope, &a.slug).await;
+        planned(Subject::new(TagKind::Agent, &a.slug), plan.map(drop));
+    }
+    Ok(out)
+}
+
+/// The space's problems in `stores`. `Err` when the definitions cannot be read, or the store
+/// failed planning one: an approval is refused rather than checked partly.
+pub async fn space_problems<C: Conn>(stores: &Stores<C>) -> Result<Problems, Vec<String>> {
+    let mut out = Problems::new();
+    for found in scan(stores, Scope::Space)
         .await
-        .map_err(|e| store(&e))?
+        .map_err(|e| vec![e.to_string()])?
     {
-        if let Err(err) = crate::resolve::agent::agent_package(stores, Scope::Space, &a.slug).await
-        {
-            plan_failed(format!("agent {:?}", a.slug.as_str()), err)?;
+        match found {
+            Found::PackRule(_, e) => {
+                let message = e.to_string();
+                out.insert(message.clone(), message);
+            }
+            Found::PlanFailed(subject, err) => {
+                let label = subject.label();
+                out.insert(plan_key(&label, &err), format!("{label}: {err}"));
+            }
+            Found::Unchecked(_, e) => return Err(vec![e]),
         }
     }
     Ok(out)

@@ -161,7 +161,7 @@ impl<C: Conn> InstanceStore<C> {
             .insert(&txn)
             .await
             .map_err(db_err("instance::create"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, instance.scope).await?;
         txn.commit().await.map_err(db_err("instance::create"))
     }
 
@@ -174,7 +174,7 @@ impl<C: Conn> InstanceStore<C> {
             .update(&txn)
             .await
             .map_err(db_err("instance::update"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, instance.scope).await?;
         txn.commit().await.map_err(db_err("instance::update"))
     }
 
@@ -222,7 +222,7 @@ impl<C: Conn> InstanceStore<C> {
                 "instance::delete",
                 format!("instance {:?}", slug.as_str()),
             ))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("instance::delete"))
     }
 

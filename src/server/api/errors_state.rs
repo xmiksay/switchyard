@@ -1,158 +1,176 @@
 //! The broken-state half of the Errors section (#67), computed live and never stored, so an
-//! item is gone the moment its object is fixed: definitions that fail to plan and broken
-//! instances (per scope, cached per `meta.definitions_generation` — the badge asks on every
-//! page; only a live change moves it, an approval or a personal write, never a pending space
-//! draft, so saving a draft re-plans nothing), enabled triggers with stored `problems` and runners that are not connected or whose
-//! token expired (read each time: a few rows and the hub). Whose scopes is
+//! item is gone the moment its object is fixed: definitions that break a pack rule or fail to
+//! plan and broken instances (per scope, cached per generation — the badge asks on every page;
+//! only a live change moves it, an approval or a personal write, never a pending space draft,
+//! so saving a draft re-plans nothing; a personal write never the space's, #88), enabled
+//! triggers with stored `problems` and runners that are not connected, were refused for their
+//! protocol or whose token expired (read each time: a few rows and the hub). Whose scopes is
 //! `authz::lists_errors`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
 use crate::authz;
-use crate::model::{EndpointItem, Runner, Scope, ScopeKind};
-use crate::resolve::ResolveError;
+use crate::model::{Runner, Scope, ScopeKind, TriggerKind};
+use crate::runner::protocol::PROTOCOL;
 use crate::server::state::AppState;
 use crate::store::ErrorTarget;
+use crate::versioning::problems::{Found, scan};
 
+use super::errors_state_cache::Built;
 pub use super::errors_state_cache::ErrorStateCache;
 use super::errors_view::{StateCode, StateItem, StateKind};
 use super::{ApiError, Caller};
 
-/// A plan failure as an item; the store failing is the request's error, not the object's.
-fn plan_failed(
-    kind: StateKind,
-    scope: Scope,
-    slug: &str,
-    err: ResolveError,
-) -> Result<StateItem, ApiError> {
-    match err {
-        ResolveError::Store(e) => {
-            tracing::error!(error = %e, "errors: planning failed on the store");
-            Err(ApiError::Internal)
+/// The item of what `versioning::problems::scan` found, if the Errors section has a kind for its
+/// object. A definition the store failed on is skipped — logged without its error's text, listed
+/// as `check_failed` — so one bad read never fails the whole list.
+fn found_item(scope: Scope, found: Found) -> Option<StateItem> {
+    let (subject, code, message) = match found {
+        Found::PackRule(subject, e) => (subject?, StateCode::PackRule, e.to_string()),
+        Found::PlanFailed(subject, err) => (subject, StateCode::PlanFailed, err.to_string()),
+        Found::Unchecked(subject, _) => {
+            tracing::warn!(
+                kind = subject.kind.as_str(),
+                slug = %subject.slug,
+                error_class = "store",
+                "errors: a definition could not be checked; skipped"
+            );
+            let message = "could not be checked (the database failed); checked again on the \
+                           next request"
+                .to_owned();
+            (subject, StateCode::CheckFailed, message)
         }
-        err => Ok(StateItem::new(
-            kind,
-            scope,
-            slug.to_owned(),
-            slug.to_owned(),
-            StateCode::PlanFailed,
-            err.to_string(),
-        )),
-    }
+    };
+    let kind = StateKind::of_definition(subject.kind)?;
+    Some(StateItem::new(
+        kind,
+        scope,
+        subject.slug.clone(),
+        subject.slug,
+        code,
+        message,
+    ))
 }
 
-/// Every endpoint, command and agent of `scope` that fails to plan — the plans
-/// `versioning::problems` checks for the space — and every broken instance.
-pub(super) async fn definitions(
-    state: &AppState,
-    scope: Scope,
-) -> Result<Vec<StateItem>, ApiError> {
+/// Every definition of `scope` that breaks a pack rule or fails to plan — the space's are what
+/// an approval checks (`versioning::problems`) — and every broken instance. One that also fails
+/// to plan is listed for that alone: its pack rule (an item above a write ceiling is both) says
+/// the same.
+pub(super) async fn definitions(state: &AppState, scope: Scope) -> Result<Built, ApiError> {
     let stores = state.stores();
-    let (endpoint, command, agent, instance) = (
-        stores.endpoint(),
-        stores.command(),
-        stores.agent(),
-        stores.instance(),
-    );
-    let (endpoints, commands, agents, instances) = tokio::try_join!(
-        endpoint.list_all(scope),
-        command.list_all(scope),
-        agent.list_all(scope),
-        instance.list(scope),
-    )
-    .map_err(ApiError::from_store)?;
     // One plan at a time: the list is rebuilt only after a live change, and a fan-out over
     // every definition of a scope would hold that many connections at once.
-    let mut out = Vec::new();
-    for e in &endpoints {
-        if let Err(err) = state.plans.get_or_build(&stores, scope, &e.slug).await {
-            out.push(plan_failed(
-                StateKind::Endpoint,
-                scope,
-                e.slug.as_str(),
-                err,
-            )?);
-        }
-    }
-    for c in &commands {
-        let item = EndpointItem::Command(c.slug.clone());
-        if let Err(err) = crate::resolve::build_package_plan(&stores, scope, &item).await {
-            out.push(plan_failed(
-                StateKind::Command,
-                scope,
-                c.slug.as_str(),
-                err,
-            )?);
-        }
-    }
-    for a in &agents {
-        if let Err(err) = crate::resolve::agent::agent_package(&stores, scope, &a.slug).await {
-            out.push(plan_failed(StateKind::Agent, scope, a.slug.as_str(), err)?);
-        }
-    }
-    for i in instances.iter().filter(|i| i.is_broken()) {
-        out.push(StateItem::new(
+    let instance = stores.instance();
+    let (found, instances) = tokio::try_join!(scan(&stores, scope), instance.list(scope))
+        .map_err(ApiError::from_store)?;
+    let complete = !found.iter().any(|f| matches!(f, Found::Unchecked(..)));
+    let items: Vec<StateItem> = found
+        .into_iter()
+        .filter_map(|f| found_item(scope, f))
+        .collect();
+    let planned: BTreeSet<(StateKind, String)> = items
+        .iter()
+        .filter(|i| i.code != StateCode::PackRule)
+        .map(|i| (i.kind, i.key.clone()))
+        .collect();
+    let mut out: Vec<StateItem> = items
+        .into_iter()
+        .filter(|i| i.code != StateCode::PackRule || !planned.contains(&(i.kind, i.key.clone())))
+        .collect();
+    out.extend(instances.iter().filter(|i| i.is_broken()).map(|i| {
+        StateItem::new(
             StateKind::Instance,
             scope,
             i.slug.as_str().to_owned(),
             i.slug.as_str().to_owned(),
             StateCode::ServiceDeleted,
             "its service was deleted; repair it with a service or delete it".to_owned(),
-        ));
-    }
-    Ok(out)
+        )
+    }));
+    Ok(Built {
+        items: merge_pack_rules(out),
+        complete,
+    })
 }
 
-/// Enabled space hooks and schedules whose stored `problems` refuse every delivery or firing. A
-/// disabled one never fires (a plugin installs its hooks disabled), so its problems are not
-/// an error yet.
+/// One `pack_rule` item per object, its rules' messages joined: a script can break several.
+fn merge_pack_rules(items: Vec<StateItem>) -> Vec<StateItem> {
+    let mut out: Vec<StateItem> = Vec::with_capacity(items.len());
+    let mut at: BTreeMap<(StateKind, String), usize> = BTreeMap::new();
+    for item in items {
+        if item.code != StateCode::PackRule {
+            out.push(item);
+            continue;
+        }
+        match at.get(&(item.kind, item.key.clone())) {
+            Some(&i) => {
+                out[i].message.push_str("; ");
+                out[i].message.push_str(&item.message);
+            }
+            None => {
+                at.insert((item.kind, item.key.clone()), out.len());
+                out.push(item);
+            }
+        }
+    }
+    out
+}
+
+/// Enabled space hooks and schedules whose stored `problems` refuse every delivery or firing,
+/// in one query.
 async fn triggers(state: &AppState) -> Result<Vec<StateItem>, ApiError> {
-    let stores = state.stores();
-    let (hooks, schedules) = (stores.hook(), stores.schedule());
-    let (hooks, schedules) =
-        tokio::try_join!(hooks.all(), schedules.all()).map_err(ApiError::from_store)?;
-    let item = |kind, slug: &crate::model::Slug, problems: &[String]| {
-        StateItem::new(
-            kind,
-            Scope::Space,
-            slug.as_str().to_owned(),
-            slug.as_str().to_owned(),
-            StateCode::TriggerProblems,
-            problems.join("; "),
-        )
-    };
-    let mut out: Vec<StateItem> = hooks
-        .iter()
-        .filter(|h| h.enabled && !h.problems.is_empty())
-        .map(|h| item(StateKind::Hook, &h.slug, &h.problems))
-        .collect();
-    out.extend(
-        schedules
-            .iter()
-            .filter(|s| s.enabled && !s.problems.is_empty())
-            .map(|s| item(StateKind::Schedule, &s.slug, &s.problems)),
-    );
-    Ok(out)
+    let broken = state.stores().error_events().broken_triggers().await;
+    Ok(broken
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .map(|t| {
+            let kind = match t.kind {
+                TriggerKind::Hook => StateKind::Hook,
+                TriggerKind::Schedule => StateKind::Schedule,
+            };
+            StateItem::new(
+                kind,
+                Scope::Space,
+                t.slug.as_str().to_owned(),
+                t.slug.as_str().to_owned(),
+                StateCode::TriggerProblems,
+                t.problems.join("; "),
+            )
+        })
+        .collect())
 }
 
 /// The runner as a state item, unless it is connected, revoked, or the pool of a k8s that is
 /// switched off (its row stays, nothing can connect it). One whose token expired cannot connect
-/// until it gets a new one — `token_expired`, not `offline`. Known gap: a runner refused for an
-/// old protocol is only `offline` here — the server records no refused `hello`.
+/// until it gets a new one — `token_expired`, not `offline`; one whose last `hello` was refused
+/// for its protocol must be upgraded — `protocol_refused` (#88).
 fn runner_item(state: &AppState, r: Runner, now: DateTime<Utc>) -> Option<StateItem> {
     if r.revoked_at.is_some() || (r.k8s && state.k8s.is_none()) || state.hub.status(r.id).0 {
         return None;
     }
-    let (code, message, since) = match (r.token_expires_at, r.last_seen_at) {
-        (Some(expired), _) if !r.usable(now) => (
+    let (code, message, since) = match (r.token_expires_at, r.refused, r.last_seen_at) {
+        (Some(expired), _, _) if !r.usable(now) => (
             StateCode::TokenExpired,
-            "its token expired, so it cannot connect; see the expiry report (Expiring)",
+            "its token expired, so it cannot connect; see the expiry report (Expiring)".to_owned(),
             expired,
         ),
-        (_, Some(seen)) => (StateCode::Offline, "not connected", seen),
-        (_, None) => (StateCode::Offline, "has never connected", r.created_at),
+        (_, Some(refused), _) => (
+            StateCode::ProtocolRefused,
+            format!(
+                "refused: protocol v{}, server needs v{}; upgrade the runner",
+                refused.protocol, PROTOCOL
+            ),
+            refused.at,
+        ),
+        (_, None, Some(seen)) => (StateCode::Offline, "not connected".to_owned(), seen),
+        (_, None, None) => (
+            StateCode::Offline,
+            "has never connected".to_owned(),
+            r.created_at,
+        ),
     };
     Some(StateItem {
         since: Some(since),
@@ -162,7 +180,7 @@ fn runner_item(state: &AppState, r: Runner, now: DateTime<Utc>) -> Option<StateI
             r.id.to_string(),
             r.name,
             code,
-            message.to_owned(),
+            message,
         )
     })
 }

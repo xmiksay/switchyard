@@ -80,6 +80,7 @@ mod draft_runs_closure;
 mod errors_badges;
 mod errors_causes;
 mod errors_events;
+mod errors_followups;
 mod errors_state;
 mod exec_session;
 mod expiring;

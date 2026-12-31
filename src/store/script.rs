@@ -120,7 +120,7 @@ impl<C: Conn> ScriptStore<C> {
             .await?;
         self.replace_commands(&txn, script.scope, id, &script.commands)
             .await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, script.scope).await?;
         txn.commit().await.map_err(db_err("script::create"))
     }
 
@@ -140,7 +140,7 @@ impl<C: Conn> ScriptStore<C> {
             .await?;
         self.replace_commands(&txn, script.scope, id, &script.commands)
             .await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, script.scope).await?;
         txn.commit().await.map_err(db_err("script::update"))
     }
 
@@ -154,7 +154,7 @@ impl<C: Conn> ScriptStore<C> {
                 "script::delete",
                 format!("script {:?}", slug.as_str()),
             ))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("script::delete"))
     }
 

@@ -75,7 +75,7 @@ impl<C: Conn> SkillStore<C> {
         self.rows
             .write(&txn, &self.w, skill.scope, &skill.slug, spec, create)
             .await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, skill.scope).await?;
         txn.commit().await.map_err(db_err("skill::put"))
     }
 
@@ -215,7 +215,7 @@ impl<C: Conn> AgentStore<C> {
             let iid = self.instances.id_by_slug(target, &i).await?;
             link(&txn, "agent_setup_instances", "instance_id", id, iid).await?;
         }
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, agent.scope).await?;
         txn.commit().await.map_err(db_err("agent::put"))
     }
 

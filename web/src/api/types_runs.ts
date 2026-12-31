@@ -130,7 +130,9 @@ export interface RunDetailView extends RunSummaryView {
   definition_digest: string;
   input_redacted: unknown;
   output_redacted: unknown | null;
-  errors: RunErrorEntry[] | null;
+  /** The envelope — or one bare run-level object for a run the server ended outside its body (a
+   * lost or revoked runner); `lib/runErrors` reads both as a list. */
+  errors: RunErrorEntry[] | RunLevelError | null;
   budget_snapshot: RunBudgetSnapshot | null;
   timings: RunTimings | null;
   deadline_at: string;

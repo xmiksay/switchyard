@@ -105,7 +105,7 @@ impl<C: Conn> CommandStore<C> {
             .await
             .map_err(db_err("command::create"))?;
         self.replace_children(&txn, id, command).await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, command.scope).await?;
         txn.commit().await.map_err(db_err("command::create"))
     }
 
@@ -117,7 +117,7 @@ impl<C: Conn> CommandStore<C> {
             .await
             .map_err(db_err("command::update"))?;
         self.replace_children(&txn, id, command).await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, command.scope).await?;
         txn.commit().await.map_err(db_err("command::update"))
     }
 
@@ -131,7 +131,7 @@ impl<C: Conn> CommandStore<C> {
                 "command::delete",
                 format!("command {:?}", slug.as_str()),
             ))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("command::delete"))
     }
 

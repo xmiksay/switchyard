@@ -239,3 +239,27 @@ async fn a_session_a_test_script_started_is_a_test() -> Result<()> {
     assert_one_error(&w, &run, "session_gone").await;
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_nested_tools_parent_run_names_the_childs_error() -> Result<()> {
+    let w = crate::nested_support::world(&[]).await?;
+    w.fixture.set("/items/2", Behavior::Status(500));
+    let (_, token) = w.user_token(&["member", "endpoint.a.call"]).await?;
+    let response = w.call_tool(&token, "a", "fetch", json!({"id": "2"})).await;
+    assert_eq!(response["result"]["isError"], json!(true), "{response:?}");
+
+    // The parent (A handing over to B) and the child (B's call) are both listed, and the
+    // parent's run-level entry names the child's error, not `null` (#88).
+    let page = events(&w).await;
+    let items = page["items"].as_array().context("items")?;
+    assert_eq!(items.len(), 2, "{page:#}");
+    for event in items {
+        assert_eq!(event["code"], json!("http_status"), "{event:#}");
+    }
+    let parent = items
+        .iter()
+        .find(|e| e.get("parent_run_id").is_none_or(Value::is_null))
+        .context("the parent run")?;
+    assert_eq!(parent["endpoint_slug"], json!("a"), "{parent:#}");
+    w.db.teardown().await
+}

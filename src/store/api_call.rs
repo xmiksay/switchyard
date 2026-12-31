@@ -146,7 +146,7 @@ impl<C: Conn> ApiCallStore<C> {
             .await
             .map_err(db_err("api_call::create"))?;
         replace_params(&txn, id, &api_call.params).await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, api_call.scope).await?;
         txn.commit().await.map_err(db_err("api_call::create"))
     }
 
@@ -164,7 +164,7 @@ impl<C: Conn> ApiCallStore<C> {
             .await
             .map_err(db_err("api_call::update"))?;
         replace_params(&txn, id, &api_call.params).await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, api_call.scope).await?;
         txn.commit().await.map_err(db_err("api_call::update"))
     }
 
@@ -180,7 +180,7 @@ impl<C: Conn> ApiCallStore<C> {
             .exec(&txn)
             .await
             .map_err(db_err("api_call::delete"))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("api_call::delete"))
     }
 

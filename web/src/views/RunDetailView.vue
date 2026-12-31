@@ -21,6 +21,7 @@ import RunInputsPanel from "@/components/runs/RunInputsPanel.vue";
 import { runIsLive, runTone } from "@/lib/tone";
 import { formatBytes, formatDateTime, formatMillis } from "@/lib/format";
 import { runnerLine } from "@/lib/runExec";
+import { runErrorList } from "@/lib/runErrors";
 
 const props = defineProps<{ id: string }>();
 const store = useRunsStore();
@@ -33,6 +34,7 @@ watch(() => props.id, load);
 
 const run = computed(() => store.detail);
 const live = computed(() => (run.value ? runIsLive(run.value.status) : false));
+const errors = computed(() => runErrorList(run.value?.errors));
 
 // A live run is polled until it ends; the server keeps running it whatever this page does.
 const POLL_MS = 2000;
@@ -168,8 +170,8 @@ const RAW_STREAMS = ["agent", "stderr"];
       <RunBudgetUsage :snapshot="run.budget_snapshot" :timings="run.timings" />
     </DetailSection>
 
-    <DetailSection v-if="run.errors && run.errors.length > 0" title="errors">
-      <RunErrorList :errors="run.errors" />
+    <DetailSection v-if="errors.length > 0" title="errors">
+      <RunErrorList :errors="errors" />
     </DetailSection>
 
     <DetailSection title="definition">

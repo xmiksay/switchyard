@@ -71,15 +71,22 @@ async fn close(sink: &mut Sink, code: ErrorCode, close_code: u16, message: &str)
         .await;
 }
 
-/// `hello` within [`HELLO_WITHIN`] at the current protocol: its runner version, hostname,
-/// capacity and the leases it still runs; `None` once the socket was answered and closed.
-async fn hello(
-    sink: &mut Sink,
-    stream: &mut Stream,
-) -> Option<(String, String, u32, BTreeSet<Uuid>)> {
+/// What a `hello` came to.
+enum Hello {
+    /// At the current protocol: its runner version, hostname, capacity and the leases it still
+    /// runs.
+    Accepted(String, String, u32, BTreeSet<Uuid>),
+    /// At another protocol (answered `protocol_unsupported` and closed).
+    Refused(u32),
+    /// No `hello` in time, or not one (closed).
+    Gone,
+}
+
+/// `hello` within [`HELLO_WITHIN`] at the current protocol; anything else is answered and closed.
+async fn hello(sink: &mut Sink, stream: &mut Stream) -> Hello {
     let first = tokio::time::timeout(HELLO_WITHIN, stream.next()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
-        return None;
+        return Hello::Gone;
     };
     let Ok(RunnerFrame::Hello {
         protocol,
@@ -90,14 +97,14 @@ async fn hello(
     }) = serde_json::from_str::<RunnerFrame>(&text)
     else {
         close(sink, ErrorCode::BadFrame, 1002, "expected hello").await;
-        return None;
+        return Hello::Gone;
     };
     if protocol != PROTOCOL {
         let message = format!("protocol {protocol} is not supported; supported: [{PROTOCOL}]");
         close(sink, ErrorCode::ProtocolUnsupported, 1002, &message).await;
-        return None;
+        return Hello::Refused(protocol);
     }
-    Some((runner_version, hostname, capacity, leases))
+    Hello::Accepted(runner_version, hostname, capacity, leases)
 }
 
 fn welcome(state: &AppState, runner: &Runner, name: String, job: bool) -> ServerFrame {
@@ -124,9 +131,24 @@ fn welcome(state: &AppState, runner: &Runner, name: String, job: bool) -> Server
 
 pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
-    let Some((runner_version, hostname, capacity, leases)) = hello(&mut sink, &mut stream).await
-    else {
-        return;
+    let (runner_version, hostname, capacity, leases) = match hello(&mut sink, &mut stream).await {
+        Hello::Accepted(version, hostname, capacity, leases) => {
+            (version, hostname, capacity, leases)
+        }
+        // The token was checked before the upgrade: a known runner, so the Errors section can
+        // say why it is not connected (#88).
+        Hello::Refused(protocol) => {
+            if let Err(e) = state
+                .stores()
+                .runner()
+                .refused_hello(runner.id, protocol)
+                .await
+            {
+                tracing::error!(error = %e, "runner: recording a refused hello failed");
+            }
+            return;
+        }
+        Hello::Gone => return,
     };
     let capacity = capacity.clamp(1, 64) as usize;
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -168,7 +190,9 @@ pub async fn run(state: AppState, runner: Runner, socket: WebSocket) {
 /// connect checked; its `hello` spends it.
 pub async fn run_job(state: AppState, pool: Runner, token: String, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
-    if hello(&mut sink, &mut stream).await.is_none() {
+    // A job's pod runs the server's own image: a refused protocol is not the pool row's to
+    // record.
+    if !matches!(hello(&mut sink, &mut stream).await, Hello::Accepted(..)) {
         return;
     }
     let claim = state.k8s.as_ref().and_then(|k| k.tokens.claim(&token));

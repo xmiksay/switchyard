@@ -138,7 +138,7 @@ impl<C: Conn> EndpointStore<C> {
             .await?;
         self.replace_aliases(&txn, endpoint.scope, id, &endpoint.aliases)
             .await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, endpoint.scope).await?;
         txn.commit().await.map_err(db_err("endpoint::create"))
     }
 
@@ -153,7 +153,7 @@ impl<C: Conn> EndpointStore<C> {
             .await?;
         self.replace_aliases(&txn, endpoint.scope, id, &endpoint.aliases)
             .await?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, endpoint.scope).await?;
         txn.commit().await.map_err(db_err("endpoint::update"))
     }
 
@@ -170,7 +170,7 @@ impl<C: Conn> EndpointStore<C> {
                 "endpoint::delete",
                 format!("endpoint {:?}", slug.as_str()),
             ))?;
-        self.w.bump(&txn).await?;
+        self.w.bump(&txn, scope).await?;
         txn.commit().await.map_err(db_err("endpoint::delete"))
     }
 

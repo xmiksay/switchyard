@@ -4,6 +4,10 @@
 //! provider, api_call, script or endpoint — never a tag, which no plan reads) bumps this counter
 //! in the same transaction as its own write, so a cached `EndpointPlan` invalidates the moment
 //! anything it was built from changes.
+//!
+//! A second counter, `space_definitions_generation` (#88), moves with it on every write except a
+//! personal one: the space never uses anything personal, so what is cached of the space alone
+//! (the Errors section's broken state) outlives personal writes.
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
@@ -15,6 +19,7 @@ use crate::entity::meta;
 use super::{StoreError, db_err};
 
 pub const DEFINITIONS_GENERATION_KEY: &str = "definitions_generation";
+pub const SPACE_GENERATION_KEY: &str = "space_definitions_generation";
 
 #[derive(Clone)]
 pub struct MetaStore {
@@ -32,7 +37,12 @@ impl MetaStore {
         Self::read_generation(&self.db).await
     }
 
-    /// Bumps the counter by 1 over this store's own connection, for a caller that isn't
+    /// The space's generation: it moves on every bump but a personal write's.
+    pub async fn space_generation(&self) -> Result<u64, StoreError> {
+        read_counter(&self.db, SPACE_GENERATION_KEY).await
+    }
+
+    /// Bumps both counters by 1 over this store's own connection, for a caller that isn't
     /// already inside a transaction.
     pub async fn bump_definitions_generation(&self) -> Result<u64, StoreError> {
         Self::bump_generation_in(&self.db).await
@@ -40,47 +50,63 @@ impl MetaStore {
 
     /// Reads the counter over any connection, including a caller's open transaction.
     pub(crate) async fn read_generation<C: ConnectionTrait>(conn: &C) -> Result<u64, StoreError> {
-        let row = meta::Entity::find()
-            .filter(meta::Column::Key.eq(DEFINITIONS_GENERATION_KEY))
-            .one(conn)
-            .await
-            .map_err(db_err("meta::read_generation"))?;
-        match row {
-            Some(r) => r
-                .value
-                .parse::<u64>()
-                .map_err(|e| StoreError::Malformed(format!("meta.definitions_generation: {e}"))),
-            None => Ok(0),
-        }
+        read_counter(conn, DEFINITIONS_GENERATION_KEY).await
     }
 
-    /// Bumps the counter by 1 over a caller-supplied connection, so a definition write and
-    /// its generation bump commit atomically as one transaction.
+    /// Bumps both counters by 1 over a caller-supplied connection, so a definition write and
+    /// its generation bump commit atomically as one transaction; the new definitions generation.
     pub(crate) async fn bump_generation_in<C: ConnectionTrait>(
         conn: &C,
     ) -> Result<u64, StoreError> {
-        let next = Self::read_generation(conn).await? + 1;
-        let exists = meta::Entity::find()
-            .filter(meta::Column::Key.eq(DEFINITIONS_GENERATION_KEY))
-            .one(conn)
-            .await
-            .map_err(db_err("meta::bump_generation_in"))?
-            .is_some();
-        let active = meta::ActiveModel {
-            key: Set(DEFINITIONS_GENERATION_KEY.to_owned()),
-            value: Set(next.to_string()),
-        };
-        if exists {
-            active
-                .update(conn)
-                .await
-                .map_err(db_err("meta::bump_generation_in"))?;
-        } else {
-            active
-                .insert(conn)
-                .await
-                .map_err(db_err("meta::bump_generation_in"))?;
-        }
-        Ok(next)
+        bump_counter(conn, SPACE_GENERATION_KEY).await?;
+        bump_counter(conn, DEFINITIONS_GENERATION_KEY).await
     }
+
+    /// Bumps the definitions generation alone: a write that changes nothing the space reads.
+    pub(crate) async fn bump_personal_generation_in<C: ConnectionTrait>(
+        conn: &C,
+    ) -> Result<u64, StoreError> {
+        bump_counter(conn, DEFINITIONS_GENERATION_KEY).await
+    }
+}
+
+async fn read_counter<C: ConnectionTrait>(conn: &C, key: &str) -> Result<u64, StoreError> {
+    let row = meta::Entity::find()
+        .filter(meta::Column::Key.eq(key))
+        .one(conn)
+        .await
+        .map_err(db_err("meta::read_counter"))?;
+    match row {
+        Some(r) => r
+            .value
+            .parse::<u64>()
+            .map_err(|e| StoreError::Malformed(format!("meta.{key}: {e}"))),
+        None => Ok(0),
+    }
+}
+
+async fn bump_counter<C: ConnectionTrait>(conn: &C, key: &str) -> Result<u64, StoreError> {
+    let next = read_counter(conn, key).await? + 1;
+    let exists = meta::Entity::find()
+        .filter(meta::Column::Key.eq(key))
+        .one(conn)
+        .await
+        .map_err(db_err("meta::bump_counter"))?
+        .is_some();
+    let active = meta::ActiveModel {
+        key: Set(key.to_owned()),
+        value: Set(next.to_string()),
+    };
+    if exists {
+        active
+            .update(conn)
+            .await
+            .map_err(db_err("meta::bump_counter"))?;
+    } else {
+        active
+            .insert(conn)
+            .await
+            .map_err(db_err("meta::bump_counter"))?;
+    }
+    Ok(next)
 }

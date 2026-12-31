@@ -33,6 +33,7 @@ mod endpoint_aliases;
 mod endpoint_budgets;
 mod endpoint_ids;
 mod error_events;
+mod error_events_kind;
 mod error_events_sql;
 mod error_events_target;
 mod external_app;
@@ -80,6 +81,7 @@ mod tag;
 mod tag_backing;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod trigger_problems;
 mod trigger_save;
 mod user;
 mod user_password;
@@ -97,9 +99,9 @@ pub(crate) use conn::Writes;
 pub use conn::{Conn, TxConn};
 pub use delivery::{DeliveryRecord, DeliveryStatus, DeliveryStore, NewDelivery};
 pub use endpoint::EndpointStore;
-pub use error_events::{
-    DELIVERY_FAILED, ErrorEvent, ErrorEventFilter, ErrorEventKind, ErrorEventStore, FIRING_FAILED,
-    RUN_FAILED, RunOwners,
+pub use error_events::{ErrorEvent, ErrorEventFilter, ErrorEventStore, RunOwners, TriggerSlugs};
+pub use error_events_kind::{
+    DELIVERY_FAILED, ErrorEventKind, FAILED_STATUSES, FIRING_FAILED, RUN_FAILED,
 };
 pub use error_events_target::ErrorTarget;
 pub use external_app::ExternalAppStore;
@@ -137,6 +139,7 @@ pub use state_admin::StateEdit;
 pub use state_batch::{BatchOutcome, BatchWrite};
 pub use stores::Stores;
 pub use tag::TagStore;
+pub use trigger_problems::BrokenTrigger;
 pub use user::{NewUser, OidcLogin, UserRecord, UserStore};
 pub use user_password::warm_password_dummy;
 pub use var::VarStore;

@@ -1,7 +1,8 @@
 //! The runner protocol from a hand-driven client (roadmap Fáze 6, "Hotovo"): a frame about
 //! another runner's lease is refused `unknown_lease` and never reaches the run, a second
 //! connection is refused, an unknown or revoked token gets `401` without an upgrade, protocols 1
-//! to 3 are unsupported (v4 is issue #51's), a runner may not write the server's `input` stream, a lease no heartbeat renews ends `interrupted` (`runner_lost`), a lease the
+//! to 3 are unsupported (v4 is issue #51's) — recorded on the runner and shown in the Errors
+//! section until an accepted `hello` (#88) —, a runner may not write the server's `input` stream, a lease no heartbeat renews ends `interrupted` (`runner_lost`), a lease the
 //! server does not know (a restart, O2) is cancelled on `hello` and its stale frames never close
 //! the connection, and a renewed token replaces the
 //! old one only once acked (O3).
@@ -20,6 +21,7 @@ use switchyard::exec::Stream;
 use switchyard::model::Scope;
 use switchyard::runner::protocol::{ErrorCode, PROTOCOL, RunnerFrame, ServerFrame};
 
+use crate::nested_support::World;
 use command_support::raw::{Raw, exited, raw_world, refused_status, start_held, take_lease};
 use command_support::runner::{LEASE_TTL, register};
 use command_support::wait_run;
@@ -193,7 +195,7 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
     let (id, token) = register(&w, "gone", Scope::Space, &[]).await?;
     w.stores.runner().revoke(id).await?;
     assert_eq!(refused_status(addr, &token).await, Some(401));
-    let (_, token) = register(&w, "future", Scope::Space, &[]).await?;
+    let (future, token) = register(&w, "future", Scope::Space, &[]).await?;
     // A v1 (before Fáze 7), v2 (before Fáze 8) or v3 (before issue #51's `setup` frame)
     // runner is refused: each was a breaking change.
     for old in [1, 2, 3] {
@@ -209,6 +211,53 @@ async fn bad_tokens_and_protocols_never_get_in() -> Result<()> {
             "{reply:?}"
         );
     }
+    // A known runner's refused `hello` is recorded, and the Errors section says why it is not
+    // connected (#88)...
+    let refused = |w: &World, id| {
+        let runner = w.stores.runner();
+        async move { Ok::<_, anyhow::Error>(runner.get(id).await?.and_then(|r| r.refused)) }
+    };
+    let mut seen = None;
+    for _ in 0..50 {
+        seen = refused(&w, future).await?;
+        if seen.is_some_and(|r| r.protocol == 3) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(seen.map(|r| r.protocol), Some(3));
+    let (status, page) = w
+        .json(
+            Method::GET,
+            "/api/errors/state?kind=runner",
+            None,
+            Some(&w.admin_cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{page:?}");
+    let item = page["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|i| i["name"] == json!("future"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(item["code"], json!("protocol_refused"), "{page:#}");
+    assert_eq!(
+        item["message"],
+        json!(format!(
+            "refused: protocol v3, server needs v{PROTOCOL}; upgrade the runner"
+        )),
+        "{item:#}"
+    );
+    // ...until a `hello` at the current protocol clears it.
+    let (_, welcome) = Raw::hello(addr, &token, PROTOCOL).await?;
+    assert!(
+        matches!(welcome, ServerFrame::Welcome { .. }),
+        "{welcome:?}"
+    );
+    assert_eq!(refused(&w, future).await?, None);
     w.db.teardown().await
 }
 

@@ -134,16 +134,13 @@ pub fn strip_broken(pack: &mut Pack, broken: &BTreeSet<String>) {
     }
 }
 
-/// Validates every definition `scope` holds right now, as one pack: every problem found, as
-/// messages (empty: valid). `Err` only when the definitions cannot be read.
+/// Validates every definition `scope` holds right now, as one pack: every problem found (empty:
+/// valid). `Err` only when the definitions cannot be read.
 pub async fn scope_problems<C: Conn>(
     stores: &Stores<C>,
     scope: Scope,
-) -> Result<Vec<String>, StoreError> {
+) -> Result<Vec<super::ValidationError>, StoreError> {
     let (mut pack, broken) = build_full_pack(stores, scope).await?;
     strip_broken(&mut pack, &broken);
-    Ok(super::validate(&pack)
-        .err()
-        .map(|errors| errors.iter().map(|e| e.to_string()).collect())
-        .unwrap_or_default())
+    Ok(super::validate(&pack).err().unwrap_or_default())
 }

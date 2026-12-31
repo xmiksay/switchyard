@@ -19,8 +19,20 @@ describe("errors store", () => {
     vi.spyOn(errorsApi, "count").mockResolvedValue(errorCounts());
     const store = useErrorsStore();
     expect(store.badge).toBe(0);
-    expect(Object.values(store.kindBadges)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
-    expect(Object.keys(store.counts.kinds)).toEqual(["endpoint", "script", "command", "agent", "instance", "hook", "schedule", "runner"]);
+    expect(Object.values(store.kindBadges)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(Object.keys(store.counts.kinds)).toEqual([
+      "endpoint",
+      "script",
+      "command",
+      "agent",
+      "instance",
+      "hook",
+      "schedule",
+      "runner",
+      "service",
+      "api_call",
+      "skill",
+    ]);
   });
 
   it("sums state and events into the Errors badge and each kind's", async () => {
@@ -30,7 +42,19 @@ describe("errors store", () => {
     await held(() => store.fetch());
     expect(store.badge).toBe(8);
     expect(store.counts).toEqual(counts);
-    expect(store.kindBadges).toEqual({ endpoint: 3, script: 4, command: 0, agent: 0, instance: 0, hook: 0, schedule: 0, runner: 1 });
+    expect(store.kindBadges).toEqual({
+      endpoint: 3,
+      script: 4,
+      command: 0,
+      agent: 0,
+      instance: 0,
+      hook: 0,
+      schedule: 0,
+      runner: 1,
+      service: 0,
+      api_call: 0,
+      skill: 0,
+    });
   });
 
   it("refreshes on a write and on the tab's return, like the expiry badge", async () => {
