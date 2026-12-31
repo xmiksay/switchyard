@@ -13,7 +13,7 @@ use uuid::Uuid;
 use switchyard::store::{NewOauthClient, TokenGrant};
 
 use crate::api_support::{self, Harness, admin, approve_all, setup, setup_with};
-use crate::expiring::{DAY, authorization, item, names, report, set, token, token_auth};
+use crate::expiring::{DAY, authorization, item, mcp_grant, names, report, set, token, token_auth};
 
 async fn mcp_client(h: &Harness, user: Uuid, name: &str, started_days_ago: i64) -> Result<()> {
     let oauth = h.stores.oauth();
@@ -34,7 +34,7 @@ async fn mcp_client(h: &Harness, user: Uuid, name: &str, started_days_ago: i64) 
             TokenGrant {
                 client_id: client.id,
                 user_id: user,
-                grant_id: None,
+                grant_id: Some(mcp_grant(h, user, client.id).await?),
                 scope: None,
                 resource: None,
             },
@@ -66,7 +66,8 @@ async fn expired_token(h: &Harness, owner: Uuid, label: &str, days_ago: i64) -> 
 }
 
 /// Expired items stay as long as retention would keep them (`SY_RETENTION_DAYS`, 30 in the
-/// harness): nothing purges service tokens or grantless MCP connections, so the window does.
+/// harness): nothing purges service tokens, nor an MCP connection whose grant outlived it, so the
+/// window does.
 #[tokio::test]
 async fn expired_items_stay_for_the_retention_window() -> Result<()> {
     for (retention, expected) in [
@@ -149,5 +150,34 @@ async fn space_authorizations_come_from_metadata() -> Result<()> {
     assert_eq!(edited["authorization_kind"], "token");
     assert_eq!(edited["scope"], "space");
     assert_eq!(edited["bucket"], "week");
+    Ok(())
+}
+
+/// A pending edit that changes an approved authorization's kind: the report names the live
+/// credential's kind (what its expiry belongs to), not the draft's.
+#[tokio::test]
+async fn an_authorizations_kind_is_the_live_rows() -> Result<()> {
+    let h = setup().await?;
+    authorization(
+        &h,
+        &h.admin_cookie,
+        token_auth("switching", "space", Some(4)),
+    )
+    .await;
+    approve_all(&h).await;
+    let (status, resp) = admin(
+        &h,
+        Method::PUT,
+        "/api/authorizations/switching",
+        Some(json!({"kind": "delegated", "flow": "obo",
+                    "expires_at": Utc::now() + chrono::Duration::days(4)})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp:?}");
+    let admins = report(&h, &h.admin_cookie).await;
+    let switching = item(&admins, "switching");
+    assert_eq!(switching["authorization_kind"], "token", "{admins:#}");
+    assert_eq!(switching["draft"], false);
+    assert_eq!(switching["bucket"], "week");
     Ok(())
 }

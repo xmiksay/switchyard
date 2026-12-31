@@ -25,10 +25,12 @@ pub struct AuthorizationExpiry {
     pub draft: bool,
 }
 
-/// The space's authorizations as the space views show them: the pending version's kind unless
-/// it is a tombstone, else the approved one's; the live row's expiry and revocation, or — never
-/// approved — the draft's expiry. `ux_versions_pending_slug` keeps one pending row per slug.
-const SPACE: &str = "SELECT s.slug, COALESCE(p.content, a.content) ->> 'kind' AS kind, \
+/// The space's authorizations: the live row's kind, expiry and revocation — what the credential
+/// in use is and when it ends; never approved, the draft's kind and expiry (the pending
+/// version's, unless it is a tombstone, else the approved one's). `ux_versions_pending_slug`
+/// keeps one pending row per slug.
+const SPACE: &str = "SELECT s.slug, \
+            COALESCE(l.kind, COALESCE(p.content, a.content) ->> 'kind') AS kind, \
             CASE WHEN l.id IS NULL THEN p.expires_at ELSE l.expires_at END AS expires_at, \
             a.id IS NULL AS draft \
      FROM (SELECT DISTINCT slug FROM versions \

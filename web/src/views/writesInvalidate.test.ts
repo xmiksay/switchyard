@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The views that write outside a definition store invalidate the cached lists themselves (#47):
-// a Changes decision, a plugin's uninstall, an authorization's revoke, a space token's mint.
+// a Changes decision, a plugin's uninstall, an authorization's revoke, a space token's mint. Each of
+// these may move the expiry report, so a list that follows only those writes (#77) refreshes too.
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -26,6 +27,7 @@ const pageOf = <T>(items: T[]) => ({ items, total: items.length, offset: 0, limi
 
 let pinia: Pinia;
 let probe: ReturnType<typeof vi.fn>;
+let expiryProbe: ReturnType<typeof vi.fn>;
 
 async function mountAt(component: Component, path: string, props: Record<string, unknown> = {}) {
   const router = createRouter({
@@ -59,10 +61,13 @@ describe("writes outside a store invalidate the cached lists", () => {
     setActivePinia(pinia);
     probe = vi.fn();
     registerList("probe", probe);
+    expiryProbe = vi.fn();
+    registerList("expiryProbe", expiryProbe, "expiry");
     vi.spyOn(endpointsApi, "list").mockResolvedValue([]);
     vi.spyOn(tagsApi, "list").mockResolvedValue([]);
   });
   afterEach(() => {
+    expect(expiryProbe.mock.calls).toEqual(probe.mock.calls);
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -179,7 +184,7 @@ describe("writes outside a store invalidate the cached lists", () => {
       now: "2026-01-10T00:00:00Z",
       counts: { expired: 0, week: 1, month: 0 },
       badge: { week: 1, month: 1 },
-      items: [{ kind: "runner", id: "r1", name: "b1", scope: "personal", expires_at: "2026-01-12T00:00:00Z", bucket: "week" }],
+      items: [{ kind: "runner", id: "r1", name: "b1", scope: "personal", expires_at: "2026-01-12T00:00:00Z", bucket: "week", routine: false }],
     };
     const get = vi.spyOn(expiringApi, "get").mockResolvedValue(report);
     vi.spyOn(runnersApi, "revoke").mockResolvedValue(undefined);

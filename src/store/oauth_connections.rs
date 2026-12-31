@@ -16,19 +16,15 @@ use super::{StoreError, db_err};
 pub struct OauthConnection {
     pub client_id: Uuid,
     pub client_name: String,
-    /// The MCP grant it delegates through (`DELETE /api/grants/{id}` revokes it), if any.
-    pub grant_id: Option<Uuid>,
+    /// The MCP grant it delegates through (`DELETE /api/grants/{id}` revokes it).
+    pub grant_id: Uuid,
     pub expires_at: DateTime<Utc>,
 }
 
 impl OauthStore {
-    /// `user_id`'s connections with a refresh token; `family_ttl_days` is the absolute family
-    /// lifetime. An expired one is listed only when it expired after `expired_since` (`None`: no
-    /// bound). Retention (`SessionStore::purge_idle_mcp`) deletes an MCP grant, and with it its
-    /// tokens (`ON DELETE CASCADE`), once none of them has had a live refresh or access token for
-    /// an hour; a connection without a grant is deleted only with its user's tokens
-    /// (`user disable`) or its client, and cannot be revoked from the UI — without the bound a
-    /// long-gone client would stay on the report for good.
+    /// `user_id`'s connections with a refresh token and an MCP grant; `family_ttl_days` is the
+    /// absolute family lifetime. A connection without a grant (dev password login, which has no
+    /// IdP round) is left out: the UI cannot revoke it, and it renews or ends on its own.
     ///
     /// One pass over the user's rows (`ix_oauth_tokens_user_family`, m0023): the window gives each
     /// row its family's first issuance, sorted by the index already.
@@ -36,7 +32,6 @@ impl OauthStore {
         &self,
         user_id: Uuid,
         family_ttl_days: i32,
-        expired_since: Option<DateTime<Utc>>,
     ) -> Result<Vec<OauthConnection>, StoreError> {
         let ctx = "oauth::connections";
         let rows = sea_orm::ConnectionTrait::query_all(
@@ -50,12 +45,10 @@ impl OauthStore {
                        FROM oauth_tokens WHERE user_id = $1) t \
                  JOIN oauth_clients c ON c.id = t.client_id \
                  WHERE NOT t.revoked AND t.refresh_expires_at IS NOT NULL \
+                   AND t.grant_id IS NOT NULL \
                  GROUP BY t.client_id, c.client_name, t.grant_id \
-                 HAVING $3::timestamptz IS NULL \
-                     OR MAX(LEAST(t.refresh_expires_at, \
-                                  t.started + make_interval(days => $2))) > $3 \
                  ORDER BY expires_at, t.client_id, t.grant_id",
-                vec![user_id.into(), family_ttl_days.into(), expired_since.into()],
+                vec![user_id.into(), family_ttl_days.into()],
             ),
         )
         .await

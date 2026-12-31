@@ -18,20 +18,15 @@ export const KIND_LABELS: Record<ExpiringKind, string> = {
   mcp_client: "mcp client",
 };
 
-/** An MCP client's connection lives at most 30 days and renews whenever the client signs in
- * again, so every active one sits in `month` — routine, not a warning. */
-export function isRoutine(item: ExpiringItem): boolean {
-  return item.kind === "mcp_client" && item.bucket === "month";
-}
-
+/** `routine` is the server's (an MCP client's ever-renewing 30-day connection): no warning. */
 export function itemTone(item: ExpiringItem): Tone {
-  if (isRoutine(item)) return "neutral";
+  if (item.routine) return "neutral";
   return item.bucket === "expired" ? "error" : item.bucket === "week" ? "budget" : "partial";
 }
 
 /** A row's highlight; literal class names, so Tailwind sees them. */
 export function rowHighlight(item: ExpiringItem): string {
-  if (isRoutine(item)) return "";
+  if (item.routine) return "";
   return item.bucket === "expired" ? "bg-error/5" : item.bucket === "week" ? "bg-budget/5" : "";
 }
 
@@ -50,6 +45,13 @@ export function bucketAt(expiresAt: string, nowMs: number): ExpiryBucket {
   const diff = Date.parse(expiresAt) - nowMs;
   if (diff <= 0) return "expired";
   return diff <= 7 * DAY ? "week" : "month";
+}
+
+/** The item at `nowMs`: its bucket moved on, and the server's `routine` kept only while it stays
+ * in the bucket the server judged (an MCP client sliding into `week` is due a warning). */
+export function itemAt(item: ExpiringItem, nowMs: number): ExpiringItem {
+  const bucket = bucketAt(item.expires_at, nowMs);
+  return { ...item, bucket, routine: item.routine && bucket === item.bucket };
 }
 
 function span(ms: number): string {
@@ -89,9 +91,7 @@ export function renewLinks(item: ExpiringItem): RenewLink[] {
   }
 }
 
-/** A draft has nothing approved to revoke; an MCP client only through its grant. */
+/** A draft has nothing approved to revoke. */
 export function canRevoke(item: ExpiringItem): boolean {
-  if (item.kind === "authorization") return !item.draft;
-  if (item.kind === "mcp_client") return item.grant_id !== undefined;
-  return true;
+  return !(item.kind === "authorization" && item.draft);
 }

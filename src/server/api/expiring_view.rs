@@ -63,6 +63,10 @@ pub struct ExpiringItem {
     pub scope: ScopeKind,
     pub expires_at: DateTime<Utc>,
     pub bucket: Bucket,
+    /// Nothing to act on: an MCP client in `month`. Its token family lives at most 30 days and
+    /// renews whenever the client signs in again, so every active one sits there (#66). Left out
+    /// of the `month` badge; the SPA shows it without a warning.
+    pub routine: bool,
     /// `authorization`: `token` | `app` | `delegated`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authorization_kind: Option<String>,
@@ -71,6 +75,7 @@ pub struct ExpiringItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft: Option<bool>,
     /// `mcp_client`: the MCP grant revoking it ends the connection (`DELETE /api/grants/{id}`).
+    /// Always set for that kind — a connection without a grant is not reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grant_id: Option<Uuid>,
 }
@@ -85,13 +90,15 @@ impl ExpiringItem {
         expires_at: DateTime<Utc>,
         now: DateTime<Utc>,
     ) -> Option<Self> {
+        let bucket = Bucket::of(expires_at, now)?;
         Some(Self {
             kind,
             id,
             name,
             scope,
             expires_at,
-            bucket: Bucket::of(expires_at, now)?,
+            bucket,
+            routine: kind == ItemKind::McpClient && bucket == Bucket::Month,
             authorization_kind: None,
             draft: None,
             grant_id: None,
@@ -108,8 +115,7 @@ pub struct Counts {
 }
 
 /// What the nav badges show, cumulative: `week` = expired + due within 7 days; `month` = that
-/// plus due within 30 days, except MCP clients — a client's token family lives at most 30 days,
-/// so a live one is always "within 30 days" and only counts once it is within 7 (#66).
+/// plus due within 30 days, except [`ExpiringItem::routine`] ones.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Badge {
     pub week: usize,
@@ -127,8 +133,8 @@ pub struct ExpiryReport {
 
 /// The oldest expiry still listed: an expired item stays until retention would have removed
 /// it, `retention_days` (`SY_RETENTION_DAYS`) after it expired; `None` (`0`: keep forever) is no
-/// bound.
-pub fn expired_cutoff(now: DateTime<Utc>, retention_days: u32) -> Option<DateTime<Utc>> {
+/// bound. The report's one retention rule — the stores load expired rows unbounded.
+fn expired_cutoff(now: DateTime<Utc>, retention_days: u32) -> Option<DateTime<Utc>> {
     (retention_days > 0).then(|| now - Duration::days(retention_days.into()))
 }
 
@@ -160,7 +166,7 @@ impl ExpiryReport {
                     badge.week += 1;
                     badge.month += 1;
                 }
-                Bucket::Month if item.kind != ItemKind::McpClient => badge.month += 1,
+                Bucket::Month if !item.routine => badge.month += 1,
                 Bucket::Month => {}
             }
         }
@@ -264,6 +270,21 @@ mod tests {
             }
         );
         assert_eq!(report.badge, Badge { week: 2, month: 3 });
+        let routine: Vec<(&str, bool)> = report
+            .items
+            .iter()
+            .map(|i| (i.id.as_str(), i.routine))
+            .collect();
+        assert_eq!(
+            routine,
+            [
+                ("mcp-gone", false),
+                ("mcp-week", false),
+                ("mcp-month", true),
+                ("tok-month", false)
+            ],
+            "only an MCP client in the 30-day bucket is routine"
+        );
     }
 
     #[test]
@@ -331,6 +352,7 @@ mod tests {
         assert_eq!(item["kind"], "runner");
         assert_eq!(item["bucket"], "week");
         assert_eq!(item["scope"], "space");
+        assert_eq!(item["routine"], false, "always sent");
         for absent in ["authorization_kind", "draft", "grant_id"] {
             assert!(item.get(absent).is_none(), "{absent}");
         }

@@ -15,6 +15,7 @@ const item = (kind: ExpiringItem["kind"], bucket: ExpiringItem["bucket"]): Expir
   scope: "personal",
   expires_at: "2026-01-20T00:00:00Z",
   bucket,
+  routine: kind === "mcp_client" && bucket === "month",
 });
 
 const emptyReport: ExpiryReport = { now: "2026-01-10T00:00:00Z", counts: { expired: 0, week: 0, month: 0 }, badge: { week: 0, month: 0 }, items: [] };

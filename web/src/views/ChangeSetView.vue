@@ -64,7 +64,8 @@ async function decide(decision: Decision): Promise<void> {
   decisionErrors.value = [];
   try {
     await changesApi.decide(props.versionId, decision, detail.value.set_hash);
-    invalidateLists();
+    // A set may hold an authorization draft the expiry report lists.
+    invalidateLists("write", { expiry: true });
     router.push("/changes");
   } catch (e) {
     decisionErrors.value = errorMessages(e);

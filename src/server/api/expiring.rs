@@ -7,9 +7,10 @@
 //! **Whose items** is `authz::lists_expiry`: the caller's own personal items, and the space's to
 //! an `admin` — never another user's, not even to an admin. Items without an expiry and revoked
 //! ones are not listed (they no longer expire), nor is a runner connected to the hub (it renews
-//! its own token). An expired item stays listed for `SY_RETENTION_DAYS` after it expired
-//! ([`expired_cutoff`]) — retention purges none of these rows except an MCP grant ~1 h after its
-//! last token (`SessionStore::purge_idle_mcp`), so the window stands in for it; an expired
+//! its own token), nor an MCP connection without a grant (dev password login: nothing to revoke).
+//! An expired item stays listed for `SY_RETENTION_DAYS` after it expired (applied once, in
+//! [`ExpiryReport::new`]) — retention purges none of these rows except an MCP grant ~1 h after
+//! its last token (`SessionStore::purge_idle_mcp`), so the window stands in for it; an expired
 //! runner stays until it is revoked or deleted.
 
 use axum::extract::State;
@@ -21,9 +22,9 @@ use uuid::Uuid;
 use crate::authz;
 use crate::model::{Runner, Scope, ScopeKind};
 use crate::server::state::AppState;
-use crate::store::{AuthorizationExpiry, OauthConnection, ServiceTokenRecord};
+use crate::store::{AuthorizationExpiry, OauthConnection, TokenExpiry};
 
-use super::expiring_view::{ExpiringItem, ExpiryReport, ItemKind, expired_cutoff};
+use super::expiring_view::{ExpiringItem, ExpiryReport, ItemKind};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -70,7 +71,7 @@ async fn space_items(state: &AppState, now: DateTime<Utc>) -> Result<Vec<Expirin
         stores.runner(),
     );
     let (tokens, authorizations, runners) = tokio::try_join!(
-        token_store.list_space(),
+        token_store.expiring(None),
         authorization_store.expiring(Scope::Space),
         runner_store.list(Scope::Space),
     )
@@ -94,7 +95,6 @@ async fn personal_items(
     now: DateTime<Utc>,
 ) -> Result<Vec<ExpiringItem>, ApiError> {
     let ttl_days = crate::store::ABSOLUTE_FAMILY_TTL_DAYS;
-    let expired_since = expired_cutoff(now, state.cfg.retention_days);
     let stores = state.stores();
     let (token_store, authorization_store, runner_store, oauth_store) = (
         stores.service_token(),
@@ -103,10 +103,10 @@ async fn personal_items(
         stores.oauth(),
     );
     let (tokens, authorizations, runners, connections) = tokio::try_join!(
-        token_store.list_for_owner(user_id),
+        token_store.expiring(Some(user_id)),
         authorization_store.expiring(Scope::User(user_id)),
         runner_store.list(Scope::User(user_id)),
-        oauth_store.connections(user_id, ttl_days, expired_since),
+        oauth_store.connections(user_id, ttl_days),
     )
     .map_err(ApiError::from_store)?;
     let mut out = Vec::new();
@@ -124,23 +124,21 @@ async fn personal_items(
 }
 
 fn tokens_into(
-    tokens: Vec<ServiceTokenRecord>,
+    tokens: Vec<TokenExpiry>,
     kind: ItemKind,
     scope: ScopeKind,
     now: DateTime<Utc>,
     out: &mut Vec<ExpiringItem>,
 ) {
-    for t in tokens.into_iter().filter(|t| t.revoked_at.is_none()) {
-        if let Some(expires_at) = t.expires_at {
-            out.extend(ExpiringItem::new(
-                kind,
-                t.id.to_string(),
-                t.label,
-                scope,
-                expires_at,
-                now,
-            ));
-        }
+    for t in tokens {
+        out.extend(ExpiringItem::new(
+            kind,
+            t.id.to_string(),
+            t.label,
+            scope,
+            t.expires_at,
+            now,
+        ));
     }
 }
 
@@ -210,7 +208,7 @@ fn connections_into(
                 now,
             )
             .map(|i| ExpiringItem {
-                grant_id: c.grant_id,
+                grant_id: Some(c.grant_id),
                 ..i
             }),
         );

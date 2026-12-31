@@ -16,19 +16,32 @@ export const MIN_RETURN_AGE_MS = 10_000;
 
 type Refresh = (reason: RefreshReason) => unknown;
 
-const lists = new Map<string, Refresh>();
+/** Which writes a cached list follows: `every` one, or only those that may move the expiry
+ * report (`expiry`, #77) — the tab's return refreshes both. */
+export type Follows = "every" | "expiry";
+
+/** What a write may have moved beyond the definitions: `expiry` — a token, an authorization or
+ * its credential, a runner, an MCP grant, or an approval that may materialize one. */
+export interface WriteTouches {
+  expiry?: boolean;
+}
+
+const lists = new Map<string, { refresh: Refresh; follows: Follows }>();
 const viewLists = new Set<Refresh>();
 const views = new Set<() => unknown>();
 
 /** Called by a cached store once it exists; `refresh` revalidates it if it holds anything. */
-export function registerList(id: string, refresh: Refresh): void {
-  lists.set(id, refresh);
+export function registerList(id: string, refresh: Refresh, follows: Follows = "every"): void {
+  lists.set(id, { refresh, follows });
 }
 
 /** After any create, update, delete, save-and-apply or Changes decision: every cached list may
- * have moved, so each one a mounted view holds refreshes in the background, the rest go stale. */
-export function invalidateLists(reason: RefreshReason = "write"): void {
-  for (const refresh of lists.values()) refresh(reason);
+ * have moved, so each one a mounted view holds refreshes in the background, the rest go stale. A
+ * list that follows only `expiry` writes refreshes when `touches.expiry` says the write was one. */
+export function invalidateLists(reason: RefreshReason = "write", touches: WriteTouches = {}): void {
+  for (const { refresh, follows } of lists.values()) {
+    if (reason === "return" || follows === "every" || touches.expiry) refresh(reason);
+  }
   for (const refresh of viewLists) refresh(reason);
 }
 

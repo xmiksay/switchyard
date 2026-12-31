@@ -29,6 +29,13 @@ function upsert<T extends { slug: string }>(list: T[], item: T): T[] {
   return idx >= 0 ? list.map((existing, i) => (i === idx ? item : existing)) : [...list, item];
 }
 
+export interface ResourceStoreOptions<T, X> {
+  /** Its writes may move the expiry report (`authorizations`, #77): they refresh it too. */
+  expiry?: boolean;
+  /** Kind-specific actions; `written` applies one's answer to the list and invalidates. */
+  extend?: (ctx: { written: (item: T | null, opts?: WriteOpts) => void }) => X;
+}
+
 /**
  * Builds a Pinia store definition for one slug-addressed resource. Called once per resource at
  * module scope (each call site passes its own store id), which is the standard way to generate
@@ -39,9 +46,10 @@ function upsert<T extends { slug: string }>(list: T[], item: T): T[] {
  * which a store-level string would collapse. The caller (the form) owns its own submit/error UI
  * state; this store only owns the resulting cache mutation once a write actually succeeds.
  */
-export function createResourceStore<T extends { slug: string; scope?: ScopeKind }, D>(
+export function createResourceStore<T extends { slug: string; scope?: ScopeKind }, D, X extends object = object>(
   id: string,
   resource: WritableResourceApi<T, D>,
+  options: ResourceStoreOptions<T, X> = {},
 ) {
   return defineStore(id, () => {
     const { items, loaded, loading, error, fetchList, mutate, patch } = cachedList<T>(id, (o) => resource.list(o));
@@ -70,18 +78,24 @@ export function createResourceStore<T extends { slug: string; scope?: ScopeKind 
       return computed(() => items.value.find((i) => i.slug === slug) ?? null);
     }
 
+    /** A successful write: its server copy (if any) into the list, then every list it may have
+     * moved. A save-and-apply may approve an authorization draft in its set, so it moves the
+     * expiry report whatever the kind. */
+    function written(item: T | null, opts?: WriteOpts): void {
+      if (item) mutate((list) => upsert(list, item));
+      invalidateLists("write", { expiry: options.expiry || !!opts?.apply });
+    }
+
     /** Throws `ApiError` on failure — see this factory's own doc for why that's deliberate. */
     async function create(slug: string, def: Creatable<D>, opts?: WriteOpts): Promise<T> {
       const item = await resource.create(slug, def, opts);
-      mutate((list) => upsert(list, item));
-      invalidateLists();
+      written(item, opts);
       return item;
     }
 
     async function update(slug: string, def: D, opts?: WriteOpts): Promise<T> {
       const item = await resource.update(slug, def, opts);
-      mutate((list) => upsert(list, item));
-      invalidateLists();
+      written(item, opts);
       return item;
     }
 
@@ -91,7 +105,7 @@ export function createResourceStore<T extends { slug: string; scope?: ScopeKind 
       const proposal = !opts?.apply && items.value.find((i) => i.slug === slug)?.scope === "space";
       await resource.remove(slug, opts);
       if (!proposal) mutate((list) => list.filter((i) => i.slug !== slug));
-      invalidateLists();
+      written(null, opts);
     }
 
     return {
@@ -107,6 +121,7 @@ export function createResourceStore<T extends { slug: string; scope?: ScopeKind 
       create,
       update,
       remove,
+      ...(options.extend?.({ written }) ?? ({} as X)),
     };
   });
 }

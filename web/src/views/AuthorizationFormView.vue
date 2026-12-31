@@ -9,7 +9,6 @@ import { useSessionStore } from "@/stores/session";
 import { useRouter } from "vue-router";
 import { errorMessages } from "@/api";
 import type { AuthorizationWrite, ScopeKind } from "@/api";
-import { authorizationsApi } from "@/api";
 import { useAuthorizationsStore } from "@/stores/authorizations";
 import { useExternalAppsStore } from "@/stores/externalApps";
 import PageHeader from "@/components/PageHeader.vue";
@@ -21,7 +20,6 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import ScopeSelect from "@/components/ScopeSelect.vue";
 import { dangerButtonClass, fieldClass, ghostButtonClass, primaryButtonClass } from "@/lib/formStyle";
 import { slugError } from "@/lib/slug";
-import { invalidateLists } from "@/lib/freshness";
 
 const props = defineProps<{ mode: "create" | "edit"; slug?: string }>();
 const session = useSessionStore();
@@ -106,10 +104,7 @@ async function act(action: "revoke" | "remove"): Promise<void> {
   if (!props.slug) return;
   errors.value = [];
   try {
-    if (action === "revoke") {
-      await authorizationsApi.revoke(props.slug);
-      invalidateLists();
-    } else await store.remove(props.slug);
+    await (action === "revoke" ? store.revoke(props.slug) : store.remove(props.slug));
     router.push("/authorizations");
   } catch (e) {
     errors.value = errorMessages(e);

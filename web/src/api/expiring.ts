@@ -18,16 +18,19 @@ export interface ExpiringItem {
   scope: ScopeKind;
   expires_at: string;
   bucket: ExpiryBucket;
+  /** Nothing to act on, by the server's rule (an MCP client in `month`: its connection lives at
+   * most 30 days and renews on each sign-in) — left out of the `month` badge, shown calm. */
+  routine: boolean;
   /** `authorization` only. */
   authorization_kind?: "token" | "app" | "delegated";
   /** `authorization` only: a never-approved space draft (its expiry is the draft's). */
   draft?: boolean;
-  /** `mcp_client` only: revoking this MCP grant ends the connection. */
+  /** `mcp_client` only, always set there: revoking this MCP grant ends the connection. */
   grant_id?: string;
 }
 
 /** The nav badges, cumulative: `week` = expired + within 7 days; `month` = that plus within 30
- * days, except MCP clients not yet within 7 (a live client's token family always ends within 30). */
+ * days, except `routine` items. */
 export interface ExpiryBadge {
   week: number;
   month: number;

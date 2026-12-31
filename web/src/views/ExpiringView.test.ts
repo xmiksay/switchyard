@@ -21,6 +21,7 @@ const client = (grant: string, expires_at: string): ExpiringItem => ({
   scope: "personal",
   expires_at,
   bucket: "week",
+  routine: false,
   grant_id: grant,
 });
 

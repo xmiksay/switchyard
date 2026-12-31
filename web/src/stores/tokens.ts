@@ -1,5 +1,5 @@
 // The token writes (mint, revoke). The lists are paged views of their own (`TokensListView`,
-// `SpaceTokensPanel`, #64), refreshed by the `invalidateLists` each write makes. `create`'s
+// `SpaceTokensPanel`, #64), refreshed by the `invalidateLists` each write makes (the expiry report too, #77). `create`'s
 // response carries the plaintext (`token`), which is deliberately never part of any state here.
 import { defineStore } from "pinia";
 import { tokensApi } from "@/api";
@@ -14,13 +14,13 @@ export const useTokensStore = defineStore("tokens", () => {
    */
   async function create(body: TokenCreateRequest): Promise<TokenCreateResponse> {
     const created = await tokensApi.create(body);
-    invalidateLists();
+    invalidateLists("write", { expiry: true });
     return created;
   }
 
   async function revoke(id: string): Promise<void> {
     await tokensApi.revoke(id);
-    invalidateLists();
+    invalidateLists("write", { expiry: true });
   }
 
   return { create, revoke };

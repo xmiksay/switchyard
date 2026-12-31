@@ -1,10 +1,14 @@
 import { held } from "@/test/held";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authorizationsApi, expiringApi, grantsApi, runnersApi, tokensApi } from "@/api";
-import type { AuthorizationView, ExpiringItem, ExpiryReport } from "@/api";
+import { authorizationsApi, expiringApi, grantsApi, runnersApi, servicesApi, tagsApi, tokensApi } from "@/api";
+import type { AuthorizationView, ExpiringItem, ExpiryReport, ServiceView, Tag } from "@/api";
 import { refreshOnReturn, resetFreshness } from "@/lib/freshness";
+import { useAuthorizationsStore } from "./authorizations";
 import { useExpiringStore } from "./expiring";
+import { useServicesStore } from "./services";
+import { useTokensStore } from "./tokens";
+import { useTagsStore } from "./tags";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -21,6 +25,7 @@ const item = (over: Partial<ExpiringItem>): ExpiringItem => ({
   scope: "personal",
   expires_at: "2026-01-11T00:00:00Z",
   bucket: "week",
+  routine: false,
   ...over,
 });
 
@@ -83,11 +88,47 @@ describe("expiring store", () => {
     await store.revoke(item({ kind: "authorization", id: "crm", draft: false }));
     await store.revoke(item({ kind: "runner", id: "r1" }));
     await store.revoke(item({ kind: "mcp_client", id: "c1", grant_id: "g1" }));
-    await store.revoke(item({ kind: "mcp_client", id: "c2" }));
     expect(tokensApi.revoke).toHaveBeenCalledWith("s1");
     expect(authorizationsApi.revoke).toHaveBeenCalledWith("crm");
     expect(runnersApi.revoke).toHaveBeenCalledWith("r1");
-    expect(grantsApi.revoke).toHaveBeenCalledTimes(1);
     expect(grantsApi.revoke).toHaveBeenCalledWith("g1");
+  });
+
+  it("revokes an authorization through its store, which takes the server's answer", async () => {
+    vi.spyOn(expiringApi, "get").mockResolvedValue(report({ week: 0, month: 0 }));
+    const live = { slug: "crm", scope: "personal", status: "active" } as unknown as AuthorizationView;
+    const revoked = { ...live, status: "revoked" } as unknown as AuthorizationView;
+    // The refresh the revoke triggers stays in flight: the list shows the revoke's own answer.
+    vi.spyOn(authorizationsApi, "list").mockResolvedValueOnce([live]).mockReturnValue(new Promise(() => {}));
+    vi.spyOn(authorizationsApi, "revoke").mockResolvedValue(revoked);
+    const authorizations = useAuthorizationsStore();
+    await held(() => authorizations.fetchList());
+
+    await useExpiringStore().revoke(item({ kind: "authorization", id: "crm", draft: false }));
+    expect(authorizations.items).toEqual([revoked]);
+  });
+
+  it("re-reads only after a write that may move it", async () => {
+    const get = vi.spyOn(expiringApi, "get").mockResolvedValue(report({ week: 0, month: 0 }));
+    const service = { slug: "crm", scope: "space" } as unknown as ServiceView;
+    vi.spyOn(servicesApi, "create").mockResolvedValue(service);
+    vi.spyOn(tagsApi, "create").mockResolvedValue({ slug: "t" } as unknown as Tag);
+    vi.spyOn(tokensApi, "revoke").mockResolvedValue(undefined);
+    await held(() => useExpiringStore().fetch());
+    expect(get).toHaveBeenCalledTimes(1);
+
+    await useServicesStore().create("crm", { scope: "space" } as never);
+    await useTagsStore().create("t", { name: "t" } as never);
+    await settle();
+    expect(get).toHaveBeenCalledTimes(1);
+
+    // Save-and-apply may approve an authorization draft in the same change set.
+    await useServicesStore().create("crm", { scope: "space" } as never, { apply: true });
+    await settle();
+    expect(get).toHaveBeenCalledTimes(2);
+
+    await useTokensStore().revoke("t1");
+    await settle();
+    expect(get).toHaveBeenCalledTimes(3);
   });
 });

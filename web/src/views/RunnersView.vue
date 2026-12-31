@@ -5,6 +5,7 @@
 // pool (Fáze 9) is listed too: the environment configures it; revoking it stops it until deleted.
 import { computed, ref } from "vue";
 import { errorMessages, runnersApi } from "@/api";
+import { useRunnersStore } from "@/stores/runners";
 import type { RunnerRegistered, RunnerView, ScopeKind } from "@/api";
 import { useSessionStore } from "@/stores/session";
 import ListFilters from "@/components/filters/ListFilters.vue";
@@ -19,9 +20,9 @@ import FormField from "@/components/form/FormField.vue";
 import ConfirmButton from "@/components/form/ConfirmButton.vue";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { fieldClass, ghostButtonClass, writeButtonClass } from "@/lib/formStyle";
-import { invalidateLists } from "@/lib/freshness";
 
 const session = useSessionStore();
+const runners = useRunnersStore();
 const isAdmin = computed(() => session.me?.roles.includes("admin") ?? false);
 const errors = ref<string[]>([]);
 const showForm = ref(false);
@@ -55,11 +56,10 @@ async function register(): Promise<void> {
       .split(",")
       .map((l) => l.trim())
       .filter(Boolean);
-    registered.value = await runnersApi.create({ name: name.value, scope: scope.value, labels: parsed });
+    registered.value = await runners.create({ name: name.value, scope: scope.value, labels: parsed });
     showForm.value = false;
     name.value = "";
     labels.value = "";
-    invalidateLists();
   } catch (e) {
     errors.value = errorMessages(e);
   }
@@ -69,8 +69,7 @@ async function act(r: RunnerView, what: "revoke" | "remove"): Promise<void> {
   busy.value = r.id;
   errors.value = [];
   try {
-    await (what === "revoke" ? runnersApi.revoke(r.id) : runnersApi.remove(r.id));
-    invalidateLists();
+    await (what === "revoke" ? runners.revoke(r.id) : runners.remove(r.id));
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {

@@ -49,7 +49,8 @@ watch(() => props.slug, load);
 
 async function applied(report: PluginApplyReport): Promise<void> {
   const drafted = report.objects.filter((o) => o.change !== "unchanged").length;
-  if (drafted > 0) invalidateLists();
+  // A plugin drafts its authorizations too, which the expiry report lists.
+  if (drafted > 0) invalidateLists("write", { expiry: true });
   notice.value = drafted > 0 ? `${drafted} draft(s) proposed — approve them in Changes.` : "nothing to change.";
   await load();
 }
@@ -59,7 +60,7 @@ async function uninstall(): Promise<void> {
   errors.value = [];
   try {
     const report = await pluginsApi.uninstall(props.slug);
-    invalidateLists();
+    invalidateLists("write", { expiry: true });
     if (report.removed) {
       router.push("/plugins");
       return;

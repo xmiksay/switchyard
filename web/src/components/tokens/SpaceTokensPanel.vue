@@ -6,6 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { errorMessages, tokensApi } from "@/api";
 import type { TokenCreateResponse, TokenView } from "@/api";
 import { useEndpointsStore } from "@/stores/endpoints";
+import { useTokensStore } from "@/stores/tokens";
 import StatusPill from "@/components/StatusPill.vue";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import TagEditor from "@/components/tags/TagEditor.vue";
@@ -16,9 +17,9 @@ import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import { checkboxClass, fieldClass, primaryButtonClass } from "@/lib/formStyle";
 import { tokenState, tokenStateTone } from "@/lib/tone";
 import { formatDateTime } from "@/lib/format";
-import { invalidateLists } from "@/lib/freshness";
 
 const endpoints = useEndpointsStore();
+const tokens = useTokensStore();
 const errors = ref<string[]>([]);
 const label = ref("");
 const days = ref(90);
@@ -43,7 +44,7 @@ async function mint(): Promise<void> {
   busy.value = true;
   errors.value = [];
   try {
-    minted.value = await tokensApi.create({
+    minted.value = await tokens.create({
       label: label.value,
       scope: "space",
       endpoints: chosen.value,
@@ -52,7 +53,6 @@ async function mint(): Promise<void> {
     });
     label.value = "";
     chosen.value = [];
-    invalidateLists();
   } catch (e) {
     errors.value = errorMessages(e);
   } finally {
@@ -62,8 +62,7 @@ async function mint(): Promise<void> {
 
 async function revoke(id: string): Promise<void> {
   try {
-    await tokensApi.revoke(id);
-    invalidateLists();
+    await tokens.revoke(id);
   } catch (e) {
     errors.value = errorMessages(e);
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExpiringItem } from "@/api";
-import { bucketAt, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey } from "./expiring";
+import { bucketAt, canRevoke, itemAt, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey } from "./expiring";
 
 const item = (over: Partial<ExpiringItem>): ExpiringItem => ({
   kind: "service_token",
@@ -9,6 +9,7 @@ const item = (over: Partial<ExpiringItem>): ExpiringItem => ({
   scope: "personal",
   expires_at: "2026-01-10T00:00:00Z",
   bucket: "week",
+  routine: false,
   ...over,
 });
 
@@ -57,9 +58,19 @@ describe("expiry tone", () => {
     expect(rowHighlight(item({ bucket: "month" }))).toBe("");
   });
 
-  it("keeps an MCP client's routine 30-day connection calm, but not one about to lapse", () => {
-    expect(itemTone(item({ kind: "mcp_client", bucket: "month" }))).toBe("neutral");
+  it("keeps an item the server calls routine calm", () => {
+    expect(itemTone(item({ kind: "mcp_client", bucket: "month", routine: true }))).toBe("neutral");
+    expect(rowHighlight(item({ kind: "mcp_client", bucket: "month", routine: true }))).toBe("");
     expect(itemTone(item({ kind: "mcp_client", bucket: "week" }))).toBe("budget");
+  });
+
+  it("drops `routine` once the ticking clock moves the row out of the server's bucket", () => {
+    const now = Date.parse("2026-01-10T12:00:00Z");
+    const routine = item({ kind: "mcp_client", bucket: "month", routine: true, expires_at: "2026-01-20T12:00:00Z" });
+    expect(itemAt(routine, now)).toMatchObject({ bucket: "month", routine: true });
+    const later = itemAt(routine, Date.parse("2026-01-14T12:00:00Z"));
+    expect(later).toMatchObject({ bucket: "week", routine: false });
+    expect(itemTone(later)).toBe("budget");
   });
 });
 
@@ -79,7 +90,6 @@ describe("expiry actions", () => {
     expect(canRevoke(item({}))).toBe(true);
     expect(canRevoke(item({ kind: "authorization", draft: false }))).toBe(true);
     expect(canRevoke(item({ kind: "authorization", draft: true }))).toBe(false);
-    expect(canRevoke(item({ kind: "mcp_client" }))).toBe(false);
     expect(canRevoke(item({ kind: "mcp_client", grant_id: "g1" }))).toBe(true);
   });
 });

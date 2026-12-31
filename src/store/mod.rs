@@ -66,6 +66,7 @@ mod script_endpoints;
 mod sealed;
 mod service;
 mod service_token;
+mod service_token_expiry;
 mod service_token_space;
 mod session;
 mod spec_rows;
@@ -129,6 +130,7 @@ pub use service::ServiceStore;
 pub use service_token::{
     CONTROL_PLANE_WITH_GRANTS, MintedServiceToken, ServiceTokenRecord, ServiceTokenStore,
 };
+pub use service_token_expiry::TokenExpiry;
 pub use session::{SessionStore, SessionUser};
 pub use state::StateStore;
 pub use state_admin::StateEdit;

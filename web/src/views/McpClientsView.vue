@@ -2,6 +2,7 @@
 // Delegation: the MCP clients you consented to (an MCP grant, 2b). Revoking one ends it at once.
 import { ref } from "vue";
 import { errorMessages, grantsApi } from "@/api";
+import { useGrantsStore } from "@/stores/grants";
 import ValidationErrors from "@/components/form/ValidationErrors.vue";
 import type { GrantView } from "@/api";
 import PageHeader from "@/components/PageHeader.vue";
@@ -13,15 +14,14 @@ import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter } from "@/composables/useListFilter";
 import { enumFacet, fieldFacet } from "@/lib/facets";
 import { dangerButtonClass } from "@/lib/formStyle";
-import { invalidateLists } from "@/lib/freshness";
 
+const grants = useGrantsStore();
 const errors = ref<string[]>([]);
 
 async function revoke(id: string): Promise<void> {
   errors.value = [];
   try {
-    await grantsApi.revoke(id);
-    invalidateLists();
+    await grants.revoke(id);
   } catch (e) {
     errors.value = errorMessages(e);
   }

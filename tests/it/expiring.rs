@@ -86,6 +86,20 @@ pub(crate) async fn runner(h: &Harness, name: &str, scope: Scope, ttl_days: u64)
     Ok(r.id)
 }
 
+/// An MCP grant of `user` for OAuth client `client`, as the consent round stores it.
+pub(crate) async fn mcp_grant(h: &Harness, user: Uuid, client: Uuid) -> Result<Uuid> {
+    Ok(h.stores
+        .grant()
+        .create(NewGrant {
+            user_id: user,
+            kind: "mcp",
+            oauth_client_id: Some(client),
+            refresh_token: Secret::for_tests("idp-refresh-SECRET"),
+            access_expires_at: Utc::now(),
+        })
+        .await?)
+}
+
 pub(crate) async fn authorization(h: &Harness, cookie: &str, body: Value) {
     let (status, resp) =
         api_support::with_cookie(h, cookie, Method::POST, "/api/authorizations", Some(body)).await;
@@ -301,20 +315,14 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
         .await?;
     let (no_refresh, _) = oauth.register_client(client("access-only"), false).await?;
 
-    let grant = h
-        .stores
-        .grant()
-        .create(NewGrant {
-            user_id: a,
-            kind: "mcp",
-            oauth_client_id: Some(cc.id),
-            refresh_token: Secret::for_tests("idp-refresh-SECRET"),
-            access_expires_at: Utc::now(),
-        })
-        .await?;
+    let (grant, old_grant, b_grant) = (
+        mcp_grant(&h, a, cc.id).await?,
+        mcp_grant(&h, a, old.id).await?,
+        mcp_grant(&h, b, cc.id).await?,
+    );
     issue(cc.id, a, Some(grant)).await?;
     // A family begun 40 days ago is past its absolute lifetime, however fresh its refresh row.
-    let stale = issue(old.id, a, None).await?;
+    let stale = issue(old.id, a, Some(old_grant)).await?;
     h.db.conn
         .execute_unprepared(&format!(
             "UPDATE oauth_tokens SET created_at = now() - interval '40 days' \
@@ -322,7 +330,7 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
             stale.family_id
         ))
         .await?;
-    let killed = issue(gone.id, a, None).await?;
+    let killed = issue(gone.id, a, Some(mcp_grant(&h, a, gone.id).await?)).await?;
     h.db.conn
         .execute_unprepared(&format!(
             "UPDATE oauth_tokens SET revoked = true WHERE family_id = '{}'",
@@ -342,7 +350,12 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
             None,
         )
         .await?;
-    issue(cc.id, b, None).await?;
+    issue(cc.id, b, Some(b_grant)).await?;
+    // Without a grant (dev password login) nothing could revoke it: not reported.
+    let (password, _) = oauth
+        .register_client(client("password-client"), false)
+        .await?;
+    issue(password.id, a, None).await?;
 
     let mine = report(&h, &a_cookie).await;
     assert_eq!(
@@ -355,13 +368,18 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
     assert_eq!(live["id"], json!(cc.id));
     assert_eq!(live["grant_id"], json!(grant));
     assert_eq!(live["scope"], "personal");
+    assert_eq!(
+        live["routine"], true,
+        "a live client is due within 30 days by design"
+    );
     let expired = item(&mine, "old-client");
     assert_eq!(expired["bucket"], "expired");
+    assert_eq!(expired["routine"], false);
+    assert_eq!(expired["grant_id"], json!(old_grant));
     // A live MCP client is always due within 30 days: the `month` badge counts it only within 7
     // days, an expired one in both.
     assert_eq!(mine["counts"], json!({"expired": 1, "week": 0, "month": 1}));
     assert_eq!(mine["badge"], json!({"week": 1, "month": 1}));
-    assert!(expired.get("grant_id").is_none());
     assert!(!mine.to_string().contains("SECRET"));
 
     let theirs = report(&h, &b_cookie).await;
@@ -370,7 +388,7 @@ async fn mcp_clients_expire_with_their_newest_live_family() -> Result<()> {
         set(&[("mcp_client", "claude-code")]),
         "{theirs:#}"
     );
-    assert!(item(&theirs, "claude-code").get("grant_id").is_none());
+    assert_eq!(item(&theirs, "claude-code")["grant_id"], json!(b_grant));
     let admins = report(&h, &h.admin_cookie).await;
     assert!(
         names(&admins).is_empty(),

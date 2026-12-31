@@ -20,7 +20,7 @@ import ListFilters from "@/components/filters/ListFilters.vue";
 import { useLocalFilter } from "@/composables/useListFilter";
 import { fieldFacet, scopeFacet } from "@/lib/facets";
 import { formatDateTime } from "@/lib/format";
-import { BUCKET_LABELS, KIND_LABELS, bucketAt, canRevoke, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey as key } from "@/lib/expiring";
+import { BUCKET_LABELS, KIND_LABELS, canRevoke, itemAt, itemTone, relativeExpiry, renewLinks, rowHighlight, rowKey as key } from "@/lib/expiring";
 import { useServerClock } from "@/composables/useServerClock";
 import type { Column } from "@/lib/table";
 
@@ -29,7 +29,7 @@ onMounted(() => void store.fetch());
 
 const now = useServerClock(() => (store.report ? { serverNow: store.report.now, receivedAt: store.receivedAt } : undefined));
 // Each row in its bucket at the ticking `now`, so its pill, highlight and `due` facet move on too.
-const items = computed(() => (store.report?.items ?? []).map((i) => ({ ...i, bucket: bucketAt(i.expires_at, now.value) })));
+const items = computed(() => (store.report?.items ?? []).map((i) => itemAt(i, now.value)));
 const errors = ref<string[]>([]);
 const busy = ref<string | null>(null);
 
