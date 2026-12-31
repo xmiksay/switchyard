@@ -48,11 +48,13 @@ pub struct OidcCallbackQuery {
     pub error: Option<String>,
 }
 
-/// No `Debug`: `verifier` is the PKCE secret of the round (#61).
+/// No `Debug`: `verifier` is the PKCE secret of the round (#61), a [`Secret`] written into the
+/// flow cookie by its one serializing exit.
 #[derive(Serialize, Deserialize)]
 pub(super) struct FlowState {
     pub(super) state: String,
-    pub(super) verifier: String,
+    #[serde(serialize_with = "Secret::serialize_into_flow_cookie")]
+    pub(super) verifier: Secret,
     pub(super) nonce: String,
     pub(super) next: String,
     /// Set when this round obtains an MCP grant at OAuth consent (2b) rather than a login.
@@ -294,7 +296,7 @@ mod tests {
     fn flow_state_round_trips_through_encode_decode() {
         let flow = FlowState {
             state: "s1".into(),
-            verifier: "v1".into(),
+            verifier: Secret::for_tests("v1"),
             nonce: "n1".into(),
             next: "/runs".into(),
             mcp_grant: None,
@@ -302,7 +304,7 @@ mod tests {
         let encoded = encode_flow(&flow);
         let decoded = decode_flow(&encoded).expect("round trips");
         assert_eq!(decoded.state, "s1");
-        assert_eq!(decoded.verifier, "v1");
+        assert_eq!(decoded.verifier, Secret::for_tests("v1"));
         assert_eq!(decoded.nonce, "n1");
         assert_eq!(decoded.next, "/runs");
     }

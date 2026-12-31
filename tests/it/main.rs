@@ -169,6 +169,7 @@ mod script;
 mod script_agent;
 mod script_endpoint;
 mod scripts_output_schema;
+mod secret_guard;
 mod secrets_rotate;
 mod shutdown;
 mod spa_csp;

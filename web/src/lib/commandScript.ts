@@ -50,10 +50,41 @@ export function scriptTextProblems(text: string): string[] {
 // `<<EOF`, `<<-EOF`, `<< 'EOF'`, `<<"EOF"` — not the here-string `<<<`, and not a shift inside an
 // arithmetic expansion or command (`$((a<<b))`, `((a<<=1))`), which is cut out before the test.
 const HEREDOC = /(^|[^<])<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\2/;
-const ARITHMETIC = /\(\(.*?\)\)/g;
-// A line continues only when it ends in an unescaped `\`: an odd run of them right at the end.
-// `cp a\ ` (an escaped space) and `echo \\` (an escaped backslash) end the command there.
-const CONTINUES = /(^|[^\\])(\\\\)*\\$/;
+// A line continues when it ends in an unescaped `\` (an odd run of them), trailing whitespace or a
+// `\r` after it included: `\ ` there is almost always a continuation with a stray space, and
+// `echo \\` (an escaped backslash) still ends the command.
+const CONTINUES = /(^|[^\\])(\\\\)*\\\s*$/;
+
+/** `line` without its arithmetic (`$((…))`, `((…))`) outside quotes — a quoted `((` is text. */
+function withoutArithmetic(line: string): string {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line.charAt(i);
+    if (quote) {
+      if (c === "\\" && quote === '"') {
+        out += line.slice(i, i + 2);
+        i++;
+        continue;
+      }
+      if (c === quote) quote = null;
+      out += c;
+    } else if (c === "\\") {
+      out += line.slice(i, i + 2);
+      i++;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      out += c;
+    } else if (line.startsWith("((", i)) {
+      const end = line.indexOf("))", i + 2);
+      if (end < 0) return out + line.slice(i);
+      i = end + 1;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
 
 /** The editor lines that read as continuing onto the next one — a trailing `\` or a heredoc —
  * which the text editor's one-line-one-item rule splits apart: the runner runs (and echoes) each
@@ -65,7 +96,7 @@ export function splitItemWarnings(text: string): string[] {
     if (CONTINUES.test(line)) {
       warnings.push(`line ${n} ends with \\, but each line runs as a separate item: the next line does not continue it`);
     }
-    if (HEREDOC.test(line.replace(ARITHMETIC, ""))) {
+    if (HEREDOC.test(withoutArithmetic(line))) {
       warnings.push(`line ${n} starts a heredoc, but each line runs as a separate item: the lines after it are not its body`);
     }
   });

@@ -1,6 +1,7 @@
 //! `/api/vars` (roadmap Fáze 12): scope variables are write-only — no response carries a value,
 //! the stored one is sealed — session-only, personal ones their owner's, space ones `admin`'s,
-//! and a name must be a valid, unreserved variable name.
+//! and a name must be a valid, unreserved variable name. A value run output will not mask (under
+//! 8 bytes or a number, #72) is saved with a warning.
 
 use crate::api_support;
 
@@ -26,6 +27,7 @@ async fn a_value_is_write_only_and_sealed() -> Result<()> {
     assert_eq!(status, StatusCode::OK, "{set:?}");
     assert_eq!(set["name"], "API_TOKEN");
     assert_eq!(set["scope"], "personal");
+    assert!(set.get("warnings").is_none(), "a maskable value: {set:?}");
     let (status, list) = admin(&h, Method::GET, "/api/vars", None).await;
     assert_eq!(status, StatusCode::OK);
     let text = list.to_string();
@@ -135,5 +137,32 @@ async fn space_variables_are_admins_and_personal_ones_their_owners() -> Result<(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h.stores.var().list(Scope::User(bob)).await?.len(), 1);
     assert_eq!(h.stores.var().list(h.admin_scope()).await?.len(), 1);
+    h.db.teardown().await
+}
+
+/// #72: a value under 8 bytes or a number is saved, but the response says it will show unmasked.
+#[tokio::test]
+async fn a_value_masking_will_not_find_is_saved_with_a_warning() -> Result<()> {
+    let h = setup().await?;
+    for (value, says) in [
+        ("pw42", "too short"),
+        ("443", "too short"),
+        ("12345678", "number"),
+    ] {
+        let (status, set) = admin(
+            &h,
+            Method::PUT,
+            "/api/vars/WEAK",
+            Some(json!({"value": value})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{set:?}");
+        let warnings = set["warnings"].as_array().context("warnings")?;
+        assert_eq!(warnings.len(), 1, "{set:?}");
+        let text = warnings[0].as_str().unwrap_or_default();
+        assert!(text.contains(says) && !text.contains(value), "{text}");
+    }
+    let (_, list) = admin(&h, Method::GET, "/api/vars", None).await;
+    assert!(!list.to_string().contains("warnings"), "{list}");
     h.db.teardown().await
 }

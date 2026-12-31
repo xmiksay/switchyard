@@ -184,16 +184,17 @@ only with `include_raw` (the UI asks), `status_code`/`response_bytes` always. **
 job is recorded in `runs.inputs` as it goes to the runner (`runtime::run_inputs`: rendered
 script/prompt, env with every masked variable `***` and script state as `<state>`, setup, files,
 an agent's reach as its run token sees it; values the reader knows — `SY_RUN_ID`, `SY_COMMAND`,
-`SY_AGENT`, the params' variables — recorded as they are, never probed; other free text is masked —
-a secret under 8 bytes hides its whole field as `*** (contains a secret)` instead of being masked
+`SY_AGENT`, the params' variables — recorded as they are, never probed; other free text is masked
 in place; each text field cut at 64 KiB; `marks` names every replaced value by JSON pointer), each setup
 step's end added from the runner's `setup` frame (`RunStore::record_setup_step`, a checkout's
 `commit` — `git rev-parse HEAD` under git's reftable backend), the step still running when the
 lease ended early (cancel, watchdog, lost runner) marked `interrupted` by the server
 (`exec::setup_writer`); `GET /api/runs/{id}` returns it as `inputs` (same rights as the run;
-`RunStore::get_with_inputs` — plain `RunStore::get` leaves the column out). The agent's
-transcript treats a short secret the same way (`agent::runtime::stream_chat::scrub_line`:
-a text, tool input, tool result or `result` answer holding one is hidden whole).
+`RunStore::get_with_inputs` — plain `RunStore::get` leaves the column out). **Masking has one
+rule** (#72, `command::output::is_maskable`, every masker on runner and server): a value is
+masked only with at least 8 bytes and no number (`443`, `3.14`); a shorter value or a number is
+masked nowhere — output, the agent's transcript (masked as text, line by line),
+`structured_output`, run inputs — and saving such a scope variable answers `warnings`.
 
 **Triggers (Fáze 3, [`approvals.md`](../docs/approvals.md#rozhodnutí-3)).** `hooks` and
 `schedules` are **not versioned** and **space-only** (`admin`'s, changed at once; Fáze H dropped
@@ -447,8 +448,8 @@ deployment manifests live here.
   is dropped with them, so a child's calls are not recorded when its parent stops it. A nested plan is an
   `Arc<EndpointPlan>` inside its parent's (cached with it); a draft classifies nested plans too.
 - **A `lease` frame carries credentials:** never log a `ServerFrame`'s parts (`kind()` is loggable;
-  its hand-written `Debug` prints only kind and lease, #61 — but `JobMain`/`SetupStep`/`AgentJob`
-  still derive `Debug` over their `env`).
+  its hand-written `Debug` prints kind, lease, a `welcome`'s runner id and an `error`'s code and
+  message, #61; `JobMain`/`SetupStep`/`AgentJob` print their `env` values as `***`, #72).
 
 - **Tests:** `TEST_DATABASE_URL` is **required**; integration tests are one binary (`tests/it`)
   over scratch databases cloned from a migrated template; every route needs a row in

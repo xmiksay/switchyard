@@ -21,8 +21,9 @@ use crate::exec::Stream;
 pub const PROTOCOL: u32 = 4;
 
 pub use job::{
-    AgentJob, AgentReport, JobMain, JobResult, SessionJob, SetupReport, SetupStep, StreamResult,
-    TurnReport,
+    AgentJob, AgentReport, COMPARED_SUBTYPES, JobMain, JobResult, SUBTYPE_MAX_BUDGET,
+    SUBTYPE_MAX_TURNS, SUBTYPE_SUCCESS, SY_SERVER_PREFIX, SessionJob, SetupReport, SetupStep,
+    StreamResult, TurnReport,
 };
 
 /// Runner → server.
@@ -77,8 +78,9 @@ pub enum RunnerFrame {
 /// Server → runner.
 // A wire frame lives for one send; boxing its big variant would only add noise to every match.
 #[allow(clippy::large_enum_variant)]
-/// `Debug` is hand-written and prints only the frame's kind (and lease): a `lease` frame carries
-/// the job's credentials and a `token` frame the runner's new token (#61).
+/// `Debug` is hand-written and prints the frame's kind, its lease, a `welcome`'s runner id and an
+/// `error`'s code and message — nothing else: a `lease` frame carries the job's credentials and a
+/// `token` frame the runner's new token (#61).
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ServerFrame {
@@ -155,17 +157,29 @@ impl ServerFrame {
 
 impl std::fmt::Debug for ServerFrame {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let lease = match self {
-            ServerFrame::Lease { lease, .. }
-            | ServerFrame::Cancel { lease }
-            | ServerFrame::Input { lease, .. } => Some(*lease),
-            ServerFrame::Error { lease, .. } => *lease,
-            ServerFrame::Welcome { .. } | ServerFrame::Token { .. } => None,
-        };
         let mut out = f.debug_struct("ServerFrame");
         out.field("kind", &self.kind());
-        if let Some(lease) = lease {
-            out.field("lease", &lease);
+        match self {
+            ServerFrame::Lease { lease, .. }
+            | ServerFrame::Cancel { lease }
+            | ServerFrame::Input { lease, .. } => {
+                out.field("lease", lease);
+            }
+            ServerFrame::Error {
+                code,
+                lease,
+                message,
+            } => {
+                out.field("code", code);
+                if let Some(lease) = lease {
+                    out.field("lease", lease);
+                }
+                out.field("message", message);
+            }
+            ServerFrame::Welcome { runner_id, .. } => {
+                out.field("runner_id", runner_id);
+            }
+            ServerFrame::Token { .. } => {}
         }
         out.finish_non_exhaustive()
     }
@@ -273,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn server_frame_debug_prints_only_kind_and_lease() {
+    fn server_frame_debug_prints_no_credential() {
         let token = ServerFrame::Token {
             token: "sy_runner_plain".into(),
             expires_at: None,
@@ -287,6 +301,25 @@ mod tests {
         };
         let rendered = format!("{input:?}");
         assert!(rendered.contains(&lease.to_string()) && !rendered.contains("typed-text"));
+        let error = ServerFrame::Error {
+            code: ErrorCode::UnknownLease,
+            lease: Some(lease),
+            message: "no such lease".into(),
+        };
+        let rendered = format!("{error:?}");
+        assert!(rendered.contains("UnknownLease") && rendered.contains("no such lease"));
+        let welcome = ServerFrame::Welcome {
+            runner_id: lease,
+            name: "r".into(),
+            scope: "space".into(),
+            labels: BTreeSet::new(),
+            heartbeat_ms: 1,
+            lease_ttl_ms: 1,
+            max_message_bytes: 1,
+            token_expires_at: None,
+            token_ttl_ms: 1,
+        };
+        assert!(format!("{welcome:?}").contains(&format!("runner_id: {lease}")));
     }
 
     #[test]

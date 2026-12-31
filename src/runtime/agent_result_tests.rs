@@ -13,7 +13,7 @@ fn done(report: AgentReport) -> Finished {
 fn ok() -> AgentReport {
     AgentReport {
         subtype: Some("success".into()),
-        structured_output: Some(json!({"verdict": "approve", "tok": "sk-1"})),
+        structured_output: Some(json!({"verdict": "approve", "tok": "sk-12345", "n": 443})),
         total_cost_usd: Some(0.5),
         ..AgentReport::default()
     }
@@ -22,9 +22,14 @@ fn ok() -> AgentReport {
 #[test]
 fn a_conforming_result_is_the_value_and_secrets_are_masked() {
     let schema = json!({"type": "object", "required": ["verdict"]});
-    let (b, cost) = finished(&done(ok()), &schema, &[b"sk-1".to_vec()], 1000);
+    let secrets = [b"sk-12345".to_vec(), b"443".to_vec()];
+    let (b, cost) = finished(&done(ok()), &schema, &secrets, 1000);
     assert_eq!(b.outcome, RunOutcome::Ok);
-    assert_eq!(b.value, Some(json!({"verdict": "approve", "tok": "***"})));
+    // #72: a number is no secret masking finds.
+    assert_eq!(
+        b.value,
+        Some(json!({"verdict": "approve", "tok": "***", "n": 443}))
+    );
     assert_eq!(cost, Some(0.5));
     assert_eq!(b.exec.unwrap()["cost_usd"], json!(0.5));
 }
@@ -97,23 +102,24 @@ fn a_session_ends_by_idle_exit_crash_budget_or_timeout() {
 }
 
 #[test]
-fn a_short_secret_never_turns_a_success_into_a_failure_and_names_are_stored_masked() {
+fn names_are_stored_masked_and_compared_raw() {
     let schema = json!({});
-    let secrets = [b"ess".to_vec(), b"y-".to_vec(), b"LONG-SECRET".to_vec()];
+    let secrets = [
+        b"ess".to_vec(),
+        b"LONG-SECRET".to_vec(),
+        b"sy-cmds-x".to_vec(),
+    ];
     let (b, _) = finished(&done(ok()), &schema, &secrets, 1000);
     assert_eq!(b.outcome, RunOutcome::Ok, "{:?}", b.error);
-    let exec = b.exec.unwrap();
-    assert_eq!(exec["agent"]["subtype"], json!(output::CONTAINS_SECRET));
+    // A short secret is never masked (#72).
+    assert_eq!(b.exec.unwrap()["agent"]["subtype"], json!("success"));
     let mut r = ok();
-    r.mcp_failed = vec!["sy-cmds".into()];
+    r.mcp_failed = vec!["sy-cmds-x".into()];
     let (b, _) = finished(&done(r), &schema, &secrets, 1000);
     let exec = b.exec.unwrap();
     assert_eq!(exec["error_kind"], json!("mcp_unavailable"));
-    assert_eq!(
-        exec["agent"]["mcp_failed"],
-        json!([output::CONTAINS_SECRET])
-    );
-    assert!(!b.error.unwrap().contains("y-"));
+    assert_eq!(exec["agent"]["mcp_failed"], json!(["***"]));
+    assert!(!b.error.unwrap().contains("cmds"));
     let mut r = ok();
     r.subtype = Some("error_LONG-SECRET".into());
     let (b, _) = finished(&done(r.clone()), &schema, &secrets, 1000);
@@ -127,24 +133,15 @@ fn a_short_secret_never_turns_a_success_into_a_failure_and_names_are_stored_mask
 }
 
 #[test]
-fn a_secret_in_a_number_of_the_structured_output_is_refused() {
+fn a_secret_outside_the_structured_outputs_strings_is_refused() {
     let schema = json!({});
-    for (so, secret) in [
-        (r#"{"x": 912345678}"#, "12345678"),
-        (
-            r#"{"n": 12345678901234567890123}"#,
-            "12345678901234567890123",
-        ),
-        (r#"{"x": 1.50}"#, "1.50"),
-    ] {
-        // What a runner that did not withhold it sends, as the server parses the frame.
-        let mut r = ok();
-        r.structured_output = Some(serde_json::from_str(so).unwrap());
-        let (b, _) = finished(&done(r), &schema, &[secret.as_bytes().to_vec()], 1000);
-        assert_eq!(b.value, None, "{so}");
-        let exec = b.exec.unwrap();
-        assert_eq!(exec["error_kind"], json!("output_schema_violation"));
-        assert_eq!(exec.get("result_raw"), None);
-        assert!(!b.error.unwrap().contains(secret));
-    }
+    // What a runner that did not leave it out sends, as the server parses the frame.
+    let mut r = ok();
+    r.structured_output = Some(json!({"x": 901234567}));
+    let (b, _) = finished(&done(r), &schema, &[b"01234567".to_vec()], 1000);
+    assert_eq!(b.value, None);
+    let exec = b.exec.unwrap();
+    assert_eq!(exec["error_kind"], json!("output_schema_violation"));
+    assert_eq!(exec.get("result_raw"), None);
+    assert!(!b.error.unwrap().contains("01234567"));
 }

@@ -167,10 +167,10 @@ fn validated(body: &HookBody) -> Result<(Verify, HookLimits), ApiError> {
     Ok((verify, body.limits))
 }
 
-fn secret_of(body: &HookBody) -> Result<Option<Secret>, ApiError> {
-    match &body.secret {
+fn secret_of(body: &HookBody) -> Result<Option<&Secret>, ApiError> {
+    match body.secret.as_ref() {
         Some(s) if s.is_empty() => Err(ApiError::BadRequest("the secret may not be empty".into())),
-        other => Ok(other.clone()),
+        other => Ok(other),
     }
 }
 
@@ -209,7 +209,7 @@ async fn create(
     state
         .stores()
         .hook()
-        .create_with(&slug, &write, secret.as_ref(), &problems, Some(caller.id()))
+        .create_with(&slug, &write, secret, &problems, Some(caller.id()))
         .await
         .map_err(ApiError::from_store)?;
     let hook = readable(&state, &caller, slug.as_str()).await?;
@@ -251,7 +251,7 @@ async fn update(
     state
         .stores()
         .hook()
-        .update_with(hook.id, &write, secret.as_ref(), &problems)
+        .update_with(hook.id, &write, secret, &problems)
         .await
         .map_err(ApiError::from_store)?;
     let hook = readable(&state, &caller, &slug).await?;

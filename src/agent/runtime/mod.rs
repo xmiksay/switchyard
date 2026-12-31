@@ -8,7 +8,6 @@ mod claude_ws;
 mod passthrough;
 pub mod stream;
 mod stream_chat;
-mod stream_scrub;
 
 use std::collections::BTreeMap;
 
@@ -48,12 +47,8 @@ pub trait AgentRuntime: Send + Sync {
         base: BTreeMap<String, String>,
     ) -> Result<Prepared, String>;
 
-    /// One raw line of stdout without the run's secrets, before it is observed or handed on: a
-    /// long secret masked in place, a short one hiding the free-text field it is in (the
-    /// transcript, as the run's inputs).
-    fn scrub(&self, line: &str, scrub: &crate::command::output::Scrub) -> String;
-
-    /// One line of stdout, `raw` and `shown` (the same line after [`Self::scrub`]): the turn it
+    /// One line of stdout, `raw` and `shown` (the same line with the run's secrets masked,
+    /// `command::output::mask_text`): the turn it
     /// ended, if any, and its chat items. Exact values the server needs whole (session id, cost,
     /// the raw text of `structured_output`) come from `raw`, everything shown as text from
     /// `shown`. Tolerant: an unknown or broken line shows nothing.

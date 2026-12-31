@@ -250,7 +250,7 @@ impl LocalExecutor {
                 budget: usize::MAX,
                 keep,
                 lossless: true,
-                mask: Vec::new(), // the observer scrubs each line of every secret
+                mask: Vec::new(), // the observer masks each line of every secret
             }),
             None => {
                 drop(obs_tx);
@@ -281,10 +281,9 @@ impl LocalExecutor {
             let turn_tx = turn_tx;
             let mut budget = job.max_output_bytes;
             let mut chat_budget = job.max_output_bytes;
-            let scrub = output::Scrub::new(&secrets);
             while let Some(line) = obs_rx.recv().await {
                 let Some(rt) = &agent else { continue };
-                let masked = rt.scrub(&line.line, &scrub);
+                let masked = output::mask_text(&line.line, &secrets);
                 let seen = match observed.lock() {
                     Ok(mut st) => rt.observe(&mut st, &line.line, &masked),
                     Err(_) => Default::default(),

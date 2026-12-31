@@ -3,7 +3,8 @@
 //! write-only: no response ever carries it, only the name and who set it when. Not versioned —
 //! a write counts at once (space: `admin`; personal: its owner). A command or agent names the
 //! variables its process receives in `vars`; the MCP control plane only lists names
-//! ([`list_visible`]). A row carries its `tags` (#53; set by `PUT /api/object_tags/var/
+//! ([`list_visible`]). Saving a value output masking will not find — under eight bytes or a
+//! number (`command::output::is_maskable`, #72) — succeeds with a `warnings` entry. A row carries its `tags` (#53; set by `PUT /api/object_tags/var/
 //! {space|personal}:NAME`).
 
 use axum::extract::{Path, Query, RawQuery, State};
@@ -39,6 +40,9 @@ pub(crate) struct VarView {
     pub(crate) updated_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) updated_by: Option<Uuid>,
+    /// Only a save's response: why its value will show unmasked in run output.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) warnings: Vec<String>,
 }
 
 fn view(v: ScopeVar) -> VarView {
@@ -48,7 +52,23 @@ fn view(v: ScopeVar) -> VarView {
         created_at: v.created_at,
         updated_at: v.updated_at,
         updated_by: v.updated_by,
+        warnings: Vec::new(),
     }
+}
+
+/// Why a value will show unmasked in run output (#72), if it will.
+fn unmasked_warning(value: &Secret) -> Option<String> {
+    if value.is_maskable() {
+        return None;
+    }
+    Some(if value.len() < crate::command::output::MIN_MASKED_BYTES {
+        format!(
+            "the value is too short to be masked (under {} bytes): run output shows it as it is",
+            crate::command::output::MIN_MASKED_BYTES
+        )
+    } else {
+        "the value is a number, which is never masked: run output shows it as it is".to_owned()
+    })
 }
 
 /// The variables the caller may see: the space's names and their own personal ones (`filter`
@@ -116,10 +136,10 @@ fn writable(caller: &Caller, q: &ScopeQuery, name: &str) -> Result<Scope, ApiErr
     Ok(scope)
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VarSet {
-    value: String,
+    value: Secret,
 }
 
 async fn set(
@@ -132,7 +152,7 @@ async fn set(
     let scope = writable(&caller, &q, &name)?;
     let errors: Vec<String> = [
         crate::model::var::check_name(&name),
-        crate::model::var::check_value(&body.value),
+        crate::model::var::check_value(body.value.expose_for_process()),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -140,15 +160,16 @@ async fn set(
     if !errors.is_empty() {
         return Err(ApiError::Unprocessable(errors));
     }
-    let value = Secret::from_raw(body.value);
     let var = state
         .stores()
         .var()
-        .set(scope, &name, &value, caller.principal.user_id())
+        .set(scope, &name, &body.value, caller.principal.user_id())
         .await
         .map_err(ApiError::from_store)?;
     let key = var_key(&var.scope, &var.name);
-    Ok(Json(tag_one(&state, TagKind::Var, view(var), &key).await?))
+    let mut shown = view(var);
+    shown.warnings.extend(unmasked_warning(&body.value));
+    Ok(Json(tag_one(&state, TagKind::Var, shown, &key).await?))
 }
 
 async fn remove(
@@ -168,5 +189,21 @@ async fn remove(
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound(format!("variable {name:?} not found")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_or_numeric_value_warns_and_its_body_never_prints_it() {
+        assert!(unmasked_warning(&Secret::for_tests("hunter2-long")).is_none());
+        let short = unmasked_warning(&Secret::for_tests("pw42")).unwrap_or_default();
+        assert!(short.contains("too short"), "{short}");
+        let number = unmasked_warning(&Secret::for_tests("12345678")).unwrap_or_default();
+        assert!(number.contains("number"), "{number}");
+        let body: VarSet = serde_json::from_str(r#"{"value": "var-plain-value"}"#).expect("body");
+        assert!(!format!("{body:?}").contains("var-plain-value"));
     }
 }

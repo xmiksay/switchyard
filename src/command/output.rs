@@ -8,6 +8,11 @@
 //! Every secret is masked in both its [`forms`]: as it is, and as a JSON string writes it — a
 //! secret holding a `"`, a `\`, a newline or another control character appears only escaped in
 //! a line of JSON (an agent's stream, a `$SY_RESULT`), and a text-level mask must still find it.
+//!
+//! Only a [maskable](is_maskable) secret is masked (#72): one of at least [`MIN_MASKED_BYTES`]
+//! that is no number. `***` in place of a short one or a number would turn every `443` or `1` of
+//! the output into `***` and, inside text whose rest the reader knows, spell the value out — so
+//! such a value is not treated as a secret at all, and saving one warns (`/api/vars`).
 
 use serde::Serialize;
 
@@ -46,31 +51,14 @@ pub struct Output {
     pub truncated: bool,
 }
 
-/// Masks every occurrence of every (non-empty) secret in `captured` and cuts it to `max` bytes.
-/// An occurrence lying wholly inside a [`CONTAINS_SECRET`] marker is left alone: the marker is
-/// constant text, and a short secret masked inside it (`*** (contains a sec***)`) would spell
-/// that secret out — the oracle the marker exists to avoid (the server masks a runner's lines
-/// again).
+/// Masks every occurrence of every [maskable](is_maskable) secret in `captured` and cuts it to
+/// `max` bytes.
 pub fn finish(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> Output {
     let data = &captured.kept;
-    let marker = CONTAINS_SECRET.as_bytes();
-    // Most output holds no marker: skip the scan for one unless its start is there.
-    let markers: Vec<usize> = if occurrences(data, b"*** (").next().is_some() {
-        occurrences(data, marker).collect()
-    } else {
-        Vec::new()
-    };
-    let in_marker = |start: usize, len: usize| {
-        markers
-            .iter()
-            .any(|&m| m <= start && start + len <= m + marker.len())
-    };
     let mut covered = vec![false; data.len()];
     for secret in secrets.iter().flat_map(|s| forms(s.as_ref())) {
         for start in occurrences(data, &secret) {
-            if !in_marker(start, secret.len()) {
-                covered[start..start + secret.len()].fill(true);
-            }
+            covered[start..start + secret.len()].fill(true);
         }
     }
     let mut out = Vec::with_capacity(data.len().min(max));
@@ -93,11 +81,22 @@ pub fn finish(captured: &Captured, max: usize, secrets: &[impl AsRef<[u8]>]) -> 
     }
 }
 
-/// A (non-empty) secret's forms: as it is and, when JSON writes it differently, as it appears
-/// between a JSON string's quotes (`serde_json::to_string`; JavaScript's `JSON.stringify`
-/// escapes the same characters). An empty secret has none.
+/// The fewest bytes a masked secret has (#72): a shorter value is never masked.
+pub const MIN_MASKED_BYTES: usize = 8;
+
+/// Whether masking finds `value` in output (#72) — the one rule every masker follows, on the
+/// runner and on the server: at least [`MIN_MASKED_BYTES`] long and not a number (the whole
+/// value parses as a JSON number: `443`, `3.14`, `12345678`). Neither is masked anywhere — not
+/// in output, the agent's transcript, `structured_output` or a run's inputs.
+pub fn is_maskable(value: &[u8]) -> bool {
+    value.len() >= MIN_MASKED_BYTES && serde_json::from_slice::<serde_json::Number>(value).is_err()
+}
+
+/// A [maskable](is_maskable) secret's forms: as it is and, when JSON writes it differently, as it
+/// appears between a JSON string's quotes (`serde_json::to_string`; JavaScript's
+/// `JSON.stringify` escapes the same characters). Any other secret has none.
 pub fn forms(secret: &[u8]) -> Vec<Vec<u8>> {
-    if secret.is_empty() {
+    if !is_maskable(secret) {
         return Vec::new();
     }
     let mut out = vec![secret.to_vec()];
@@ -151,77 +150,7 @@ pub fn mask_text(text: &str, secrets: &[impl AsRef<[u8]>]) -> String {
     finish(&c, usize::MAX, secrets).text
 }
 
-pub use super::output_json::{
-    finish_json, mask_json, mask_scalars, masked_json, masked_value, quote_scalars,
-};
-
-/// A secret shorter than this is never masked as a substring: `***` in the middle of text whose
-/// rest the reader knows (a template, a param they chose, a file the agent read back) would spell
-/// it out. A free-text field holding one is replaced whole by [`CONTAINS_SECRET`] instead —
-/// the run's inputs (`runtime::run_inputs`) and the agent's transcript
-/// (`agent::runtime::stream_scrub::scrub_line`).
-pub const SHORT_SECRET_BYTES: usize = 8;
-/// A free-text field holding a short secret, in place of its text.
-pub const CONTAINS_SECRET: &str = "*** (contains a secret)";
-
-/// A run's secrets split at [`SHORT_SECRET_BYTES`] (by their own length): long ones masked where
-/// they occur, short ones hiding the field they are in — each in both its [`forms`].
-pub struct Scrub {
-    long: Vec<Vec<u8>>,
-    short: Vec<Vec<u8>>,
-}
-
-impl Scrub {
-    pub fn new<S: AsRef<[u8]>>(secrets: impl IntoIterator<Item = S>) -> Self {
-        let (long, short): (Vec<_>, Vec<_>) = secrets
-            .into_iter()
-            .map(|s| s.as_ref().to_vec())
-            .partition(|s| s.len() >= SHORT_SECRET_BYTES);
-        let forms_of = |list: Vec<Vec<u8>>| list.iter().flat_map(|s| forms(s)).collect();
-        Self {
-            long: forms_of(long),
-            short: forms_of(short),
-        }
-    }
-
-    /// `text` with every long secret masked in place.
-    pub fn mask_long(&self, text: &str) -> String {
-        mask_text(text, &self.long)
-    }
-
-    /// `text` with every short secret masked in place — only for what is no free-text field
-    /// (a structural value of a line, where hiding a field would break its shape).
-    pub fn mask_short(&self, text: &str) -> String {
-        mask_text(text, &self.short)
-    }
-
-    /// `text` with each number or literal a short secret touches made a string of its own text
-    /// ([`quote_scalars`]), so that parsing it keeps that secret where masking finds it.
-    pub fn quote_short(&self, text: &str) -> String {
-        quote_scalars(text, &self.short)
-    }
-
-    /// `text` with each number or literal a short secret touches replaced whole by `"***"`
-    /// ([`mask_scalars`]).
-    pub fn mask_short_scalars(&self, text: &str) -> String {
-        mask_scalars(text, &self.short)
-    }
-
-    /// Whether `text` holds a short secret.
-    pub fn has_short(&self, text: &str) -> bool {
-        let bytes = text.as_bytes();
-        self.short
-            .iter()
-            .any(|s| occurrences(bytes, s).next().is_some())
-    }
-
-    /// One free-text field: long secrets masked, `None` when a short one is in it (show
-    /// [`CONTAINS_SECRET`] in its place).
-    pub fn field(&self, text: &str) -> Option<String> {
-        let masked = self.mask_long(text);
-        (!self.has_short(&masked)).then_some(masked)
-    }
-}
+pub use super::output_json::{finish_json, mask_json, masked_json, masked_value};
 
 #[cfg(test)]
 mod tests {
@@ -237,10 +166,10 @@ mod tests {
 
     #[test]
     fn masks_every_occurrence_and_keeps_the_rest() {
-        let out = finish(&cap(b"a TOKEN b TOKEN", 100), 100, &["TOKEN"]);
+        let out = finish(&cap(b"a TOKEN-42 b TOKEN-42", 100), 100, &["TOKEN-42"]);
         assert_eq!(out.text, "a *** b ***");
         assert!(!out.truncated);
-        assert_eq!(out.bytes, 15);
+        assert_eq!(out.bytes, 21);
     }
 
     #[test]
@@ -280,21 +209,18 @@ mod tests {
 
     #[test]
     fn a_line_is_masked_whole() {
-        assert_eq!(mask_text("tok=SECRET!", &["SECRET"]), "tok=***!");
+        assert_eq!(mask_text("tok=SECRET-1!", &["SECRET-1"]), "tok=***!");
     }
 
     #[test]
     fn a_live_line_is_masked_then_cut_and_passes_the_server_unchanged() {
         use crate::exec::{MAX_LINE_BYTES as MAX, MAX_RECEIVED_LINE_BYTES};
-        let line = format!("{}SECRET{}", "x".repeat(MAX - 2), "y".repeat(10));
-        let shown = mask_line(&line, MAX, &["SECRET"]);
+        let line = format!("{}SECRET-1{}", "x".repeat(MAX - 2), "y".repeat(10));
+        let shown = mask_line(&line, MAX, &["SECRET-1"]);
         assert_eq!(shown, format!("{}***…", "x".repeat(MAX - 2)));
-        let again = mask_line(&shown, MAX_RECEIVED_LINE_BYTES, &["SECRET"]);
+        let again = mask_line(&shown, MAX_RECEIVED_LINE_BYTES, &["SECRET-1"]);
         assert_eq!(again, shown);
-        assert_eq!(mask_line("short", MAX, &["SECRET"]), "short");
-        // Worst case for a runner's masks: every byte a one-byte secret.
-        let ones = mask_line(&"ab".repeat(MAX), MAX, &["a"]);
-        assert_eq!(mask_line(&ones, MAX_RECEIVED_LINE_BYTES, &["a"]), ones);
+        assert_eq!(mask_line("short", MAX, &["SECRET-1"]), "short");
         // A cut inside a multi-byte character leaves no replacement character behind.
         let wide = format!("{}é", "x".repeat(MAX - 1));
         let cut = mask_line(&wide, MAX, &[] as &[&str]);
@@ -302,31 +228,37 @@ mod tests {
     }
 
     #[test]
-    fn a_scrub_masks_long_secrets_and_hides_a_field_with_a_short_one() {
-        let s = Scrub::new(["LONGSECRET", "px", ""]);
-        assert_eq!(s.field("a LONGSECRET b").as_deref(), Some("a *** b"));
-        assert_eq!(s.field("a px b"), None);
-        assert!(s.has_short("apxb") && !s.has_short("p x"));
-        assert_eq!(s.mask_short("a px b"), "a *** b");
-        assert_eq!(s.mask_long("px LONGSECRET"), "px ***");
-    }
-
-    #[test]
-    fn a_marker_is_never_masked_but_a_secret_across_its_edge_is() {
-        let line = format!("[{CONTAINS_SECRET}] ret");
-        assert_eq!(
-            mask_text(&line, &["ret"]),
-            format!("[{CONTAINS_SECRET}] ***")
-        );
-        let edge = format!("{CONTAINS_SECRET}XY");
-        assert_eq!(mask_text(&edge, &["ret)XY"]), "*** (contains a sec***");
+    fn a_short_value_or_a_number_is_never_masked() {
+        for value in [
+            "",
+            "pw42",
+            "1234567",
+            "443",
+            "3.14",
+            "12345678",
+            "-1.5e10",
+            "1.50000000",
+        ] {
+            assert!(!is_maskable(value.as_bytes()), "{value}");
+            assert!(forms(value.as_bytes()).is_empty(), "{value}");
+            assert_eq!(
+                mask_text(&format!("a {value} b"), &[value]),
+                format!("a {value} b")
+            );
+        }
+        // Eight bytes and no number: masked as it always was.
+        for value in ["hunter-2", "01234567", "12345678a", "+1234567"] {
+            assert!(is_maskable(value.as_bytes()), "{value}");
+            assert_eq!(mask_text(&format!("a {value} b"), &[value]), "a *** b");
+        }
+        assert_eq!(Captured::keep_for(10, &["443", "pw"]), 10);
     }
 
     #[test]
     fn a_secret_is_masked_as_json_writes_it_too() {
         let pem = "-----BEGIN KEY-----\nabc\\def\n-----END KEY-----";
         assert_eq!(forms(pem.as_bytes()).len(), 2);
-        assert_eq!(forms(b"plain"), [b"plain".to_vec()]);
+        assert_eq!(forms(b"plain-text"), [b"plain-text".to_vec()]);
         assert!(forms(b"").is_empty());
         let line = serde_json::json!({"text": format!("key {pem} end")}).to_string();
         assert_eq!(mask_text(&line, &[pem]), r#"{"text":"key *** end"}"#);
@@ -339,16 +271,12 @@ mod tests {
             r#"{"text":"key *** end"}"#
         );
         // The reader keeps room for the longer, escaped form.
-        assert_eq!(Captured::keep_for(10, &["a\"b"]), 14);
-        // A short secret with a quote is found in a JSON line either way.
-        let s = Scrub::new(["q\"t"]);
-        assert!(s.has_short(r#"{"a":"q\"t"}"#) && s.has_short("q\"t"));
-        assert_eq!(s.mask_short(r#"{"a":"q\"t"}"#), r#"{"a":"***"}"#);
+        assert_eq!(Captured::keep_for(10, &["abcd\"efg"]), 19);
     }
 
     #[test]
     fn overlapping_secrets_mask_as_one_run() {
-        let out = finish(&cap(b"[abcdef]", 100), 100, &["abcd", "cdef"]);
+        let out = finish(&cap(b"[abcdefghijkl]", 100), 100, &["abcdefgh", "efghijkl"]);
         assert_eq!(out.text, "[***]");
     }
 }

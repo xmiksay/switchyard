@@ -58,9 +58,9 @@ fn an_empty_schema_and_no_file_is_null_and_a_failure_is_no_value() {
 #[test]
 fn secrets_are_masked_in_the_result() {
     let b = command_finished(
-        &exited(0, Some("{\"t\": \"tok-123\"}")),
+        &exited(0, Some("{\"t\": \"tok-12345\"}")),
         &json!({}),
-        &[b"tok-123".to_vec()],
+        &[b"tok-12345".to_vec()],
         1000,
     );
     assert_eq!(b.value, Some(json!({"t": "***"})));

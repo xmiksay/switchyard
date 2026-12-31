@@ -9,8 +9,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// One step run in the run's workspace before the main process (design §4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[path = "job_debug.rs"]
+mod debug;
+
+/// One step run in the run's workspace before the main process (design §4). `Debug` prints its
+/// `env` values as `***` (`job_debug`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupStep {
     /// `git init` + `fetch --depth` + `checkout --detach FETCH_HEAD` into `ws/<path>`. The
@@ -72,10 +76,10 @@ impl SetupReport {
     }
 }
 
-/// The main process of a lease.
+/// The main process of a lease. `Debug` prints its `env` values as `***` (`job_debug`).
 // A wire frame lives for one send; boxing its big variant would only add noise to every match.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum JobMain {
     /// A command's script. The runner adds `SY_RESULT` (always) and `SY_STATE` (with
@@ -100,8 +104,9 @@ impl JobMain {
 }
 
 /// A oneshot agent (design §8). No account travels here (Rozhodnutí 7/Q2): the runner's operator
-/// logged its CLI in; the daemon runs it with its own allowlisted environment.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// logged its CLI in; the daemon runs it with its own allowlisted environment. `Debug` prints its
+/// `env` values (the run token) as `***` (`job_debug`).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentJob {
     /// `claude_code`, the only runtime today.
@@ -152,10 +157,21 @@ pub struct SessionJob {
     pub resume: Option<String>,
 }
 
-/// What the runner saw of an agent's run (from its stream-json), masked: a server that does not
-/// mask it again (0.3.0) stores it as it is. `subtype` and `mcp_failed` keep the constants the
-/// server compares whole (`agent::runtime::stream`); `structured_output` is left out when a
-/// secret touches a number or literal in it.
+/// The `result` subtypes the server compares (`runtime::agent_result`): a runner reports them as
+/// the CLI wrote them, even when masking would change one (`agent::runtime::stream`).
+pub const SUBTYPE_SUCCESS: &str = "success";
+pub const SUBTYPE_MAX_BUDGET: &str = "error_max_budget_usd";
+pub const SUBTYPE_MAX_TURNS: &str = "error_max_turns";
+pub const COMPARED_SUBTYPES: [&str; 3] = [SUBTYPE_SUCCESS, SUBTYPE_MAX_BUDGET, SUBTYPE_MAX_TURNS];
+
+/// What every switchyard MCP server's name in an agent's `.mcp.json` starts with: the server
+/// tells a failed switchyard endpoint by it, so a runner keeps it when masking changes a name.
+pub const SY_SERVER_PREFIX: &str = "sy-";
+
+/// What the runner saw of an agent's run (from its stream-json), masked. `subtype` and
+/// `mcp_failed` keep the constants the server compares ([`COMPARED_SUBTYPES`],
+/// [`SY_SERVER_PREFIX`]); `structured_output` is left out when a secret lies outside its strings
+/// (`command::output::masked_json`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentReport {

@@ -1,9 +1,9 @@
 //! What `runs.inputs` never shows (issue #51, round 2): a command's script state (only its
-//! variable's name, `<state>`), a short scope variable — which hides the whole free-text field
-//! it occurs in instead of being masked in place, and never mangles a key or a structural field
-//! like `kind: "agent"` — and that the control plane's `run.get` and a continued session's run
-//! carry the same inputs. Round 3: values the reader knows (the run id, the slug, the params) are
-//! recorded as they are, never probed against a short secret; `marks` says what was replaced.
+//! variable's name, `<state>`), a scope variable's value — masked in place, never in a key or a
+//! structural field like `kind: "agent"`, and not at all when it is under 8 bytes or a number
+//! (#72) — and that the control plane's `run.get` and a continued session's run carry the same
+//! inputs. Round 3: values the reader knows (the run id, the slug, the params) are recorded as
+//! they are, never probed against a secret; `marks` says what was replaced.
 
 use std::collections::BTreeSet;
 
@@ -19,8 +19,6 @@ use crate::command_support::{self, TOKEN, command, param, test_run};
 use crate::common::versions;
 use crate::cp_world::{call, token};
 use crate::nested_support::World;
-
-const CONTAINS_SECRET: &str = "*** (contains a secret)";
 
 async fn detail(w: &World, run_id: &str) -> Value {
     let (status, run) = w
@@ -95,23 +93,24 @@ async fn a_commands_state_is_named_never_shown() -> Result<()> {
     w.db.teardown().await
 }
 
-/// A 3-letter scope variable that occurs in the prompt and in `"agent"`: the structure stays,
-/// the prompt is hidden whole (no `***` amid known text to spell the value out).
+/// A scope variable in the prompt is masked in place, the structure stays; a 3-letter one (in
+/// `"agent"` and the prompt too) is masked nowhere (#72) — only its own variable is `***`.
 #[tokio::test]
-async fn a_short_scope_variable_hides_its_field_and_keeps_the_shape() -> Result<()> {
+async fn a_scope_variable_is_masked_in_place_and_a_short_one_not_at_all() -> Result<()> {
     let w = agent_support::world().await?;
-    let short = "gen";
-    w.stores
-        .var()
-        .set(
-            Scope::Space,
-            "SHORT",
-            &Secret::for_tests(short),
-            Some(w.admin_id),
-        )
-        .await?;
+    for (name, value) in [("SHORT", "gen"), ("LONG", "generous")] {
+        w.stores
+            .var()
+            .set(
+                Scope::Space,
+                name,
+                &Secret::for_tests(value),
+                Some(w.admin_id),
+            )
+            .await?;
+    }
     let mut reviewer = agent_support::reviewer();
-    reviewer.vars = ["SHORT".to_owned()].into();
+    reviewer.vars = ["SHORT".to_owned(), "LONG".to_owned()].into();
     versions::put(
         &w.stores,
         w.admin_id,
@@ -123,7 +122,7 @@ async fn a_short_scope_variable_hides_its_field_and_keeps_the_shape() -> Result<
         &w,
         &w.admin_cookie,
         "reviewer",
-        json!({"vars": {"scenario": "success", "extra": "generous"}}),
+        json!({"vars": {"scenario": "success", "extra": "generous agent"}}),
     )
     .await;
     assert!(status.is_success(), "{status} {body:?}");
@@ -132,8 +131,11 @@ async fn a_short_scope_variable_hides_its_field_and_keeps_the_shape() -> Result<
     let inputs = &run["inputs"];
     assert_eq!(inputs["kind"], json!("agent"), "{inputs:?}");
     assert!(inputs["setup"].is_array(), "{inputs:?}");
-    assert_eq!(inputs["prompt"], json!(CONTAINS_SECRET));
+    let prompt = inputs["prompt"].as_str().unwrap_or_default();
+    assert!(prompt.contains("*** agent"), "{prompt}");
     assert_eq!(inputs["env"]["SHORT"], json!("***"));
+    assert_eq!(inputs["env"]["LONG"], json!("***"));
+    assert!(inputs["marks"].get("/prompt").is_none(), "{inputs:?}");
     assert!(inputs["reach"].is_object(), "{inputs:?}");
     let stored: Value = serde_json::from_str(&stored_inputs(&w, &id).await?)?;
     assert_eq!(&stored, inputs, "the row is what the API shows");
@@ -141,8 +143,8 @@ async fn a_short_scope_variable_hides_its_field_and_keeps_the_shape() -> Result<
     w.db.teardown().await
 }
 
-/// A 1-byte scope variable `-` occurs in every run id, in the slug and in the param: those stay
-/// as they are (no oracle), while definition text holding it is hidden whole.
+/// A scope variable `probe-ru` occurs in the slug and in the param: those stay as they are (no
+/// oracle), while definition text holding it is masked in place.
 #[tokio::test]
 async fn known_values_are_recorded_as_they_are() -> Result<()> {
     let w = command_support::world().await?;
@@ -150,8 +152,8 @@ async fn known_values_are_recorded_as_they_are() -> Result<()> {
         .var()
         .set(
             Scope::Space,
-            "SHORT",
-            &Secret::for_tests("-"),
+            "SECRET",
+            &Secret::for_tests("probe-ru"),
             Some(w.admin_id),
         )
         .await?;
@@ -160,14 +162,14 @@ async fn known_values_are_recorded_as_they_are() -> Result<()> {
         &["echo 1 > \"$SY_RESULT\""],
         vec![param("target", true)],
     );
-    probe.vars.insert("SHORT".into());
-    probe.env.insert("DEF".into(), "q-z".into());
+    probe.vars.insert("SECRET".into());
+    probe.env.insert("DEF".into(), "q-probe-ru-z".into());
     versions::put(&w.stores, w.admin_id, vec![versions::command(&probe)]).await?;
     let (_, body) = test_run(
         &w,
         &w.admin_cookie,
         "probe-run",
-        json!({"target": "host-a"}),
+        json!({"target": "probe-run-host"}),
     )
     .await;
     assert_eq!(body["status"], json!("succeeded"), "{body:?}");
@@ -176,16 +178,19 @@ async fn known_values_are_recorded_as_they_are() -> Result<()> {
     let env = &inputs["env"];
     assert_eq!(env["SY_RUN_ID"], json!(id), "{inputs:?}");
     assert_eq!(env["SY_COMMAND"], json!("probe-run"));
-    assert_eq!(env["target"], json!("host-a"));
-    assert_eq!(env["SHORT"], json!("***"));
-    assert_eq!(env["DEF"], json!(CONTAINS_SECRET));
+    assert_eq!(env["target"], json!("probe-run-host"));
+    assert_eq!(env["SECRET"], json!("***"));
+    assert_eq!(env["DEF"], json!("q-***-z"));
     let marks = &inputs["marks"];
-    assert_eq!(marks["/env/DEF"], json!("secret"), "{marks:?}");
-    assert_eq!(marks["/env/SHORT"], json!("masked"));
-    for known in ["/env/SY_RUN_ID", "/env/SY_COMMAND", "/env/target"] {
+    assert_eq!(marks["/env/SECRET"], json!("masked"), "{marks:?}");
+    for known in [
+        "/env/SY_RUN_ID",
+        "/env/SY_COMMAND",
+        "/env/target",
+        "/env/DEF",
+    ] {
         assert!(marks.get(known).is_none(), "{known}: {marks:?}");
     }
-    assert!(!inputs.to_string().contains("q-z"), "{inputs}");
     w.db.teardown().await
 }
 
@@ -236,11 +241,11 @@ async fn a_continued_sessions_run_records_its_own_inputs() -> Result<()> {
     w.db.teardown().await
 }
 
-/// #59: the transcript treats a short secret as the inputs do. `ood` (in the scenario's answer
-/// "Looks good.") hides the assistant text whole in the chat — never `g***` amid known text —,
-/// and the raw `agent` stream's line carries the same hidden field.
+/// #72: a short secret is masked nowhere in the transcript either. `ood` (in the scenario's
+/// answer "Looks good.") leaves the assistant text as it is, in the chat and the raw `agent`
+/// stream alike.
 #[tokio::test]
-async fn a_short_secret_hides_its_transcript_field_whole() -> Result<()> {
+async fn a_short_secret_is_never_masked_in_the_transcript() -> Result<()> {
     let w = agent_support::world().await?;
     w.stores
         .var()
@@ -275,15 +280,8 @@ async fn a_short_secret_hides_its_transcript_field_whole() -> Result<()> {
         .filter(|v| v["kind"] == json!("text"))
         .map(|v| v["text"].clone())
         .collect();
-    assert_eq!(texts, [json!(CONTAINS_SECRET)], "{chat:?}");
+    assert_eq!(texts, [json!("Looks good.")], "{chat:?}");
     let agent = agent_support::stream_lines(&w, &id, "agent").await?;
-    let answer = agent
-        .iter()
-        .find(|l| l.contains("\"assistant\"") && l.contains("\"text\""))
-        .context("the assistant's text line")?;
-    assert!(answer.contains(CONTAINS_SECRET), "{answer}");
-    for line in chat.iter().chain(&agent) {
-        assert!(!line.contains("g***") && !line.contains("ood"), "{line}");
-    }
+    assert!(agent.iter().any(|l| l.contains("Looks good.")), "{agent:?}");
     w.db.teardown().await
 }

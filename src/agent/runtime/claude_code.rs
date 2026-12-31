@@ -116,7 +116,7 @@ impl ClaudeCode {
             .iter()
             .map(|ep| {
                 (
-                    format!("sy-{ep}"),
+                    format!("{}{ep}", crate::runner::protocol::SY_SERVER_PREFIX),
                     json!({
                         "type": "http",
                         "url": format!("{base}/mcp/{ep}"),
@@ -178,10 +178,6 @@ impl AgentRuntime for ClaudeCode {
             env,
             secrets,
         })
-    }
-
-    fn scrub(&self, line: &str, scrub: &crate::command::output::Scrub) -> String {
-        super::stream_scrub::scrub_line(line, scrub)
     }
 
     fn observe(&self, state: &mut Observed, raw: &str, shown: &str) -> Seen {

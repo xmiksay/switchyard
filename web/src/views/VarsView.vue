@@ -29,6 +29,8 @@ const name = ref("");
 const value = ref("");
 const scope = ref<ScopeKind>("personal");
 const busy = ref<string | null>(null);
+/** The last save's warnings (#72): a value too short to be masked, or a number. */
+const saved = ref<{ name: string; warnings: string[] } | null>(null);
 
 const { filter, rows } = useListFilter((p, o) => varsApi.page(p, o), {
   facets: [useTagFacet<VarView>(), scopeFacet<VarView>()],
@@ -47,8 +49,10 @@ function openForm(v?: VarView): void {
 
 async function save(): Promise<void> {
   errors.value = [];
+  saved.value = null;
   try {
-    await varsApi.set(name.value, scope.value, value.value);
+    const v = await varsApi.set(name.value, scope.value, value.value);
+    saved.value = v.warnings?.length ? { name: v.name, warnings: v.warnings } : null;
     showForm.value = false;
     value.value = "";
     invalidateLists();
@@ -74,13 +78,22 @@ async function remove(v: VarView): Promise<void> {
 </script>
 
 <template>
-  <PageHeader title="Variables" subtitle="Secrets a command or agent names in vars — write-only, masked in every output.">
+  <PageHeader title="Variables" subtitle="Secrets a command or agent names in vars — write-only, masked in every output (eight bytes or more, not a number).">
     <template #actions>
       <button v-if="!showForm" type="button" :class="writeButtonClass" @click="openForm()">set variable</button>
     </template>
   </PageHeader>
 
   <ValidationErrors :errors="errors" />
+  <div v-if="saved" class="mb-3 border border-partial/40 bg-partial/10 px-3 py-2 text-xs" role="note">
+    <p class="mb-1 text-ink-dim">
+      <span class="font-mono">{{ saved.name }}</span> is saved, but run output will not mask it: masking finds only values of
+      eight bytes or more that are not a number.
+    </p>
+    <ul class="flex flex-col gap-0.5 text-partial">
+      <li v-for="w in saved.warnings" :key="w">{{ w }}</li>
+    </ul>
+  </div>
 
   <DetailSection v-if="showForm" title="set a variable">
     <form class="flex flex-col gap-3" autocomplete="off" @submit.prevent="save">

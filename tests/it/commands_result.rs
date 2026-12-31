@@ -221,7 +221,7 @@ async fn a_checkout_uses_its_instance_and_stays_on_its_origin() -> Result<()> {
 }
 
 /// A scope variable in `$SY_RESULT` (#59): only inside strings the result is masked as JSON and
-/// still parses; one touching a number (`912345678` beside `12345678`) masks the text, which
+/// still parses; one touching a number (`901234567` beside `01234567`) masks the text, which
 /// then fails as no JSON — never a stored number that shows part of the secret.
 #[tokio::test]
 async fn a_result_is_masked_as_json_only_when_its_secrets_are_in_strings() -> Result<()> {
@@ -231,7 +231,8 @@ async fn a_result_is_masked_as_json_only_when_its_secrets_are_in_strings() -> Re
         .set(
             Scope::Space,
             "NUM",
-            &switchyard::secret::Secret::for_tests("12345678"),
+            // Eight bytes and, with its leading zero, no JSON number: masked (#72).
+            &switchyard::secret::Secret::for_tests("01234567"),
             Some(w.admin_id),
         )
         .await?;
@@ -262,6 +263,6 @@ async fn a_result_is_masked_as_json_only_when_its_secrets_are_in_strings() -> Re
     let (_, body) = test_run(&w, &w.admin_cookie, "in-number", json!({})).await;
     assert_eq!(body["status"], json!("failed"), "{body:?}");
     assert_eq!(body["exec"]["error_kind"], json!("output_schema_violation"));
-    assert!(!body.to_string().contains("12345678"), "{body}");
+    assert!(!body.to_string().contains("01234567"), "{body}");
     w.db.teardown().await
 }

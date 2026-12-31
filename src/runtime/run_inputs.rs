@@ -8,22 +8,14 @@
 //!   not an input, and may hold a token —, a checkout's credential only `authenticated`;
 //! - a value the reader already knows verbatim is recorded as it is, never compared with the
 //!   secrets: [`KNOWN_VARS`] (the run's own id and slug) and every param's variable (the run's
-//!   `input_redacted` shows the params raw). Scrubbing those would only turn a known string into
-//!   a probe — "is this short secret a substring of my run id, of the param I chose?";
-//! - other free text is masked against the run's secrets: the prompt, the system prompt, a
-//!   script, a definition's env value, a checkout URL. Keys and structural fields (`kind`,
-//!   `path`, `cwd`, `git_ref`, `username`, tool and file names, the reach) are never touched, so
-//!   a short secret cannot mangle the shape — and they may carry a param's value (a ref, a path),
-//!   which is known anyway;
-//! - a secret of at least [`output::SHORT_SECRET_BYTES`] is masked where it occurs (`***`). A shorter
-//!   one is not masked as a substring — `***` in the middle of known text would spell it out —
-//!   instead a free-text field that contains it is replaced whole by [`CONTAINS_SECRET`]; that
-//!   tells only that the field holds some short secret, never where or which. **Residual case:**
-//!   an agent's prompt (template + params + `<input>`) and a checkout URL (template + params) mix
-//!   definition text with param values. When a short secret occurs only inside a param's part,
-//!   the field is still hidden whole, so a reader who chose the param learns that the secret is a
-//!   substring of a string they know. Splitting the field by origin would need the renderer's
-//!   spans; we accept this: it is bounded to secrets under 8 bytes, which are weak anyway;
+//!   `input_redacted` shows the params raw). Masking those would only turn a known string into
+//!   a probe — "is this secret a substring of my run id, of the param I chose?";
+//! - other free text is masked against the run's secrets where they occur (`***`): the prompt,
+//!   the system prompt, a script, a definition's env value, a checkout URL. Keys and structural
+//!   fields (`kind`, `path`, `cwd`, `git_ref`, `username`, tool and file names, the reach) are
+//!   never touched — they may carry a param's value (a ref, a path), which is known anyway. Only
+//!   a maskable secret is masked (`command::output::is_maskable`, #72): one under eight bytes or
+//!   a number is no secret masking finds;
 //! - each free-text field is cut at [`MAX_TEXT_BYTES`] (after masking), ending [`TRUNCATED`].
 //!
 //! Which values the server replaced is said out of band, in `marks` (a JSON pointer → [`Mark`]),
@@ -35,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value, json};
 
 use crate::authz::Principal;
-use crate::command::output::{self, Scrub};
+use crate::command::output;
 use crate::exec::Job;
 use crate::model::Slug;
 use crate::resolve::EndpointPlan;
@@ -44,8 +36,6 @@ use crate::runner::protocol::{JobMain, SetupStep};
 /// Endpoint slug → the names of the tools the agent reaches there.
 pub(crate) type Reach = BTreeMap<String, Vec<String>>;
 
-/// A free-text field holding a short secret, in place of its text.
-pub(crate) use output::CONTAINS_SECRET;
 /// A command's script-state variable (`SY_STATE_<NS>_<KEY>`), in place of its value.
 pub(crate) const STATE: &str = "<state>";
 /// The most bytes of one free-text field kept, its [`TRUNCATED`] included.
@@ -62,8 +52,6 @@ pub(crate) enum Mark {
     Masked,
     /// A script-state variable: the value is [`STATE`].
     State,
-    /// A field holding a short secret: the value is [`CONTAINS_SECRET`].
-    Secret,
     /// A cut field: the value ends [`TRUNCATED`].
     Truncated,
 }
@@ -73,7 +61,6 @@ impl Mark {
         match self {
             Self::Masked => "masked",
             Self::State => "state",
-            Self::Secret => "secret",
             Self::Truncated => "truncated",
         }
     }
@@ -172,7 +159,7 @@ impl super::Executor {
 }
 
 /// What [`build`] needs beside the job: the agent's reach, and the env variables it shows by
-/// name rather than by scrubbing their value.
+/// name rather than by masking their value.
 #[derive(Default)]
 pub(crate) struct EnvVars<'a> {
     pub reach: Option<&'a Reach>,
@@ -182,14 +169,7 @@ pub(crate) struct EnvVars<'a> {
     pub params: BTreeSet<String>,
 }
 
-/// How free text is shown: long secrets masked in place, a short one hiding the whole field.
-fn scrub_text(scrub: &Scrub, text: &str) -> (String, Option<Mark>) {
-    match scrub.field(text) {
-        Some(masked) => cap(&masked),
-        None => (CONTAINS_SECRET.to_owned(), Some(Mark::Secret)),
-    }
-}
-
+/// Free text as shown: masked, then cut.
 fn cap(text: &str) -> (String, Option<Mark>) {
     let cut = crate::agent::chat::cut_marked(text, MAX_TEXT_BYTES, TRUNCATED);
     let mark = (cut.len() != text.len()).then_some(Mark::Truncated);
@@ -205,7 +185,7 @@ fn token(key: &str) -> String {
 struct Builder<'a> {
     job: &'a Job,
     vars: &'a EnvVars<'a>,
-    scrub: Scrub,
+    secrets: Vec<Vec<u8>>,
     marks: BTreeMap<String, &'static str>,
 }
 
@@ -217,7 +197,7 @@ impl Builder<'_> {
     }
 
     fn text(&mut self, path: String, s: &str) -> Value {
-        let (text, mark) = scrub_text(&self.scrub, s);
+        let (text, mark) = cap(&output::mask_text(s, &self.secrets));
         self.mark(path, mark);
         json!(text)
     }
@@ -320,7 +300,7 @@ fn script_of(argv: &[String]) -> Option<&str> {
     argv.last().map(String::as_str)
 }
 
-/// `job`'s inputs: free text scrubbed against `secrets` (raw values) and every masked variable
+/// `job`'s inputs: free text masked against `secrets` (raw values) and every masked variable
 /// of the job, `vars` shown by name or as they are; `marks` says what was replaced.
 pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], vars: &EnvVars<'_>) -> Value {
     let mut all: Vec<Vec<u8>> = secrets.to_vec();
@@ -328,7 +308,7 @@ pub(crate) fn build(job: &Job, secrets: &[Vec<u8>], vars: &EnvVars<'_>) -> Value
     let mut b = Builder {
         job,
         vars,
-        scrub: Scrub::new(all),
+        secrets: all,
         marks: BTreeMap::new(),
     };
     let setup: Vec<Value> = job

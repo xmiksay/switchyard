@@ -52,10 +52,11 @@ commands:
   is `output_schema_violation`. Secrets are masked in the parsed value
   (`command::output::finish_json`) only when every occurrence of each in the file lies wholly
   inside a string or key — then the result stays valid JSON (`"token abc***"`). A secret that
-  touches a number, `true`/`false`/`null` or the structure (`{"id": 42}` beside a secret `42`,
-  a secret written as `1.50`, twenty digits serde would round) masks the file's **text**, as any
-  other output: `{"id": ***}` is no longer JSON, and the run fails `output_schema_violation`
-  rather than store a number that still shows part of a secret.
+  touches a number or the structure (`{"id": 901234567}` beside a secret `01234567`, a secret
+  across a string's edge) masks the file's **text**, as any other output: `{"id": 9***}` is no
+  longer JSON, and the run fails `output_schema_violation` rather than store a number that still
+  shows part of a secret. A value that is itself a number, or shorter than 8 bytes, is never
+  masked (#72, below), so `PORT=443` leaves every `443` of a result as it is.
 - **State (Fáze 7).** `state: {read: [ns/key…], write: [ns/key…]}` declares the script-state keys
   it uses (in the hash, shown at approval). A read key arrives as the variable
   `SY_STATE_<NS>_<KEY>` (upper-cased, other characters `_`; its JSON; unset when absent; a
@@ -108,7 +109,9 @@ stdout and stderr are read in full (the process never blocks on a full pipe) but
 `max_output_bytes` (plus the longest credential) are kept; every occurrence of a scope
 variable's value or a setup credential becomes `***` — also as a JSON string writes it (a value
 with a `"`, `\`, a newline or another control character, such as a PEM key, printed through
-`jq`); then each stream is cut to `max_output_bytes` **in the original byte
+`jq`). Only a value of at least 8 bytes that is no number is masked (`command::output::is_maskable`,
+#72): a number (`443`, `3.14`) or a shorter value shows as it is everywhere, and saving such a
+scope variable answers a warning; then each stream is cut to `max_output_bytes` **in the original byte
 positions** — a credential that starts before the cut is replaced whole — and decoded as lossy
 UTF-8. The runner does this and the server does it again. `truncated.stdout` /
 `truncated.stderr` say a stream was cut. **Live output:** every line (masked by the runner and

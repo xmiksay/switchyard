@@ -143,15 +143,15 @@ export interface RunDetailView extends RunSummaryView {
   exec: Record<string, unknown> | null;
   /** What a command's or agent's run was given (issue #51); `null` for any other run or one
    * from before m0019. Every secret is `***` (an env value) or a flag (`authenticated`); free
-   * text may be {@link INPUT_CONTAINS_SECRET} or end {@link INPUT_TRUNCATED}. */
+   * text may end {@link INPUT_TRUNCATED} (or, recorded before #72, be {@link INPUT_CONTAINS_SECRET}). */
   inputs: RunInputs | null;
   calls: RunCallView[];
   /** Child runs this caller may read, oldest first. */
   children: RunSummaryView[];
 }
 
-/** `runtime::run_inputs::CONTAINS_SECRET`: a free-text field (prompt, system prompt, script, env
- * value, checkout URL) that held a secret under 8 bytes, replaced whole. */
+/** A free-text field (prompt, system prompt, script, env value, checkout URL) that held a secret
+ * under 8 bytes, replaced whole — only in records from before #72, which stopped hiding them. */
 export const INPUT_CONTAINS_SECRET = "*** (contains a secret)";
 /** `runtime::run_inputs::STATE`: a command's script-state variable (`SY_STATE_*`), value hidden. */
 export const INPUT_STATE = "<state>";
@@ -194,7 +194,7 @@ export type RunSetupInput =
     };
 
 /** What the server did to one recorded value: `masked` (`***`), `state` ({@link INPUT_STATE}),
- * `secret` ({@link INPUT_CONTAINS_SECRET}), `truncated` (ends {@link INPUT_TRUNCATED}). */
+ * `secret` ({@link INPUT_CONTAINS_SECRET}, records from before #72), `truncated` (ends {@link INPUT_TRUNCATED}). */
 export type RunInputMark = "masked" | "state" | "secret" | "truncated";
 
 interface RunInputsBase {

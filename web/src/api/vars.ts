@@ -13,6 +13,9 @@ export interface VarView {
   updated_by?: string;
   /** Tag slugs (#53); tagged by `varTagKey` (`space:NAME` / `personal:NAME`). */
   tags: string[];
+  /** Only a save's response (#72): why the value will show unmasked in run output — under
+   * eight bytes or a number, which masking never finds. */
+  warnings?: string[];
 }
 
 /** `/api/vars/{name}?scope=` — the name is encoded, the scope always explicit. */

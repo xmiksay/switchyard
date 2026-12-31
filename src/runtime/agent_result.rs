@@ -1,8 +1,7 @@
 //! How an agent job's end becomes its run (roadmap Fáze 7, design §7.2 step 9) — pure.
 //!
-//! The value is the CLI's `structured_output`, masked once more (withheld when a secret touches a
-//! number or literal in it — checked again here over the parsed value, which a runner older than
-//! #59's fix may already have rounded) and validated against the agent's `output_schema` — the
+//! The value is the CLI's `structured_output`, masked once more (refused when a secret lies
+//! outside its strings) and validated against the agent's `output_schema` — the
 //! same value every caller gets (Rozhodnutí 7/Q7). Everything else (CLI version, model, session,
 //! turns, cost, the final text, stderr) is in `runs.exec`. In order: `timeout` past `max_duration`; `runner_not_logged_in` (the operator's CLI has no login,
 //! R7/Q2); `agent_failed` without a `result` event (a crash); `budget_exceeded` / `max_turns` from
@@ -13,7 +12,9 @@ use serde_json::{Value, json};
 
 use crate::command::output;
 use crate::exec::Finished;
-use crate::runner::protocol::AgentReport;
+use crate::runner::protocol::{
+    AgentReport, SUBTYPE_MAX_BUDGET, SUBTYPE_MAX_TURNS, SUBTYPE_SUCCESS, SY_SERVER_PREFIX,
+};
 use crate::store::RunOutcome;
 
 use super::body::Body;
@@ -24,22 +25,14 @@ pub(crate) const NOT_LOGGED_IN: &str = "runner_not_logged_in: the runner's Claud
      SY_RUNNER_CLAUDE_CONFIG_DIR, or ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN in the daemon's \
      environment); switchyard holds no Claude credential";
 
-/// The report's CLI-generated names (`subtype`, `mcp_failed`) arrive as the runner scrubbed them,
-/// but for constants it compares (`agent::runtime::stream`: `success`, an `sy-` prefix) whole;
-/// as stored or quoted, never trusting the runner, a long secret in one is masked and one holding
-/// a short secret is hidden whole (`***` inside a known word would spell the secret out).
-fn shown(scrub: &output::Scrub, name: &str) -> String {
-    scrub
-        .field(name)
-        .unwrap_or_else(|| output::CONTAINS_SECRET.to_owned())
-}
-
-/// `exec.agent`'s `subtype` and `mcp_failed` as stored.
+/// `exec.agent`'s `subtype` and `mcp_failed` as stored: they arrive as the runner masked them,
+/// but for the constants compared here (`runner::protocol::COMPARED_SUBTYPES`,
+/// `SY_SERVER_PREFIX`), so they are masked again — never trusting the runner.
 fn shown_names(r: &AgentReport, secrets: &[Vec<u8>]) -> (Option<String>, Vec<String>) {
-    let scrub = output::Scrub::new(secrets);
+    let shown = |name: &str| output::mask_text(name, secrets);
     (
-        r.subtype.as_deref().map(|t| shown(&scrub, t)),
-        r.mcp_failed.iter().map(|m| shown(&scrub, m)).collect(),
+        r.subtype.as_deref().map(shown),
+        r.mcp_failed.iter().map(|m| shown(m)).collect(),
     )
 }
 
@@ -111,28 +104,29 @@ pub(crate) fn finished(
             "agent_failed",
             format!("agent_failed: {why}"),
         )
-    } else if r.subtype.as_deref() == Some("error_max_budget_usd") {
+    } else if r.subtype.as_deref() == Some(SUBTYPE_MAX_BUDGET) {
         failed(
             exec,
             RunOutcome::BudgetExceeded,
             "budget_exceeded",
             "budget_exceeded: the agent reached its max_budget_usd".into(),
         )
-    } else if r.subtype.as_deref() == Some("error_max_turns") {
+    } else if r.subtype.as_deref() == Some(SUBTYPE_MAX_TURNS) {
         failed(
             exec,
             RunOutcome::Error,
             "max_turns",
             "max_turns: the agent ran out of turns".into(),
         )
-    } else if r.is_error || r.subtype.as_deref() != Some("success") || f.exit_code != Some(0) {
+    } else if r.is_error || r.subtype.as_deref() != Some(SUBTYPE_SUCCESS) || f.exit_code != Some(0)
+    {
         failed(
             exec,
             RunOutcome::Error,
             "agent_failed",
             format!("agent_failed: the CLI reported {subtype:?}"),
         )
-    } else if r.mcp_failed.iter().any(|m| m.starts_with("sy-")) {
+    } else if r.mcp_failed.iter().any(|m| m.starts_with(SY_SERVER_PREFIX)) {
         failed(
             exec,
             RunOutcome::Error,
@@ -143,15 +137,15 @@ pub(crate) fn finished(
         match &r.structured_output {
             None => violation(
                 exec,
-                "the agent returned no structured output (a runner withholds one whose numbers \
-                 or literals hold a secret)"
+                "the agent returned no structured output (a runner leaves out one holding a \
+                 secret outside its strings)"
                     .into(),
                 None,
             ),
             Some(v) => match output::masked_value(v, secrets) {
                 None => violation(
                     exec,
-                    "the agent's structured output holds a secret in a number or literal".into(),
+                    "the agent's structured output holds a secret outside its strings".into(),
                     None,
                 ),
                 Some(v) => match crate::schema::output::validate(schema, &v) {
@@ -223,7 +217,7 @@ pub(crate) fn session_finished(
             NOT_LOGGED_IN.into(),
         );
         (body, "runner_not_logged_in")
-    } else if r.subtype.as_deref() == Some("error_max_budget_usd") {
+    } else if r.subtype.as_deref() == Some(SUBTYPE_MAX_BUDGET) {
         let message = "budget_exceeded: the session reached its max_budget_usd".into();
         let body = failed(exec, RunOutcome::BudgetExceeded, "budget_exceeded", message);
         (body, "budget")

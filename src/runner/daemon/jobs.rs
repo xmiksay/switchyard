@@ -16,7 +16,7 @@ use crate::command::{Captured, output};
 use crate::exec::{ExecOutcome, Job, JobExecutor, LocalExecutor, Placement, SessionIo};
 use crate::model::Scope;
 use crate::runner::protocol::{
-    AgentReport, JobMain, JobResult, RunnerFrame, SetupReport, SetupStep, StreamResult, TurnReport,
+    JobMain, JobResult, RunnerFrame, SetupReport, SetupStep, StreamResult, TurnReport,
 };
 
 use super::queue::Queue;
@@ -168,12 +168,11 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
             });
         }
     };
+    // The runtime builds a turn and the agent's report from lines it masked of every secret
+    // (the lease's and the executor's own), `structured_output` included.
     let turns = async {
         while let Some(report) = turns_rx.recv().await {
-            out.push(RunnerFrame::Turn {
-                lease,
-                report: mask_turn(report, &secrets),
-            });
+            out.push(RunnerFrame::Turn { lease, report });
         }
     };
     // Numbers and a commit id only: nothing to mask.
@@ -205,7 +204,7 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
                 .as_ref()
                 .map(|c| stream_result(output::finish_json(c, max, &secrets))),
             state: f.state.as_ref().map(stream),
-            agent: f.agent.map(|a| mask_report(a, &secrets)),
+            agent: f.agent,
         },
         ExecOutcome::SetupFailed {
             step,
@@ -229,53 +228,4 @@ async fn run(exec: &LocalExecutor, out: &Queue, l: Lease, input: Option<mpsc::Re
         },
     };
     out.push(RunnerFrame::Finish { lease, result });
-}
-
-/// The lease's credentials out of a turn's text.
-fn mask_turn(mut r: TurnReport, secrets: &[String]) -> TurnReport {
-    r.text = r.text.map(|t| output::mask_text(&t, secrets));
-    r
-}
-
-/// The lease's credentials out of the report's free text (the runtime already saw masked lines;
-/// this covers what it built from them) and its `structured_output` once more — withheld when a
-/// secret touches a number or literal in it.
-fn mask_report(mut r: AgentReport, secrets: &[String]) -> AgentReport {
-    r.text = r.text.map(|t| output::mask_text(&t, secrets));
-    r.structured_output = r
-        .structured_output
-        .and_then(|v| output::masked_value(&v, secrets));
-    r
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn a_reports_structured_output_holding_a_secret_in_a_number_is_withheld() {
-        let report = |so: serde_json::Value| AgentReport {
-            structured_output: Some(so),
-            ..AgentReport::default()
-        };
-        for (so, secret) in [
-            (json!({"x": 912345678}), "12345678"),
-            // As the runner's parse leaves it: an `f64` of seventeen digits.
-            (
-                serde_json::from_str(r#"{"n": 12345678901234567890123}"#).unwrap(),
-                "12345678901234567890123",
-            ),
-            (json!({"x": 1.5}), "1.50"),
-        ] {
-            let r = mask_report(report(so.clone()), &[secret.to_owned()]);
-            assert_eq!(r.structured_output, None, "{so}");
-        }
-        let r = mask_report(
-            report(json!({"t": "a LONG-SECRET-1", "n": 7})),
-            &["LONG-SECRET-1".into()],
-        );
-        assert_eq!(r.structured_output, Some(json!({"t": "a ***", "n": 7})));
-    }
 }

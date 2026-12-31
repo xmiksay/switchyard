@@ -96,90 +96,73 @@ fn every_result_is_a_turn_costing_what_the_total_grew_by() {
 
 const STREAM_EVENT: &str = r#"{"type":"stream_event","event":{}}"#;
 
+/// One line as the runtime observes it: raw and with `secrets` masked.
+fn feed(st: &mut Observed, raw: &str, secrets: &[&str]) -> Seen {
+    let shown = crate::command::output::mask_text(raw, secrets);
+    observe(st, raw, &shown)
+}
+
 #[test]
-fn exact_values_come_raw_and_text_only_scrubbed() {
-    use crate::command::output::{CONTAINS_SECRET, Scrub};
-    let scrub = Scrub::new(["ab1"]);
+fn exact_values_come_raw_and_text_masked() {
+    let secrets = ["hunter2-long"];
     let mut st = Observed::default();
-    let mut feed = |raw: &str| {
-        let shown = super::super::stream_scrub::scrub_line(raw, &scrub);
-        observe(&mut st, raw, &shown)
-    };
-    feed(r#"{"type":"system","subtype":"init","model":"m","session_id":"xab1y"}"#);
+    feed(
+        &mut st,
+        r#"{"type":"system","subtype":"init","model":"m","session_id":"xhunter2-longy"}"#,
+        &secrets,
+    );
     let seen = feed(
-        r#"{"type":"result","subtype":"success","result":"the ab1","session_id":"xab1y","total_cost_usd":0.25,"num_turns":1,"structured_output":{"n":1.5}}"#,
+        &mut st,
+        r#"{"type":"result","subtype":"success","result":"the hunter2-long","session_id":"xhunter2-longy","total_cost_usd":0.25,"num_turns":1,"structured_output":{"n":1.50}}"#,
+        &secrets,
     );
     let turn = seen.turn.unwrap();
     assert_eq!(
         turn.session_id.as_deref(),
-        Some("xab1y"),
+        Some("xhunter2-longy"),
         "--resume needs it whole"
     );
-    assert_eq!(turn.text.as_deref(), Some(CONTAINS_SECRET));
+    assert_eq!(turn.text.as_deref(), Some("the ***"));
     assert_eq!(turn.total_cost_usd, Some(0.25));
-    assert!(seen.chat.iter().all(|c| !c.to_line().contains("ab1")));
-    let r = report(st, "", &[]);
-    assert_eq!(r.session_id.as_deref(), Some("xab1y"));
-    assert_eq!(r.text.as_deref(), Some(CONTAINS_SECRET));
+    assert!(
+        seen.chat
+            .iter()
+            .all(|c| !c.to_line().contains("hunter2-long"))
+    );
+    let r = report(st, "", &["hunter2-long".to_owned()]);
+    assert_eq!(r.session_id.as_deref(), Some("xhunter2-longy"));
+    assert_eq!(r.text.as_deref(), Some("the ***"));
     assert_eq!(r.structured_output, Some(serde_json::json!({"n": 1.5})));
 }
 
 #[test]
-fn the_subtype_and_mcp_status_come_raw_and_the_chat_hides_them_whole() {
-    use crate::command::output::{CONTAINS_SECRET, Scrub};
-    // `ess` garbles `success`, `nec` `connected` and `sy-` every switchyard server's name.
-    let scrub = Scrub::new(["ess", "nec", "sy-"]);
+fn a_compared_subtype_comes_raw_and_a_switchyard_server_keeps_its_prefix() {
+    // A long secret inside the CLI's constants: the chat shows them masked.
+    let secrets = ["error_max_turns", "sy-endpoint-b"];
     let mut st = Observed::default();
-    let mut feed = |raw: &str| {
-        let shown = super::super::stream_scrub::scrub_line(raw, &scrub);
-        observe(&mut st, raw, &shown)
-    };
     let seen = feed(
-        r#"{"type":"system","subtype":"init","model":"m","mcp_servers":[{"name":"sy-a","status":"connected"},{"name":"sy-b","status":"failed"}]}"#,
+        &mut st,
+        r#"{"type":"system","subtype":"init","model":"m","mcp_servers":[{"name":"sy-endpoint-b","status":"failed"},{"name":"plain","status":"failed"}]}"#,
+        &secrets,
     );
     assert!(
-        matches!(&seen.chat[..], [ChatItem::System { mcp_failed, .. }] if mcp_failed == &[CONTAINS_SECRET]),
+        matches!(&seen.chat[..], [ChatItem::System { mcp_failed, .. }] if mcp_failed == &["***", "plain"]),
         "{:?}",
         seen.chat
     );
-    let seen = feed(r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#);
-    assert!(
-        matches!(&seen.chat[..], [ChatItem::Turn { subtype: Some(t), .. }] if t == CONTAINS_SECRET)
+    let seen = feed(
+        &mut st,
+        r#"{"type":"result","subtype":"error_max_turns","is_error":true,"result":"ok"}"#,
+        &secrets,
     );
-    assert_eq!(seen.turn.unwrap().subtype.as_deref(), Some(CONTAINS_SECRET));
+    assert_eq!(seen.turn.unwrap().subtype.as_deref(), Some("***"));
     let r = report(st, "", &[]);
     assert_eq!(
         r.subtype.as_deref(),
-        Some("success"),
+        Some("error_max_turns"),
         "a constant it compares"
     );
-    assert_eq!(
-        r.mcp_failed,
-        vec![format!("sy-{CONTAINS_SECRET}")],
-        "the name hidden, its constant prefix kept"
-    );
-}
-
-#[test]
-fn a_subtype_or_server_name_holding_a_secret_is_reported_hidden() {
-    use crate::command::output::{CONTAINS_SECRET, Scrub};
-    let secrets = ["LONG-SECRET-1".to_owned(), "ab1".to_owned()];
-    let scrub = Scrub::new(&secrets);
-    let mut st = Observed::default();
-    let mut feed = |raw: &str| {
-        let shown = super::super::stream_scrub::scrub_line(raw, &scrub);
-        observe(&mut st, raw, &shown)
-    };
-    feed(
-        r#"{"type":"system","subtype":"init","mcp_servers":[{"name":"other-ab1","status":"failed"},{"name":"plain","status":"failed"}]}"#,
-    );
-    feed(r#"{"type":"result","subtype":"error_LONG-SECRET-1","is_error":true}"#);
-    let r = report(st, "", &secrets);
-    assert_eq!(r.subtype.as_deref(), Some(CONTAINS_SECRET));
-    assert_eq!(
-        r.mcp_failed,
-        vec![CONTAINS_SECRET.to_owned(), "plain".into()]
-    );
+    assert_eq!(r.mcp_failed, vec!["sy-***".to_owned(), "plain".into()]);
 }
 
 /// A result line whose `structured_output` is `so`.
@@ -188,33 +171,25 @@ fn result_with(so: &str) -> String {
 }
 
 #[test]
-fn structured_output_is_masked_from_its_raw_text_or_withheld() {
-    use crate::command::output::Scrub;
-    for (so, secret) in [
-        (r#"{"x": 912345678}"#, "12345678"),
-        (
-            r#"{"n": 12345678901234567890123}"#,
-            "12345678901234567890123",
-        ),
-        (r#"{"x": 1.50}"#, "1.50"),
-    ] {
-        let secrets = [secret.to_owned()];
-        let scrub = Scrub::new(&secrets);
-        let mut st = Observed::default();
-        let raw = result_with(so);
-        let shown = super::super::stream_scrub::scrub_line(&raw, &scrub);
-        let _ = observe(&mut st, &raw, &shown);
-        let r = report(st, "", &secrets);
-        assert_eq!(r.structured_output, None, "{so}");
-        assert_eq!(r.subtype.as_deref(), Some("success"));
-    }
+fn structured_output_is_masked_as_json_and_numbers_never() {
+    // #72: a number (or a value under eight bytes) is no secret masking finds.
     let mut st = Observed::default();
-    let raw = result_with(r#"{"t": "pw hunter2-long", "n": 1.50}"#);
-    let _ = observe(&mut st, &raw, &raw);
-    let r = report(st, "", &["hunter2-long".to_owned()]);
+    let raw = result_with(r#"{"t": "pw hunter2-long", "n": 1.50, "port": 443}"#);
+    let secrets = ["hunter2-long".to_owned(), "1.50".into(), "443".into()];
+    let shown = crate::command::output::mask_text(&raw, &secrets);
+    let _ = observe(&mut st, &raw, &shown);
+    let r = report(st, "", &secrets);
     assert_eq!(
         r.structured_output,
-        Some(serde_json::json!({"t": "pw ***", "n": 1.5}))
+        Some(serde_json::json!({"t": "pw ***", "n": 1.5, "port": 443}))
+    );
+    // A secret outside its strings leaves it out.
+    let mut st = Observed::default();
+    let raw = result_with(r#"{"x": 901234567}"#);
+    let _ = observe(&mut st, &raw, &raw);
+    assert_eq!(
+        report(st, "", &["01234567".to_owned()]).structured_output,
+        None
     );
     let mut st = Observed::default();
     let _ = observe(&mut st, &result_with("null"), &result_with("null"));

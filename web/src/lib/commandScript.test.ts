@@ -48,8 +48,20 @@ describe("script problems", () => {
     ]);
   });
 
-  it("does not warn about an escaped trailing space or an escaped trailing backslash", () => {
-    expect(splitItemWarnings("cp a\\ \necho a \\  \necho \\\\")).toEqual([]);
+  it("warns about a trailing \\ followed by whitespace or a CR, not about an escaped backslash", () => {
+    expect(splitItemWarnings("cp a\\ \necho a \\  \napt-get install \\\r\necho \\\\\necho \\\\ ")).toEqual([
+      "line 1 ends with \\, but each line runs as a separate item: the next line does not continue it",
+      "line 2 ends with \\, but each line runs as a separate item: the next line does not continue it",
+      "line 3 ends with \\, but each line runs as a separate item: the next line does not continue it",
+    ]);
+  });
+
+  it("still warns about a heredoc after a quoted (( or ))", () => {
+    for (const line of ['echo "((" && cat <<EOF "))"', "echo '((' <<EOF '))'", 'x="))" ((n++)) && cat <<EOF']) {
+      expect(splitItemWarnings(line), line).toEqual([
+        "line 1 starts a heredoc, but each line runs as a separate item: the lines after it are not its body",
+      ]);
+    }
   });
 
   it("knows a script with an item spanning lines", () => {

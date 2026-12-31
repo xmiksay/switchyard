@@ -110,19 +110,14 @@ rámce nejvýš `64 KiB + 4 MiB + 30 × SY_COMMAND_MAX_OUTPUT_BYTES` (`files` ag
   `authenticated: true`. Hodnoty, které čtenář zná doslova — `SY_RUN_ID`, `SY_COMMAND`,
   `SY_AGENT` a proměnné parametrů (v hlavním `env` i v `env` kroku `run`; `input_redacted` je
   ukazuje nemaskované) —, se zapíšou, jak jsou, a s tajemstvími se nesrovnávají: jinak by byly
-  sondou („je krátké tajemství podřetězcem mého run id / parametru?"). Proti tajným hodnotám
+  sondou („je tajemství podřetězcem mého run id / parametru?"). Proti tajným hodnotám
   runu se maskuje **jen ostatní volný text** — `prompt`, `system_prompt`, `script`, hodnoty
   `env` z definice, URL checkoutu —, nikdy klíče ani strukturní pole (`kind`, `path`, `cwd`,
   `git_ref`, `username`, jména nástrojů a souborů, `reach`); ta mohou nést hodnotu parametru,
-  která je známá tak jako tak. Tajemství o aspoň 8 bajtech se nahradí `***` tam, kde je; kratší
-  se jako podřetězec nemaskuje (`***` uprostřed textu, který čtenář zná ze šablony a parametrů,
-  by hodnotu vyzradilo) — pole, které ho obsahuje, se celé nahradí `*** (contains a secret)`.
-  Zbytkový případ: prompt agenta (šablona + parametry + `<input>`) a URL checkoutu (šablona +
-  parametry) mísí text definice s parametry; je-li krátké tajemství jen v části z parametru, pole
-  se skryje celé a ten, kdo parametr zvolil, se dozví, že tajemství je podřetězcem jemu známého
-  textu (jen pro tajemství pod 8 bajtů). Každé textové pole se po maskování zkrátí na 64 KiB
+  která je známá tak jako tak. Tajemství se nahradí `***` tam, kde je — platí pravidlo
+  maskování níže (#72): hodnota pod 8 bajtů nebo číslo se nemaskuje nikde. Každé textové pole se po maskování zkrátí na 64 KiB
   včetně konce `… (truncated)`. Co server nahradil, říká mimo text `marks` (JSON pointer →
-  `masked` | `state` | `secret` | `truncated`), takže hodnota, která značku jen připomíná
+  `masked` | `state` | `truncated`; `secret` jen v záznamech z doby před #72), takže hodnota, která značku jen připomíná
   (parametr `<state>`, prompt končící `… (truncated)`), se jako značka nečte; `***` maskované
   uvnitř textu se neoznačuje. Záznam z doby před `marks` ho nemá. Rámec `setup` doplní `result` kroku (s `commit`; krok, který se ani
   nespustil — špatná cesta, ref, spawn —, má `exit_code: null`); krok, který ještě běžel, když lease
@@ -248,19 +243,22 @@ Příklad nasazení jako systemd služby pod vyhrazeným uživatelem: `examples/
 - Výstup posílá po řádcích (`event`), maskovaný proti hodnotám z `mask`; server maskuje znovu
   (obrana do hloubky) a ukládá `run_events`. Každé tajemství se hledá ve dvou podobách: jak je
   a jak ho zapíše JSON řetězec (`command::output::forms`) — tajemství s `"`, `\`, novým řádkem
-  nebo jiným řídicím znakem (PEM klíč) je v řádku JSON jen escapované; obě podoby platí pro
-  maskování i pro rozpoznání krátkého tajemství. Stdout agenta (stream `agent`, z něj `chat`) je
-  přepis: krátké tajemství (pod 8 bajtů) se v něm jako ve vstupech runu nemaskuje uprostřed textu,
-  ale skryje celé volné pole, ve kterém je — `text` a `thinking` bloku, `input` kteréhokoli bloku
-  (`tool_use`, `server_tool_use`, `mcp_tool_use`, …), `content` bloku `*_result`, `result`
-  výsledku, každá položka jeho `errors` a `tool_input` jeho `permission_denials` — jako `*** (contains a secret)`
-  (`agent::runtime::stream_scrub::scrub_line`, #59; pole se skryjí dřív, než se maskují klíče);
-  ve strukturních polích a klíčích se dál maskuje na místě a ne-JSON řádek s ním se skryje celý.
-  Co CLI generuje a porovnává se přesně (typy událostí a bloků, `is_error`, `subtype` výsledku,
-  stav a jména MCP serverů), čte runner ze surového řádku; `subtype` a `mcp_failed` jdou
-  v reportu `agent` surové a server je tam, kde je ukládá nebo cituje, ukáže celé, nebo — mění-li je
-  maskování — celé skryje značkou; stejně chat (`subtype` tahu, jména MCP serverů). Výskyt tajemství celý uvnitř té značky se nemaskuje (jinak
-  by ho `***` ve známém textu prozradilo). Řádek se nejdřív maskuje a teprve pak řeže na
+  nebo jiným řídicím znakem (PEM klíč) je v řádku JSON jen escapované. **Maskuje se jen
+  hodnota o aspoň 8 bajtech, která není číslo** (`command::output::is_maskable`, #72 — jedno
+  pravidlo pro runner i server, pro výstup, přepis agenta, `structured_output` i vstupy runu):
+  číslo (celá hodnota je JSON číslo: `443`, `3.14`, `12345678`) a hodnota kratší než 8 bajtů se
+  nemaskují nikde — `***` místo `443` by zmrzačilo každé číslo výstupu a uprostřed známého textu
+  by krátkou hodnotu stejně prozradilo. Uložení takové proměnné scope projde s varováním
+  (`warnings` v odpovědi `PUT /api/vars/{name}`, UI ho ukáže). Stdout agenta (stream `agent`,
+  z něj `chat`) se maskuje jako text, řádek po řádku. Co CLI generuje a porovnává se přesně
+  (typy událostí a bloků, `is_error`, `session_id`, cena, stav MCP serverů), čte runner ze
+  surového řádku, vše zobrazované z maskovaného. `subtype` a `mcp_failed` jdou v reportu
+  `agent` maskované, ale `subtype`, který server porovnává (`runner::protocol::COMPARED_SUBTYPES`),
+  jde, jak ho CLI napsalo, a jméno MCP serveru switchyardu si ponechá prefix
+  `runner::protocol::SY_SERVER_PREFIX` (`sy-***`); server je tam, kde je ukládá nebo cituje,
+  maskuje znovu. `structured_output` se maskuje jako JSON (`command::output::masked_value`);
+  leží-li tajemství mimo jeho řetězce (přes hranu řetězce, uvnitř čísla), runner ho vynechá
+  a run skončí `output_schema_violation`. Řádek se nejdřív maskuje a teprve pak řeže na
   4096 bajtů s `…` (`command::output::mask_line`), takže tajemství přes řez nenechá prefix. Tajemství přes konec řádku se neřeší (celý
   výsledek `finish` se maskuje vcelku).
 - Reconnect s exponenciálním backoffem 1–60 s s jitterem; rámce vzniklé bez spojení (`finish`)

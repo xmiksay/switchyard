@@ -63,9 +63,9 @@ impl Discovery {
     }
 }
 
-/// A PKCE verifier/challenge pair (RFC 7636, `S256`).
+/// A PKCE verifier/challenge pair (RFC 7636, `S256`): the verifier is the round's secret.
 pub struct Pkce {
-    pub verifier: String,
+    pub verifier: Secret,
     pub challenge: String,
 }
 
@@ -73,7 +73,7 @@ pub fn generate_pkce() -> Pkce {
     let verifier = super::auth::new_token();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     Pkce {
-        verifier,
+        verifier: Secret::from_raw(verifier),
         challenge,
     }
 }
@@ -167,13 +167,13 @@ pub async fn exchange_code(
     discovery: &Discovery,
     cfg: &OidcConfig,
     code: &Secret,
-    code_verifier: &str,
+    code_verifier: &Secret,
 ) -> Result<Tokens> {
     let params = [
         ("grant_type", "authorization_code"),
         ("code", code.expose_for_token_request()),
         ("redirect_uri", cfg.redirect_uri.as_str()),
-        ("code_verifier", code_verifier),
+        ("code_verifier", code_verifier.expose_for_token_request()),
         ("client_id", cfg.client_id.as_str()),
     ];
     let response = token_request(client, discovery, cfg, &params).await?;

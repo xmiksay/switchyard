@@ -100,9 +100,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `exit_code: null` without a timeout; without a result "pending" — the first one "running…" —
   while the run is live, "not run" once it ended). The server's markers show as muted badges
   (`InputMarker`), taken from the record's `marks` (RFC 6901 pointer → `masked` | `state` |
-  `secret` | `truncated`; `lib/runInputs::markedText`, `pointer`) and never from the text, so a
+  `truncated`, and `secret` in records from before #72; `lib/runInputs::markedText`, `pointer`) and never from the text, so a
   value that only reads like a marker (a param `<state>`) stays plain: "masked" beside a `***`
-  environment value, "hidden: contains a secret", "truncated" (the kept part shown, its
+  environment value, "hidden: contains a secret" (an old record), "truncated" (the kept part shown, its
   `… (truncated)` stripped) and "script state". Params, `SY_RUN_ID`, `SY_COMMAND` and `SY_AGENT`
   are recorded raw and never marked. Only a record without `marks` (from before them) falls back
   to comparing the text (no "masked" badge; `<state>` only in an environment). The prompt
@@ -158,7 +158,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   server answers `404` otherwise); their rows carry `tags` (`[]` when not installed).
   **Variables** (`kind` `var`) are tagged by `lib/vars::varTagKey` — `space:NAME` or
   `personal:NAME` (always the caller's own: a personal variable row has no owner, so `canTag`
-  allows it for anyone signed in) — on the Variables page; a value is never shown.
+  allows it for anyone signed in) — on the Variables page; a value is never shown. A save whose
+  response carries `warnings` (#72: a value under 8 bytes or a number, which run output never
+  masks) shows them in a note above the list.
 - **Every list is filtered, sorted and paged by the server, its state in the URL** (#53, #64;
   the contract is [`lists.md`](lists.md)). `composables/useListFilter` (a page read
   `(params, opts) → Page`, the facets, an optional `prefix`) and `components/filters/ListFilters`

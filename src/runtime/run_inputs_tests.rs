@@ -150,36 +150,27 @@ fn a_commands_inputs_mask_its_variables_and_hide_its_state() {
     );
 }
 
-/// A 3-byte scope variable that occurs in the prompt, in `"agent"`, `"checkout"` and in the key
-/// `setup`: the shape stays intact, and the prompt is hidden whole rather than masked in place.
+/// #72: a scope variable under eight bytes or a number is masked nowhere — only its own
+/// variable shows `***` (by name) — and never changes the shape or hides a field.
 #[test]
-fn a_short_secret_never_mangles_the_shape_nor_spells_itself_out() {
-    const SHORT: &str = "ent";
+fn a_short_or_numeric_secret_is_never_masked_in_text() {
     let mut j = job(agent_job(
-        "present the agent".into(),
+        "present the agent on port 443".into(),
         BTreeMap::from([
-            ("SHORT".into(), SHORT.into()),
+            ("SHORT".into(), "ent".into()),
+            ("PORT".into(), "443".into()),
             ("PLAIN".into(), "a client".into()),
-            ("SAFE".into(), "kolecko".into()),
         ]),
     ));
-    j.mask.insert("SHORT".into());
+    j.mask.extend(["SHORT".to_owned(), "PORT".to_owned()]);
     let v = build(&j, &[], &with_reach(&Reach::new()));
     assert_eq!(v["kind"], json!("agent"));
     assert_eq!(v["setup"][0]["kind"], json!("checkout"));
-    assert_eq!(v["setup"][1]["kind"], json!("run"));
-    assert!(v.get("setup").is_some_and(Value::is_array));
-    assert_eq!(v["prompt"], json!(CONTAINS_SECRET));
+    assert_eq!(v["prompt"], json!("present the agent on port 443"));
     assert_eq!(v["env"]["SHORT"], json!("***"));
-    assert_eq!(v["env"]["PLAIN"], json!(CONTAINS_SECRET));
-    assert_eq!(v["env"]["SAFE"], json!("kolecko"));
-    assert_eq!(v["marks"]["/prompt"], json!("secret"));
-    assert_eq!(v["marks"]["/env/PLAIN"], json!("secret"));
-    assert_eq!(v["system_prompt"], json!("be brief"));
-    // No field shows a `***` amid text it would otherwise spell out.
-    let text = v.to_string();
-    assert!(!text.contains("pres***"), "{text}");
-    assert!(!text.contains("cli***"), "{text}");
+    assert_eq!(v["env"]["PORT"], json!("***"));
+    assert_eq!(v["env"]["PLAIN"], json!("a client"));
+    assert!(v["marks"].get("/prompt").is_none());
 }
 
 #[test]
@@ -197,20 +188,20 @@ fn long_free_text_is_cut_with_a_marker() {
     assert_eq!(cap("short"), ("short".to_owned(), None));
 }
 
-/// A short secret that is a substring of the run id, of `SY_COMMAND` or of a param value never
-/// hides those fields: the reader knows them, so hiding them would answer "is the secret in
-/// here?". Definition text holding it is still hidden whole, and the value shows nowhere else.
+/// A secret that is a substring of the run id, of `SY_COMMAND` or of a param value never masks
+/// those fields: the reader knows them, so masking them would answer "is the secret in here?".
+/// Definition text holding it is masked, and the value shows nowhere else.
 #[test]
 fn values_the_reader_knows_are_never_probed() {
-    const SHORT: &str = "4f";
+    const SHORT: &str = "4f2a9c1e";
     let run_id = uuid::Uuid::parse_str("4f2a9c1e-0000-4000-8000-000000000000").unwrap_or_default();
     let mut j = job(JobMain::Command {
         argv: vec!["/bin/sh".into(), "-e".into(), "-c".into(), "deploy".into()],
         env: BTreeMap::from([
             ("SY_RUN_ID".into(), run_id.to_string()),
-            ("SY_COMMAND".into(), "x4fy".into()),
-            ("TARGET".into(), "host-4f".into()),
-            ("GREETING".into(), "hi 4f".into()),
+            ("SY_COMMAND".into(), "x4f2a9c1ey".into()),
+            ("TARGET".into(), "host-4f2a9c1e".into()),
+            ("GREETING".into(), "hi 4f2a9c1e".into()),
             ("SHORT".into(), SHORT.into()),
         ]),
         state_file: false,
@@ -219,7 +210,7 @@ fn values_the_reader_knows_are_never_probed() {
     j.setup.push(SetupStep::Run {
         cwd: "app".into(),
         argv: vec!["/bin/sh".into(), "-e".into(), "-c".into(), "true".into()],
-        env: BTreeMap::from([("TARGET".into(), "host-4f".into())]),
+        env: BTreeMap::from([("TARGET".into(), "host-4f2a9c1e".into())]),
         max_duration_ms: 1000,
     });
     j.mask.insert("SHORT".into());
@@ -229,13 +220,13 @@ fn values_the_reader_knows_are_never_probed() {
     };
     let v = build(&j, &[], &vars);
     assert_eq!(v["env"]["SY_RUN_ID"], json!(run_id.to_string()));
-    assert_eq!(v["env"]["SY_COMMAND"], json!("x4fy"));
-    assert_eq!(v["env"]["TARGET"], json!("host-4f"));
-    assert_eq!(v["setup"][2]["env"]["TARGET"], json!("host-4f"));
-    // Definition text still is a probe target, so it is hidden whole.
-    assert_eq!(v["env"]["GREETING"], json!(CONTAINS_SECRET));
+    assert_eq!(v["env"]["SY_COMMAND"], json!("x4f2a9c1ey"));
+    assert_eq!(v["env"]["TARGET"], json!("host-4f2a9c1e"));
+    assert_eq!(v["setup"][2]["env"]["TARGET"], json!("host-4f2a9c1e"));
+    // Definition text is masked.
+    assert_eq!(v["env"]["GREETING"], json!("hi ***"));
     assert_eq!(v["env"]["SHORT"], json!("***"));
-    // Neither the secret nor an in-place mask shows anywhere but in the known values.
+    // The secret shows nowhere but in the known values.
     let mut rest = v.clone();
     for k in ["SY_RUN_ID", "SY_COMMAND", "TARGET"] {
         rest["env"][k] = json!("");
@@ -243,7 +234,6 @@ fn values_the_reader_knows_are_never_probed() {
     rest["setup"][2]["env"]["TARGET"] = json!("");
     let text = rest.to_string();
     assert!(!text.contains(SHORT), "{text}");
-    assert!(!text.contains("hi ***"), "{text}");
     assert!(v["marks"].get("/env/TARGET").is_none());
     assert!(v["marks"].get("/env/SY_RUN_ID").is_none());
 }
@@ -255,7 +245,7 @@ fn a_value_looking_like_a_marker_is_not_marked() {
         argv: vec!["/bin/sh".into(), "-e".into(), "-c".into(), "true".into()],
         env: BTreeMap::from([
             ("P".into(), STATE.into()),
-            ("Q".into(), CONTAINS_SECRET.into()),
+            ("Q".into(), "***".into()),
             ("R".into(), format!("x{TRUNCATED}")),
         ]),
         state_file: false,

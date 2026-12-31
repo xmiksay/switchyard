@@ -4,15 +4,13 @@
 //! `parent_tool_use_id` of the tool call that started it, so the UI folds them under it.
 //! Anything else (`stream_event`, a new event type, thinking blocks) maps to nothing.
 //!
-//! Every line is scrubbed of the run's secrets (`stream_scrub::scrub_line`) before it is handed
+//! Every line has the run's secrets masked (`command::output::mask_text`) before it is handed
 //! on; a chat item reads what an event *is* from the raw line and what it *shows* from the
-//! scrubbed one ([`items`]).
+//! masked one ([`items`]).
 
 use serde_json::Value;
 
-use super::stream_scrub::content_blocks;
 use crate::agent::chat::{self, ChatItem};
-use crate::command::output::CONTAINS_SECRET;
 
 /// What the mapping keeps between lines.
 #[derive(Debug, Default, Clone)]
@@ -25,14 +23,8 @@ pub(super) fn s(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// A CLI-generated name (a subtype, an MCP server's name) as shown: the raw value when scrubbing
-/// left it as it was, else hidden whole as [`CONTAINS_SECRET`] — a short secret masked in place
-/// inside a known word (`succ***`) would spell it out (as `runtime::agent_result` shows them).
-pub(super) fn whole(raw: Option<&str>, shown: Option<&str>) -> Option<String> {
-    raw.map(|r| match shown {
-        Some(s) if s == r => r.to_owned(),
-        _ => CONTAINS_SECRET.to_owned(),
-    })
+fn content_blocks(v: &Value) -> Option<&Vec<Value>> {
+    v.get("message")?.get("content")?.as_array()
 }
 
 /// A tool result's `content`: a string, or blocks whose text is joined.
@@ -58,11 +50,9 @@ fn result_text(content: Option<&Value>) -> String {
 }
 
 /// The chat items of one event: what it is (event and block types, `is_error`) from the `raw`
-/// line — CLI-generated names a short secret masked in place would garble — and everything
-/// shown from the `shown` one ([`scrub_line`](super::stream_scrub::scrub_line)), block by block at the same index. A field the
-/// raw block has but the shown line lost (a short secret in a key on its path) shows as
-/// [`CONTAINS_SECRET`]. `turn` and `cost` come from the observer (it counts); `mcp_failed` are
-/// the shown names.
+/// line and everything shown from the masked `shown` one, block by block at the same index (a
+/// field masking lost shows empty). `turn` and `cost` come from the observer (it counts);
+/// `mcp_failed` are the shown names.
 pub fn items(
     state: &mut ChatState,
     raw: &Value,
@@ -73,16 +63,7 @@ pub fn items(
     let parent = s(shown, "parent_tool_use_id");
     let raw_blocks = || content_blocks(raw).cloned().unwrap_or_default();
     let shown_block = |i: usize| shown.pointer(&format!("/message/content/{i}"));
-    // A shown field of a block, or the marker when the raw block has it but the shown lost it.
-    let field = |b: &Value, i: usize, k: &str| -> Option<Value> {
-        b.get(k)?;
-        Some(
-            shown_block(i)
-                .and_then(|sb| sb.get(k))
-                .cloned()
-                .unwrap_or_else(|| Value::String(CONTAINS_SECRET.to_owned())),
-        )
-    };
+    let field = |i: usize, k: &str| -> Option<Value> { shown_block(i)?.get(k).cloned() };
     match raw.get("type").and_then(Value::as_str) {
         Some("system") if s(raw, "subtype").as_deref() == Some("init") => vec![ChatItem::System {
             model: s(shown, "model"),
@@ -95,7 +76,7 @@ pub fn items(
             for (i, b) in raw_blocks().iter().enumerate() {
                 match b.get("type").and_then(Value::as_str) {
                     Some("text") => {
-                        let text = field(b, i, "text");
+                        let text = field(i, "text");
                         let text = text.as_ref().and_then(Value::as_str).unwrap_or("");
                         let id = match &message_id {
                             Some(m) => format!("{}:{i}", chat::cut(m, 128)),
@@ -120,9 +101,7 @@ pub fn items(
                             id: chat::cut(&get("id"), 128),
                             name: chat::cut(&get("name"), 256),
                             input_preview: chat::preview(
-                                &field(b, i, "input")
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
+                                &field(i, "input").map(|v| v.to_string()).unwrap_or_default(),
                             ),
                             parent_tool_use_id: parent.clone(),
                         });
@@ -144,7 +123,7 @@ pub fn items(
                     128,
                 ),
                 is_error: b.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-                output_preview: chat::preview(&result_text(field(b, i, "content").as_ref())),
+                output_preview: chat::preview(&result_text(field(i, "content").as_ref())),
                 parent_tool_use_id: parent.clone(),
             })
             .collect(),
@@ -152,11 +131,7 @@ pub fn items(
             let (turn, cost_usd) = turn.unwrap_or((0, None));
             vec![ChatItem::Turn {
                 turn,
-                subtype: whole(
-                    raw.get("subtype").and_then(Value::as_str),
-                    shown.get("subtype").and_then(Value::as_str),
-                )
-                .map(|t| chat::cut(&t, 64)),
+                subtype: s(shown, "subtype").map(|t| chat::cut(&t, 64)),
                 is_error: raw
                     .get("is_error")
                     .and_then(Value::as_bool)
@@ -174,11 +149,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::agent::runtime::stream_scrub::scrub_line;
-    use crate::command::output::Scrub;
+    use crate::command::output::mask_text;
 
-    fn chat(raw: Value, scrub: &Scrub) -> Vec<ChatItem> {
-        let shown: Value = serde_json::from_str(&scrub_line(&raw.to_string(), scrub)).unwrap();
+    fn chat(raw: Value, secrets: &[&str]) -> Vec<ChatItem> {
+        let shown: Value = serde_json::from_str(&mask_text(&raw.to_string(), secrets)).unwrap();
         items(
             &mut ChatState::default(),
             &raw,
@@ -189,45 +163,39 @@ mod tests {
     }
 
     #[test]
-    fn a_short_secret_in_a_type_or_key_neither_garbles_nor_reveals_an_item() {
-        // `ist` garbles `assistant`, `ext` the block type and key `text`, `ool` `tool_use`.
-        let scrub = Scrub::new(["ist", "ext", "ool"]);
+    fn a_long_secret_is_masked_in_place_and_a_short_one_or_a_number_never() {
+        // #72: `pw42` and `443` are no secrets masking finds; `hunter2-long` is.
+        let secrets = ["pw42", "443", "hunter2-long"];
         let raw = json!({"type": "assistant", "message": {"id": "m1", "content": [
-            {"type": "text", "text": "hello"},
-            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}},
+            {"type": "text", "text": "pw42 on port 443 with hunter2-long"},
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "echo hunter2-long"}},
         ]}});
-        let items = chat(raw, &scrub);
+        let items = chat(raw, &secrets);
         assert!(
             matches!(&items[..], [ChatItem::Text { text, .. }, ChatItem::ToolUse { name, input_preview, .. }]
-                if text == CONTAINS_SECRET && name == "Bash" && input_preview.contains("ls")),
+                if text == "pw42 on port 443 with ***" && name == "Bash" && input_preview.contains("echo ***")),
             "{items:?}"
         );
     }
 
     #[test]
-    fn the_hidden_text_shows_as_the_marker_and_is_error_comes_raw() {
-        let scrub = Scrub::new(["pw42", "rue", "ult"]);
-        let raw = json!({"type": "assistant", "message": {"content": [
-            {"type": "text", "text": "the password is pw42"},
-        ]}});
-        assert!(
-            matches!(&chat(raw, &scrub)[..], [ChatItem::Text { text, .. }] if text == CONTAINS_SECRET)
-        );
+    fn a_tool_result_and_a_turn_show_the_masked_line_and_is_error_comes_raw() {
         let raw = json!({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": "t", "is_error": true, "content": "pw42"},
+            {"type": "tool_result", "tool_use_id": "t", "is_error": true, "content": "hunter2-long"},
         ]}});
         assert!(matches!(
-            &chat(raw, &scrub)[..],
-            [ChatItem::ToolResult { is_error: true, output_preview, .. }] if output_preview == CONTAINS_SECRET
+            &chat(raw, &["hunter2-long"])[..],
+            [ChatItem::ToolResult { is_error: true, output_preview, .. }] if output_preview == "***"
         ));
         let raw = json!({"type": "result", "subtype": "success", "is_error": true, "result": "x"});
         assert!(matches!(
-            &chat(raw, &scrub)[..],
+            &chat(raw, &[])[..],
             [ChatItem::Turn {
                 turn: 1,
                 is_error: true,
+                subtype: Some(t),
                 ..
-            }]
+            }] if t == "success"
         ));
     }
 }

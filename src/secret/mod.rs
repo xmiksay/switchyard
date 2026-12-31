@@ -11,8 +11,9 @@
 //! `http::PathPrefix`: [`Secret::into_header_value`] for an instance's token,
 //! [`Secret::into_basic_auth_header`] for a client secret at a token endpoint and
 //! [`Secret::into_path_prefix`] for a token in the path. The others yield the raw value to a
-//! single consumer: [`Secret::expose_for_token_request`] (a refresh token, an OBO assertion or an
-//! RFC 8693 subject token going into a token-endpoint form body), [`Secret::expose_for_process`]
+//! single consumer: [`Secret::expose_for_token_request`] (a refresh token, an OBO assertion, an
+//! RFC 8693 subject token or a PKCE verifier going into a token-endpoint form body),
+//! [`Secret::serialize_into_flow_cookie`] (that PKCE verifier into the OIDC flow cookie), [`Secret::expose_for_process`]
 //! (a command's or agent's environment and the output mask), [`Secret::expose_for_connection`]
 //! (`DATABASE_URL` to the driver), [`Secret::expose_for_hashing`] (a local password into its KDF,
 //! a presented token, code or PKCE verifier into its digest) and [`Secret::expose_for_signature`]
@@ -21,8 +22,12 @@
 //! [`SecretBackend::seal`] encrypts inside this module, so a stored secret never becomes a `String`.
 //!
 //! A `Secret` *is* `Deserialize` (from a plain string): a request body or form that carries a
-//! credential holds it as a `Secret` from the moment it is parsed, so the body's derived `Debug`
-//! cannot print it (#61). Reading one in is no exit — nothing here reads it back out.
+//! credential holds it as a `Secret` once it is deserialized, so the body's derived `Debug`
+//! cannot print it (#61). Reading one in is no exit — nothing here reads it back out. It is no
+//! zeroizing guarantee for what came before: the raw request bytes axum buffered and serde's
+//! intermediate string are dropped without being zeroed. Only input types take one: a pack or a
+//! control-plane type never holds a `Secret` (I4: neither carries a credential at all), which
+//! `tests/it/secret_guard.rs` checks.
 //!
 //! `tests/ui/` holds the `trybuild` compile-fail cases that pin this down:
 //! `format!("{}", secret)` and `serde_json::to_string(&secret)` must not compile.
@@ -124,8 +129,9 @@ impl Secret {
 
     /// A raw credential handed to a command's process through its environment, and the bytes
     /// its output is masked against (roadmap Fáze 4, the I4 exception of design §12) — only
-    /// `exec`, `command::output` and `agent::runtime::claude_code` (the passthrough of the
-    /// daemon's Claude login) read it, and none ever formats it.
+    /// `exec`, `command::output`, `agent::runtime::claude_code` (the passthrough of the
+    /// daemon's Claude login) and a scope variable's checks on save (`server::api::vars`) read
+    /// it, and none ever formats it.
     pub(crate) fn expose_for_process(&self) -> &str {
         self.0.as_str()
     }
@@ -152,6 +158,23 @@ impl Secret {
     /// minimum length, `cli::user`).
     pub(crate) fn len(&self) -> usize {
         self.0.len()
+    }
+
+    /// Writes the value into the OIDC flow cookie (`server::login_oidc::FlowState`): a PKCE
+    /// verifier that has to come back with the provider's callback, in an `HttpOnly` cookie
+    /// scoped to `/login/oidc`. The one serializing exit — `Secret` itself has no `Serialize`.
+    pub(crate) fn serialize_into_flow_cookie<S: serde::Serializer>(
+        secret: &Secret,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(secret.0.as_str())
+    }
+
+    /// Whether run output masking finds the value (`command::output::is_maskable`, #72: eight
+    /// bytes or more, no number) — a fact about its shape, not the value (a scope variable's save
+    /// warning, `server::api::vars`).
+    pub(crate) fn is_maskable(&self) -> bool {
+        crate::command::output::is_maskable(self.0.as_bytes())
     }
 
     /// A shared secret as the HMAC key or the token to compare against — a hook's (Fáze 3,
