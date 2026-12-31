@@ -97,6 +97,7 @@ function tokenKey(e: KeyboardEvent, index: number): void {
     </div>
     <div
       v-show="bar.open.value"
+      @mousedown.prevent
       class="absolute top-full left-0 z-20 mt-1 w-80 max-w-full border border-border-strong bg-surface-raised py-1 shadow-lg"
     >
       <ul :id="listId" role="listbox" :aria-label="bar.draft.value.key ? `${bar.draft.value.key} values` : 'filter keys'" class="max-h-64 overflow-y-auto">

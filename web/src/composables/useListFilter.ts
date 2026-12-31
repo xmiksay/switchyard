@@ -111,7 +111,11 @@ function useQueryState<T>(opts: ListFilterOptions<T>) {
     void (replace ? router.replace({ query: q }) : router.push({ query: q }));
   }
   const actions = {
-    setQ: (q: string) => go({ ...state.value, q: text ? q.trim() : "" }, true),
+    // Unchanged text (a keystroke that only starts a token) must not reset the page.
+    setQ: (q: string) => {
+      const next = text ? q.trim() : "";
+      if (next !== state.value.q) go({ ...state.value, q: next }, true);
+    },
     apply: (tokens: readonly FilterToken[], q: string) => go(stateFromTokens(text ? q : "", tokens)),
     clear: () => go({ q: "", selected: {}, tagMode: "any" }),
     page: (offset: number) => void router.push({ query: withOffset(query(), Math.max(0, offset), prefix) }),

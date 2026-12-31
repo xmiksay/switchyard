@@ -70,6 +70,22 @@ describe("ListFilters", () => {
     expect(wrapper.text()).toContain("1–50 of 60");
   });
 
+  it("starting a token on a later page keeps the page until a filter is set", async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({ slug: `r${i}`, kind: i < 60 ? "x" : "y", tags: [] }));
+    const { wrapper, router } = await mountWith(vi.fn(server(many)), "/list?offset=50");
+    await type(wrapper, "kind:");
+    expect(router.currentRoute.value.query).toEqual({ offset: "50" });
+  });
+
+  it("keeps the dropdown open when its own area is pressed", async () => {
+    const { wrapper } = await mountWith(vi.fn(server(few)));
+    await type(wrapper, "kind:");
+    const list = wrapper.find("[role=listbox]").element.parentElement!;
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    list.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+  });
+
   it("sends typing once it pauses", async () => {
     const read = vi.fn(server(few));
     const { wrapper, router } = await mountWith(read);
