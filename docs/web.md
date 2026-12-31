@@ -283,7 +283,8 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   object's page, `lib/errors::stateLink` (a skill to its edit form, a runner to the runners list);
   facets `tag`, `kind` (all eleven badge kinds plus `agent_memory`, #65 — a memory file merged from
   concurrent runs, counted on the agents badge and linked to the agent's `#memory` section; kinds
-  read in words, `lib/errors::stateKindLabel`), `scope`, `code` (`lib/errors::CODE_LABELS`, #88
+  read in words, `lib/errors::stateKindLabel`), `target` (the badge kind an item counts on — an
+  `agent_memory` item on `agent`), `scope`, `code` (`lib/errors::CODE_LABELS`, #88
   added `pack_rule`, `protocol_refused` — `since` is the refusal — and `check_failed`, a transient
   store failure in neutral-warning tone like `offline`); sort `kind`/`name`/`since`) and **events** (`views/ErrorsEventsView`, `GET /api/errors/events`: what failed, `at` the failure time — a run
   links to itself, a firing to its schedule, a delivery to its hook, each also to its run; facets
@@ -299,8 +300,8 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `state + events` (`stores/errors::kindBadges`), error tone, hidden at zero, titled "N broken, M
   failed". The badge is a link of its own, laid over the row beside the section's link (an `<a>`
   cannot hold another), so the label still opens the section and the badge opens the Errors page
-  filtered to the kind (`lib/errors::badgeLink`): `/errors/state?kind=<kind>` when the kind has
-  broken state (it stays until repaired and explains the failures it causes), else
+  filtered to what it counts (`lib/errors::badgeLink`): `/errors/state?target=<kind>` when the kind has
+  broken state (`target`, not `kind`: the agents badge counts memory conflicts too) (it stays until repaired and explains the failures it causes), else
   `/errors/events?target=<kind>`. Its `aria-label` names count and section ("N errors in
   scripts", `lib/errors::badgeLabel`) and it shows a focus outline. A run's detail lists its
   `errors[]` (`components/RunErrorList`): the failed items, then the run's own failure (no index);

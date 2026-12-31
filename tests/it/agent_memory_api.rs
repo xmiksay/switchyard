@@ -156,9 +156,23 @@ async fn every_route_and_its_refusals() -> Result<()> {
         )
     );
     let (_, count) = as_(&w, &admin, Method::GET, "/api/errors/count", None).await;
+    let badge = count["kinds"]["agent"]["state"].as_u64().unwrap_or(0);
+    assert!(badge >= 1, "{count:?}");
+    // The agents badge links to `?target=agent`: it lists what the badge counts, the conflict too.
+    let (_, by_target) = as_(
+        &w,
+        &admin,
+        Method::GET,
+        "/api/errors/state?target=agent",
+        None,
+    )
+    .await;
+    assert_eq!(by_target["total"], badge, "{by_target:?}");
     assert!(
-        count["kinds"]["agent"]["state"].as_u64().unwrap_or(0) >= 1,
-        "{count:?}"
+        by_target["items"]
+            .as_array()
+            .is_some_and(|i| i.iter().any(|i| i["kind"] == "agent_memory")),
+        "{by_target:?}"
     );
     let (status, saved) = as_(
         &w,

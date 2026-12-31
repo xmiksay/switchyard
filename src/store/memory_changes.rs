@@ -10,8 +10,8 @@ use sea_orm::{ConnectionTrait, QueryResult};
 use uuid::Uuid;
 
 use crate::model::{
-    MemoryAckScope, MemoryAuthor, MemoryChange, MemoryChangeKind, MemoryConflict, MemoryUnread,
-    MemoryView, Scope,
+    MemoryAckScope, MemoryAuthor, MemoryChange, MemoryChangeKind, MemoryChangeQuery,
+    MemoryConflict, MemoryUnread, MemoryView, Scope,
 };
 
 use super::memory::MemoryStore;
@@ -81,6 +81,78 @@ impl MemoryStore {
         rows.iter()
             .map(|r| change_from_row(r, false, ctx))
             .collect()
+    }
+
+    /// One page of the view's log as `q` filters, sorts and cuts it, without the texts, and how
+    /// many changes match.
+    pub async fn changes_page(
+        &self,
+        view: &MemoryView,
+        q: &MemoryChangeQuery,
+    ) -> Result<(Vec<MemoryChange>, u64), StoreError> {
+        let ctx = "memory::changes_page";
+        let mut values = view_values(view);
+        let mut conds = vec![OF_VIEW.to_owned()];
+        let bind = |values: &mut Vec<sea_orm::Value>, v: sea_orm::Value| {
+            values.push(v);
+            format!("${}", values.len())
+        };
+        if !q.kinds.is_empty() {
+            let marks: Vec<String> = q
+                .kinds
+                .iter()
+                .map(|k| bind(&mut values, k.as_str().into()))
+                .collect();
+            conds.push(format!("kind IN ({})", marks.join(", ")));
+        }
+        match q.unread {
+            Some(true) => conds.push("acknowledged_at IS NULL".to_owned()),
+            Some(false) => conds.push("acknowledged_at IS NOT NULL".to_owned()),
+            None => {}
+        }
+        for term in &q.terms {
+            let n = bind(&mut values, term.as_str().into());
+            conds.push(format!(
+                "(strpos(lower(file), {n}) > 0 \
+                 OR strpos(lower(coalesce(h1_before, '')), {n}) > 0 \
+                 OR strpos(lower(coalesce(h1_after, '')), {n}) > 0)"
+            ));
+        }
+        let dir = if q.ascending { "ASC" } else { "DESC" };
+        // Ids grow with time; a file's ties by id ascending, as the list contract's.
+        let order = if q.by_file {
+            format!("file {dir}, id ASC")
+        } else {
+            format!("id {dir}")
+        };
+        let limit = bind(
+            &mut values,
+            i64::try_from(q.limit).unwrap_or(i64::MAX).into(),
+        );
+        let offset = bind(
+            &mut values,
+            i64::try_from(q.offset).unwrap_or(i64::MAX).into(),
+        );
+        // One row even past the end: the total, with the page's columns NULL.
+        let sql = format!(
+            "WITH m AS (SELECT {COLS} FROM agent_memory_changes WHERE {}) \
+             SELECT t.total, p.* FROM (SELECT count(*) AS total FROM m) t \
+             LEFT JOIN LATERAL (SELECT * FROM m ORDER BY {order} LIMIT {limit} OFFSET {offset}) p \
+             ON true ORDER BY {order}",
+            conds.join(" AND ")
+        );
+        let rows = self.read(view, stmt(&sql, values), ctx).await?;
+        let mut total = 0;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            let n: i64 = r.try_get("", "total").map_err(db_err(ctx))?;
+            total = u64::try_from(n).unwrap_or(0);
+            let id: Option<i64> = r.try_get("", "id").map_err(db_err(ctx))?;
+            if id.is_some() {
+                out.push(change_from_row(r, false, ctx)?);
+            }
+        }
+        Ok((out, total))
     }
 
     /// One change of the view's log, with both texts.
@@ -243,6 +315,24 @@ impl MemoryStore {
             });
         }
         Ok(out)
+    }
+
+    /// Deletes the live tombstones deleted before `before` that no unread change names (a
+    /// recreation then starts again at version 1, long after any run could hold the old one).
+    pub async fn purge_tombstones(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
+        let done = self
+            .db
+            .execute(stmt(
+                "DELETE FROM agent_memory_files f \
+                 WHERE f.layer IS NULL AND f.deleted_at < $1 \
+                   AND NOT EXISTS (SELECT 1 FROM agent_memory_changes c \
+                     WHERE c.agent_slug = f.agent_slug AND c.file = f.file \
+                       AND c.layer IS NULL AND c.acknowledged_at IS NULL)",
+                vec![before.into()],
+            ))
+            .await
+            .map_err(db_err("memory::purge_tombstones"))?;
+        Ok(done.rows_affected())
     }
 
     /// Deletes the acknowledged changes older than `before`; unread ones stay.

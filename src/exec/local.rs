@@ -331,7 +331,7 @@ impl LocalExecutor {
         };
         let memory = async {
             if let Some(w) = watch {
-                local_memory::run(&ws, w, memory_done).await;
+                local_memory::run(&ws, w, memory_done, deadline).await;
             }
         };
         let (ran, (), idle_closed, ()) = tokio::join!(process, observe, converse, memory);

@@ -41,10 +41,11 @@ export function noErrors(): ErrorCounts {
   return { kinds, state: 0, events: 0 };
 }
 
-/** A nav badge opens the Errors page filtered to its kind: what is broken when anything is (it
- * stays until repaired, and explains the failures it causes), else the failures. */
+/** A nav badge opens the Errors page filtered to what it counts — both lists' `target` facet:
+ * what is broken when anything is (it stays until repaired, and explains the failures it causes;
+ * an agent's memory conflicts count on `agent`), else the failures. */
 export function badgeLink(kind: ErrorBadgeKind, count: ErrorKindCount): RouteLocationRaw {
-  return count.state > 0 ? { path: "/errors/state", query: { kind } } : { path: "/errors/events", query: { target: kind } };
+  return { path: count.state > 0 ? "/errors/state" : "/errors/events", query: { target: kind } };
 }
 
 /** A section badge's accessible name: its count and the section it counts for. */

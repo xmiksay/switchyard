@@ -2,11 +2,15 @@
 //! its own start — a session's continuation too) and the server's half of the sync
 //! ([`MemoryServer::serve`]): each `memory` frame the runner sent, applied in order, one at a
 //! time, and answered with one ack. It ends when the job's sync channel closes, after applying
-//! what was queued before — so every frame the runner sent before `finish` is stored.
+//! what was queued before — so every frame the runner sent before `finish` is stored. A sync
+//! sent again (its ack was lost, `Tracker::resend_overdue`) carries a `seq` already answered for
+//! its file: it gets that ack again and is not applied twice (a merge applied twice would nest).
 //!
 //! A draft run reads and writes its plan's draft layer (`plan.draft.layer`; an agent invoked by a
 //! draft script uses that script version's layer, keyed by the agent's slug — like state); a
 //! personal agent has no layer.
+
+use std::collections::BTreeMap;
 
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -58,17 +62,8 @@ impl Executor {
             }
             Err(e) => return Err(("internal", format!("reading the agent's memory: {e}"))),
         };
-        let entries: Vec<render::IndexEntry> = files
-            .iter()
-            .map(|f| render::IndexEntry {
-                file: f.file.clone(),
-                h1: f.h1.clone().unwrap_or_default(),
-                updated_at: f.updated_at,
-                conflict: f.conflict,
-            })
-            .collect();
         Ok(Some(MemoryJob {
-            index: render::index(&entries),
+            index: crate::model::index_of(&files),
             instruction: render::instruction(&limits),
             max_files: limits.max_files,
             max_bytes: limits.max_bytes,
@@ -128,14 +123,30 @@ pub(super) fn wire(
 impl MemoryServer {
     /// Applies every sync in order until the job's end closes the channel.
     pub(super) async fn serve(mut self, store: MemoryStore) {
+        // Each file's last ack (seqs grow per run), for a sync sent again.
+        let mut answered: BTreeMap<String, MemoryAck> = BTreeMap::new();
         while let Some(sync) = self.syncs.recv().await {
-            let outcome = self.apply(&store, &sync).await;
+            let ack = match answered.get(&sync.file) {
+                Some(last) if last.seq >= sync.seq => {
+                    if last.seq > sync.seq {
+                        // Older than what was answered: its ack is long superseded.
+                        continue;
+                    }
+                    last.clone()
+                }
+                _ => {
+                    let outcome = self.apply(&store, &sync).await;
+                    let ack = MemoryAck {
+                        seq: sync.seq,
+                        file: sync.file,
+                        outcome,
+                    };
+                    answered.insert(ack.file.clone(), ack.clone());
+                    ack
+                }
+            };
             // The job is over when nobody takes the ack: what was stored stays stored.
-            let _ = self.acks.send(MemoryAck {
-                seq: sync.seq,
-                file: sync.file,
-                outcome,
-            });
+            let _ = self.acks.send(ack);
         }
     }
 

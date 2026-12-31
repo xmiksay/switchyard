@@ -11,6 +11,9 @@
 //!   The file's other text (a repo checked out at `.`) is kept; an earlier block is replaced.
 //! - **Memory off:** no directory and no block — a stale one from an earlier run of the session
 //!   is removed.
+//! - **A repo checked out at `.`** (`.git/` in the workspace): `.claude/memory/` — and
+//!   `.claude/CLAUDE.md` when this run created it — go into the clone's `.git/info/exclude`, so
+//!   they never show in its `git status`. A context file the repo tracks still shows as modified.
 //!
 //! Native auto-memory is always off (`ClaudeCode::prepare`): it would write to the operator's
 //! `CLAUDE_CONFIG_DIR`, outside switchyard's limits and log, shared by every agent of the runner.
@@ -27,6 +30,10 @@ pub(super) const OPEN: &str = "<!-- switchyard:memory -->";
 pub(super) const CLOSE: &str = "<!-- /switchyard:memory -->";
 /// A context file larger than this is not read back (the run fails `setup_failed`).
 const MAX_CONTEXT_BYTES: u64 = 4 * 1024 * 1024;
+/// A clone's local ignore list.
+const GIT_EXCLUDE: &str = ".git/info/exclude";
+/// An exclude file larger than this is left alone.
+const MAX_EXCLUDE_BYTES: u64 = 1024 * 1024;
 
 /// The block for `memory`: the instruction and the index as quoted data.
 pub(super) fn block(memory: &MemoryJob) -> String {
@@ -94,6 +101,7 @@ pub(super) fn materialize(
         None => None,
     };
     let block = memory.map(block);
+    let created = existing.is_none() && block.is_some();
     match (existing, block) {
         (None, None) => {}
         (Some(text), None) if !text.contains(OPEN) => {}
@@ -107,7 +115,52 @@ pub(super) fn materialize(
         }
         (None, Some(block)) => ws.write_file(CONTEXT_FILE, &block)?,
     }
+    if memory.is_some() {
+        exclude_from_git(ws, created);
+    }
     Ok(memory.map(|_| MEMORY_DIR.to_owned()))
+}
+
+/// Adds what this run wrote to a checked-out repo's `.git/info/exclude` (local to the clone,
+/// never committed). Hygiene only: a failure is logged, the run goes on.
+fn exclude_from_git(ws: &Workspace, created_context: bool) {
+    if ws.dir(".git").is_err() {
+        return;
+    }
+    let memory = format!("/{MEMORY_DIR}/");
+    let context = format!("/{CONTEXT_FILE}");
+    let mut want = vec![memory.as_str()];
+    if created_context {
+        want.push(context.as_str());
+    }
+    let mut text = match ws.read_file(GIT_EXCLUDE, MAX_EXCLUDE_BYTES) {
+        Ok(None) => String::new(),
+        Ok(Some((data, size))) if size <= MAX_EXCLUDE_BYTES => {
+            String::from_utf8_lossy(&data).into_owned()
+        }
+        Ok(Some(_)) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "runner: reading the checkout's git exclude list failed");
+            return;
+        }
+    };
+    let missing: Vec<&str> = want
+        .into_iter()
+        .filter(|w| !text.lines().any(|l| l.trim() == *w))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for line in missing {
+        text.push_str(line);
+        text.push('\n');
+    }
+    if let Err(e) = ws.write_file(GIT_EXCLUDE, &text) {
+        tracing::warn!(error = %e, "runner: writing the checkout's git exclude list failed");
+    }
 }
 
 #[cfg(test)]
@@ -123,6 +176,42 @@ mod tests {
         assert_eq!(with_block(&old, Some(b)), format!("# Repo\n\nafter\n\n{b}"));
         assert_eq!(with_block(&old, None), "# Repo\n\nafter\n");
         assert_eq!(with_block(&format!("x\n{OPEN}\nunclosed"), None), "x\n");
+    }
+
+    fn job() -> MemoryJob {
+        MemoryJob {
+            files: Default::default(),
+            index: "# Agent memory\n".into(),
+            instruction: "use sparingly".into(),
+            max_files: 10,
+            max_bytes: 100,
+        }
+    }
+
+    #[test]
+    fn a_checked_out_repo_excludes_what_the_run_wrote() {
+        let dir = crate::exec::TestDir::new("sy-mem-git");
+        let ws = Workspace::create(&dir.0, uuid::Uuid::new_v4()).unwrap();
+        let exclude = || std::fs::read_to_string(ws.ws().join(GIT_EXCLUDE)).unwrap_or_default();
+        // No repo: nothing to exclude.
+        materialize(Some(&job()), &ws).unwrap();
+        assert!(!ws.ws().join(".git").exists());
+        // A repo whose own context file is tracked: only the memory directory.
+        ws.write_file(GIT_EXCLUDE, "# git ls-files --others\n*.log")
+            .unwrap();
+        materialize(Some(&job()), &ws).unwrap();
+        assert_eq!(
+            exclude(),
+            "# git ls-files --others\n*.log\n/.claude/memory/\n"
+        );
+        // A repo without one: the file we create too, each line once however often it runs.
+        ws.remove_files(".claude", &["CLAUDE.md"]).unwrap();
+        materialize(Some(&job()), &ws).unwrap();
+        materialize(Some(&job()), &ws).unwrap();
+        assert_eq!(
+            exclude(),
+            "# git ls-files --others\n*.log\n/.claude/memory/\n/.claude/CLAUDE.md\n"
+        );
     }
 
     #[test]

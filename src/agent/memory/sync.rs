@@ -7,7 +7,14 @@
 //!   with its content, or `delete`), its base the version it came from. The one write down is an
 //!   ack's text that differs from the local file (a merge, masking): [`Effect::WriteBack`].
 //! - **One in flight per file:** a file changed while its sync waits for its ack is looked at
-//!   again after the ack, from the new base — the caller rescans after every ack.
+//!   again after the ack, from the new base — the caller rescans after every ack. A sync whose
+//!   ack does not come (lost while the runner reconnected) is sent again with its own `seq`
+//!   ([`Tracker::resend_overdue`]); the server answers a repeated `seq` with the ack it already
+//!   gave, applying nothing twice.
+//! - **A write-back moves the base:** a merged or masked text becomes the next sync's base only
+//!   once it is in the file ([`Tracker::wrote_back`]). Skipped (the agent wrote the file again
+//!   first), the base stays the version the agent's text came from, so its next put is stale and
+//!   merges again instead of overwriting the other side's body.
 //! - **Ignored:** dot-files (`.refused`, an editor's temporaries), anything not `*.md`; a changed
 //!   `MEMORY.md` is reported `generated_index` once per content and never sent.
 //! - **Refused without a round trip:** a bad name (`bad_slug`), more than `max_bytes`
@@ -16,6 +23,7 @@
 //! - **Masked** with the run's secrets before it leaves; masked text is written back like a merge.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -60,18 +68,22 @@ pub enum Effect {
     /// A `memory` frame for the server.
     Send(MemorySync),
     /// Writes the stored `content` to `<file>.md` — only if the file still is what was sent
-    /// (`expect`: its fingerprint, `None` absent); a newer local write goes up instead.
+    /// (`expect`: its fingerprint, `None` absent); a newer local write goes up instead. Once
+    /// written, the caller reports [`Tracker::wrote_back`] with `version`.
     WriteBack {
         file: String,
         content: String,
         expect: Option<Sig>,
+        version: i64,
     },
     /// A refused write: `line` for `.refused`, `event` for the run's stderr.
     Refused { line: String, event: String },
 }
 
 struct InFlight {
-    seq: u64,
+    /// What was sent, to send again when its ack is overdue.
+    sync: MemorySync,
+    sent: Instant,
     /// The local file's fingerprint when it was sent (`None`: a delete).
     local: Option<Sig>,
     /// What was sent, when masking changed it (it is then written back).
@@ -230,15 +242,43 @@ impl Tracker {
         };
         let seq = self.next_seq;
         self.next_seq += 1;
-        if let Some(st) = self.files.get_mut(file) {
-            st.in_flight = Some(InFlight { seq, local, masked });
-        }
-        Some(Effect::Send(MemorySync {
+        let sync = MemorySync {
             seq,
             file: file.to_owned(),
             base,
             change,
-        }))
+        };
+        if let Some(st) = self.files.get_mut(file) {
+            st.in_flight = Some(InFlight {
+                sync: sync.clone(),
+                sent: Instant::now(),
+                local,
+                masked,
+            });
+        }
+        Some(Effect::Send(sync))
+    }
+
+    /// Sends again every sync whose ack has not come within `after` of `now`, unchanged — the
+    /// same `seq`, so the server answers it with the ack it gave, if it gave one.
+    pub fn resend_overdue(&mut self, now: Instant, after: Duration) -> Vec<Effect> {
+        let mut out = Vec::new();
+        for st in self.files.values_mut() {
+            if let Some(f) = st.in_flight.as_mut()
+                && now.saturating_duration_since(f.sent) >= after
+            {
+                f.sent = now;
+                out.push(Effect::Send(f.sync.clone()));
+            }
+        }
+        out
+    }
+
+    /// A [`Effect::WriteBack`] reached the file: its stored `version` is the next base.
+    pub fn wrote_back(&mut self, file: &str, version: i64) {
+        if let Some(st) = self.files.get_mut(file) {
+            st.version = Some(version);
+        }
     }
 
     fn text_of(&self, seen: &Seen) -> Result<String, MemoryRefusal> {
@@ -257,7 +297,7 @@ impl Tracker {
         let Some(st) = self.files.get_mut(&ack.file) else {
             return Vec::new();
         };
-        if st.in_flight.as_ref().is_none_or(|f| f.seq != ack.seq) {
+        if st.in_flight.as_ref().is_none_or(|f| f.sync.seq != ack.seq) {
             return Vec::new();
         }
         let Some(flight) = st.in_flight.take() else {
@@ -267,18 +307,20 @@ impl Tracker {
             MemoryOutcome::Stored {
                 version, content, ..
             } => {
-                st.version = Some(version);
                 st.refused = None;
                 match content.or(flight.masked) {
+                    // The base moves only once the text is in the file (`wrote_back`).
                     Some(content) => {
                         st.stored = Some(sig(&content));
                         vec![Effect::WriteBack {
                             file: ack.file,
                             content,
                             expect: flight.local,
+                            version,
                         }]
                     }
                     None => {
+                        st.version = Some(version);
                         st.stored = flight.local;
                         Vec::new()
                     }

@@ -2,13 +2,21 @@
 //! liveness first (`state_layers::draft_alive`, the same lock order as script state), then the
 //! lock, then read, decide, check the limits, write the row and log the change.
 //!
+//! A live write takes the agent's row (`FOR KEY SHARE`) under the lock: an agent deleted
+//! meanwhile refuses it `gone`, so no memory row outlives the agent's deletion trigger (m0031).
+//!
 //! A run's write never fails on a stale version (Rozhodnutí #65/7): a stale put merges — the
 //! brief is the last write's, the body keeps both between markers and the file is flagged
 //! `conflict`; a stale delete keeps the file (newer content beats a delete) and flags it; a put
 //! over a file deleted meanwhile recreates it. A run never conflicts with itself: a stale version
-//! the same run last wrote is a fast-forward (the runner's coalesced re-sends, its final sweep).
+//! the same run last wrote is a fast-forward (the runner's coalesced re-sends, its final sweep),
+//! except over a file flagged `conflict`: there only a put at the current version (the runner wrote
+//! the merge back, so the agent saw the markers) is clean, and it clears the flag once the markers
+//! are gone; a stale one merges again.
 //! A person's write never merges: a stale version is [`MemoryWriteOutcome::Stale`] and changes
 //! nothing; their save or delete clears the flag, and their change is logged read by them.
+//! A merge is exempt from the byte limits (`max_bytes`, the per-file cap): refusing it would lose
+//! the run's write with no conflict recorded; the next write must shrink the memory again.
 
 use sea_orm::{ConnectionTrait, TransactionTrait};
 
@@ -34,6 +42,8 @@ struct Decision {
     /// The new content; `None`: a tombstone.
     content: Option<String>,
     conflict: bool,
+    /// A stale put merged: exempt from the byte limits, since the run's write must not be lost.
+    merged: bool,
 }
 
 fn refused(r: MemoryRefusal) -> Result<MemoryWriteOutcome, StoreError> {
@@ -73,6 +83,9 @@ impl MemoryStore {
             other => other?,
         }
         xact_lock(&txn, LOCK_CLASS, view.agent.as_str(), ctx).await?;
+        if view.layer.is_none() && !agent_held(&txn, view, ctx).await? {
+            return refused(MemoryRefusal::Gone);
+        }
         let rows = txn
             .query_all(stmt(&effective_all(), view_values(view)))
             .await
@@ -104,9 +117,9 @@ impl MemoryStore {
             if was.is_none() && others.files + 1 > u64::from(limits.max_files) {
                 return refused(MemoryRefusal::TooManyFiles);
             }
-            if (new_total > limits.max_bytes && new_total > old_total)
-                || content.len() as u64 > memory::MAX_MEMORY_BYTES
-            {
+            let over = (new_total > limits.max_bytes && new_total > old_total)
+                || content.len() as u64 > memory::MAX_MEMORY_BYTES;
+            if over && !decision.merged {
                 return refused(MemoryRefusal::TooLarge);
             }
             if !parsed_ok {
@@ -168,6 +181,25 @@ impl MemoryStore {
     }
 }
 
+/// Whether the live agent still exists, key-share-locked until the write commits: its deletion
+/// (whose trigger forgets the live memory) waits for the write and then removes it too, and a
+/// write after the deletion finds no agent — no memory row outlives its agent.
+async fn agent_held(
+    txn: &impl ConnectionTrait,
+    view: &MemoryView,
+    ctx: &'static str,
+) -> Result<bool, StoreError> {
+    let row = txn
+        .query_one(stmt(
+            "SELECT 1 AS one FROM agents WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2 \
+             FOR KEY SHARE",
+            vec![view.agent.as_str().into(), view.scope.owner_id().into()],
+        ))
+        .await
+        .map_err(db_err(ctx))?;
+    Ok(row.is_some())
+}
+
 /// The answer to a write that changed nothing.
 fn unchanged(current: Option<&MemoryFile>, sent: Option<&str>) -> MemoryWriteOutcome {
     match current {
@@ -191,8 +223,12 @@ fn decide(
     masked: Option<&str>,
 ) -> Result<Option<Decision>, MemoryWriteOutcome> {
     let live = current.filter(|c| !c.deleted());
-    let same_run =
-        matches!(w.by, MemoryAuthor::Run(r) if current.and_then(|c| c.updated_by_run) == Some(r));
+    // A run's own stale version is a fast-forward — except over a conflict: the runner may not
+    // have written the merge back (the agent edited the file again first), so its next put can
+    // lack the other side's body. Only a put at the current version may resolve a conflict.
+    let flagged = live.is_some_and(|c| c.conflict);
+    let same_run = !flagged
+        && matches!(w.by, MemoryAuthor::Run(r) if current.and_then(|c| c.updated_by_run) == Some(r));
     let person = matches!(w.by, MemoryAuthor::User(_));
     let at_current = match current {
         None => w.base.is_none(),
@@ -219,6 +255,7 @@ fn decide(
             },
             content: Some(new.to_owned()),
             conflict: false,
+            merged: false,
         })),
         (Some(new), Some(c)) => {
             let stored = c.content.as_deref().unwrap_or_default();
@@ -232,6 +269,7 @@ fn decide(
                     // A person's save resolves; a run's clean write keeps the flag only while
                     // the markers stay.
                     conflict: !person && c.conflict && memory::has_conflict_markers(new),
+                    merged: false,
                 }));
             }
             let run = match w.by {
@@ -248,6 +286,7 @@ fn decide(
                 },
                 conflict: markers || (c.conflict && memory::has_conflict_markers(&merged)),
                 content: Some(merged),
+                merged: true,
             }))
         }
         (None, None) => Ok(None),
@@ -255,12 +294,14 @@ fn decide(
             kind: MemoryChangeKind::Delete,
             content: None,
             conflict: false,
+            merged: false,
         })),
         // A run's delete from a stale version: the newer content stays, flagged.
         (None, Some(c)) => Ok(Some(Decision {
             kind: MemoryChangeKind::Conflict,
             content: c.content.clone(),
             conflict: true,
+            merged: false,
         })),
     }
 }

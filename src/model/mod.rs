@@ -41,8 +41,9 @@ pub use budget::Budgets;
 pub use command::{CommandDef, CommandParam, limits as command_limits};
 pub use endpoint::{AliasTarget, EndpointDef, EndpointItem};
 pub use memory::{
-    MemoryAckScope, MemoryAuthor, MemoryChange, MemoryChangeKind, MemoryConflict, MemoryEdit,
-    MemoryFile, MemoryUnread, MemoryUsage, MemoryView, MemoryWrite, MemoryWriteOutcome,
+    MAX_ACK_IDS, MemoryAckScope, MemoryAuthor, MemoryChange, MemoryChangeKind, MemoryChangeQuery,
+    MemoryConflict, MemoryEdit, MemoryFile, MemoryUnread, MemoryUsage, MemoryView, MemoryWrite,
+    MemoryWriteOutcome, index_of,
 };
 pub use origin::{Origin, OriginError};
 pub use param::{

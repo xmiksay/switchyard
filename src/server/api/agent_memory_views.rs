@@ -14,10 +14,11 @@ use uuid::Uuid;
 use crate::agent::memory::{MemoryLimits, MemoryRefusal};
 use crate::authz::{self, Denied};
 use crate::model::{
-    DraftLayer, MemoryAuthor, MemoryChange, MemoryChangeKind, MemoryFile, MemoryView, Scope, Slug,
-    VersionStatus,
+    DraftLayer, MemoryAuthor, MemoryChange, MemoryChangeKind, MemoryFile, MemoryView, ObjectKind,
+    Scope, Slug, VersionStatus,
 };
 use crate::server::state::AppState;
+use crate::versioning::content::Content;
 
 use super::access::ScopeView;
 use super::list_page::Listed;
@@ -275,9 +276,14 @@ pub(crate) async fn resolve(
         (None, Some(_)) => Scope::Space,
         (None, None) => return Err(missing(slug)),
     };
-    authz::can_read_agent_memory(p, &scope, &parsed).map_err(|_| missing(slug))?;
-    let layer = match layer {
-        None => None,
+    let no_layer = |id: Uuid| ApiError::NotFound(format!("draft layer {id} not found"));
+    // The live memory takes the agent's read rule; a draft layer its own (its draft's author and
+    // admin), whatever claims they hold on the agent.
+    let (layer, draft) = match layer {
+        None => {
+            authz::can_read_agent_memory(p, &scope, &parsed).map_err(|_| missing(slug))?;
+            (None, None)
+        }
         Some(_) if !scope.is_space() => return Err(missing(slug)),
         Some(id) => {
             let version = state
@@ -287,21 +293,31 @@ pub(crate) async fn resolve(
                 .await
                 .map_err(ApiError::from_store)?
                 .filter(|v| v.status == VersionStatus::Pending)
-                .ok_or_else(|| ApiError::NotFound(format!("draft layer {id} not found")))?;
-            authz::can_read_memory_layer(p, version.author)
-                .map_err(|_| ApiError::NotFound(format!("draft layer {id} not found")))?;
-            Some(DraftLayer {
+                .ok_or_else(|| no_layer(id))?;
+            authz::can_read_memory_layer(p, version.author).map_err(|_| no_layer(id))?;
+            // The agent's own draft: its limits and variables are what its draft runs use.
+            let draft = match (version.kind, &version.content) {
+                (ObjectKind::Agent, c) if version.slug == parsed => {
+                    match Content::parse(ObjectKind::Agent, c) {
+                        Ok(Content::Agent(spec)) => Some(spec),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let layer = DraftLayer {
                 version: id,
                 author: version.author,
-            })
+            };
+            (Some(layer), draft)
         }
     };
-    let def = match found {
-        Some(s) => agents.get(s, &parsed).await.map_err(ApiError::from_store)?,
-        None => None,
+    let def = match (found, &draft) {
+        (Some(s), None) => agents.get(s, &parsed).await.map_err(ApiError::from_store)?,
+        _ => None,
     };
-    let (limits, vars) =
-        def.map_or_else(Default::default, |d| (d.spec.memory_limits(), d.spec.vars));
+    let spec = draft.or(def.map(|d| d.spec));
+    let (limits, vars) = spec.map_or_else(Default::default, |s| (s.memory_limits(), s.vars));
     Ok(Resolved {
         can_write: layer.is_none() && authz::can_write_agent_memory(p, &scope, &parsed).is_ok(),
         view: MemoryView {

@@ -281,6 +281,19 @@
         "scope": [
           "space",
           "personal"
+        ],
+        "target": [
+          "endpoint",
+          "script",
+          "command",
+          "agent",
+          "instance",
+          "hook",
+          "schedule",
+          "runner",
+          "service",
+          "api_call",
+          "skill"
         ]
       },
       "open_facets": [],

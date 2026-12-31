@@ -27,6 +27,9 @@ const { filter, rows } = useListFilter((p, o) => errorsApi.state(p, o), {
     listFacet("errors/state", "kind", "kind", stateKindLabel),
     listFacet("errors/state", "scope"),
     listFacet("errors/state", "code", "problem", (c) => CODE_LABELS[c as ErrorStateItem["code"]] ?? c),
+    // The badge kind an item counts on — what a nav badge links here with (an agent's memory
+    // conflict counts on `agent`).
+    listFacet("errors/state", "target", "target", stateKindLabel),
   ],
   params: () => sorting.value.params,
 });

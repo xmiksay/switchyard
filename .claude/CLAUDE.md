@@ -238,7 +238,10 @@ nix as a wake-up, 1 s polling without, an `O_NOFOLLOW` scan diffed by the pure
 line and sweeps once more before `finish` (`memory` frames never dropped). `MemoryStore::apply` is one
 locked transaction: a run's stale write **merges** (H1 last write wins, both bodies between
 `<<<<<<< stored` … `>>>>>>> run <id>` markers, flagged `conflict`), a stale delete keeps the file,
-a run never conflicts with itself (same-run fast-forward), a person's stale write is
+a run never conflicts with itself (same-run fast-forward — never over a file flagged `conflict`,
+where only a put at the current version is clean and the runner moves its base only once a merge
+is written back), a merge is exempt from the byte limits, a write for a deleted agent is refused
+`gone`, a person's stale write is
 `409 memory_conflict`; content masked by the one masking rule. Every change is logged unread until
 someone with `agent.<slug>.write`/admin acknowledges it (once, who and when stored; a person's own
 change is stored read by them). Draft runs use a draft layer like state (`plan.draft.layer`), gone

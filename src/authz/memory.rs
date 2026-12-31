@@ -43,11 +43,14 @@ pub fn can_write_agent_memory(
 }
 
 /// Reading a draft layer of an agent's memory (`author`: its pending version's; `None`: the
-/// CLI's): a draft run may store what it fetched with its author's delegated credentials.
+/// CLI's): a draft run may store what it fetched with its author's delegated credentials. The
+/// layer's own rule — it takes no claim on the agent (its author may hold none); a token
+/// restricted to some endpoints never.
 pub fn can_read_memory_layer(caller: &Principal, author: Option<Uuid>) -> Result<(), Denied> {
+    let unrestricted = matches!(caller.endpoint_grants, EndpointGrants::All);
     let ok = caller.is_cli()
-        || caller.is_admin()
-        || (caller.user_id().is_some() && caller.user_id() == author);
+        || (unrestricted && caller.is_admin())
+        || (unrestricted && caller.user_id().is_some() && caller.user_id() == author);
     if ok { Ok(()) } else { Err(Denied::NotFound) }
 }
 
@@ -138,5 +141,12 @@ mod tests {
             Err(Denied::NotFound)
         );
         assert_eq!(can_read_memory_layer(&drafter, None), Err(Denied::NotFound));
+        let mut restricted = who(author, &["member", "admin"]);
+        restricted.endpoint_grants =
+            EndpointGrants::Only(std::iter::once("x".parse().unwrap()).collect());
+        assert_eq!(
+            can_read_memory_layer(&restricted, Some(author)),
+            Err(Denied::NotFound)
+        );
     }
 }

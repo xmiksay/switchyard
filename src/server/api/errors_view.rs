@@ -200,6 +200,8 @@ impl Listed for StateItem {
             Facet::of("kind", &StateKind::ALL),
             SCOPE,
             Facet::of("code", &StateCode::ALL),
+            // The badge kind it counts on, like the events' `target`: a nav badge links here.
+            Facet::of("target", &ErrorTarget::NAMES),
         ],
         sorts: &["kind", "name", "since"],
         default_sort: "kind",
@@ -218,6 +220,7 @@ impl Listed for StateItem {
             "kind" => one(self.kind.as_str()),
             "scope" => one(scope_str(self.scope.scope)),
             "code" => one(self.code.as_str()),
+            "target" => one(self.kind.target().as_str()),
             _ => Vec::new(),
         }
     }

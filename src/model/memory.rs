@@ -2,6 +2,8 @@
 //! each with a version, and the log of their changes. Format rules and texts are
 //! `agent::memory`'s.
 
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -145,6 +147,26 @@ pub struct MemoryChange {
     pub layer: Option<Uuid>,
 }
 
+/// One page of a change log, filtered, sorted and cut in SQL (the list contract's
+/// `agents/{slug}/memory/changes`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryChangeQuery {
+    /// Empty: every kind.
+    pub kinds: BTreeSet<MemoryChangeKind>,
+    /// `Some(true)`: only unread changes; `Some(false)`: only acknowledged ones.
+    pub unread: Option<bool>,
+    /// Lower-cased; each must occur in the file name or one of the briefs.
+    pub terms: Vec<String>,
+    /// By file name (ties by id ascending); else by id (= time).
+    pub by_file: bool,
+    pub ascending: bool,
+    pub offset: u64,
+    pub limit: u64,
+}
+
+/// At most this many ids in one acknowledgement (`{ids}`); more is `400`.
+pub const MAX_ACK_IDS: usize = 500;
+
 /// Which changes an acknowledgement marks read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryAckScope {
@@ -175,4 +197,18 @@ pub struct MemoryConflict {
     pub agent: Slug,
     pub file: String,
     pub updated_at: DateTime<Utc>,
+}
+
+/// The generated index (`MEMORY.md`) over `files`, tombstones left out by the caller.
+pub fn index_of(files: &[MemoryFile]) -> String {
+    let entries: Vec<crate::agent::memory::render::IndexEntry> = files
+        .iter()
+        .map(|f| crate::agent::memory::render::IndexEntry {
+            file: f.file.clone(),
+            h1: f.h1.clone().unwrap_or_default(),
+            updated_at: f.updated_at,
+            conflict: f.conflict,
+        })
+        .collect();
+    crate::agent::memory::render::index(&entries)
 }

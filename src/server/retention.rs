@@ -1,5 +1,5 @@
 //! Background data-retention sweep: deletes `runs`, finished hook deliveries, schedule
-//! firings, the audit of human state changes (`state_changes`), acknowledged agent memory changes older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
+//! firings, the audit of human state changes (`state_changes`), acknowledged agent memory changes (then live memory tombstones no unread change names) older than `Config::retention_days` (`SY_RETENTION_DAYS`; a run's `run_calls` cascade
 //! automatically, see `RunStore::purge_expired`'s own doc) and OAuth token families none of whose
 //! tokens was usable for that long (`OauthStore::purge_dead_families`), and purges
 //! expired `sessions` and their grants via `SessionStore::purge_expired`, orphaned `session`
@@ -178,14 +178,21 @@ async fn sweep_memory_changes(db: &DatabaseConnection, days: u32) {
         return;
     }
     let before = chrono::Utc::now() - chrono::Duration::days(days.into());
-    match crate::store::MemoryStore::new(db.clone())
-        .purge_changes(before)
-        .await
-    {
+    let store = crate::store::MemoryStore::new(db.clone());
+    match store.purge_changes(before).await {
         Ok(0) => {}
         Ok(deleted) => tracing::info!(deleted, "retention: purged acknowledged memory changes"),
         Err(e) => {
             tracing::error!(error = %e, "retention: failed to purge memory changes");
+            crate::observe::sweep_error(crate::observe::Sweep::Retention);
+        }
+    }
+    // After the changes: a tombstone goes once no unread change names its file.
+    match store.purge_tombstones(before).await {
+        Ok(0) => {}
+        Ok(deleted) => tracing::info!(deleted, "retention: purged deleted memory files"),
+        Err(e) => {
+            tracing::error!(error = %e, "retention: failed to purge deleted memory files");
             crate::observe::sweep_error(crate::observe::Sweep::Retention);
         }
     }

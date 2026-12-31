@@ -85,13 +85,13 @@ describe("NavSidebar's errors badges", () => {
     const w = await mountNav(emptyReport, counts);
     const badges = w.findAll("a[title]").map((a) => [a.attributes("href"), a.text(), a.attributes("title")]);
     expect(badges).toEqual([
-      ["/errors/state?kind=service", "1", "1 broken, 0 failed"],
-      ["/errors/state?kind=instance", "1", "1 broken, 0 failed"],
-      ["/errors/state?kind=api_call", "1", "1 broken, 0 failed"],
+      ["/errors/state?target=service", "1", "1 broken, 0 failed"],
+      ["/errors/state?target=instance", "1", "1 broken, 0 failed"],
+      ["/errors/state?target=api_call", "1", "1 broken, 0 failed"],
       ["/errors/events?target=script", "4", "0 broken, 4 failed"],
-      ["/errors/state?kind=skill", "1", "1 broken, 0 failed"],
-      ["/errors/state?kind=endpoint", "3", "1 broken, 2 failed"],
-      ["/errors/state?kind=runner", "1", "1 broken, 0 failed"],
+      ["/errors/state?target=skill", "1", "1 broken, 0 failed"],
+      ["/errors/state?target=endpoint", "3", "1 broken, 2 failed"],
+      ["/errors/state?target=runner", "1", "1 broken, 0 failed"],
     ]);
     // The badge is a sibling of the section's own link, so the label still opens the section.
     expect(w.find("a[href='/endpoints']").find("a").exists()).toBe(false);
@@ -165,7 +165,7 @@ describe("NavSidebar's memory badge", () => {
     const links = [...row.querySelectorAll("a[title]")].map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("title")]);
     expect(links).toEqual([
       ["/memory", "3", "3 unread memory changes"],
-      ["/errors/state?kind=agent", "1", "1 broken, 0 failed"],
+      ["/errors/state?target=agent", "1", "1 broken, 0 failed"],
     ]);
     // A badge is a sibling of the section's own link.
     expect(w.find("a[href='/agents']").text()).toBe("agents");

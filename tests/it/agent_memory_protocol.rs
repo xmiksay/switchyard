@@ -197,6 +197,22 @@ async fn memory_frames_are_stored_merged_masked_and_refused_in_order() -> Result
         merged.ends_with(&format!(">>>>>>> run {run_id}\n")),
         "{merged}"
     );
+    // The same sync again (its ack lost): the same ack, applied once — no nested merge.
+    let again = sync(
+        &mut a,
+        lease,
+        2,
+        "notes",
+        Some(1),
+        put_(&md("Deploy!", "migrate first, then")),
+    )
+    .await?;
+    let replayed = MemoryOutcome::Stored {
+        version: 3,
+        conflict: true,
+        content: Some(merged.clone()),
+    };
+    assert_eq!((again.seq, again.outcome), (2, replayed));
     let ack = sync(
         &mut a,
         lease,

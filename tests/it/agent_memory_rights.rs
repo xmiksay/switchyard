@@ -196,3 +196,39 @@ async fn the_control_plane_reads_memory_with_the_same_rights() -> Result<()> {
     );
     w.db.teardown().await
 }
+
+#[tokio::test]
+async fn a_drafts_author_reads_its_layer_with_the_drafts_limits() -> Result<()> {
+    let w = nested_support::world(&[]).await?;
+    space_agent(&w.stores, w.admin_id, "mem", "raw").await?;
+    // An editor with no claim on the agent: the live memory is not theirs to read …
+    let (_, editor) = w.cookie(&["member", "editor"]).await?;
+    let base = "/api/agents/mem/memory";
+    assert_eq!(
+        as_(&w, &editor, Method::GET, base, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    // … but their draft's layer is, with the draft's limits, not the live ones.
+    let mut changed = serde_json::to_value(spec("raw"))?;
+    changed["memory"] = json!({"max_files": 3, "max_bytes": 2048});
+    let (status, made) = as_(&w, &editor, Method::PUT, "/api/agents/mem", Some(changed)).await;
+    assert!(status.is_success(), "{made:?}");
+    let layer = pending_version(&w.db.conn, "agent", "mem").await?;
+    let at = format!("{base}?layer={layer}");
+    let (status, seen) = as_(&w, &editor, Method::GET, &at, None).await;
+    assert_eq!(status, StatusCode::OK, "{seen:?}");
+    assert_eq!(
+        seen["limits"],
+        json!({"max_files": 3, "max_bytes": 2048}),
+        "{seen:?}"
+    );
+    let (_, live_view) = as_(&w, &w.admin_cookie, Method::GET, base, None).await;
+    assert_ne!(live_view["limits"], seen["limits"], "{live_view:?}");
+    // Another claim-less member is not its author.
+    let (_, other) = w.cookie(&["member", "editor"]).await?;
+    assert_eq!(
+        as_(&w, &other, Method::GET, &at, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    w.db.teardown().await
+}

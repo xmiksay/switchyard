@@ -4,7 +4,9 @@
 //! **Keyed by the agent's slug, no foreign key to `agents`:** a draft of a never-approved space
 //! agent has no row, yet its draft runs keep memory in their draft layer. Slugs are unique across
 //! scopes; an agent's deletion forgets its live memory and log by a row trigger (like m0020's
-//! tags), so an agent created again under the slug starts empty.
+//! tags), so an agent created again under the slug starts empty. A live write key-share-locks the
+//! agent's row (`store::memory_write`), so no write lands after that trigger — hence the live
+//! index is `(agent_slug, file)` without the owner: one slug is one agent at any time.
 //!
 //! **Draft layers** (`layer`, a pending version, space only) overlay the live files like script
 //! state's: a layer row wins, a layer tombstone hides the live file. A layer goes with its

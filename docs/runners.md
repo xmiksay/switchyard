@@ -66,7 +66,7 @@ a close. Modul `runner::protocol` sdílí server i daemon.
 | S→R | `input` | `{lease, seq, text}` (F8): jedna zpráva pro stdin session; jde jen runneru, který lease drží. Nenese credential a neloguje se. |
 | R→S | `turn` | `{lease, report: {turn, subtype?, is_error, text?, cost_usd?, total_cost_usd?, session_id?, num_turns?}}` (F8): konec turnu session; `cost_usd` je přírůstek kumulativního `total_cost_usd` procesu. |
 | R→S | `memory` | `{lease, sync: {seq, file, base, change: {op: "put", content} \| {op: "delete"}}}` (v5, #65): jeden změněný soubor paměti (`file` = slug bez `.md`, `base` = verze, ze které kopie runneru vzešla, `null` = nový soubor). Nezahazuje se. Server odpoví právě jedním `memory_ack`. |
-| S→R | `memory_ack` | `{lease, ack: {seq, file, outcome: {status: "stored", version, conflict, content?} \| {status: "deleted", version} \| {status: "refused", reason, message}}}` (v5): odpovědi v pořadí `memory` rámců, jen runneru, který lease drží. `content` přijde, jen když server uložil něco jiného, než přišlo (sloučení při kolizi, maskování, ponechaný soubor po zastaralém smazání) — runner ho zapíše zpět do svého souboru; je to jediný zápis dolů. `reason`: `bad_slug`, `bad_h1`, `not_text`, `too_many_files`, `too_large`, `generated_index`, `layer_gone`, `disabled` (paměť vypnutá — odmítne se každý rámec), `internal`. |
+| S→R | `memory_ack` | `{lease, ack: {seq, file, outcome: {status: "stored", version, conflict, content?} \| {status: "deleted", version} \| {status: "refused", reason, message}}}` (v5): odpovědi v pořadí `memory` rámců, jen runneru, který lease drží. `content` přijde, jen když server uložil něco jiného, než přišlo (sloučení při kolizi, maskování, ponechaný soubor po zastaralém smazání) — runner ho zapíše zpět do svého souboru; je to jediný zápis dolů. `reason`: `bad_slug`, `bad_h1`, `not_text`, `too_many_files`, `too_large`, `generated_index`, `layer_gone`, `disabled` (paměť vypnutá — odmítne se každý rámec), `internal`, `gone` (agent mezitím smazán). Rámec `memory` se `seq`, na který server už odpověděl (runner ho poslal znovu po ztraceném acku), dostane tutéž odpověď znovu a nic se neuloží. |
 | R→S | `finish` | `{lease, result}`: `exited {exit_code, signal, timed_out, duration_ms, queued_ms, stdout, stderr, result?, state?, agent?}` (maskované a oříznuté; `result` = `$SY_RESULT`, platný JSON maskovaný jako JSON, jen když každý výskyt tajemství leží celý uvnitř řetězce nebo klíče, jinak maskovaný jako text (a pak už JSON být nemusí), `command::output::finish_json`, `state` = `$SY_STATE`, `agent` = co runtime viděl: verze CLI, model, `subtype`, `structured_output`, `total_cost_usd`, …), `setup_failed {step, exit_code, timed_out, message, …}` nebo `spawn_failed {message}`. |
 | S→R | `cancel` | `{lease}`: Stop, watchdog serveru, revokace, restart, neznámý lease. Runner zahodí job (zabije skupinu procesů). |
 | R→S | `token_refresh`, `token_ack` | obnova tokenu (viz výše). |
@@ -101,7 +101,8 @@ bez inotify — vyčerpané `fs.inotify.max_user_instances`/`max_user_watches`, 
 po ztrátě watche polling každou 1 s. Na soubor nejvýš jedna synchronizace v letu, maskování
 tajemstvími runu před odesláním, zápis zpět jen do vlastního souboru a jen dokud obsahuje, co se
 poslalo, odmítnutí do `.claude/memory/.refused` a jako maskovaný řádek stderr. Po skončení
-procesu závěrečný průchod a nejvýš 2 s na acky, pak teprve `finish`. Nic z toho neloguje obsah
+procesu průchody a čekání na acky nejvýš 15 s (nikdy za deadline leasu), pak teprve `finish`;
+synchronizace bez acku do 10 s jde znovu se stejným `seq` (server odpověď zopakuje). Nic z toho neloguje obsah
 paměti. Podrobně [`agents.md`](agents.md#paměť-ve-workspace-claude-code).
 
 ## Dispatch, lease a stavy

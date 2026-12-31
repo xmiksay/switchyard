@@ -22,6 +22,7 @@
 // second time. See each module's own doc for the specific functions it exposes for that reuse.
 pub(crate) mod access;
 pub(crate) mod agent_memory;
+mod agent_memory_changes;
 mod agent_memory_preview;
 mod agent_memory_views;
 mod agent_sessions;

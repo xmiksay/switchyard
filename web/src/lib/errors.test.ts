@@ -113,8 +113,10 @@ describe("errors", () => {
   });
 
   it("link a badge to what is broken of its kind, or to its failures when nothing is", () => {
-    expect(badgeLink("endpoint", { state: 1, events: 2 })).toEqual({ path: "/errors/state", query: { kind: "endpoint" } });
-    expect(badgeLink("runner", { state: 1, events: 0 })).toEqual({ path: "/errors/state", query: { kind: "runner" } });
+    expect(badgeLink("endpoint", { state: 1, events: 2 })).toEqual({ path: "/errors/state", query: { target: "endpoint" } });
+    expect(badgeLink("runner", { state: 1, events: 0 })).toEqual({ path: "/errors/state", query: { target: "runner" } });
+    // The agents badge counts memory conflicts (kind `agent_memory`) too: `target` lists them.
+    expect(badgeLink("agent", { state: 1, events: 0 })).toEqual({ path: "/errors/state", query: { target: "agent" } });
     expect(badgeLink("script", { state: 0, events: 2 })).toEqual({ path: "/errors/events", query: { target: "script" } });
     expect(badgeLabel(3, "endpoints")).toBe("3 errors in endpoints");
     expect(badgeTitle({ state: 1, events: 2 })).toBe("1 broken, 2 failed");

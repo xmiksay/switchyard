@@ -239,11 +239,13 @@ impl JobExecutor for RunnerExecutor {
                 msg = assigned.msgs.recv() => msg,
                 ack = ack => {
                     match ack {
-                        // Only to the runner holding the lease, in the order of its syncs.
+                        // Only to the runner holding the lease, in the order of its syncs. One
+                        // lost here (the runner reconnecting) is not buffered: the runner sends
+                        // the unanswered sync again and `MemoryServer` replays this ack.
                         Some(ack) => {
                             let frame = ServerFrame::MemoryAck { lease: runner.lease, ack };
                             if !self.hub.send_lease(runner.lease, frame) {
-                                tracing::warn!(run_id = %job.run_id, "a memory ack found no runner");
+                                tracing::warn!(run_id = %job.run_id, "a memory ack found no runner; the runner will ask again");
                             }
                         }
                         None => acks = None,

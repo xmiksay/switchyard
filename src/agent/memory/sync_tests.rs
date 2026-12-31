@@ -224,14 +224,21 @@ fn stored_text_that_differs_is_written_back_and_not_sent_again() {
             file: "deploy".into(),
             content: merged.into(),
             expect: Some(sig(mine)),
+            version: 5,
         }]
     );
+    t.wrote_back("deploy", 5);
     // The written-back file is the stored state: its echo is not sent.
     assert!(t.scan(listing(&[("deploy.md", file(merged))])).is_empty());
     // A stale delete the server kept: the file comes back.
     let mut l = listing(&[]);
     l.remove("deploy.md");
     let e = t.scan(l);
+    assert_eq!(
+        sends(&e)[0].base,
+        Some(5),
+        "the written-back version is the base"
+    );
     let seq = sends(&e)[0].seq;
     let e = t.on_ack(ack(seq, "deploy", stored(6, Some("# Newer\n"))));
     assert!(matches!(&e[..], [Effect::WriteBack { expect: None, .. }]));
@@ -260,6 +267,42 @@ fn content_is_masked_before_it_leaves_and_the_masked_text_written_back() {
         t.scan(listing(&[("deploy.md", file("# Deploy\nkey ***"))]))
             .is_empty()
     );
+}
+
+#[test]
+fn a_merge_not_written_back_keeps_the_old_base_so_the_next_put_merges_again() {
+    let mut t = Tracker::new(&job(), Vec::new());
+    let e = t.scan(listing(&[("deploy.md", file("# Deploy\nmine"))]));
+    let seq = sends(&e)[0].seq;
+    let merged = "# Deploy\n<<<<<<< stored\nother\n=======\nmine\n>>>>>>> run x\n";
+    let e = t.on_ack(ack(seq, "deploy", stored(5, Some(merged))));
+    assert!(matches!(&e[..], [Effect::WriteBack { version: 5, .. }]));
+    // The agent wrote the file again before the ack: the write-back was skipped (no
+    // `wrote_back`), so the newer text goes up from the version it came from, stale.
+    let e = t.scan(listing(&[("deploy.md", file("# Deploy\nmine, later"))]));
+    assert_eq!(sends(&e)[0].base, Some(3), "never the merged version");
+}
+
+#[test]
+fn an_overdue_sync_is_sent_again_with_its_own_seq() {
+    let mut t = Tracker::new(&job(), Vec::new());
+    let e = t.scan(listing(&[("deploy.md", file("# Deploy\nsecond"))]));
+    let first = sends(&e)[0].clone();
+    let wait = Duration::from_secs(10);
+    assert!(t.resend_overdue(Instant::now(), wait).is_empty(), "not yet");
+    let later = Instant::now() + wait;
+    let again = t.resend_overdue(later, wait);
+    assert_eq!(sends(&again), [&first], "the same sync, the same seq");
+    assert!(
+        t.resend_overdue(later, wait).is_empty(),
+        "the clock restarts"
+    );
+    assert!(
+        t.on_ack(ack(first.seq, "deploy", stored(4, None)))
+            .is_empty()
+    );
+    assert!(!t.in_flight());
+    assert!(t.resend_overdue(later + wait, wait).is_empty());
 }
 
 #[test]

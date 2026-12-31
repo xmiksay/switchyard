@@ -82,28 +82,22 @@ impl MemoryLimits {
     }
 }
 
-/// Why a memory write was refused — the wire's (`memory_ack`) and the API's reason.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+/// Why a memory write was refused — the wire's (`memory_ack`) and the API's reason. Its name is
+/// [`MemoryRefusal::as_str`]; `Display` prints it, and serde's spelling is tested equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryRefusal {
-    #[error("bad_slug")]
     BadSlug,
-    #[error("bad_h1")]
     BadH1,
-    #[error("not_text")]
     NotText,
-    #[error("too_many_files")]
     TooManyFiles,
-    #[error("too_large")]
     TooLarge,
-    #[error("generated_index")]
     GeneratedIndex,
-    #[error("layer_gone")]
     LayerGone,
-    #[error("disabled")]
     Disabled,
-    #[error("internal")]
     Internal,
+    /// The agent was deleted while its run was writing (or never existed live).
+    Gone,
 }
 
 impl MemoryRefusal {
@@ -118,6 +112,7 @@ impl MemoryRefusal {
             Self::LayerGone => "layer_gone",
             Self::Disabled => "disabled",
             Self::Internal => "internal",
+            Self::Gone => "gone",
         }
     }
 
@@ -142,9 +137,18 @@ impl MemoryRefusal {
             }
             Self::Disabled => "memory is turned off for this agent",
             Self::Internal => "the server could not store it; try again",
+            Self::Gone => "the agent was deleted; its memory went with it",
         }
     }
 }
+
+impl std::fmt::Display for MemoryRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::error::Error for MemoryRefusal {}
 
 /// A memory's slug (its file name without `.md`): `^[a-z0-9][a-z0-9_-]{0,63}$`. The index
 /// `MEMORY` is upper case, so it is never one.
@@ -263,5 +267,21 @@ mod tests {
             r#""too_many_files""#
         );
         assert_eq!(MemoryRefusal::GeneratedIndex.to_string(), "generated_index");
+        use MemoryRefusal::*;
+        for r in [
+            BadSlug,
+            BadH1,
+            NotText,
+            TooManyFiles,
+            TooLarge,
+            GeneratedIndex,
+            LayerGone,
+            Disabled,
+            Internal,
+            Gone,
+        ] {
+            let wire = serde_json::to_value(r).unwrap();
+            assert_eq!(wire, serde_json::json!(r.as_str()), "{r:?}");
+        }
     }
 }

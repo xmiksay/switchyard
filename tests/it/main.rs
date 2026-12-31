@@ -39,6 +39,7 @@ mod wire;
 mod agent_memory_api;
 mod agent_memory_e2e;
 mod agent_memory_layers;
+mod agent_memory_limits;
 mod agent_memory_log;
 mod agent_memory_protocol;
 mod agent_memory_rights;

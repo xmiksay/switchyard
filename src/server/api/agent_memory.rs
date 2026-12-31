@@ -18,25 +18,20 @@
 //! current_version}`; a refused file `422 {error: <reason>, message}`. It is masked against the
 //! agent's scope variables, clears the file's conflict flag and is logged read by its writer.
 
-use axum::extract::{Path, Query, RawQuery, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::agent::memory::render;
 use crate::authz;
-use crate::model::{MemoryAckScope, MemoryAuthor, MemoryEdit, MemoryWrite, MemoryWriteOutcome};
+use crate::model::{MemoryAuthor, MemoryEdit, MemoryWrite, MemoryWriteOutcome, index_of};
 use crate::server::state::AppState;
 
 use super::agent_memory_views::{
-    ChangeView, FileView, MemoryApiError, MemoryOverview, Resolved, UnreadAgent, UnreadView,
-    UsageView, resolve,
+    FileView, MemoryApiError, MemoryOverview, Resolved, UnreadAgent, UnreadView, UsageView, resolve,
 };
-use super::list_page::{Listed, apply};
-use super::list_query::{ListQuery, Page};
 use super::{ApiError, Caller};
 
 pub fn router() -> Router<AppState> {
@@ -46,10 +41,8 @@ pub fn router() -> Router<AppState> {
             "/agents/{slug}/memory/files/{file}",
             get(get_file).put(put_file).delete(delete_file),
         )
-        .route("/agents/{slug}/memory/changes", get(changes))
-        .route("/agents/{slug}/memory/changes/ack", post(ack))
-        .route("/agents/{slug}/memory/changes/{id}", get(change))
         .route("/memory/unread", get(unread))
+        .merge(super::agent_memory_changes::router())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -72,15 +65,6 @@ struct PutBody {
     content: String,
     #[serde(default)]
     base_version: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AckBody {
-    #[serde(default)]
-    ids: Option<Vec<i64>>,
-    #[serde(default)]
-    through_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,16 +139,7 @@ pub(super) async fn overview_files(
     view: &crate::model::MemoryView,
 ) -> Result<(String, Vec<crate::model::MemoryFile>), crate::store::StoreError> {
     let files = state.stores().memory().list(view, false).await?;
-    let entries: Vec<render::IndexEntry> = files
-        .iter()
-        .map(|f| render::IndexEntry {
-            file: f.file.clone(),
-            h1: f.h1.clone().unwrap_or_default(),
-            updated_at: f.updated_at,
-            conflict: f.conflict,
-        })
-        .collect();
-    Ok((render::index(&entries), files))
+    Ok((index_of(&files), files))
 }
 
 async fn overview(
@@ -268,96 +243,6 @@ async fn delete_file(
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// The change log under the list contract; `layer` picks a draft layer's.
-pub(crate) async fn changes_as(
-    state: &AppState,
-    caller: &Caller,
-    slug: &str,
-    q: &ListQuery,
-) -> Result<Page<ChangeView>, ApiError> {
-    let mut q = q.clone();
-    let chosen = q.facets.remove("layer").unwrap_or_default();
-    if chosen.len() > 1 {
-        return Err(ApiError::BadRequest("layer: name one layer".into()));
-    }
-    let layer = match chosen.first() {
-        None => None,
-        Some(one) => Some(
-            one.parse::<Uuid>()
-                .map_err(|_| ApiError::BadRequest(format!("layer {one:?}: a version id")))?,
-        ),
-    };
-    let r = resolve(state, caller, slug, layer).await?;
-    let rows = state
-        .stores()
-        .memory()
-        .changes(&r.view)
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok(apply(&q, rows.into_iter().map(ChangeView::from).collect()))
-}
-
-async fn changes(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-    RawQuery(raw): RawQuery,
-) -> Result<Json<Page<ChangeView>>, ApiError> {
-    let q = ListQuery::from_raw(&ChangeView::SPEC, raw.as_deref())?;
-    Ok(Json(changes_as(&state, &caller, &slug, &q).await?))
-}
-
-async fn change(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path((slug, id)): Path<(String, String)>,
-    Query(q): Query<LayerQuery>,
-) -> Result<Json<ChangeView>, ApiError> {
-    // The agent is resolved first: someone else's answers `404` whatever the id says.
-    let r = resolve(&state, &caller, &slug, q.layer).await?;
-    let id: i64 = id
-        .parse()
-        .map_err(|_| ApiError::NotFound(format!("memory change {id:?} not found")))?;
-    let c = state
-        .stores()
-        .memory()
-        .change(&r.view, id)
-        .await
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::NotFound(format!("memory change {id} not found")))?;
-    Ok(Json(c.into()))
-}
-
-async fn ack(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(slug): Path<String>,
-    Json(body): Json<AckBody>,
-) -> Result<Json<Value>, ApiError> {
-    let which = match (body.ids, body.through_id) {
-        (Some(ids), None) => MemoryAckScope::Ids(ids),
-        (None, Some(id)) => MemoryAckScope::Through(id),
-        _ => {
-            return Err(ApiError::Unprocessable(vec![
-                "give exactly one of ids or through_id".into(),
-            ]));
-        }
-    };
-    let r = resolve(&state, &caller, &slug, None).await?;
-    r.check_writable(&caller)?;
-    let user = caller
-        .principal
-        .user_id()
-        .ok_or_else(|| ApiError::Forbidden("changes are acknowledged by a person".into()))?;
-    let n = state
-        .stores()
-        .memory()
-        .ack(r.view.scope, &r.view.agent, &which, user)
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok(Json(json!({"acknowledged": n})))
 }
 
 /// Every agent whose memory the caller may write, with unread changes or flagged files.

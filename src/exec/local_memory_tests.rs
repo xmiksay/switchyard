@@ -64,6 +64,11 @@ fn rig() -> (Rig, MemoryWatch) {
     (r, w)
 }
 
+/// A lease deadline that never cuts the final sweep short.
+fn far() -> std::time::Instant {
+    std::time::Instant::now() + Duration::from_secs(600)
+}
+
 async fn next(syncs: &mut mpsc::UnboundedReceiver<MemorySync>) -> MemorySync {
     tokio::time::timeout(Duration::from_secs(5), syncs.recv())
         .await
@@ -137,7 +142,7 @@ async fn writes_renames_and_deletes_each_go_up_once() {
         assert_eq!(line.line, "memory: refused MEMORY.md: generated_index");
         let _ = done_tx.send(());
     };
-    tokio::join!(run(ws, w, done_rx), drive);
+    tokio::join!(run(ws, w, done_rx, far()), drive);
     let read = |n: &str| std::fs::read_to_string(r.ws.ws().join(DIR).join(n)).unwrap();
     assert_eq!(
         read("deploy.md"),
@@ -169,7 +174,7 @@ async fn polling_and_the_final_sweep_wait_for_the_acks() {
         })
         .unwrap();
     };
-    tokio::join!(watch(&r.ws, w, done_rx, false), answer);
+    tokio::join!(watch(&r.ws, w, done_rx, false, far()), answer);
     let refused = std::fs::read_to_string(r.ws.ws().join(DIR).join(REFUSED_FILE)).unwrap();
     assert_eq!(refused, "late.md: bad_h1 (line 1 must be)\n");
     // Polling alone (no inotify) notices a change too.
@@ -185,5 +190,38 @@ async fn polling_and_the_final_sweep_wait_for_the_acks() {
         acks.send(stored(&s, 1, None)).unwrap();
         let _ = done_tx.send(());
     };
-    tokio::join!(watch(ws, w, done_rx, false), drive);
+    tokio::join!(watch(ws, w, done_rx, false, far()), drive);
+}
+
+#[tokio::test]
+async fn the_final_sweep_ends_by_the_lease_deadline() {
+    let (mut r, w) = rig();
+    let (done_tx, done_rx) = oneshot::channel();
+    put(&r.ws, "late.md", "# Late\n");
+    let _ = done_tx.send(());
+    let started = std::time::Instant::now();
+    let deadline = started + Duration::from_millis(300);
+    // Nobody answers: the sweep gives up at the deadline, not after `FINAL_WAIT`.
+    watch(&r.ws, w, done_rx, false, deadline).await;
+    assert!(started.elapsed() < FINAL_WAIT);
+    assert_eq!(next(&mut r.syncs).await.file, "late");
+}
+
+#[tokio::test]
+async fn an_unanswered_sync_is_sent_again_after_the_ack_timeout() {
+    let (mut r, mut w) = rig();
+    w.ack_timeout = Duration::from_millis(300);
+    let (done_tx, done_rx) = oneshot::channel();
+    put(&r.ws, "lost.md", "# Lost\n");
+    let _ = done_tx.send(());
+    let acks = r.acks.clone();
+    let syncs = &mut r.syncs;
+    let answer = async move {
+        let first = next(syncs).await;
+        // Its ack is lost; the same sync comes again once overdue, and that one is answered.
+        let again = next(syncs).await;
+        assert_eq!(again, first);
+        acks.send(stored(&again, 1, None)).unwrap();
+    };
+    tokio::join!(watch(&r.ws, w, done_rx, false, far()), answer);
 }

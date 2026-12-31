@@ -1,7 +1,8 @@
 //! The memory store (issue #65): versions that continue past a tombstone, a stale run's write
 //! merged (the brief the last write's, both bodies between markers, flagged), a run never
-//! conflicting with itself, a stale delete keeping the file, the limits, masking, a person's
-//! write never merging and clearing the flag. The change log: `agent_memory_log`.
+//! conflicting with itself (except over a flagged conflict), a stale delete keeping the file,
+//! masking, a person's write never merging and clearing the flag. The limits:
+//! `agent_memory_limits`; the change log: `agent_memory_log`.
 
 use crate::api_support;
 use crate::memory_support::{delete, live, md, put, space_agent, version};
@@ -9,7 +10,7 @@ use crate::memory_support::{delete, live, md, put, space_agent, version};
 use anyhow::Result;
 use uuid::Uuid;
 
-use switchyard::agent::memory::{MemoryLimits, MemoryRefusal};
+use switchyard::agent::memory::MemoryLimits;
 use switchyard::model::{
     MemoryAuthor, MemoryChangeKind, MemoryEdit, MemoryWrite, MemoryWriteOutcome, Scope,
 };
@@ -112,12 +113,51 @@ async fn a_stale_run_merges_and_a_run_never_conflicts_with_itself() -> Result<()
     assert_eq!((file.h1.as_deref(), file.conflict), (Some("By A"), true));
     assert_eq!(store.changes(&v).await?[0].kind, MemoryChangeKind::Conflict);
     assert_eq!(store.conflicts(Scope::Space).await?.len(), 1);
-    // A wrote last: its stale base is a fast-forward, and a body without markers clears the flag.
-    let ff = put(
+    // A wrote last, but the file is flagged: A's stale base (the merge never written back into
+    // its file) merges again — B's body is never dropped, the flag stays.
+    let again = put(
         &h.stores,
         &v,
         "notes",
         Some(1),
+        &md("By A", "from A, later"),
+        MemoryAuthor::Run(a),
+    )
+    .await?;
+    let MemoryWriteOutcome::Stored {
+        version: 4,
+        conflict: true,
+        content: Some(remerged),
+    } = &again
+    else {
+        panic!("{again:?}");
+    };
+    assert!(remerged.contains("from B"), "{remerged}");
+    assert_eq!(store.changes(&v).await?[0].kind, MemoryChangeKind::Conflict);
+    // A put at the current version that still holds the markers keeps the flag …
+    let kept = put(
+        &h.stores,
+        &v,
+        "notes",
+        Some(4),
+        &format!("{remerged}more\n"),
+        MemoryAuthor::Run(a),
+    )
+    .await?;
+    assert!(matches!(
+        kept,
+        MemoryWriteOutcome::Stored {
+            version: 5,
+            conflict: true,
+            ..
+        }
+    ));
+    // … and one without them resolves it.
+    let ff = put(
+        &h.stores,
+        &v,
+        "notes",
+        Some(5),
         &md("Resolved", "both"),
         MemoryAuthor::Run(a),
     )
@@ -125,11 +165,22 @@ async fn a_stale_run_merges_and_a_run_never_conflicts_with_itself() -> Result<()
     assert_eq!(
         ff,
         MemoryWriteOutcome::Stored {
-            version: 4,
+            version: 6,
             conflict: false,
             content: None
         }
     );
+    // Unflagged again, A's own stale version is a fast-forward once more.
+    let ff = put(
+        &h.stores,
+        &v,
+        "notes",
+        Some(5),
+        &md("Resolved", "both, again"),
+        MemoryAuthor::Run(a),
+    )
+    .await?;
+    assert_eq!(version(&ff), 7);
     assert!(store.conflicts(Scope::Space).await?.is_empty());
     h.db.teardown().await
 }
@@ -159,92 +210,6 @@ async fn a_stale_delete_keeps_the_newer_file_and_a_stale_put_recreates_a_deleted
     let back = put(&h.stores, &v, "gone", Some(1), &md("G", "edited"), run()).await?;
     assert_eq!(version(&back), 3, "newer content beats the delete");
     assert_eq!(store.changes(&v).await?[0].kind, MemoryChangeKind::Conflict);
-    h.db.teardown().await
-}
-
-#[tokio::test]
-async fn limits_refuse_what_grows_past_them() -> Result<()> {
-    let h = api_support::setup().await?;
-    space_agent(&h.stores, h.admin_id, "mem", "raw").await?;
-    let v = live("mem");
-    let store = h.stores.memory();
-    let tight = MemoryLimits {
-        max_files: 2,
-        max_bytes: 40,
-    };
-    let write = |file: &str, base: Option<i64>, content: String, by: MemoryAuthor| MemoryWrite {
-        file: file.to_owned(),
-        base,
-        edit: MemoryEdit::Put(content),
-        by,
-    };
-    let a = run();
-    for f in ["a", "b"] {
-        store
-            .apply(&v, &write(f, None, md(f, ""), a), tight, &[])
-            .await?;
-    }
-    let refused = |r| MemoryWriteOutcome::Refused(r);
-    assert_eq!(
-        store
-            .apply(&v, &write("c", None, md("c", ""), a), tight, &[])
-            .await?,
-        refused(MemoryRefusal::TooManyFiles)
-    );
-    assert_eq!(
-        store
-            .apply(
-                &v,
-                &write("a", Some(1), md("a", &"x".repeat(40)), a),
-                tight,
-                &[]
-            )
-            .await?,
-        refused(MemoryRefusal::TooLarge)
-    );
-    // Two runs' bodies each fit; merged they do not.
-    let other = run();
-    store
-        .apply(
-            &v,
-            &write("a", Some(1), md("a", &"y".repeat(14)), other),
-            tight,
-            &[],
-        )
-        .await?;
-    assert_eq!(
-        store
-            .apply(
-                &v,
-                &write("a", Some(1), md("a", &"z".repeat(14)), run()),
-                tight,
-                &[]
-            )
-            .await?,
-        refused(MemoryRefusal::TooLarge)
-    );
-    let off = MemoryLimits {
-        max_files: 0,
-        max_bytes: 0,
-    };
-    assert_eq!(
-        store
-            .apply(&v, &write("d", None, md("d", ""), a), off, &[])
-            .await?,
-        refused(MemoryRefusal::Disabled)
-    );
-    assert_eq!(
-        store
-            .apply(&v, &write("Bad.md", None, md("d", ""), a), tight, &[])
-            .await?,
-        refused(MemoryRefusal::BadSlug)
-    );
-    assert_eq!(
-        store
-            .apply(&v, &write("d", None, "no brief".into(), a), tight, &[])
-            .await?,
-        refused(MemoryRefusal::BadH1)
-    );
     h.db.teardown().await
 }
 

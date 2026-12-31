@@ -14,8 +14,11 @@
 //!   only while it still holds what was sent.
 //! - **Refusals:** appended to `<dir>/.refused` and told on the run's stderr as one masked line
 //!   `memory: refused <file>.md: <reason>`.
-//! - **Final sweep:** once the process ended, one more scan, then up to [`FINAL_WAIT`] for the
-//!   acks — only then does the job end, so every `memory` frame precedes its `finish`.
+//! - **Lost acks:** a sync unanswered for [`ACK_TIMEOUT`] (its ack was lost while the runner
+//!   reconnected) is sent again as it was; the server replays the ack of a `seq` it answered.
+//! - **Final sweep:** once the process ended, scans and waits for the acks — a file changed while
+//!   its sync was in flight goes up after the ack — up to [`FINAL_WAIT`], never past the lease's
+//!   deadline. Only then does the job end, so every `memory` frame precedes its `finish`.
 //!
 //! Nothing here logs memory text, only names and counts.
 
@@ -38,7 +41,8 @@ use crate::runner::protocol::MemoryJob;
 const DEBOUNCE: Duration = Duration::from_millis(200);
 const POLL: Duration = Duration::from_secs(1);
 const RESCAN: Duration = Duration::from_secs(5);
-const FINAL_WAIT: Duration = Duration::from_secs(2);
+const FINAL_WAIT: Duration = Duration::from_secs(15);
+const ACK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One run's memory sync: the directory (relative to `ws/`), its tracker and channels.
 pub(super) struct MemoryWatch {
@@ -49,6 +53,8 @@ pub(super) struct MemoryWatch {
     secrets: Vec<String>,
     /// The last scan failed (logged once until one succeeds).
     failing: bool,
+    /// [`ACK_TIMEOUT`]; shorter in tests.
+    ack_timeout: Duration,
 }
 
 impl MemoryWatch {
@@ -67,6 +73,7 @@ impl MemoryWatch {
             lines,
             secrets,
             failing: false,
+            ack_timeout: ACK_TIMEOUT,
         }
     }
 
@@ -82,7 +89,11 @@ impl MemoryWatch {
             }
         };
         self.failing = false;
-        let effects = self.tracker.scan(listing);
+        let mut effects = self.tracker.scan(listing);
+        effects.extend(
+            self.tracker
+                .resend_overdue(std::time::Instant::now(), self.ack_timeout),
+        );
         self.apply(ws, effects).await;
     }
 
@@ -96,6 +107,7 @@ impl MemoryWatch {
                     file,
                     content,
                     expect,
+                    version,
                 } => {
                     let name = format!("{file}.md");
                     let now = ws
@@ -108,8 +120,11 @@ impl MemoryWatch {
                         // Written again since: that write goes up next instead.
                         continue;
                     }
-                    if let Err(e) = ws.write_file(&format!("{}/{name}", self.dir), &content) {
-                        tracing::warn!(error = %e, file = %file, "runner: writing a memory back failed");
+                    match ws.write_file(&format!("{}/{name}", self.dir), &content) {
+                        Ok(()) => self.tracker.wrote_back(&file, version),
+                        Err(e) => {
+                            tracing::warn!(error = %e, file = %file, "runner: writing a memory back failed");
+                        }
                     }
                 }
                 Effect::Refused { event, .. } => {
@@ -200,12 +215,24 @@ fn ticker(every: Duration) -> tokio::time::Interval {
     t
 }
 
-/// Syncs `w`'s directory until `done` (the process ended), then the final sweep.
-pub(super) async fn run(ws: &Workspace, w: MemoryWatch, done: oneshot::Receiver<()>) {
-    watch(ws, w, done, true).await
+/// Syncs `w`'s directory until `done` (the process ended), then the final sweep, which ends by
+/// `deadline` (the lease's) at the latest.
+pub(super) async fn run(
+    ws: &Workspace,
+    w: MemoryWatch,
+    done: oneshot::Receiver<()>,
+    deadline: std::time::Instant,
+) {
+    watch(ws, w, done, true, deadline).await
 }
 
-async fn watch(ws: &Workspace, mut w: MemoryWatch, done: oneshot::Receiver<()>, inotify: bool) {
+async fn watch(
+    ws: &Workspace,
+    mut w: MemoryWatch,
+    done: oneshot::Receiver<()>,
+    inotify: bool,
+    deadline: std::time::Instant,
+) {
     let mut notify = match ws.dir(&w.dir) {
         Ok(path) if inotify => watcher(&path),
         _ => None,
@@ -232,15 +259,19 @@ async fn watch(ws: &Workspace, mut w: MemoryWatch, done: oneshot::Receiver<()>, 
         }
         w.sync(ws).await;
     }
-    let until = Instant::now() + FINAL_WAIT;
+    let until = (Instant::now() + FINAL_WAIT).min(Instant::from_std(deadline));
     loop {
         w.sync(ws).await;
         if !w.tracker.in_flight() || !acks_open {
             break;
         }
-        match tokio::time::timeout_at(until, w.io.acks.recv()).await {
+        // Woken at least every `POLL` to rescan and re-send what is overdue.
+        let wake = (Instant::now() + POLL).min(until);
+        match tokio::time::timeout_at(wake, w.io.acks.recv()).await {
             Ok(Some(ack)) => w.on_ack(ws, ack).await,
-            Ok(None) | Err(_) => break,
+            Ok(None) => break,
+            Err(_) if wake >= until => break,
+            Err(_) => {}
         }
     }
 }
