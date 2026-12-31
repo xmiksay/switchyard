@@ -9,6 +9,8 @@ web/dist
 web/coverage
 web/*.tsbuildinfo
 docs
+# The client skill ships the scripting reference (`server::skill`).
+!docs/scripting*.md
 tests
 *.md
 Dockerfile

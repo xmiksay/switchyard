@@ -28,6 +28,10 @@ COPY Cargo.toml Cargo.lock build.rs ./
 COPY src/ src/
 # The built-in plugins are embedded at compile time (`plugin::catalog`).
 COPY plugins/ plugins/
+# The client skill (`GET /skill/switchyard.zip`, `server::skill`): its own files plus the
+# scripting reference it ships verbatim.
+COPY skills/ skills/
+COPY docs/scripting*.md docs/
 COPY --from=ui /src/web/dist/ web/dist/
 # The cache mounts keep the registry and target dir across local rebuilds; the binary is copied
 # out inside the same RUN because a cache mount is not part of the resulting layer.

@@ -71,7 +71,7 @@ must stay private out of manifests of widely callable scripts.
 
 ```rune
 // A hook on a new PR comment: hand it to the review session this script started.
-let id = state_get("reviews", "pr-7").await?;
+let id = match state_get("reviews", "pr-7").await? { () => return Ok(()), s => s.value };
 agent_send(id, event().body.comment.body).await?;
 ```
 

@@ -90,15 +90,15 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "endpoint.create",
             "description": "Define a new endpoint: an explicit list of instances and scripts \
-                that become tools at /mcp/{slug}. Takes effect immediately — there is no draft or \
-                publish step. Check it with endpoint.plan afterwards to see the resolved tool \
+                that become tools at /mcp/{slug}. A personal endpoint takes effect at once; a space \
+                one is a draft until a human approves it in Changes. Check it with endpoint.plan afterwards to see the resolved tool \
                 list and reachable origins.",
             "inputSchema": create_schema.clone()
         }),
         json!({
             "name": "endpoint.update",
-            "description": "Replace an existing endpoint's definition. Takes effect immediately \
-                for every consumer of /mcp/{slug}.",
+            "description": "Replace an existing endpoint's definition: at once for a personal \
+                endpoint, as a draft awaiting approval for a space one.",
             "inputSchema": create_schema
         }),
         json!({

@@ -20,6 +20,7 @@ pub mod router;
 mod run_token;
 pub mod runners;
 pub mod runs_supervisor;
+pub mod skill;
 pub mod state;
 pub mod triggers;
 

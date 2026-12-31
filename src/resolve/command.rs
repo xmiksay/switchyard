@@ -43,7 +43,7 @@ pub(super) async fn plan_command<C: Conn>(
         .scope_of(slug)
         .await
         .map_err(|e| ResolveError::Store(e.to_string()))?;
-    // Commands live in the space only; another scope's reference to one reads as not found.
+    // A command is referenced from its own scope only; another scope's reads as not found.
     if found != Some(scope) {
         return Err(not_found());
     }

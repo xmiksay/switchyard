@@ -19,6 +19,7 @@ export default defineConfig({
       '/mcp': 'http://localhost:8080',
       '/oauth': 'http://localhost:8080',
       '/login': 'http://localhost:8080',
+      '/skill': 'http://localhost:8080',
     },
   },
 })

@@ -17,6 +17,7 @@ import TokenGenerateForm from "@/components/tokens/TokenGenerateForm.vue";
 import TokenRevealPanel from "@/components/tokens/TokenRevealPanel.vue";
 import TokenTable from "@/components/tokens/TokenTable.vue";
 import TokenUsageHint from "@/components/tokens/TokenUsageHint.vue";
+import SkillDownload from "@/components/SkillDownload.vue";
 import SpaceTokensPanel from "@/components/tokens/SpaceTokensPanel.vue";
 import { useSessionStore } from "@/stores/session";
 import { writeButtonClass } from "@/lib/formStyle";
@@ -68,6 +69,10 @@ function dismissReveal(): void {
       Any live token authenticates this way — point at whichever endpoint(s) it was granted.
     </p>
     <TokenUsageHint :endpoints="[]" :all-slugs="allSlugs" />
+  </DetailSection>
+
+  <DetailSection v-if="!revealed" title="switchyard skill">
+    <SkillDownload />
   </DetailSection>
 
   <ListFilters :filter="filter" placeholder="filter by label, prefix or endpoint…" label="loading tokens">

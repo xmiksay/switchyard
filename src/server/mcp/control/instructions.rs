@@ -27,8 +27,8 @@ strict JSON written to `$SY_RESULT`, checked against `output_schema`.
 - **skill** — text (`SKILL.md` plus files) an agent gets in its workspace, or an MCP prompt of \
 an endpoint that lists it.
 - **agent** — Claude Code on a runner with the `endpoints` it reaches over MCP, its `skills` and \
-`runner`; called over `/api/v1/agents/{slug}`, by a script's `agent()` or as an endpoint tool. \
-`mode: session` is an interactive chat in the UI.
+`runner`; called over `/api/v1/agents/{slug}` or by a script's `agent()` (not an endpoint \
+item). `mode: session` is an interactive chat in the UI.
 - **endpoint** — an explicit list of `items` (`{\"instance\": ..}` exposes every method of \
 the instance as a tool; `{\"script\": ..}` and `{\"command\": ..}` one tool each; \
 `{\"skill\": ..}` an MCP prompt; `{\"endpoint\": ..}` nests another endpoint) at \
@@ -102,9 +102,30 @@ every scope, so a slug someone else already uses is refused. A definition refere
 definitions (and scope variables) in its own scope.
 ";
 
+/// [`INSTRUCTIONS`] plus where this server's client skill is downloaded (issue #48).
+pub(super) fn text(base_url: &str) -> String {
+    format!(
+        "{INSTRUCTIONS}\n## The switchyard skill\n\nThe full client guide (model, workflow, Rune \
+         reference, hooks, commands and agents, what only a human can do) is a skill of this \
+         server's version: `{}/skill/switchyard.zip` (public; install with \
+         `unzip -o -d ~/.claude/skills/ switchyard.zip`).\n",
+        base_url.trim_end_matches('/')
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::INSTRUCTIONS;
+    use super::{INSTRUCTIONS, text};
+
+    #[test]
+    fn the_skill_is_linked_under_the_base_url() {
+        let t = text("https://sy.example/");
+        assert!(t.starts_with(INSTRUCTIONS));
+        assert!(
+            t.contains("`https://sy.example/skill/switchyard.zip`"),
+            "{t}"
+        );
+    }
 
     #[test]
     fn every_kind_and_the_running_rules_are_named() {

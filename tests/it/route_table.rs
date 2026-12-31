@@ -212,5 +212,10 @@ pub const ROUTES: &[Route] = &[
     public("POST", "/oauth/register", "RFC 7591 dynamic registration"),
     public("POST", "/oauth/token", "client authentication"),
     public("GET", "/runner/connect", "its own runner token"),
+    public(
+        "GET",
+        "/skill/switchyard.zip",
+        "the client skill; public docs, no secrets",
+    ),
     public("GET", "/static/{*path}", "SPA assets"),
 ];

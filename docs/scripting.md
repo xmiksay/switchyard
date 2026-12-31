@@ -55,7 +55,8 @@ declares:
 - **`endpoints`** / **`commands`** — the second and third manifests (2d, Fáze 4): what
   `endpoint(name, tool, ...)` and `command(slug, args)` may name (`EndpointPlan::script_endpoints`,
   `script_commands`). A space script names space endpoints; a personal one also its owner's, or
-  space ones (checked on the owner's `call` each time). Commands exist in the space only.
+  space ones (checked on the owner's `call` each time). A command is always one of the script's
+  own scope (a personal script names its owner's personal commands).
 - **`budgets`** — a script's own `max_calls`/`max_bytes`/`wall_clock`/`max_pages`/
   `max_concurrency`, folded with its endpoint's via `Budgets::fold` (element-wise `min`), so a
   script can only *narrow* what its endpoint allows (I6).

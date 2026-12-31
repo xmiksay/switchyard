@@ -387,3 +387,6 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   (`deny_unknown_fields`: instances, authorizations, external apps, variables, plugin apply): a
   form never spreads a fetched view (with its `slug`, `scope`, `tags`, `broken`, …) into the body —
   `lib/instances::toInstanceBody` for instances.
+- **The switchyard skill** (#48): **Delegation** and **Access Tokens** both show
+  `components/SkillDownload` — a plain `<a download>` to the public `/skill/switchyard.zip` (not
+  through the API client) with its install line; the zip is built by this server, so it matches its version.

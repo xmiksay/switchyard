@@ -127,12 +127,12 @@ fn tool_envelope(outcome: ToolOutcome) -> Value {
     result
 }
 
-fn initialize_result() -> Value {
+fn initialize_result(base_url: &str) -> Value {
     json!({
         "protocolVersion": super::PROTOCOL_VERSION,
         "capabilities": { "tools": {} },
         "serverInfo": { "name": super::SERVER_NAME, "version": super::SERVER_VERSION },
-        "instructions": instructions::INSTRUCTIONS,
+        "instructions": instructions::text(base_url),
     })
 }
 
@@ -230,7 +230,9 @@ pub(super) async fn dispatch_method(
                 return resp;
             }
             match req.method.as_str() {
-                "initialize" => JsonRpcResponse::success(req.id, initialize_result()),
+                "initialize" => {
+                    JsonRpcResponse::success(req.id, initialize_result(&state.cfg.base_url))
+                }
                 "tools/list" => JsonRpcResponse::success(req.id, tools_list()),
                 _ => tools_call(req.id, state, &credential.caller, req.params).await,
             }
@@ -284,12 +286,34 @@ mod tests {
 
     #[test]
     fn initialize_result_names_the_control_plane() {
-        let result = initialize_result();
+        let result = initialize_result("http://h:8080");
         assert!(
             result["instructions"]
                 .as_str()
                 .unwrap()
                 .contains("control plane")
+        );
+    }
+
+    /// The skill documents every control-plane tool by name, so a new tool fails here until the
+    /// skill (`skills/switchyard/`) says what it is for.
+    #[test]
+    fn the_skill_names_every_tool() {
+        let text: String = crate::server::skill::files()
+            .expect("the skill bundle")
+            .into_values()
+            .collect();
+        let list = tools_list();
+        let missing: Vec<&str> = list["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .filter(|name| !text.contains(&format!("`{name}`")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "tools the skill does not name: {missing:?}"
         );
     }
 }

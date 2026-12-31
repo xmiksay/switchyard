@@ -191,6 +191,7 @@ mod scripts_output_schema;
 mod secret_guard;
 mod secrets_rotate;
 mod shutdown;
+mod skill;
 mod spa_csp;
 mod space_credentials;
 mod space_tokens;

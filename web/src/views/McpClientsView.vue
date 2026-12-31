@@ -9,6 +9,7 @@ import PageHeader from "@/components/PageHeader.vue";
 import DataTable from "@/components/DataTable.vue";
 import DetailSection from "@/components/DetailSection.vue";
 import EmptyState from "@/components/EmptyState.vue";
+import SkillDownload from "@/components/SkillDownload.vue";
 import type { Column } from "@/lib/table";
 import ListFilters from "@/components/filters/ListFilters.vue";
 import { useListFilter } from "@/composables/useListFilter";
@@ -60,6 +61,9 @@ const columns: Column[] = [
         </template>
       </DataTable>
       </ListFilters>
+    </DetailSection>
+    <DetailSection title="switchyard skill">
+      <SkillDownload />
     </DetailSection>
   </div>
 </template>

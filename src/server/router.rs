@@ -60,6 +60,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/runner/connect", get(super::runners::connect))
         .route("/healthz", get(super::health::healthz))
         .route("/metrics", get(super::health::metrics))
+        .route("/skill/switchyard.zip", get(super::skill::download))
         .nest("/api", api::router())
         .merge(oauth::router())
         .route("/static/{*path}", get(embed::static_handler))
