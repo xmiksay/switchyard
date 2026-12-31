@@ -212,7 +212,9 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   revoke), `stores/authorizations` (every write — a space draft is listed — and `revoke`),
   `stores/runners` (register, revoke, delete), `stores/grants` (an MCP grant's revoke), a Changes
   decision and any save-and-apply (`?apply=true` in `createResourceStore`: the set may hold an
-  authorization draft), a plugin's apply and uninstall (they draft authorizations); the tab's
+  authorization draft), a plugin's apply (every one, even with nothing drafted: a secret for a live object sets its
+  credential and expiry at once while the object reports `unchanged`) and uninstall (they draft
+  authorizations); the tab's
   return refreshes it like every list, and the page's mount re-reads it. `views/ExpiringView` (nav
   "expiring") lists what the server sends — no client-side visibility rule — filtered by `due`
   (bucket), `kind` and `scope`: runners only while not connected (a connected one renews its own
@@ -230,8 +232,8 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   page to renew (tokens, the authorization's edit form — a draft also `/changes` —, runners,
   delegation) and revokes through **its kind's own store** after `ConfirmButton`
   (`stores/expiring::revoke` → `tokens`/`authorizations`/`runners`/`grants`, so that store's state
-  stays consistent — the authorization list takes the revoke's answer; none for a draft). An MCP
-  client is reported only with its grant (a grantless dev-login connection is not listed). The
+  stays consistent — the authorization list takes the revoke's answer; none for a draft or a
+  client without a grant, `lib/expiring::canRevoke`). An MCP client is reported only with its grant (a grantless dev-login connection is not listed). The
   server alone decides what is **routine** (the item's `routine` flag: an MCP client in `month`,
   whose connection lives at most 30 days and renews on each sign-in): it is listed, but not counted
   in the "< 30 days" badge, and its row stays neutral; every MCP client row says it renews on

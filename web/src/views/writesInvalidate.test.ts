@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The views that write outside a definition store invalidate the cached lists themselves (#47):
-// a Changes decision, a plugin's uninstall, an authorization's revoke, a space token's mint. Each of
+// a Changes decision, a plugin's apply and uninstall, an authorization's revoke, a space token's mint. Each of
 // these may move the expiry report, so a list that follows only those writes (#77) refreshes too.
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
@@ -8,12 +8,13 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
 import { authorizationsApi, changesApi, endpointsApi, expiringApi, externalAppsApi, grantsApi, pluginsApi, runnersApi, tagsApi, tokensApi } from "@/api";
-import type { AuthorizationView, ChangeSetDetail, ExpiryReport, GrantView, MeView, PluginDetail, RunnerView, TokenCreateResponse } from "@/api";
+import type { AuthorizationView, ChangeSetDetail, ExpiryReport, GrantView, MeView, PluginApplyReport, PluginDetail, RunnerView, TokenCreateResponse } from "@/api";
 import { registerList, resetFreshness } from "@/lib/freshness";
 import { useSessionStore } from "@/stores/session";
 import AuthorizationFormView from "./AuthorizationFormView.vue";
 import ChangeSetView from "./ChangeSetView.vue";
 import PluginDetailView from "./PluginDetailView.vue";
+import PluginApplyPanel from "@/components/plugins/PluginApplyPanel.vue";
 import SpaceTokensPanel from "@/components/tokens/SpaceTokensPanel.vue";
 import RunnersView from "./RunnersView.vue";
 import McpClientsView from "./McpClientsView.vue";
@@ -54,6 +55,22 @@ async function click(w: Awaited<ReturnType<typeof mountAt>>, text: string): Prom
   await flushPromises();
 }
 
+const installedPlugin = (): PluginDetail =>
+  ({
+    slug: "github",
+    description: "",
+    available_version: "1.0.0",
+    installed: { version: "1.0.0", status: "installed", updated_at: "" },
+    pending_changes: 0,
+    missing_config: [],
+    tags: [],
+    setup: "",
+    manifest: "",
+    config: [],
+    objects: [],
+    hooks: [],
+  }) as unknown as PluginDetail;
+
 describe("writes outside a store invalidate the cached lists", () => {
   beforeEach(() => {
     resetFreshness();
@@ -83,22 +100,26 @@ describe("writes outside a store invalidate the cached lists", () => {
     expect(probe).toHaveBeenCalledWith("write");
   });
 
-  it("a plugin's uninstall", async () => {
-    const plugin = {
-      slug: "github",
-      description: "",
-      available_version: "1.0.0",
-      installed: { version: "1.0.0", status: "installed", updated_at: "" },
-      pending_changes: 0,
-      missing_config: [],
-      tags: [],
-      setup: "",
-      manifest: "",
-      config: [],
-      objects: [],
+  it("a plugin's apply that drafts nothing", async () => {
+    // A secret given for a live object sets its credential and expiry at once, while the object
+    // reports "unchanged": the expiry report may still have moved.
+    vi.spyOn(pluginsApi, "get").mockResolvedValue(installedPlugin());
+    const w = await mountAt(PluginDetailView, "/plugins/github", { slug: "github" });
+    const report: PluginApplyReport = {
+      plugin: "github",
+      version: "1.0.0",
+      dry_run: false,
+      objects: [{ kind: "authorization", slug: "github-token", change: "unchanged" }],
       hooks: [],
-    } as unknown as PluginDetail;
-    vi.spyOn(pluginsApi, "get").mockResolvedValue(plugin);
+      missing: [],
+    };
+    w.findComponent(PluginApplyPanel).vm.$emit("applied", report);
+    await flushPromises();
+    expect(probe).toHaveBeenCalledWith("write");
+  });
+
+  it("a plugin's uninstall", async () => {
+    vi.spyOn(pluginsApi, "get").mockResolvedValue(installedPlugin());
     const uninstall = vi
       .spyOn(pluginsApi, "uninstall")
       .mockResolvedValue({ plugin: "github", objects: [], hooks: [], removed: true });

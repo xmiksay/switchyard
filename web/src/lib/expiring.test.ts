@@ -91,5 +91,6 @@ describe("expiry actions", () => {
     expect(canRevoke(item({ kind: "authorization", draft: false }))).toBe(true);
     expect(canRevoke(item({ kind: "authorization", draft: true }))).toBe(false);
     expect(canRevoke(item({ kind: "mcp_client", grant_id: "g1" }))).toBe(true);
+    expect(canRevoke(item({ kind: "mcp_client" }))).toBe(false);
   });
 });

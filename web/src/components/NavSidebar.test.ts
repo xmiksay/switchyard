@@ -8,14 +8,14 @@ import type { ErrorCounts, ExpiringItem, ExpiryReport } from "@/api";
 import { errorCounts } from "@/test/errorCounts";
 import NavSidebar from "./NavSidebar.vue";
 
-const item = (kind: ExpiringItem["kind"], bucket: ExpiringItem["bucket"]): ExpiringItem => ({
+const item = (kind: ExpiringItem["kind"], bucket: ExpiringItem["bucket"], routine = false): ExpiringItem => ({
   kind,
   id: `${kind}-${bucket}`,
   name: kind,
   scope: "personal",
   expires_at: "2026-01-20T00:00:00Z",
   bucket,
-  routine: kind === "mcp_client" && bucket === "month",
+  routine,
 });
 
 const emptyReport: ExpiryReport = { now: "2026-01-10T00:00:00Z", counts: { expired: 0, week: 0, month: 0 }, badge: { week: 0, month: 0 }, items: [] };
@@ -43,7 +43,7 @@ describe("NavSidebar's expiry badges", () => {
       now: "2026-01-10T00:00:00Z",
       counts: { expired: 1, week: 1, month: 2 },
       badge: { week: 2, month: 3 },
-      items: [item("runner", "expired"), item("service_token", "week"), item("service_token", "month"), item("mcp_client", "month")],
+      items: [item("runner", "expired"), item("service_token", "week"), item("service_token", "month"), item("mcp_client", "month", true)],
     };
     expect(await badges(report)).toEqual(["2 within 7 days", "3 within 30 days"]);
   });
@@ -53,7 +53,7 @@ describe("NavSidebar's expiry badges", () => {
       now: "2026-01-10T00:00:00Z",
       counts: { expired: 0, week: 0, month: 1 },
       badge: { week: 0, month: 0 },
-      items: [item("mcp_client", "month")],
+      items: [item("mcp_client", "month", true)],
     };
     expect(await badges(report)).toEqual([]);
   });

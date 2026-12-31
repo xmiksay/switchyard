@@ -49,8 +49,10 @@ watch(() => props.slug, load);
 
 async function applied(report: PluginApplyReport): Promise<void> {
   const drafted = report.objects.filter((o) => o.change !== "unchanged").length;
-  // A plugin drafts its authorizations too, which the expiry report lists.
-  if (drafted > 0) invalidateLists("write", { expiry: true });
+  // Always, even with nothing drafted: a plugin drafts its authorizations, which the expiry
+  // report lists, and a secret given for a live object sets its credential and expiry at once
+  // while the object reports "unchanged".
+  invalidateLists("write", { expiry: true });
   notice.value = drafted > 0 ? `${drafted} draft(s) proposed — approve them in Changes.` : "nothing to change.";
   await load();
 }

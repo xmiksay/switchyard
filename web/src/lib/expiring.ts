@@ -91,7 +91,9 @@ export function renewLinks(item: ExpiringItem): RenewLink[] {
   }
 }
 
-/** A draft has nothing approved to revoke. */
+/** A draft has nothing approved to revoke; an MCP client is revoked through its grant. */
 export function canRevoke(item: ExpiringItem): boolean {
-  return !(item.kind === "authorization" && item.draft);
+  if (item.kind === "authorization") return !item.draft;
+  if (item.kind === "mcp_client") return !!item.grant_id;
+  return true;
 }
