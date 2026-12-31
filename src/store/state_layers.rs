@@ -16,6 +16,10 @@ use super::state::StateStore;
 use super::state_sql::{Guard, LIVE, entry_from_row, stmt, version_of};
 use super::{StoreError, db_err, parse_slug};
 
+/// The liveness predicate of a layer: `$1` its version, `$2` the author it was authorized for.
+const ALIVE: &str = "SELECT 1 AS one FROM versions \
+     WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2";
+
 /// Every operation on a draft layer — a draft run's `state_*` and `$SY_STATE` batch, a person's
 /// `/api/state` read or edit — goes on only while its version is pending and still has the author
 /// the operation was authorized for ([`crate::model::DraftLayer::author`], issue #84), checked
@@ -35,10 +39,6 @@ use super::{StoreError, db_err, parse_slug};
 /// write waiting here for a long proposal holds no advisory lock, so the space's other state
 /// writes never queue behind it. The entries' foreign key takes `FOR KEY SHARE` on the same row,
 /// which this transaction's `FOR SHARE` already covers.
-/// The liveness predicate of a layer: `$1` its version, `$2` the author it was authorized for.
-const ALIVE: &str = "SELECT 1 AS one FROM versions \
-     WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2";
-
 pub(super) async fn layer_alive(
     txn: &DatabaseTransaction,
     part: StatePartition,

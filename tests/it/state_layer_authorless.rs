@@ -9,7 +9,7 @@ use crate::state_layer::{pending_layer, space_script};
 
 use anyhow::{Context, Result, anyhow};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
-use sea_orm_migration::MigratorTrait;
+use sea_orm_migration::{MigratorTrait, SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -272,20 +272,16 @@ async fn deleting_the_author_drops_an_entry_committed_while_it_waited() -> Resul
 }
 
 /// m0026 deletes what decided drafts and deleted authors left before #85 — the layers of
-/// versions no longer pending, and of authorless ones a draft run wrote to — and keeps a live
-/// draft's layer, a CLI proposal's (authorless, never run as a draft), which an admin edits, and
-/// one an admin edited after a CLI proposal took an author's run draft over.
+/// versions no longer pending, and of authorless ones a draft run wrote to, unless an existing
+/// person edited them after the last run — and keeps a live draft's layer, a CLI proposal's
+/// (authorless, never run as a draft), which an admin edits, and one an admin edited after a CLI
+/// proposal took an author's run draft over.
 #[tokio::test]
 async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
     let db = ScratchDb::create().await?;
-    // A scratch database is a copy of the migrated template: step back to before m0026.
-    Migrator::down(&db.conn, Some(1))
-        .await
-        .context("down to m0025")?;
     let a = db.create_user().await?;
     let stores = Stores::for_tests(db.conn.clone());
     let decided = pending_layer(&stores, a, "decided").await?;
-    let orphan = pending_layer(&stores, a, "orphaned").await?;
     let live = pending_layer(&stores, a, "live").await?;
     repropose(&stores, None, "seeded", "1").await?;
     let seeded = version_of(&stores, "seeded").await?;
@@ -295,52 +291,74 @@ async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
     versioning::reject(&stores, &Approver::for_tests(a), decided, &set.hash)
         .await
         .map_err(|e| anyhow!("{e}"))?;
-    // What a user's deletion left before #85: the draft authorless, its layer full.
-    db.conn
-        .execute(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE versions SET author_id = NULL WHERE id = $1",
-            [orphan.into()],
-        ))
-        .await?;
-    // ... and the draft run that wrote to it: only an author's draft can have had one.
-    draft_run(&db.conn, orphan).await?;
+    let orphan = orphaned(&stores, &db.conn, a, "orphaned").await?;
+    // The deleted author's own `/api/state` edit after the run keeps nothing: its `actor_id`
+    // names nobody any more.
+    let self_edited = orphaned(&stores, &db.conn, a, "self-edited").await?;
+    edited(&db.conn, Uuid::new_v4(), self_edited, "0").await?;
+    // An existing admin's edit before the last run started keeps nothing either.
+    let early = orphaned(&stores, &db.conn, a, "early").await?;
+    edited(&db.conn, a, early, "2 minutes").await?;
     // An author's draft run, then a CLI takeover (which empties the layer), then an admin's
     // edit over `/api/state` — audited after the run started: the admin's layer, kept.
     let taken = pending_layer(&stores, a, "taken").await?;
     draft_run(&db.conn, taken).await?;
     repropose(&stores, None, "taken", "2").await?;
-    db.conn
-        .execute(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "INSERT INTO state_changes (actor_id, scope_kind, layer, namespace, key, op, mode) \
-             VALUES ($1, 'space', $2, 'ns', 'left', 'set', 'value')",
-            [a.into(), taken.into()],
-        ))
-        .await?;
-    for layer in [decided, orphan, live, seeded, taken] {
+    edited(&db.conn, a, taken, "0").await?;
+    let layers = [decided, orphan, self_edited, early, live, seeded, taken];
+    for layer in layers {
         insert_entry(&db.conn, layer, "left").await?;
     }
 
-    Migrator::up(&db.conn, None).await.context("m0026")?;
-    assert_eq!(layer_rows(&db.conn, decided).await?, 0, "a decided layer");
-    assert_eq!(
-        layer_rows(&db.conn, orphan).await?,
-        0,
-        "an authorless layer"
-    );
-    assert_eq!(layer_rows(&db.conn, live).await?, 1, "a live layer");
-    assert_eq!(
-        layer_rows(&db.conn, seeded).await?,
-        1,
-        "a CLI proposal's layer"
-    );
-    assert_eq!(
-        layer_rows(&db.conn, taken).await?,
-        1,
-        "an admin's edit after a CLI takeover"
-    );
+    // A scratch database is a copy of the migrated template, so m0026 already ran on it (over
+    // nothing); run it once more over this world, whatever migrations follow it.
+    let m0026 = Migrator::migrations()
+        .into_iter()
+        .find(|m| m.name() == "m0026_orphan_state_layers")
+        .context("m0026 is registered")?;
+    m0026
+        .up(&SchemaManager::new(&db.conn))
+        .await
+        .context("m0026")?;
+    let mut left = Vec::new();
+    for layer in layers {
+        left.push(layer_rows(&db.conn, layer).await?);
+    }
+    // decided, orphaned, self-edited, early edit: gone; live, CLI proposal, admin's after a
+    // CLI takeover: kept.
+    assert_eq!(left, [0, 0, 0, 0, 1, 1, 1]);
     db.teardown().await
+}
+
+/// A pending draft of `slug` by `author` as a user's deletion left it before #85: authorless,
+/// with a draft run that wrote to its layer — only an author's draft can have had one.
+async fn orphaned(
+    stores: &Stores,
+    conn: &impl ConnectionTrait,
+    author: Uuid,
+    slug: &str,
+) -> Result<Uuid> {
+    let layer = pending_layer(stores, author, slug).await?;
+    conn.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "UPDATE versions SET author_id = NULL WHERE id = $1",
+        [layer.into()],
+    ))
+    .await?;
+    draft_run(conn, layer).await?;
+    Ok(layer)
+}
+
+/// The audit row of `actor`'s `/api/state` edit of `layer`, made `ago` (an interval) before now.
+async fn edited(conn: &impl ConnectionTrait, actor: Uuid, layer: Uuid, ago: &str) -> Result<()> {
+    conn.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO state_changes (at, actor_id, scope_kind, layer, namespace, key, op, mode) \
+         VALUES (now() - $3::interval, $1, 'space', $2, 'ns', 'left', 'set', 'value')",
+        [actor.into(), layer.into(), ago.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 /// A finished draft run of `layer`, started a minute ago — before anything the test does next.

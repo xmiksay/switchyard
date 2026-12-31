@@ -1,8 +1,10 @@
 //! m0026 — a draft's state layer dies with its version's decision and with its author (#85);
 //! before that fix, decided drafts and drafts of deleted users left their layers' rows behind.
 //! This deletes them once: every layer whose version is no longer pending, and the layer of an
-//! authorless pending version that a draft run wrote to (`runs.state_layer`), unless a person
-//! edited that layer over `/api/state` (a `state_changes` row) after its last draft run started.
+//! authorless pending version that a draft run wrote to (`runs.state_layer`), unless a person who
+//! still exists edited that layer over `/api/state` (a `state_changes` row) after its last draft
+//! run started — the deleted author's own edits keep nothing (`actor_id` has no foreign key, so
+//! their rows still name them).
 //!
 //! An authorless pending version is also what a CLI proposal (`make seed`, `import --space`, a
 //! plugin apply) leaves, and its layer is legitimate — an `admin` reads and writes it over
@@ -35,6 +37,7 @@ const UP: &[&str] = &["DELETE FROM state_entries WHERE layer IN \
         OR (v.author_id IS NULL \
             AND EXISTS (SELECT 1 FROM runs r WHERE r.state_layer = v.id) \
             AND NOT EXISTS (SELECT 1 FROM state_changes c WHERE c.layer = v.id \
+                AND EXISTS (SELECT 1 FROM users u WHERE u.id = c.actor_id) \
                 AND c.at > (SELECT max(r2.created_at) FROM runs r2 \
                             WHERE r2.state_layer = v.id))))"];
 

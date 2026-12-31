@@ -319,11 +319,16 @@ zápisů běhů během upgradu (spouštěj ho mimo špičku, nebo předtím prom
 
 **Migrace m0026 vrstvy stavu draftů uklidí jen jednou**: smaže řádky vrstev verzí, které už
 nečekají, a vrstev verzí bez autora, do kterých zapsal draft běh (smazaný autor) a do kterých
-po startu posledního draft běhu nikdo nezapsal přes `/api/state` (žádný novější řádek
-`state_changes`). Vrstva draftu bez autora z CLI (`make seed`, `import --space`, plugin) zůstane;
+po startu posledního draft běhu nezapsal přes `/api/state` nikdo, kdo ještě existuje (žádný
+novější řádek `state_changes` existujícího uživatele; vlastní zápisy smazaného autora vrstvu
+nedrží). Vrstva draftu bez autora z CLI (`make seed`, `import --space`, plugin) zůstane;
 zůstane i vrstva draftu, který po draft běhu autora převzal návrh z CLI a do jehož (převzetím
-vyprázdněné) vrstvy pak zapsal admin. Zůstane také vrstva smazaného autora, do které psal jen přes `/api/state`,
-jejíž draft běhy už smazala retence, nebo do které po posledním běhu zapsal admin (autorovy
-položky pak zůstanou vedle adminových) — ta zmizí s rozhodnutím o draftu. Během rolling deploye může starý pod do už rozhodnuté vrstvy ještě
-zapisovat, dokud neskončí; takové řádky m0026 nevidí a zůstanou (mrtvé: rozhodnutou vrstvu nic
-nečte).
+vyprázdněné) vrstvy pak zapsal admin. Zůstane také vrstva smazaného autora, do které psal jen
+přes `/api/state`, jejíž draft běhy už smazala retence, nebo do které po posledním běhu zapsal
+admin (autorovy položky pak zůstanou vedle adminových) — ta zmizí s rozhodnutím o draftu.
+Migrace běží jednou a pro každou čekající verzi bez autora může projít `runs` (sloupec
+`runs.state_layer` nemá index) — na velké tabulce `runs` počítej s delším startem.
+
+Během rolling deploye zápis do rozhodnuté vrstvy odmítá už i stará verze z `master`; mezera je
+jinde: starý pod, který smaže uživatele až po doběhnutí m0026, vrstvy jeho draftů nesmaže
+(neumí to) a ty zůstanou až do rozhodnutí o draftu. Mazání uživatelů během deploye odlož.
