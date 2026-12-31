@@ -21,6 +21,9 @@
 //!   (`too_large`), not UTF-8 text or not a regular file (`not_text`). A refused state is not sent
 //!   again until the file changes.
 //! - **Masked** with the run's secrets before it leaves; masked text is written back like a merge.
+//! - **`internal` is retried:** the server could not store the sync (a transient failure), so it
+//!   stays in flight under a new `seq` and is sent again after the ack timeout, up to
+//!   [`INTERNAL_RETRIES`] times; every other refusal is final until the file changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -36,6 +39,10 @@ pub type Sig = [u8; 32];
 
 /// The `.refused` file keeps the last this many lines.
 const REFUSED_LINES: usize = 100;
+
+/// A sync the server refused `internal` (it could not store it) is sent again this many times,
+/// each after the ack timeout, before it is refused like any other reason.
+pub const INTERNAL_RETRIES: u32 = 3;
 
 /// One directory entry as listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +106,8 @@ struct FileState {
     in_flight: Option<InFlight>,
     /// The local state last refused, not sent again until it changes.
     refused: Option<Option<Sig>>,
+    /// `internal` refusals of this file in a row, each retried ([`INTERNAL_RETRIES`]).
+    internal: u32,
 }
 
 pub struct Tracker {
@@ -308,6 +317,7 @@ impl Tracker {
                 version, content, ..
             } => {
                 st.refused = None;
+                st.internal = 0;
                 match content.or(flight.masked) {
                     // The base moves only once the text is in the file (`wrote_back`).
                     Some(content) => {
@@ -330,9 +340,28 @@ impl Tracker {
                 st.version = Some(version);
                 st.stored = None;
                 st.refused = None;
+                st.internal = 0;
+                Vec::new()
+            }
+            // Transient: in flight again under a new `seq` (the old one's ack is the refusal),
+            // so `resend_overdue` sends it after the ack timeout — never a tight loop.
+            MemoryOutcome::Refused {
+                reason: MemoryRefusal::Internal,
+                ..
+            } if st.internal < INTERNAL_RETRIES => {
+                st.internal += 1;
+                let mut sync = flight.sync;
+                sync.seq = self.next_seq;
+                self.next_seq += 1;
+                st.in_flight = Some(InFlight {
+                    sync,
+                    sent: Instant::now(),
+                    ..flight
+                });
                 Vec::new()
             }
             MemoryOutcome::Refused { reason, message } => {
+                st.internal = 0;
                 st.refused = Some(flight.local);
                 vec![self.refuse(&format!("{}.md", ack.file), reason, &message)]
             }

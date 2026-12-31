@@ -28,7 +28,11 @@ async fn acknowledging_and_retention_keep_unread_changes() -> Result<()> {
         put(&h.stores, &v, f, None, &md(f, ""), run()).await?;
     }
     let store = h.stores.memory();
-    let ids: Vec<i64> = store.changes(&v).await?.iter().map(|c| c.id).collect();
+    let ids: Vec<i64> = crate::memory_support::changes(&h.stores, &v)
+        .await?
+        .iter()
+        .map(|c| c.id)
+        .collect();
     let agent = v.agent.clone();
     let user = h.admin_id;
     assert_eq!(
@@ -65,14 +69,17 @@ async fn acknowledging_and_retention_keep_unread_changes() -> Result<()> {
     let unread = store.unread().await?;
     assert_eq!(unread.len(), 1);
     assert_eq!((unread[0].unread, unread[0].conflicts), (1, 0));
-    let acked = store.changes(&v).await?;
+    let acked = crate::memory_support::changes(&h.stores, &v).await?;
     assert_eq!(acked[0].acknowledged_by, Some(user));
 
     let purged = store
         .purge_changes(chrono::Utc::now() + chrono::Duration::days(1))
         .await?;
     assert_eq!(purged, 3, "only acknowledged rows go");
-    assert_eq!(store.changes(&v).await?.len(), 1);
+    assert_eq!(
+        crate::memory_support::changes(&h.stores, &v).await?.len(),
+        1
+    );
     h.db.teardown().await
 }
 
@@ -118,8 +125,7 @@ async fn retention_purges_old_tombstones_no_unread_change_names() -> Result<()> 
         delete(&h.stores, &v, f, Some(1), run()).await?;
     }
     let store = h.stores.memory();
-    let read_ids: Vec<i64> = store
-        .changes(&v)
+    let read_ids: Vec<i64> = crate::memory_support::changes(&h.stores, &v)
         .await?
         .iter()
         .filter(|c| c.file == "read")

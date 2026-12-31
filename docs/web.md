@@ -367,13 +367,15 @@ Design decisions of the Vue admin UI that are not obvious from its code. The ser
   `useListSort` has no prefix, newest first is the default); a writer with unread changes opens it
   filtered to `unread` unless the URL already filters it. A row's time opens its before/after diff
   (`GET …/changes/{id}`, `MemoryChangeDiff`). A writer acknowledges the selected unread rows
-  (`{ids}`) or "all unread" — every unread change up to the newest one now (`{through_id}`, read as
-  the first row of `unread=true&limit=1`), not only the page's; who and when shows per row
+  (`{ids}`) or "all unread" — every unread change up to the newest unread one listed (`{through_id}`
+  = the loaded rows' highest unread id, older pages included; never read again on click, so a
+  change logged since the list loaded stays unread; disabled with none listed); who and when shows per row
   (acknowledgement is global, not per person). Every memory write calls `invalidateLists`, so the
   log, the Errors badges and the unread badge refresh. **The unread badge**: `stores/memoryUnread`
   caches `GET /api/memory/unread` (only agents the caller may write), held by the nav like the
   Errors counts — refreshed on every write and the tab's return, no polling: the agents row shows
-  `total` in read tone beside its errors badge (both laid over the row in one flex box), linking
+  `total + conflicts` (a merged file stays a conflict after its change is acknowledged, until
+  saved) in read tone beside its errors badge (both laid over the row in one flex box), linking
   to `views/MemoryView` (`/memory`, also a nav item under activity): the agents with unread
   changes or conflicts, each opening its memory section. Draft layers (`?layer=`) are not shown in
   the UI (the API and MCP read them). The agent form sends `memory: {max_files, max_bytes}` only

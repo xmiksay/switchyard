@@ -137,8 +137,8 @@ async fn triggers(state: &AppState) -> Result<Vec<StateItem>, ApiError> {
 }
 
 /// The live memory files of `scope`'s agents flagged conflict (issue #65): one item per file,
-/// keyed by the agent's slug (its tags), gone once a person saves the file or a run rewrites it
-/// without markers. Read each time — never cached.
+/// keyed by the agent's slug (its tags), gone once a person saves the file (unchanged too) or a run
+/// rewrites it without markers. Read each time — never cached.
 async fn memory_conflicts(state: &AppState, scope: Scope) -> Result<Vec<StateItem>, ApiError> {
     let found = state.stores().memory().conflicts(scope).await;
     Ok(found
@@ -152,7 +152,13 @@ async fn memory_conflicts(state: &AppState, scope: Scope) -> Result<Vec<StateIte
                 c.agent.as_str().to_owned(),
                 format!("{}/{}.md", c.agent.as_str(), c.file),
                 StateCode::MemoryConflict,
-                "merge markers from concurrent runs; resolve by saving the file".to_owned(),
+                if c.markers {
+                    "merge markers from concurrent runs; resolve by saving the file"
+                } else {
+                    "changed concurrently (kept over a delete, or only the last write kept); \
+                     check the change log and save the file"
+                }
+                .to_owned(),
             )
         })
         .collect())

@@ -34,7 +34,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use super::{MemoryIo, OutputLine, Stream, Workspace};
 use crate::agent::memory::REFUSED_FILE;
-use crate::agent::memory::sync::{Effect, Tracker};
+use crate::agent::memory::sync::{Effect, Seen, Tracker};
 use crate::command::output::mask_text;
 use crate::runner::protocol::MemoryJob;
 
@@ -109,18 +109,22 @@ impl MemoryWatch {
                     expect,
                     version,
                 } => {
-                    let name = format!("{file}.md");
-                    let now = ws
-                        .scan_dir(&self.dir, self.tracker.read_limit())
-                        .ok()
-                        .flatten()
-                        .and_then(|mut l| l.remove(&name))
-                        .map(|s| s.sig());
+                    let path = format!("{}/{file}.md", self.dir);
+                    // Fingerprinted as a listing would (`Seen::sig`); anything but a regular file
+                    // (or an error reading it) is `Seen::Other`, which never matches `expect`.
+                    let now = match ws.read_file(&path, self.tracker.read_limit()) {
+                        Ok(None) => None,
+                        Ok(Some((data, size))) => Some(Seen::File { data, size }.sig()),
+                        Err(_) => Some(Seen::Other.sig()),
+                    };
                     if now != expect {
                         // Written again since: that write goes up next instead.
                         continue;
                     }
-                    match ws.write_file(&format!("{}/{name}", self.dir), &content) {
+                    // A known race: an agent write landing between this check and the write
+                    // below is overwritten (never sent). The window is two syscalls, and nothing
+                    // short of locking the agent out of its own file closes it.
+                    match ws.write_file(&path, &content) {
                         Ok(()) => self.tracker.wrote_back(&file, version),
                         Err(e) => {
                             tracing::warn!(error = %e, file = %file, "runner: writing a memory back failed");

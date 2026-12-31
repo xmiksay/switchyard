@@ -102,6 +102,8 @@ po ztrátě watche polling každou 1 s. Na soubor nejvýš jedna synchronizace v
 tajemstvími runu před odesláním, zápis zpět jen do vlastního souboru a jen dokud obsahuje, co se
 poslalo, odmítnutí do `.claude/memory/.refused` a jako maskovaný řádek stderr. Po skončení
 procesu průchody a čekání na acky nejvýš 15 s (nikdy za deadline leasu), pak teprve `finish`;
+**změna, která je při deadline leasu ještě v letu (nebo neodeslaná), se už neodešle a neuloží**;
+odmítnutí `internal` (přechodná chyba serveru) se pošle znovu s novým `seq` po 10 s, nejvýš 3×;
 synchronizace bez acku do 10 s jde znovu se stejným `seq` (server odpověď zopakuje). Nic z toho neloguje obsah
 paměti. Podrobně [`agents.md`](agents.md#paměť-ve-workspace-claude-code).
 

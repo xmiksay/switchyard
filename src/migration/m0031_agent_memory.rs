@@ -55,6 +55,8 @@ const UP: &[&str] = &[
     "CREATE UNIQUE INDEX ux_amf_live ON agent_memory_files (agent_slug, file) WHERE layer IS NULL",
     "CREATE UNIQUE INDEX ux_amf_layer ON agent_memory_files (agent_slug, layer, file)
         WHERE layer IS NOT NULL",
+    // `drop_layers` and the versions' `ON DELETE CASCADE` delete by layer alone.
+    "CREATE INDEX ix_amf_layer ON agent_memory_files (layer) WHERE layer IS NOT NULL",
     "CREATE INDEX ix_amf_conflict ON agent_memory_files (scope_kind, owner_id)
         WHERE conflict AND layer IS NULL",
     "CREATE TABLE agent_memory_changes (
@@ -83,6 +85,7 @@ const UP: &[&str] = &[
     "CREATE INDEX ix_amc_agent ON agent_memory_changes (agent_slug, id)",
     "CREATE INDEX ix_amc_unread ON agent_memory_changes (agent_slug, id)
         WHERE acknowledged_at IS NULL AND layer IS NULL",
+    "CREATE INDEX ix_amc_layer ON agent_memory_changes (layer) WHERE layer IS NOT NULL",
     "CREATE INDEX ix_amc_acked_at ON agent_memory_changes (at) WHERE acknowledged_at IS NOT NULL",
     "CREATE FUNCTION sy_forget_agent_memory() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN

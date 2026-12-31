@@ -32,7 +32,8 @@ struct GetArgs {
 
 fn layer_schema() -> Value {
     json!({"type": "string", "description": "A pending version's id: that draft's memory layer \
-        (its author's and admin's) instead of the live memory."})
+        (its author's and admin's) instead of the live memory — the agent's own draft, or one whose \
+        draft runs wrote into this agent's memory."})
 }
 
 pub(super) fn descriptors() -> Vec<Value> {

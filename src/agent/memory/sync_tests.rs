@@ -314,3 +314,56 @@ fn the_refused_file_keeps_its_last_lines() {
     let text = t.refused_text();
     assert_eq!(text.lines().count(), REFUSED_LINES);
 }
+
+#[test]
+fn an_internal_refusal_is_retried_after_the_ack_timeout_then_refused() {
+    let internal = || MemoryOutcome::Refused {
+        reason: MemoryRefusal::Internal,
+        message: "the server could not store it".into(),
+    };
+    let mut t = Tracker::new(&job(), Vec::new());
+    let local = listing(&[("deploy.md", file("# Deploy\nsecond"))]);
+    let e = t.scan(local.clone());
+    let mut seq = sends(&e)[0].seq;
+    let wait = Duration::from_secs(10);
+    for _ in 0..INTERNAL_RETRIES {
+        let e = t.on_ack(ack(seq, "deploy", internal()));
+        assert!(e.is_empty(), "no refusal reported yet: {e:?}");
+        assert!(t.in_flight(), "still in flight, waiting to be sent again");
+        assert!(t.scan(local.clone()).is_empty(), "no tight loop");
+        let again = t.resend_overdue(Instant::now() + wait, wait);
+        let sync = sends(&again)[0];
+        assert!(
+            sync.seq > seq,
+            "a new seq: the old one's ack is the refusal"
+        );
+        assert_eq!(sync.base, Some(3));
+        seq = sync.seq;
+    }
+    let e = t.on_ack(ack(seq, "deploy", internal()));
+    assert_eq!(refused(&e), ["memory: refused deploy.md: internal"]);
+    assert!(!t.in_flight());
+    assert!(t.scan(local).is_empty(), "refused until the file changes");
+}
+
+#[test]
+fn a_stored_ack_resets_the_internal_retries() {
+    let internal = || MemoryOutcome::Refused {
+        reason: MemoryRefusal::Internal,
+        message: "x".into(),
+    };
+    let mut t = Tracker::new(&job(), Vec::new());
+    let e = t.scan(listing(&[("deploy.md", file("# Deploy\nsecond"))]));
+    let seq = sends(&e)[0].seq;
+    t.on_ack(ack(seq, "deploy", internal()));
+    let wait = Duration::from_secs(10);
+    let seq = sends(&t.resend_overdue(Instant::now() + wait, wait))[0].seq;
+    assert!(t.on_ack(ack(seq, "deploy", stored(4, None))).is_empty());
+    // A fresh change starts a fresh budget of retries.
+    let e = t.scan(listing(&[("deploy.md", file("# Deploy\nthird"))]));
+    let mut seq = sends(&e)[0].seq;
+    for _ in 0..INTERNAL_RETRIES {
+        assert!(t.on_ack(ack(seq, "deploy", internal())).is_empty());
+        seq = sends(&t.resend_overdue(Instant::now() + wait, wait))[0].seq;
+    }
+}

@@ -197,6 +197,9 @@ pub struct MemoryConflict {
     pub agent: Slug,
     pub file: String,
     pub updated_at: DateTime<Utc>,
+    /// It holds merge markers (else it was kept over a concurrent delete, or a merge too large
+    /// for one file kept only the last write).
+    pub markers: bool,
 }
 
 /// The generated index (`MEMORY.md`) over `files`, tombstones left out by the caller.
@@ -208,6 +211,10 @@ pub fn index_of(files: &[MemoryFile]) -> String {
             h1: f.h1.clone().unwrap_or_default(),
             updated_at: f.updated_at,
             conflict: f.conflict,
+            markers: f.conflict
+                && f.content
+                    .as_deref()
+                    .is_some_and(crate::agent::memory::has_conflict_markers),
         })
         .collect();
     crate::agent::memory::render::index(&entries)

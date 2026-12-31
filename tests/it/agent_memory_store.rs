@@ -52,10 +52,14 @@ async fn versions_continue_past_a_tombstone_and_every_change_is_logged() -> Resu
     assert!(tomb.deleted() && tomb.version == 3);
     let again = put(&h.stores, &v, "notes", None, &md("Back", "three"), run()).await?;
     assert_eq!(version(&again), 4, "a recreation continues the version");
-    let kinds: Vec<MemoryChangeKind> = store.changes(&v).await?.iter().map(|c| c.kind).collect();
+    let kinds: Vec<MemoryChangeKind> = crate::memory_support::changes(&h.stores, &v)
+        .await?
+        .iter()
+        .map(|c| c.kind)
+        .collect();
     use MemoryChangeKind::{Create, Delete, Update};
     assert_eq!(kinds, [Create, Delete, Update, Create], "newest first");
-    let changes = store.changes(&v).await?;
+    let changes = crate::memory_support::changes(&h.stores, &v).await?;
     let detail = store.change(&v, changes[2].id).await?.expect("the update");
     assert_eq!(
         (detail.before.as_deref(), detail.after.as_deref()),
@@ -111,7 +115,10 @@ async fn a_stale_run_merges_and_a_run_never_conflicts_with_itself() -> Result<()
     let store = h.stores.memory();
     let file = store.get(&v, "notes").await?.expect("the file");
     assert_eq!((file.h1.as_deref(), file.conflict), (Some("By A"), true));
-    assert_eq!(store.changes(&v).await?[0].kind, MemoryChangeKind::Conflict);
+    assert_eq!(
+        crate::memory_support::changes(&h.stores, &v).await?[0].kind,
+        MemoryChangeKind::Conflict
+    );
     assert_eq!(store.conflicts(Scope::Space).await?.len(), 1);
     // A wrote last, but the file is flagged: A's stale base (the merge never written back into
     // its file) merges again — B's body is never dropped, the flag stays.
@@ -133,7 +140,10 @@ async fn a_stale_run_merges_and_a_run_never_conflicts_with_itself() -> Result<()
         panic!("{again:?}");
     };
     assert!(remerged.contains("from B"), "{remerged}");
-    assert_eq!(store.changes(&v).await?[0].kind, MemoryChangeKind::Conflict);
+    assert_eq!(
+        crate::memory_support::changes(&h.stores, &v).await?[0].kind,
+        MemoryChangeKind::Conflict
+    );
     // A put at the current version that still holds the markers keeps the flag …
     let kept = put(
         &h.stores,
@@ -202,14 +212,19 @@ async fn a_stale_delete_keeps_the_newer_file_and_a_stale_put_recreates_a_deleted
             content: Some(md("N", "newer")),
         }
     );
-    let store = h.stores.memory();
-    assert_eq!(store.changes(&v).await?[0].kind, MemoryChangeKind::Conflict);
+    assert_eq!(
+        crate::memory_support::changes(&h.stores, &v).await?[0].kind,
+        MemoryChangeKind::Conflict
+    );
 
     put(&h.stores, &v, "gone", None, &md("G", "x"), run()).await?;
     delete(&h.stores, &v, "gone", Some(1), run()).await?;
     let back = put(&h.stores, &v, "gone", Some(1), &md("G", "edited"), run()).await?;
     assert_eq!(version(&back), 3, "newer content beats the delete");
-    assert_eq!(store.changes(&v).await?[0].kind, MemoryChangeKind::Conflict);
+    assert_eq!(
+        crate::memory_support::changes(&h.stores, &v).await?[0].kind,
+        MemoryChangeKind::Conflict
+    );
     h.db.teardown().await
 }
 
@@ -286,7 +301,7 @@ async fn a_person_never_merges_and_their_save_resolves_a_conflict() -> Result<()
     let file = store.get(&v, "notes").await?.expect("file");
     assert!(!file.conflict, "a person's save resolves, markers or not");
     assert_eq!(file.updated_by_user, Some(h.admin_id));
-    let mine = &store.changes(&v).await?[0];
+    let mine = &crate::memory_support::changes(&h.stores, &v).await?[0];
     assert_eq!(
         mine.acknowledged_by,
         Some(h.admin_id),

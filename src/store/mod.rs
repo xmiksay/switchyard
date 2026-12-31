@@ -113,7 +113,7 @@ pub use firing::{FiringRecord, FiringStatus, Tick};
 pub use grant::{GrantRecord, GrantStore, NewGrant};
 pub use hook::{HookStore, HookWrite};
 pub use instance::{InstanceRow, InstanceService, InstanceStore};
-pub use memory::MemoryStore;
+pub use memory::{MemoryStore, usage_of as memory_usage_of};
 pub use meta::MetaStore;
 pub use oauth::{
     ConsentRequest, NewConsentRequest, NewOauthClient, NewOauthCode, OauthClient, OauthCode,

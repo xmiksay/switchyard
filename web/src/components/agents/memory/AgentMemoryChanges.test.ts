@@ -62,14 +62,20 @@ describe("AgentMemoryChanges", () => {
     expect(w.emitted("acknowledged")).toHaveLength(1);
   });
 
-  it("acknowledges all: every unread change up to the newest one, not only this page's", async () => {
-    const { w, changes } = await mountChanges(true, [change(3)]);
-    changes.mockResolvedValueOnce(page([change(42)]));
+  it("acknowledges all: every unread change up to the newest one listed, not one logged since", async () => {
+    const { w, changes } = await mountChanges(true, [change(9, { acknowledged: { by: "u", at: "2026-01-11T08:00:00Z" } }), change(7), change(3)]);
+    expect(changes).toHaveBeenCalledTimes(1);
     const ack = vi.spyOn(agentMemoryApi, "ack").mockResolvedValue({ acknowledged: 5 });
     await button(w, "acknowledge all").trigger("click");
     await flushPromises();
-    expect(changes).toHaveBeenCalledWith("rev", { unread: "true", limit: "1" });
-    expect(ack).toHaveBeenCalledWith("rev", { through_id: 42 });
+    // No read at click time: the anchor is what the list showed.
+    expect(changes).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledWith("rev", { through_id: 7 });
+  });
+
+  it("offers no acknowledge all without an unread change listed", async () => {
+    const { w } = await mountChanges(true, [change(4, { acknowledged: { by: "u", at: "2026-01-11T08:00:00Z" } })]);
+    expect(button(w, "acknowledge all").attributes("disabled")).toBeDefined();
   });
 
   it("opens a change's before/after diff", async () => {

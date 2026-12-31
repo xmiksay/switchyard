@@ -2,9 +2,11 @@
 // An agent's memory changes (#65) under the list contract (#64): search over file and briefs, the
 // `kind` and `unread` facets and the server's paging, in the URL under `mem_` (the agent page's
 // own query). A row opens its before/after diff below the table. A writer acknowledges what they
-// reviewed — the selected rows, or every unread change up to the newest one (`through_id`); an
-// acknowledgement is global, not per person, and records who and when.
-import { ref } from "vue";
+// reviewed — the selected rows, or every unread change up to the newest unread one listed
+// (`through_id`: the log is newest first, so on the first page that is every unread change as the
+// list was read — never one logged after it, which nobody has seen); an acknowledgement is global,
+// not per person, and records who and when.
+import { computed, ref } from "vue";
 import { agentMemoryApi, errorMessages } from "@/api";
 import type { MemoryChangeView } from "@/api";
 import { useSessionStore } from "@/stores/session";
@@ -68,12 +70,12 @@ async function ack(body: () => Promise<{ ids: number[] } | { through_id: number 
 }
 
 const ackSelected = () => ack(async () => ({ ids: [...selected.value] }));
-// Every unread change up to the newest one now — not only this page's.
-const ackAll = () =>
-  ack(async () => {
-    const newest = await agentMemoryApi.changes(props.slug, { unread: "true", limit: "1" });
-    return newest.items[0] ? { through_id: newest.items[0].id } : null;
-  });
+// The newest unread change the person has seen: the loaded rows' highest unread id, fixed when the
+// list loads — not read again on click, which would take in a change logged since.
+const newestSeen = computed(() =>
+  rows.value.reduce<number | null>((max, r) => (r.acknowledged || (max !== null && max >= r.id) ? max : r.id), null),
+);
+const ackAll = () => ack(async () => (newestSeen.value === null ? null : { through_id: newestSeen.value }));
 </script>
 
 <template>
@@ -87,7 +89,13 @@ const ackAll = () =>
         <button type="button" :class="primaryButtonClass" :disabled="busy || selected.size === 0" @click="ackSelected">
           acknowledge selected ({{ selected.size }})
         </button>
-        <button type="button" :class="ghostButtonClass" :disabled="busy" @click="ackAll">acknowledge all unread</button>
+        <button
+          type="button"
+          :class="ghostButtonClass"
+          :disabled="busy || newestSeen === null"
+          title="every unread change up to the newest one listed, older pages included"
+          @click="ackAll"
+        >acknowledge all unread</button>
       </div>
       <DataTable :columns="columns" :rows="rows" :row-key="(r) => String(r.id)" :row-class="(r) => (r.id === opened ? 'bg-surface-raised' : '')">
         <template #cell-select="{ row }">

@@ -158,17 +158,25 @@ describe("NavSidebar's errors badges", () => {
 describe("NavSidebar's memory badge", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("shows the unread memory changes on the agents row, beside its errors badge, linked to the Memory page", async () => {
+  it("shows the unread memory changes and conflicts on the agents row, beside its errors badge, linked to the Memory page", async () => {
     const unread: MemoryUnread = { total: 3, conflicts: 1, agents: [{ slug: "rev", scope: "space", unread: 3, conflicts: 1 }] };
     const w = await mountNav(emptyReport, errorCounts(1, 0, { agent: { state: 1, events: 0 } }), unread);
     const row = w.find("a[href='/agents']").element.parentElement!;
     const links = [...row.querySelectorAll("a[title]")].map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("title")]);
     expect(links).toEqual([
-      ["/memory", "3", "3 unread memory changes"],
+      ["/memory", "4", "3 unread memory changes, 1 conflict"],
       ["/errors/state?target=agent", "1", "1 broken, 0 failed"],
     ]);
     // A badge is a sibling of the section's own link.
     expect(w.find("a[href='/agents']").text()).toBe("agents");
+  });
+
+  it("stays for a conflict whose change is acknowledged", async () => {
+    const unread: MemoryUnread = { total: 0, conflicts: 1, agents: [{ slug: "rev", scope: "space", unread: 0, conflicts: 1 }] };
+    const w = await mountNav(emptyReport, errorCounts(), unread);
+    const badge = w.find("a[href='/agents']").element.parentElement!.querySelector("a[href='/memory']");
+    expect(badge?.textContent).toBe("1");
+    expect(badge?.getAttribute("title")).toBe("0 unread memory changes, 1 conflict");
   });
 
   it("hides at zero, while the Memory page stays reachable", async () => {

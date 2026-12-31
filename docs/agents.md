@@ -303,10 +303,13 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
 - **Limity v definici** (`memory: {max_files, max_bytes}`, výchozí 10 souborů a 128 KiB celkem,
   strop 100 a 1 MiB; `max_files: 0` = paměť vypnutá). Pole chybí-li, neserializuje se, takže
   hashe starších verzí platí. Zápis, který by limit **zvětšil** nad mez, se odmítne
-  (`too_many_files`, `too_large`); zmenšovat jde vždy. **Výjimka: sloučení při kolizi** limity
-  bajtů (`max_bytes` i strop souboru) nekontroluje — odmítnutím by se zápis runu ztratil bez
-  záznamu konfliktu; další zápis pak paměť musí zase zmenšit (runner soubor větší než `max_bytes`
-  lokálně odmítá `too_large`, dokud ho agent nezkrátí).
+  (`too_many_files`, `too_large`); zmenšovat jde vždy. **Výjimka: sloučení při kolizi**
+  nekontroluje `max_bytes` — odmítnutím by se zápis runu ztratil bez záznamu konfliktu; další
+  zápis pak paměť musí zase zmenšit (runner soubor větší než `max_bytes` lokálně odmítá
+  `too_large`, dokud ho agent nezkrátí). Strop souboru (1 MiB) platí i pro sloučení, jinak by se
+  opakované zastaralé zápisy vnořovaly bez meze: sloučení nad ním si nechá **jen příchozí
+  stranu**, soubor označí `conflict` a změna má druh `conflict` — nahrazená strana zůstane v jejím
+  `before` v logu.
 - **Klíč = (slug agenta, vrstva)**, bez FK na `agents` (draft nikdy neschváleného agenta nemá
   řádek). Smazání agenta (`AFTER DELETE` trigger `tg_agents_forget_memory`, m0031) smaže jeho
   živou paměť i log; agent znovu vytvořený pod týmž slugem začíná prázdný. Živý zápis si pod
@@ -319,11 +322,18 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
   obsah jako osobní script state, ne metadata). Token omezený na endpointy, space token, trigger
   a run token nikdy. Co volající nesmí číst, je `404`; co čte, ale nesmí měnit, `403`. Vrstvu
   draftu (`?layer=`) čte její autor a `admin` podle vlastního pravidla
-  (`authz::can_read_memory_layer`), bez ohledu na claimy k agentovi.
+  (`authz::can_read_memory_layer`), bez ohledu na claimy k agentovi — ale jen vrstvu, kterou
+  runtime pro tohoto agenta skutečně vede: pending verzi **agenta samého**, nebo verzi, jejíž
+  draft run do paměti agenta už zapsal (draft skriptu, který agenta volá;
+  `MemoryStore::holds_layer`). Jiná pending verze je `404` — jinak by pod jménem libovolného
+  draftu prosvítala živá paměť. Živé soubory, které vrstva prosvítá, vidí jen ten, kdo smí číst
+  živou paměť (`can_read_agent_memory`); ostatní vidí jen vlastní soubory vrstvy (přehled, index i
+  soubor mimo vrstvu je pro ně `404`). Draft run sám živou paměť čte dál (jako state).
 - **Zápis agentem platí hned** (bez schvalování), každá změna jde do logu
   (`agent_memory_changes`) a je **nepřečtená**, dokud ji člověk s `write` nepotvrdí — jednou pro
   všechny, ukládá se kdo a kdy. Úprava či smazání člověkem je normální změna, uložená rovnou jako
-  potvrzená jím (přečetl ji tím, že ji napsal). Potvrzené řádky maže retence
+  **potvrzená jím** (`log_change`; záměrné rozhodnutí: pisatel svou změnu viděl tím, že ji
+  napsal). Ostatní držitelé `write` ji tak nemají mezi nepřečtenými, ale v logu změn ji vidí. Potvrzené řádky maže retence
   (`SY_RETENTION_DAYS`), nepřečtené zůstávají (nepřečtené jsou záměrně trvalé, dokud je člověk
   nepotvrdí); po nich i náhrobky živých souborů smazaných před tou dobou, které žádná nepřečtená
   změna nejmenuje (obnovený soubor pak začíná znovu verzí 1).
@@ -346,16 +356,19 @@ agenta**, uložená na serveru (workspace je dočasný, runnerů i k8s Jobů je 
   slučování opakovaných zápisů a závěrečný sweep) — **kromě souboru označeného `conflict`:** tam
   je čistý jen zápis s base = aktuální verze (runner sloučení zapsal zpět, agent markery viděl);
   zastaralá base se sloučí znovu, i od téhož runu, takže tělo druhé strany se nikdy neztratí.
-  Příznak `conflict` zruší uložení nebo smazání člověkem a čistý zápis agenta (base = aktuální)
-  bez řádku `<<<<<<< stored`. Index ukazuje H1
-  poslední uložené verze s příznakem konfliktu; Errors sekce má položku `agent_memory`
-  (`memory_conflict`, jedna na soubor, na odznaku agenta), dokud konflikt trvá.
+  Příznak `conflict` zruší uložení nebo smazání člověkem — **uložení i beze změny obsahu** (soubor
+  ponechaný po zastaralém smazání markery nemá, nebylo by co upravit; zaloguje se `update`) — a
+  čistý zápis agenta (base = aktuální) bez řádku `<<<<<<< stored`. Index ukazuje H1
+  poslední uložené verze s příznakem konfliktu (s markery „merge markers inside“, bez nich
+  „changed concurrently, no markers“); Errors sekce má položku `agent_memory`
+  (`memory_conflict`, jedna na soubor, na odznaku agenta, zpráva podle toho, zda soubor markery
+  má), dokud konflikt trvá.
 - **Člověk nikdy neslučuje:** zastaralá `base_version` je `409 {error: "memory_conflict",
   current_version}` a nic se nezmění.
 - **Draft/test runy mají vlastní vrstvu** (jako state): draft run čte živé soubory skrz vrstvu
   své verze (`plan.draft.layer`; agent volaný z draftu skriptu používá vrstvu té verze skriptu),
   řádek vrstvy vyhrává, náhrobek ve vrstvě živý soubor skryje, a píše jen do vrstvy. Změny vrstvy
-  nejsou nikdy nepřečtené. Vrstva zaniká s každým rozhodnutím o draftu (approve, reject, discard,
+  nejsou nikdy nepřečtené (ani ve filtru `unread=true` logu změn). Vrstva zaniká s každým rozhodnutím o draftu (approve, reject, discard,
   withdraw), s převzetím draftu jiným autorem a se smazáním autora
   (`store::state_layers::drop_layers`); zápis do zaniklé vrstvy se odmítne `layer_gone`. Vrstvu
   čte jen autor draftu a `admin`; ručně se nepíše. Osobní agent vrstvu nemá.
@@ -422,6 +435,10 @@ Runner (`agent::runtime::claude_memory`, `exec::local_memory`, fáze B):
 - **Ztracený ack** (runner se mezitím připojoval znovu): synchronizace bez odpovědi do 10 s jde
   znovu beze změny, se svým `seq`; server na `seq`, na který už odpověděl, pošle tutéž odpověď
   a nic znovu neuloží.
+- **`internal` se opakuje:** server zápis nemohl uložit (přechodná chyba), synchronizace tedy
+  zůstane v letu s **novým** `seq` (na starý by server zopakoval odmítnutí) a jde znovu po 10 s,
+  nejvýš 3× (`sync::INTERNAL_RETRIES`); pak se odmítne jako ostatní důvody. Ostatní důvody
+  (`gone`, `layer_gone`, limity, `bad_h1`, …) jsou konečné, dokud se soubor nezmění.
 - **Odmítnutí** se připíše do `.claude/memory/.refused` (`<soubor>.md: <důvod> (<zpráva>)`, nejvýš
   100 posledních řádků; instrukce agentovi říká, ať ho po zápisu zkontroluje) a do stderr runu
   jako jeden maskovaný řádek `memory: refused <soubor>.md: <důvod>`. Odmítnutý stav se znovu
@@ -429,7 +446,9 @@ Runner (`agent::runtime::claude_memory`, `exec::local_memory`, fáze B):
 - **Konec runu:** po skončení procesu průchody a čekání na acky (soubor změněný během letu jde
   po svém acku) nejvýš 15 s, nikdy za deadline leasu — teprve pak `finish`, takže každý rámec
   `memory` jde před ním. Co dorazí po konci leasu (cancel,
-  watchdog, ztracený runner), server zahodí.
+  watchdog, ztracený runner), server zahodí. **Poslední změna, kterou deadline leasu zastihne
+  v závěrečném průchodu ještě neodeslanou nebo bez acku, se neuloží** — závěrečný průchod se za
+  deadline neprodlužuje.
 - Daemon i k8s Job (`switchyard-runner job`) jdou stejnou cestou (`runner::daemon::jobs`).
 
 ## Skills

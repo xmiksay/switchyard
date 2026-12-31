@@ -5,7 +5,9 @@
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, Statement, TransactionTrait};
 
-use crate::model::{MemoryFile, MemoryUsage, MemoryView};
+use uuid::Uuid;
+
+use crate::model::{MemoryFile, MemoryUsage, MemoryView, Slug};
 
 use super::memory_sql::{effective_all, effective_one, file_from_row, view_values};
 use super::state_layers::draft_alive;
@@ -81,14 +83,28 @@ impl MemoryStore {
         }
     }
 
-    /// How many files and bytes the view holds.
-    pub async fn usage(&self, view: &MemoryView) -> Result<MemoryUsage, StoreError> {
-        Ok(usage_of(&self.list(view, false).await?, None))
+    /// Whether draft layer `layer` holds any file of `agent` — the runtime used it as that
+    /// agent's layer (a draft run reaching the agent wrote there).
+    pub async fn holds_layer(&self, agent: &Slug, layer: Uuid) -> Result<bool, StoreError> {
+        let ctx = "memory::holds_layer";
+        let row = self
+            .db
+            .query_one(stmt(
+                "SELECT EXISTS (SELECT 1 FROM agent_memory_files \
+                 WHERE agent_slug = $1 AND layer = $2) AS held",
+                vec![agent.as_str().into(), layer.into()],
+            ))
+            .await
+            .map_err(db_err(ctx))?;
+        match row {
+            Some(r) => r.try_get("", "held").map_err(db_err(ctx)),
+            None => Ok(false),
+        }
     }
 }
 
 /// The files and bytes of `files` without tombstones, `except` one file.
-pub(super) fn usage_of(files: &[MemoryFile], except: Option<&str>) -> MemoryUsage {
+pub fn usage_of(files: &[MemoryFile], except: Option<&str>) -> MemoryUsage {
     files
         .iter()
         .filter(|f| !f.deleted() && Some(f.file.as_str()) != except)

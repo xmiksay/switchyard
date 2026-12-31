@@ -13,7 +13,10 @@
 //!
 //! Reading takes `admin`, `agent.<slug>.read` or `.write` (a personal agent: its owner);
 //! writing and acknowledging `admin` or `agent.<slug>.write` (`authz::can_read_agent_memory`,
-//! `can_write_agent_memory`); a draft layer is its author's and `admin`'s, and read-only. A
+//! `can_write_agent_memory`); a draft layer is its author's and `admin`'s, and read-only — only
+//! the agent's own pending version or one whose draft runs wrote into its memory (else `404`),
+//! and the live files under it only for whoever may read the live memory (else the layer's own
+//! files alone). A
 //! person's write never merges: a stale `base_version` is `409 {error: "memory_conflict",
 //! current_version}`; a refused file `422 {error: <reason>, message}`. It is masked against the
 //! agent's scope variables, clears the file's conflict flag and is logged read by its writer.
@@ -28,6 +31,7 @@ use uuid::Uuid;
 use crate::authz;
 use crate::model::{MemoryAuthor, MemoryEdit, MemoryWrite, MemoryWriteOutcome, index_of};
 use crate::server::state::AppState;
+use crate::store::memory_usage_of;
 
 use super::agent_memory_views::{
     FileView, MemoryApiError, MemoryOverview, Resolved, UnreadAgent, UnreadView, UsageView, resolve,
@@ -83,18 +87,24 @@ pub(crate) async fn overview_as(
     layer: Option<Uuid>,
 ) -> Result<MemoryOverview, ApiError> {
     let r = resolve(state, caller, slug, layer).await?;
-    let (index, files) = overview_files(state, &r.view)
+    let mut files = state
+        .stores()
+        .memory()
+        .list(&r.view, false)
         .await
         .map_err(ApiError::from_store)?;
+    files.retain(|f| r.shows(f));
+    let index = index_of(&files);
     let unread = state
         .stores()
         .memory()
         .unread_count(&r.view)
         .await
         .map_err(ApiError::from_store)?;
+    let usage = memory_usage_of(&files, None);
     let usage = UsageView {
-        files: files.len() as u64,
-        bytes: files.iter().map(|f| f.bytes).sum(),
+        files: usage.files,
+        bytes: usage.bytes,
     };
     Ok(MemoryOverview {
         agent: r.view.agent.as_str().to_owned(),
@@ -128,7 +138,7 @@ async fn read_file(state: &AppState, r: &Resolved, file: &str) -> Result<FileVie
         .get(&r.view, file)
         .await
         .map_err(ApiError::from_store)?
-        .filter(|f| !f.deleted())
+        .filter(|f| !f.deleted() && r.shows(f))
         .ok_or_else(|| file_missing(file))?;
     Ok(FileView::new(f, true))
 }

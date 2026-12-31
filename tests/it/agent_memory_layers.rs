@@ -132,9 +132,14 @@ async fn a_layer_overlays_the_live_files_and_leaves_them_untouched() -> Result<(
         .map(|f| (f.file, f.version))
         .collect();
     assert_eq!(live_files, [("a".to_owned(), 1), ("b".to_owned(), 1)]);
-    assert_eq!(store.changes(&layer).await?.len(), 3);
     assert_eq!(
-        store.changes(&v).await?.len(),
+        crate::memory_support::changes(&h.stores, &layer)
+            .await?
+            .len(),
+        3
+    );
+    assert_eq!(
+        crate::memory_support::changes(&h.stores, &v).await?.len(),
         2,
         "the live log holds no layer change"
     );

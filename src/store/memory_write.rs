@@ -14,9 +14,13 @@
 //! the merge back, so the agent saw the markers) is clean, and it clears the flag once the markers
 //! are gone; a stale one merges again.
 //! A person's write never merges: a stale version is [`MemoryWriteOutcome::Stale`] and changes
-//! nothing; their save or delete clears the flag, and their change is logged read by them.
-//! A merge is exempt from the byte limits (`max_bytes`, the per-file cap): refusing it would lose
-//! the run's write with no conflict recorded; the next write must shrink the memory again.
+//! nothing; their save (even of unchanged content: a stale delete's flag has no markers to edit
+//! away) or delete clears the flag, and their change is logged read by them.
+//! A merge is exempt from `max_bytes`: refusing it would lose the run's write with no conflict
+//! recorded; the next write must shrink the memory again. It still never passes the per-file cap
+//! (`MAX_MEMORY_BYTES`), or repeated stale puts would nest without bound: a merge past it keeps
+//! only the incoming side, flagged `conflict` and logged a `conflict` change whose `before` holds
+//! the replaced side.
 
 use sea_orm::{ConnectionTrait, TransactionTrait};
 
@@ -117,9 +121,8 @@ impl MemoryStore {
             if was.is_none() && others.files + 1 > u64::from(limits.max_files) {
                 return refused(MemoryRefusal::TooManyFiles);
             }
-            let over = (new_total > limits.max_bytes && new_total > old_total)
-                || content.len() as u64 > memory::MAX_MEMORY_BYTES;
-            if over && !decision.merged {
+            let over_total = new_total > limits.max_bytes && new_total > old_total;
+            if (over_total && !decision.merged) || content.len() as u64 > memory::MAX_MEMORY_BYTES {
                 return refused(MemoryRefusal::TooLarge);
             }
             if !parsed_ok {
@@ -259,7 +262,9 @@ fn decide(
         })),
         (Some(new), Some(c)) => {
             let stored = c.content.as_deref().unwrap_or_default();
-            if stored == new {
+            // A person's save of a flagged file resolves it, even unchanged: a stale delete
+            // flags the file with no markers to edit away.
+            if stored == new && !(person && c.conflict) {
                 return Ok(None);
             }
             if clean {
@@ -277,6 +282,16 @@ fn decide(
                 MemoryAuthor::User(u) => u,
             };
             let merged = memory::merge(stored, new, run);
+            if merged.len() as u64 > memory::MAX_MEMORY_BYTES {
+                // Both sides do not fit one file: the incoming one is kept, flagged; the stored
+                // one stays in the change log's `before`.
+                return Ok(Some(Decision {
+                    kind: MemoryChangeKind::Conflict,
+                    content: Some(new.to_owned()),
+                    conflict: true,
+                    merged: true,
+                }));
+            }
             let markers = merged != new;
             Ok(Some(Decision {
                 kind: if markers {

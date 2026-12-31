@@ -17,8 +17,10 @@ export const useMemoryUnreadStore = defineStore("memoryUnread", () => {
     unread: unread.data,
     loading: unread.loading,
     error: unread.error,
-    /** The nav badge: unread changes across the agents whose memory the caller may write. */
+    /** The nav badge's first half: unread changes across the agents whose memory the caller may write. */
     total: computed(() => unread.data.value.total),
+    /** Files merged from concurrent runs, until resolved (acknowledging their change keeps them). */
+    conflicts: computed(() => unread.data.value.conflicts),
     fetch: (): Promise<void> => unread.fetch(),
   };
 });

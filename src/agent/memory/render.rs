@@ -17,6 +17,9 @@ pub struct IndexEntry {
     pub h1: String,
     pub updated_at: DateTime<Utc>,
     pub conflict: bool,
+    /// The flagged file holds merge markers; without them it was kept over a concurrent delete,
+    /// or a merge too large for one file kept only the last write.
+    pub markers: bool,
 }
 
 /// The longest run of backticks in `s`.
@@ -34,10 +37,10 @@ pub fn index(entries: &[IndexEntry]) -> String {
     let lines: Vec<String> = entries
         .iter()
         .map(|e| {
-            let conflict = if e.conflict {
-                ", CONFLICT: merge markers inside"
-            } else {
-                ""
+            let conflict = match (e.conflict, e.markers) {
+                (false, _) => "",
+                (true, true) => ", CONFLICT: merge markers inside",
+                (true, false) => ", CONFLICT: changed concurrently, no markers; check it",
             };
             format!(
                 "- {}.md — {}  (changed {}{conflict})",
@@ -96,6 +99,7 @@ mod tests {
             h1: h1.into(),
             updated_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap_or_default(),
             conflict,
+            markers: conflict,
         }
     }
 
@@ -111,6 +115,11 @@ mod tests {
             text.contains("- deploy.md — Run migrations first  (changed 2023-11-14 22:13 UTC)")
         );
         assert!(text.contains(", CONFLICT: merge markers inside)"));
+        let plain = index(&[IndexEntry {
+            markers: false,
+            ..entry("kept", "Kept over a delete", true)
+        }]);
+        assert!(plain.contains(", CONFLICT: changed concurrently, no markers; check it)"));
         // The `@path` brief is inside the fence, never at a line's start outside it.
         let fenced = text.split("````").nth(1).unwrap_or_default();
         assert!(fenced.contains("@~/.ssh/id_rsa"));

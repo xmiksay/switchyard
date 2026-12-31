@@ -9,7 +9,8 @@ use uuid::Uuid;
 use switchyard::agent::AgentSpec;
 use switchyard::agent::memory::MemoryLimits;
 use switchyard::model::{
-    MemoryAuthor, MemoryEdit, MemoryView, MemoryWrite, MemoryWriteOutcome, Scope,
+    MemoryAuthor, MemoryChange, MemoryChangeQuery, MemoryEdit, MemoryView, MemoryWrite,
+    MemoryWriteOutcome, Scope,
 };
 use switchyard::store::Stores;
 
@@ -136,4 +137,18 @@ pub async fn pending_version(conn: &DatabaseConnection, kind: &str, slug: &str) 
         .await?
         .with_context(|| format!("no pending {kind} {slug}"))?;
     Ok(row.try_get("", "id")?)
+}
+
+/// Every change of `view`'s log, newest first, through the paged query the API uses.
+pub async fn changes(stores: &Stores, view: &MemoryView) -> Result<Vec<MemoryChange>> {
+    let q = MemoryChangeQuery {
+        kinds: Default::default(),
+        unread: None,
+        terms: Vec::new(),
+        by_file: false,
+        ascending: false,
+        offset: 0,
+        limit: 10_000,
+    };
+    Ok(stores.memory().changes_page(view, &q).await?.0)
 }

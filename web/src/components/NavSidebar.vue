@@ -4,7 +4,9 @@
 // refresh like every cached list: on each write and when the tab comes back. A section's errors
 // badge is a link of its own to the filtered Errors page, laid over its row rather than inside
 // the row's link (an `<a>` cannot hold another), so the label still opens the section. The agents
-// row also carries the unread memory changes (#65) — a badge of its own, linking to the Memory page.
+// row also carries its memories to review (#65): unread changes plus merged files (conflicts, which
+// stay after their change is acknowledged) — a badge of its own, linking to the Memory page.
+import { computed } from "vue";
 import type { ErrorBadgeKind } from "@/api";
 import { useErrorsStore } from "@/stores/errors";
 import { useExpiringStore } from "@/stores/expiring";
@@ -32,6 +34,10 @@ interface NavItem {
   memory?: boolean;
 }
 
+const memoryBadge = computed(() => memory.total + memory.conflicts);
+const memoryTitle = computed(
+  () => `${memory.total} unread memory changes, ${memory.conflicts} conflict${memory.conflicts === 1 ? "" : "s"}`,
+);
 const kindBadge = (item: NavItem): number => (item.errors ? errors.kindBadges[item.errors] : 0);
 
 const groups: { heading: string; items: NavItem[] }[] = [
@@ -122,12 +128,12 @@ const groups: { heading: string; items: NavItem[] }[] = [
         </RouterLink>
         <span v-if="item.memory || item.errors" class="absolute top-1/2 right-2 flex -translate-y-1/2 gap-1">
           <RouterLink
-            v-if="item.memory && memory.total > 0"
+            v-if="item.memory && memoryBadge > 0"
             to="/memory"
             :class="[badgeClass, toneClasses('read'), badgeLinkClass]"
-            :title="`${memory.total} unread memory changes`"
-            :aria-label="`${memory.total} unread memory changes`"
-          >{{ memory.total }}</RouterLink>
+            :title="memoryTitle"
+            :aria-label="memoryTitle"
+          >{{ memoryBadge }}</RouterLink>
           <RouterLink
             v-if="item.errors && kindBadge(item) > 0"
             :to="badgeLink(item.errors, errors.counts.kinds[item.errors])"

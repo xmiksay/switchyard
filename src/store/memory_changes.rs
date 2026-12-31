@@ -69,20 +69,6 @@ fn view_values(v: &MemoryView) -> Vec<sea_orm::Value> {
 }
 
 impl MemoryStore {
-    /// Every change of the view's log (the live one, or a draft layer's), newest first, without
-    /// the texts.
-    pub async fn changes(&self, view: &MemoryView) -> Result<Vec<MemoryChange>, StoreError> {
-        let ctx = "memory::changes";
-        let q = stmt(
-            &format!("SELECT {COLS} FROM agent_memory_changes WHERE {OF_VIEW} ORDER BY id DESC"),
-            view_values(view),
-        );
-        let rows = self.read(view, q, ctx).await?;
-        rows.iter()
-            .map(|r| change_from_row(r, false, ctx))
-            .collect()
-    }
-
     /// One page of the view's log as `q` filters, sorts and cuts it, without the texts, and how
     /// many changes match.
     pub async fn changes_page(
@@ -105,9 +91,12 @@ impl MemoryStore {
                 .collect();
             conds.push(format!("kind IN ({})", marks.join(", ")));
         }
+        // One rule with `unread_count`: a draft layer's changes are never unread.
         match q.unread {
-            Some(true) => conds.push("acknowledged_at IS NULL".to_owned()),
-            Some(false) => conds.push("acknowledged_at IS NOT NULL".to_owned()),
+            Some(true) => conds.push("acknowledged_at IS NULL AND layer IS NULL".to_owned()),
+            Some(false) => {
+                conds.push("(acknowledged_at IS NOT NULL OR layer IS NOT NULL)".to_owned())
+            }
             None => {}
         }
         for term in &q.terms {
@@ -298,7 +287,7 @@ impl MemoryStore {
         let rows = self
             .db
             .query_all(stmt(
-                "SELECT agent_slug, file, updated_at FROM agent_memory_files \
+                "SELECT agent_slug, file, updated_at, content FROM agent_memory_files \
                  WHERE conflict AND layer IS NULL AND owner_id IS NOT DISTINCT FROM $1 \
                  ORDER BY agent_slug, file",
                 vec![scope.owner_id().into()],
@@ -308,10 +297,14 @@ impl MemoryStore {
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             let slug: String = r.try_get("", "agent_slug").map_err(db_err(ctx))?;
+            let content: Option<String> = r.try_get("", "content").map_err(db_err(ctx))?;
             out.push(MemoryConflict {
                 agent: parse_slug(&slug)?,
                 file: r.try_get("", "file").map_err(db_err(ctx))?,
                 updated_at: r.try_get("", "updated_at").map_err(db_err(ctx))?,
+                markers: content
+                    .as_deref()
+                    .is_some_and(crate::agent::memory::has_conflict_markers),
             });
         }
         Ok(out)
