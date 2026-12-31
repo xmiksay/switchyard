@@ -150,8 +150,8 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "agent.create",
             "description": "Define an agent: Claude Code on a runner with the endpoints, \
-                skills and runner it names; started over /api/v1/agents/{slug}, by a script's \
-                agent() or listed in an endpoint. scope space: a draft an approver approves in \
+                skills and runner it names; started over /api/v1/agents/{slug} or by a script's \
+                agent() (it is not an endpoint item). scope space: a draft an approver approves in \
                 the UI (the approver reads every prompt). Check it with agent.preview and \
                 agent.test first.",
             "inputSchema": create_schema.clone()
@@ -165,7 +165,7 @@ pub(super) fn descriptors() -> Vec<Value> {
         json!({
             "name": "agent.delete",
             "description": "Delete an agent (a space one: a deletion draft). Refused while a \
-                script or endpoint still uses it.",
+                script's `agents` manifest still names it.",
             "inputSchema": slug_only
         }),
         json!({

@@ -6,9 +6,14 @@ description: How to work with a switchyard server (an MCP tool factory) — defi
 # switchyard
 
 Written for **switchyard {{version}}**; it ships with the server (`GET /skill/switchyard.zip`),
-so re-download it after an upgrade and replace the old copy whole:
-`rm -rf ~/.claude/skills/switchyard && unzip -d ~/.claude/skills/ switchyard.zip`. Where this
-text and the server disagree, the server wins.
+so re-download it after an upgrade and replace the old copy whole (the first `unzip` checks the
+download, so a failed one leaves the old copy in place):
+
+```sh
+unzip -tq switchyard.zip && rm -rf ~/.claude/skills/switchyard && unzip -q -d ~/.claude/skills/ switchyard.zip
+```
+
+Where this text and the server disagree, the server wins.
 
 switchyard turns curated HTTP API calls into MCP tools: a human defines a **service** and its
 **api_calls**, binds the service to an authorization as an **instance**, and **scripts**,

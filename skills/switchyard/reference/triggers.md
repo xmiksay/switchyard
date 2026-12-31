@@ -14,9 +14,10 @@ has no hook or schedule tool**: you write and test the target script, a human wi
   A schedule passes its static `args` object, which must fit the script's params.
 - Nothing reachable from it (its `instances` manifest, nested endpoints, `endpoints` manifest)
   may be a **delegated** instance — a trigger has no user to delegate for.
-- The check runs when a hook is enabled or a schedule saved (`422 {"errors": [...]}` naming the
-  problem), again at every approval (a trigger it breaks gets `problems` and shows as broken),
-  and on every fire (a broken trigger's fire is `refused`, no run).
+- The check runs on every save; it refuses (`422 {"errors": [...]}` naming the problem) only a
+  trigger saved **enabled** — a disabled one saves with its problems. It runs again at every
+  approval (a trigger it breaks gets `problems` and shows as broken) and on every fire (a broken
+  trigger's fire is `refused`, no run).
 - A trigger runs its script as a package: no endpoint and no write ceiling, its own `budgets`.
   Runs record `caller_kind: hook|schedule`, `caller_id` (the trigger), `trigger_event_id`; an
   `endpoint()` child has `channel: script` and `parent_run_id`.
@@ -24,9 +25,10 @@ has no hook or schedule tool**: you write and test the target script, a human wi
 Testing: in `script.test` `event()` is `()`, so only the no-event path runs. Test the event path
 with a real delivery or a **replay** (UI: the hook's page, replay; `POST /api/hooks/{slug}/replay`
 with `{"delivery": <id>}` of a stored delivery or `{"payload": {headers, body}}`; not over
-MCP). A replay is a test run
-of the script — its draft if the caller authored a pending one — with `delivery_id: "replay:…"`;
-verification is skipped.
+MCP). A replay is a test run of the script with `delivery_id: "replay:…"`; verification is
+skipped. While the script has a **pending version**, a replay always runs that draft and only its
+author may replay (anyone else gets `403` until the draft is approved, rejected or discarded);
+otherwise it runs the approved script with the replayer's test-run rights.
 
 ## Hooks
 
@@ -62,7 +64,7 @@ Signing a test delivery for the GitHub-style preset:
 
 ```sh
 sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$secret" | sed 's/^.* //')
-curl -X POST "https://<host>/hooks/<slug>" -H 'content-type: application/json' \
+curl -X POST "https://<host>/hooks/<slug>" -H 'Content-Type: application/json' \
   -H "x-hub-signature-256: sha256=$sig" -H 'x-github-event: issues' \
   -H "x-github-delivery: $(uuidgen)" --data "$body"
 ```
@@ -81,7 +83,10 @@ curl -X POST "https://<host>/hooks/<slug>" -H 'content-type: application/json' \
 | `415` | `{"error":"unsupported_body"}` | the body is not UTF-8 |
 | `503` | `{"error":"too_many_pending"}`, `Retry-After: 60` | `max_pending` deliveries already wait |
 
-Any content type is accepted; a body that is not JSON reaches `event().body` as a string.
+Any content type is accepted, but the body is parsed as JSON **only** when `Content-Type` is
+`application/json` or `*+json`; any other type (`text/plain`, curl's default
+`application/x-www-form-urlencoded`, none) reaches `event().body` as a string, even when it is
+valid JSON. Send `-H 'Content-Type: application/json'` when testing with curl.
 
 ### Dedupe
 

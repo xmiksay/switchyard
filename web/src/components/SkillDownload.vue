@@ -3,7 +3,7 @@
 // learns the version it talks to. A plain link — the route is public, no session or API wrapper.
 import CodeBlock from "@/components/code/CodeBlock.vue";
 
-const INSTALL = "rm -rf ~/.claude/skills/switchyard && unzip -d ~/.claude/skills/ switchyard.zip";
+const INSTALL = "unzip -tq switchyard.zip && rm -rf ~/.claude/skills/switchyard && unzip -q -d ~/.claude/skills/ switchyard.zip";
 </script>
 
 <template>

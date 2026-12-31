@@ -28,7 +28,7 @@ step, the page and the exact values, and ask. Pages are named as the UI's naviga
 - Reading agent memory: `agent.memory.list|get`.
 - Listing instances and authorizations (metadata), variable names.
 
-## Not possible over MCP, and no API to read either
+## Not possible over MCP (UI / session `/api` only)
 
 - **Runners**: no MCP tool lists runners or their labels. Ask which labels exist; `runner.labels:
   []` runs on any runner of the definition's scope.

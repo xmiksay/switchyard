@@ -107,8 +107,9 @@ pub(super) fn text(base_url: &str) -> String {
     format!(
         "{INSTRUCTIONS}\n## The switchyard skill\n\nThe full client guide (model, workflow, Rune \
          reference, hooks, commands and agents, what only a human can do) is a skill of this \
-         server's version: `{}/skill/switchyard.zip` (public; install with \
-         `rm -rf ~/.claude/skills/switchyard && unzip -d ~/.claude/skills/ switchyard.zip`).\n",
+         server's version: `{}/skill/switchyard.zip` (public; install with `unzip -tq \
+         switchyard.zip && rm -rf ~/.claude/skills/switchyard && unzip -q -d ~/.claude/skills/ \
+         switchyard.zip`).\n",
         base_url.trim_end_matches('/')
     )
 }

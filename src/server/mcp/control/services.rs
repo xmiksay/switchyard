@@ -77,8 +77,9 @@ pub(super) fn descriptors() -> Vec<Value> {
         }),
         json!({
             "name": "service.update",
-            "description": "Replace an existing service's definition. Effective immediately for \
-                every api_call on it.",
+            "description": "Replace an existing service's definition. A personal service \
+                changes at once for every api_call on it; a space one becomes a draft until a \
+                human approves it in Changes.",
             "inputSchema": create_schema
         }),
         json!({
