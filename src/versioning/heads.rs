@@ -30,9 +30,12 @@ pub(crate) struct Head {
     pub op: Op,
     /// A pending version of a never-approved object that was withdrawn.
     pub withdrawn: Option<Uuid>,
-    /// The pending version's author as stored when the heads were read (under the drafts lock,
-    /// `VersionStore::lock`), before this proposal names a new one: `update_pending` empties the
-    /// draft state layer when they differ (issue #84).
+    /// The pending version's author as stored when the heads were read, before this proposal
+    /// names a new one: `update_pending` empties the draft state layer when they differ (issue
+    /// #84) and trusts this value. Only heads read in the proposal's transaction after
+    /// `VersionStore::lock` (`draft::propose_in`) may reach `draft_persist`; heads read without
+    /// the lock (`read`, `approve::load_set`) are for display and checks only — a takeover
+    /// committed after them would go unseen and hand the layer on.
     pub stored_author: Option<Uuid>,
 }
 

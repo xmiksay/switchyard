@@ -3,9 +3,9 @@
 //! behind in `state_entries`, and a refused approval leaves it whole.
 
 use crate::api_support;
+use crate::common::db_probe::layer_rows;
 use crate::state_api::{draft_layer, entry};
 use crate::state_api_layers::decide;
-use crate::state_layer_author::layer_rows;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
@@ -80,12 +80,11 @@ async fn withdrawing_a_draft_deletes_its_layer() -> Result<()> {
     h.db.teardown().await
 }
 
-/// An approval refused as invalid (`422`) decides nothing, so the layer keeps its rows: the drop
-/// belongs to the decision's transaction. Here the refusal comes from the set's validation,
-/// before `close` would drop the layer — the rollback after a later failure is the same
-/// transaction's.
+/// An approval refused as invalid (`422`) decides nothing, so the layer keeps its rows. The
+/// refusal here comes from the set's validation, before `close` would drop the layer; this does
+/// not exercise a rollback after `close`.
 #[tokio::test]
-async fn a_refused_approval_keeps_the_layer() -> Result<()> {
+async fn a_refused_approval_leaves_the_layer() -> Result<()> {
     let h = setup().await?;
     let layer = filled_layer(&h, "refused").await?;
     // Saving and approving an endpoint that lists the draft twice pulls the draft into a set

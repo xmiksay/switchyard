@@ -51,7 +51,8 @@ fn split(heads: Heads) -> BTreeMap<Slug, ObjectVersions> {
         .collect()
 }
 
-/// The versions of space object `kind`/`slug`.
+/// The versions of space object `kind`/`slug`. Read without the drafts lock: what this returns
+/// never feeds a proposal's persist (`Head::stored_author`).
 pub async fn object<C: Conn>(
     stores: &Stores<C>,
     kind: ObjectKind,
@@ -62,6 +63,7 @@ pub async fn object<C: Conn>(
 }
 
 /// Every space object of `kind`, by slug — including the ones that exist only as a draft.
+/// Unlocked like [`object`].
 pub async fn objects<C: Conn>(
     stores: &Stores<C>,
     kind: ObjectKind,

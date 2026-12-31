@@ -21,6 +21,7 @@ use crate::model::{ObjectKind, Slug, VersionRecord, VersionStatus};
 use crate::secret::{Aad, Sealed, Secret, SecretBackend};
 
 use super::conn::Conn;
+use super::state_layers::drop_layers;
 use super::{StoreError, db_err, parse_slug};
 
 /// The advisory lock every draft write and decision takes, so the pending set a change is
@@ -37,33 +38,6 @@ pub(super) async fn lock_drafts(db: &impl ConnectionTrait) -> Result<(), StoreEr
     ))
     .await
     .map_err(db_err("version::lock"))?;
-    Ok(())
-}
-
-/// Deletes the draft state layers of versions `ids` — every entry and tombstone draft runs
-/// and people wrote there. Not audited in `state_changes`, which records a person's edit of
-/// one entry; a layer goes as a whole, as it does with its version's decision. The caller has
-/// updated or locked each version row first (`state_layers::layer_alive` on lock order).
-pub(super) async fn drop_layers(
-    db: &impl ConnectionTrait,
-    ids: &[Uuid],
-    ctx: &'static str,
-) -> Result<(), StoreError> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    // One statement for the whole set; `IN` with a placeholder per id (no array binding).
-    let marks: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
-    db.execute(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        format!(
-            "DELETE FROM state_entries WHERE layer IN ({})",
-            marks.join(", ")
-        ),
-        ids.iter().map(|id| (*id).into()),
-    ))
-    .await
-    .map_err(db_err(ctx))?;
     Ok(())
 }
 
@@ -210,10 +184,15 @@ impl<C: Conn> VersionStore<C> {
     /// which waits for every reader and writer of the layer holding it `FOR SHARE`
     /// (`state_layers::layer_alive`) — so what they wrote is committed and deleted here — and
     /// makes every later one wait for this transaction, re-read the new author and be refused.
-    /// `previous` is the author the caller read under the drafts lock (`VersionStore::lock`,
-    /// `versioning::Heads`), under which every author is written. A change to or from `None` (a
-    /// CLI proposal) is a change too; a deleted user's `ON DELETE SET NULL` is not one this sees,
-    /// so the user's deletion drops their layers itself (`state_layers::drop_layers_of_author`).
+    ///
+    /// This trusts `previous`: it must be the author stored on the row as read in this same
+    /// transaction **after** [`VersionStore::lock`] (`versioning::Heads` built under the drafts
+    /// lock, `Head::stored_author`). Every author is written under that lock, so such a read
+    /// cannot be stale; one read before it (or outside the transaction) could miss another
+    /// editor's takeover, see no change and hand that editor's layer on. A change to or from
+    /// `None` (a CLI proposal) is a change too; a deleted user's `ON DELETE SET NULL` is not one
+    /// this sees, so the user's deletion drops their layers itself
+    /// (`state_layers::drop_layers_of_author`).
     pub(crate) async fn update_pending(
         &self,
         rec: &VersionRecord,

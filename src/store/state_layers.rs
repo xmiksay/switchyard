@@ -1,7 +1,8 @@
 //! Draft layers of the state store (issue #81): which pending versions have one, how many keys
 //! each holds, and — for every read and write of one — whether the layer still exists and still
 //! belongs to the author the operation was authorized for (issue #84); the reads of a partition
-//! that go through that check, and a `hash` write's pre-check before its KDF.
+//! that go through that check, a `hash` write's pre-check before its KDF, and the deletion of
+//! whole layers — by a decision, a takeover or the author's deletion (issue #85).
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -13,7 +14,6 @@ use crate::model::{ObjectKind, StateEntry, StateLayer, StatePartition, StateWrit
 
 use super::state::StateStore;
 use super::state_sql::{Guard, LIVE, entry_from_row, stmt, version_of};
-use super::version::drop_layers;
 use super::{StoreError, db_err, parse_slug};
 
 /// Every operation on a draft layer — a draft run's `state_*` and `$SY_STATE` batch, a person's
@@ -55,6 +55,33 @@ pub(super) async fn layer_alive(
     row.map(|_| ()).ok_or(StoreError::DraftLayerGone)
 }
 
+/// Deletes the draft state layers of versions `ids` — every entry and tombstone draft runs
+/// and people wrote there. Not audited in `state_changes`, which records a person's edit of
+/// one entry; a layer goes as a whole, as it does with its version's decision. The caller has
+/// updated or locked each version row first ([`layer_alive`] on lock order).
+pub(super) async fn drop_layers(
+    db: &impl ConnectionTrait,
+    ids: &[Uuid],
+    ctx: &'static str,
+) -> Result<(), StoreError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // One statement for the whole set; `IN` with a placeholder per id (no array binding).
+    let marks: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
+    db.execute(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        format!(
+            "DELETE FROM state_entries WHERE layer IN ({})",
+            marks.join(", ")
+        ),
+        ids.iter().map(|id| (*id).into()),
+    ))
+    .await
+    .map_err(db_err(ctx))?;
+    Ok(())
+}
+
 /// Deletes the draft layers of every pending version `user` authored, in `txn` — called before
 /// the user's row goes, whose `ON DELETE SET NULL` would leave those versions authorless with
 /// the layers still full: a later authorless edit (a CLI proposal) keeps the author `NULL`, so
@@ -62,12 +89,11 @@ pub(super) async fn layer_alive(
 ///
 /// The caller holds the drafts lock (`version::lock_drafts`, taken first as a proposal or a
 /// decision does), so no proposal moves a draft to `user` after the versions are read here. This
-/// locks those
-/// versions (`FOR NO KEY UPDATE`, the lock order of [`layer_alive`]) and only then, in a second
-/// statement, deletes their entries: under READ COMMITTED that statement's snapshot is taken
-/// after the locks are granted, so it sees every entry a draft run holding `FOR SHARE` committed
-/// while this waited. One statement (a locking CTE) would delete from its start snapshot and
-/// leave those entries behind.
+/// locks those versions (`FOR NO KEY UPDATE`, the lock order of [`layer_alive`]) and only then,
+/// in a second statement, deletes their entries: under READ COMMITTED that statement's snapshot
+/// is taken after the locks are granted, so it sees every entry a draft run holding `FOR SHARE`
+/// committed while this waited. One statement (a locking CTE) would delete from its start
+/// snapshot and leave those entries behind.
 pub(super) async fn drop_layers_of_author(
     txn: &DatabaseTransaction,
     user: Uuid,
@@ -179,24 +205,27 @@ impl StateStore {
         let lost = |(version, live)| {
             (!guard.allows(version, live)).then_some(StateWriteOutcome::VersionMismatch)
         };
-        if part.layer.is_none() {
-            if !expect {
-                return Ok(None);
+        if let Some(layer) = part.layer {
+            // Unlocked, like the `cas` check below: a dead layer is refused without paying for
+            // argon2. Only a short-circuit — the layer may die right after; the write's
+            // [`layer_alive`] under its locks stays authoritative.
+            let alive = self
+                .db
+                .query_one(stmt(
+                    "SELECT 1 AS one FROM versions \
+                     WHERE id = $1 AND status = 'pending' AND author_id IS NOT DISTINCT FROM $2",
+                    vec![layer.version.into(), layer.author.into()],
+                ))
+                .await
+                .map_err(db_err(ctx))?;
+            if alive.is_none() {
+                return Err(StoreError::DraftLayerGone);
             }
-            return Ok(lost(version_of(&self.db, part, namespace, key).await?));
         }
-        // A short transaction of its own, before the KDF: a dead layer is refused without paying
-        // for argon2. Deliberately a trade-off, not a guarantee — the write's re-check under its
-        // locks stays authoritative.
-        let txn = self.db.begin().await.map_err(db_err(ctx))?;
-        layer_alive(&txn, part, ctx).await?;
-        let outcome = if expect {
-            lost(version_of(&txn, part, namespace, key).await?)
-        } else {
-            None
-        };
-        txn.commit().await.map_err(db_err(ctx))?;
-        Ok(outcome)
+        if !expect {
+            return Ok(None);
+        }
+        Ok(lost(version_of(&self.db, part, namespace, key).await?))
     }
 
     /// Every draft layer that holds a row, with its live keys (a layer of tombstones only: `0`).

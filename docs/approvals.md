@@ -150,7 +150,7 @@ Implementace schvalování a verzí (roadmap Fáze 2c, cílený návrh nad kóde
   uživatele smaže vrstvy jeho draftů (drafty zůstanou bez autora, `drop_layers_of_author`), jinak
   by je zdědil další návrh bez autora (CLI), který změnu autora nevidí; bere nejdřív zámek
   draftů jako návrh, pak zamkne řádky verzí a položky maže až dalším příkazem (jeho snímek vidí
-  i zápis, na který čekal). Co zůstalo z doby před #85, smaže migrace m0026. Pořadí zámků:
+  i zápis, na který čekal). Co zůstalo z doby před #85, smaže migrace m0026: vrstvy rozhodnutých verzí a vrstvy verzí bez autora, do kterých zapsal draft běh (`runs.state_layer`; draft běží jen autorovi, takže verze bez autora z CLI — `make seed`, `import --space`, plugin — vlastní draft běh nemá a její vrstva zůstane). Vrstva smazaného autora psaná jen přes `/api/state` nebo s běhy smazanými retencí zůstane do rozhodnutí o draftu. Pořadí zámků:
   řádek verze, pak (zápis) advisory zámek prostoru, pak položky; převzetí i rozhodnutí zamknou
   řádek verze (`UPDATE`) před smazáním položek a advisory zámek stavu neberou — cyklus nevznikne
   a zápis čekající na dlouhý návrh nedrží zámek prostoru.

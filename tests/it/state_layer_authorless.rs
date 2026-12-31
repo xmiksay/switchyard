@@ -4,9 +4,8 @@
 //! refused, and a command's `state.read` (`StateStore::get_many`) is one snapshot of its keys.
 
 use crate::common;
-use crate::oauth_family_lock::until_blocked;
+use crate::common::db_probe::{layer_rows, until_blocked};
 use crate::state_layer::{pending_layer, space_script};
-use crate::state_layer_author::layer_rows;
 
 use anyhow::{Context, Result, anyhow};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
@@ -273,7 +272,8 @@ async fn deleting_the_author_drops_an_entry_committed_while_it_waited() -> Resul
 }
 
 /// m0026 deletes what decided drafts and deleted authors left before #85 — the layers of
-/// versions no longer pending or without an author — and keeps a live draft's layer.
+/// versions no longer pending, and of authorless ones a draft run wrote to — and keeps a live
+/// draft's layer and a CLI proposal's (authorless, never run as a draft), which an admin edits.
 #[tokio::test]
 async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
     let db = ScratchDb::create().await?;
@@ -286,6 +286,8 @@ async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
     let decided = pending_layer(&stores, a, "decided").await?;
     let orphan = pending_layer(&stores, a, "orphaned").await?;
     let live = pending_layer(&stores, a, "live").await?;
+    repropose(&stores, None, "seeded", "1").await?;
+    let seeded = version_of(&stores, "seeded").await?;
     let set = versioning::load_set(&stores, decided)
         .await?
         .context("open set")?;
@@ -300,7 +302,19 @@ async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
             [orphan.into()],
         ))
         .await?;
-    for layer in [decided, orphan, live] {
+    // ... and the draft run that wrote to it: only an author's draft can have had one.
+    db.conn
+        .execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO runs (scope_kind, tool_name, target_kind, target_slug, caller_kind, \
+             caller_id, request_id, execution_start, definition_snapshot, definition_digest, \
+             input_redacted, status, channel, deadline_at, finished_at, draft, state_layer) \
+             VALUES ('space', 'orphaned', 'script', 'orphaned', 'session', 'x', 'r', now(), \
+             '{}', 'd', '{}', 'succeeded', 'test', now(), now(), true, $1)",
+            [orphan.into()],
+        ))
+        .await?;
+    for layer in [decided, orphan, live, seeded] {
         insert_entry(&db.conn, layer, "left").await?;
     }
 
@@ -312,5 +326,21 @@ async fn m0026_deletes_orphaned_layers_and_keeps_live_ones() -> Result<()> {
         "an authorless layer"
     );
     assert_eq!(layer_rows(&db.conn, live).await?, 1, "a live layer");
+    assert_eq!(
+        layer_rows(&db.conn, seeded).await?,
+        1,
+        "a CLI proposal's layer"
+    );
     db.teardown().await
+}
+
+/// The id of the pending version of the space script `slug`.
+async fn version_of(stores: &Stores, slug: &str) -> Result<Uuid> {
+    versioning::change_sets(stores)
+        .await?
+        .into_iter()
+        .flat_map(|s| s.entries)
+        .find(|e| e.pending.slug.as_str() == slug)
+        .map(|e| e.pending.id)
+        .context("no pending version")
 }

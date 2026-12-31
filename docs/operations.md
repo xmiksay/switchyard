@@ -314,3 +314,13 @@ předložení použitého kódu zneplatní tokeny, které z něj vznikly.
 `schedule_firings` a `hook_deliveries`**: po dobu stavby indexu jsou zápisy do té tabulky
 zablokované. Na malé databázi je to okamžik; na velké tabulce `runs` počítej s krátkou pauzou
 zápisů běhů během upgradu (spouštěj ho mimo špičku, nebo předtím promaž staré běhy retencí).
+
+## 15. Upgrade na mazání vrstev stavu draftů (#85)
+
+**Migrace m0026 vrstvy stavu draftů uklidí jen jednou**: smaže řádky vrstev verzí, které už
+nečekají, a vrstev verzí bez autora, do kterých zapsal draft běh (smazaný autor). Vrstva draftu
+bez autora z CLI (`make seed`, `import --space`, plugin) zůstane, stejně jako vrstva smazaného
+autora, do které psal jen přes `/api/state` nebo jejíž draft běhy už smazala retence — ta zmizí
+s rozhodnutím o draftu. Během rolling deploye může starý pod do už rozhodnuté vrstvy ještě
+zapisovat, dokud neskončí; takové řádky m0026 nevidí a zůstanou (mrtvé: rozhodnutou vrstvu nic
+nečte).

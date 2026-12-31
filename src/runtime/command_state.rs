@@ -177,4 +177,57 @@ mod tests {
                 .contains("larger")
         );
     }
+
+    /// The `state.read` of a draft command whose layer was taken over or withdrawn before the job
+    /// left is refused `draft_layer_gone`, not a generic `state` error. Tested here rather than
+    /// end to end: the window between the draft plan and this read has no hook a test could
+    /// hold the run in deterministically.
+    #[tokio::test]
+    async fn a_read_from_a_dead_layer_is_draft_layer_gone() -> anyhow::Result<()> {
+        use crate::model::{DraftLayer, Scope};
+        use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+        use uuid::Uuid;
+
+        let Some(db) = crate::store::test_support::ScratchDb::create().await? else {
+            return Ok(());
+        };
+        let author = db.create_user().await?;
+        let version = Uuid::new_v4();
+        db.db
+            .execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "INSERT INTO versions (id, object_id, kind, slug, status, content, hash, \
+                 author_id) VALUES ($1, $2, 'script', 'gate', 'pending', '{}', 'h', $3)",
+                [version.into(), Uuid::new_v4().into(), author.into()],
+            ))
+            .await?;
+        let store = StateStore::new(db.db.clone());
+        let part = |author| StatePartition {
+            scope: Scope::Space,
+            layer: Some(DraftLayer { version, author }),
+        };
+
+        let own = read(&store, part(Some(author)), &decl()).await;
+        assert_eq!(
+            own.map(|r| r.versions["ci/last"]),
+            Ok(0),
+            "the author's own"
+        );
+        let taken = read(&store, part(Some(Uuid::new_v4())), &decl()).await;
+        assert_eq!(taken.unwrap_err().0, DRAFT_LAYER_GONE, "another author's");
+        db.db
+            .execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "DELETE FROM versions WHERE id = $1",
+                [version.into()],
+            ))
+            .await?;
+        let withdrawn = read(&store, part(Some(author)), &decl()).await;
+        assert_eq!(
+            withdrawn.unwrap_err().0,
+            DRAFT_LAYER_GONE,
+            "a withdrawn draft"
+        );
+        db.teardown().await
+    }
 }

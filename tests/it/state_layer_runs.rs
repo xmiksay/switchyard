@@ -5,9 +5,10 @@
 //! new author now uses.
 
 use crate::api_support;
+use crate::common::db_probe::layer_rows;
 use crate::fixture::{Fixture, harness::slug};
 use crate::script::support::{plan_with_script, run_with_state, script_def};
-use crate::state_layer_author::{draft_run, edit_stash, layer_rows, stash_world};
+use crate::state_layer_author::{draft_run, edit_stash, stash_world};
 
 use anyhow::{Result, anyhow};
 use serde_json::json;

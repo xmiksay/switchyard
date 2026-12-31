@@ -172,6 +172,7 @@ mod tests {
 }
 
 // Shared with the crate's own unit tests (`store::test_support`).
+pub mod db_probe;
 #[path = "../../../src/store/test_support/scratch.rs"]
 pub mod scratch;
 #[path = "../../../src/store/test_support/scratch_owner.rs"]

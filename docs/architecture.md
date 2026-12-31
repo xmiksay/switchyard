@@ -321,15 +321,19 @@ write, `apply_batch`) first runs `state_layers::layer_alive`: `FOR SHARE` on the
 still `pending` and still that author, else `StoreError::DraftLayerGone` — a script sees
 `draft_layer_gone`, a draft command's `$SY_STATE` fails `draft_layer_gone` and writes nothing,
 `/api/state` answers `404`. A `hash` write checks it (and a `cas` its guard) before the KDF too
-(`StateStore::before_hashing`), so a dead layer costs no argon2. Every decision drops the layer
+(`StateStore::before_hashing`, unlocked — the write's locked check stays authoritative), so a
+dead layer costs no argon2. Every decision drops the layer
 in its transaction (`VersionStore::close` for approve/reject/discard, the `ON DELETE CASCADE` of
 a withdrawn version), and `UserStore::delete` drops the layers of the user's pending versions
 (`state_layers::drop_layers_of_author`) before `ON DELETE SET NULL` makes them authorless —
 under the drafts lock, taken first (`version::lock_drafts`), then the versions' row locks, then
 the delete as a statement of its own, whose snapshot sees an entry committed while it waited.
-m0026 deleted what decided and authorless drafts had left before #85.
+m0026 deleted, once, what decided drafts and deleted authors' drafts had left before #85: the
+layers of versions no longer pending, and of authorless pending ones a draft run wrote to
+(`runs.state_layer`) — a CLI proposal's authorless layer, which an `admin` edits, stays.
 `update_pending` compares the new author with the one `versioning::Heads` read under the drafts
-lock (`Head::stored_author`). No layer epoch: a run whose author takes the draft back after
+lock (`Head::stored_author`); heads read without that lock (`versioning::read`,
+`load_set`) never reach it. No layer epoch: a run whose author takes the draft back after
 another's takeover passes the check again and sees only its author's own writes since.
 Lock order: that row lock, then the per-scope advisory lock, then the entries; a decision or a
 takeover locks the row by its `UPDATE` (`FOR NO KEY UPDATE`, compatible with the entries'

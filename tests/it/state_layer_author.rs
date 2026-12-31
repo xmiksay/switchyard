@@ -5,30 +5,17 @@
 //! refused under the write's lock.
 
 use crate::api_support;
+use crate::common::db_probe::layer_rows;
 use crate::state_api::{draft_layer, entry};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use api_support::{Harness, admin, approve_all, setup, with_cookie};
 use switchyard::model::{DraftLayer, Scope, StatePartition, StateTtl, StateWrite};
 use switchyard::store::{StateEdit, StoreError};
-
-/// How many rows (entries and tombstones) draft layer `layer` holds.
-pub(crate) async fn layer_rows(conn: &DatabaseConnection, layer: Uuid) -> Result<i64> {
-    let row = conn
-        .query_one(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "SELECT count(*) AS n FROM state_entries WHERE layer = $1",
-            [layer.into()],
-        ))
-        .await?
-        .context("a count")?;
-    Ok(row.try_get("", "n")?)
-}
 
 /// `cookie` saves the space script `stash` with `source`; its pending version's id.
 pub(crate) async fn edit_stash(h: &Harness, cookie: &str, source: &str) -> Result<Uuid> {

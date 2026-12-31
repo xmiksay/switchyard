@@ -59,6 +59,7 @@ mod api_write;
 mod auth;
 mod cli;
 mod commands;
+mod commands_draft_state;
 mod commands_drafts;
 mod commands_exec;
 mod commands_exec_setup;

@@ -19,6 +19,7 @@ use switchyard::store::{
 };
 
 use crate::common::ScratchDb;
+use crate::common::db_probe::until_blocked;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -170,25 +171,6 @@ async fn hold_live_row(
     ))
     .await?;
     Ok(txn)
-}
-
-/// Waits until `n` backends of this database wait for a lock.
-pub(crate) async fn until_blocked(conn: &DatabaseConnection, n: i64) -> Result<()> {
-    for _ in 0..500 {
-        let row = conn
-            .query_one(Statement::from_string(
-                conn.get_database_backend(),
-                "SELECT count(*) AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
-                 WHERE NOT l.granted AND a.datname = current_database()",
-            ))
-            .await?
-            .context("a count row")?;
-        if row.try_get::<i64>("", "n")? >= n {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    bail!("{n} blocked backends never showed up")
 }
 
 /// Proves the single winner: the second rotation of one token gets nothing and kills the family.
