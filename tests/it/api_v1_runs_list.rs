@@ -240,8 +240,12 @@ async fn a_space_token_lists_only_the_runs_it_started() -> Result<()> {
             assert_eq!(stored.initiator_token_id, Some(token_id));
         }
     }
-    // `scope=personal` is no back door: a space token has no personal runs to widen into.
-    let (_, personal) = list(&w, &token, "scope=personal").await;
-    assert!(ids(&personal).is_subset(&got), "{personal:?}");
+    // A space token has no person, so no personal runs: `scope=personal` matches nothing.
+    let (status, personal) = list(&w, &token, "scope=personal").await;
+    assert_eq!(status, StatusCode::OK, "{personal:?}");
+    assert_eq!(personal["total"], json!(0), "{personal:?}");
+    assert_eq!(personal["items"], json!([]));
+    let (_, space) = list(&w, &token, "scope=space&limit=500").await;
+    assert_eq!(ids(&space), got, "its own runs are space runs");
     w.db.teardown().await
 }

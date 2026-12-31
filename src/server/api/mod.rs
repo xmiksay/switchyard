@@ -67,6 +67,7 @@ mod plugins_views;
 mod rejection;
 mod replay;
 pub(crate) mod runs;
+mod runs_query;
 mod schedules;
 pub(crate) mod script_state;
 mod script_state_args;

@@ -165,3 +165,23 @@ async fn mcp_run_tools_apply_the_same_visibility() -> Result<()> {
     assert_eq!(tool_text(&resp)["id"], json!(w.carol_personal));
     h.db.teardown().await
 }
+
+/// `scope=personal` is a person's own personal runs on `/api/runs` and `run.list` alike, and
+/// `scope=space` their space runs (issue #79 left both as they were).
+#[tokio::test]
+async fn the_scope_facet_splits_a_users_runs_into_personal_and_space() -> Result<()> {
+    let h = setup().await?;
+    let (dave, cookie) = h.cookie_for(&["member"]).await?;
+    let space = run(&h, Scope::Space, dave, "x").await?;
+    let personal = run(&h, Scope::User(dave), dave, "z").await?;
+    let token = control_token(&h, dave).await?;
+    for (scope, expected) in [("personal", personal), ("space", space)] {
+        let path = format!("/api/runs?scope={scope}");
+        let (status, body) = as_cookie(&h, &cookie, Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{body:?}");
+        assert_eq!(ids(&body), set(&[expected]), "{path}");
+        let resp = tool(&h, &token, "run.list", json!({ "scope": scope })).await;
+        assert_eq!(ids(&tool_text(&resp)), set(&[expected]), "run.list {scope}");
+    }
+    h.db.teardown().await
+}

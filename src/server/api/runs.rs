@@ -13,74 +13,19 @@ use uuid::Uuid;
 
 use crate::server::state::AppState;
 use crate::store::{
-    RunCall, RunCallerKind, RunFilter, RunOutcome, RunState, RunSummary, channel_to_str,
-    outcome_to_str, state_to_str,
+    RunCall, RunCallerKind, RunSummary, channel_to_str, outcome_to_str, state_to_str,
 };
 
-use super::convert::parse_slug;
-use super::list_query::{Facet, ListQuery, ListSpec, Order, Page, SCOPE};
+use super::list_query::{ListQuery, Page};
 use super::{ApiError, Caller};
+
+pub(crate) use super::runs_query::{SPEC, visible_runs};
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/runs", get(list))
         .route("/runs/{id}", get(get_one))
         .route("/runs/{id}/cancel", post(cancel))
-}
-
-/// The run log's list contract (issue #64): no tags and no text, newest first.
-pub(crate) const SPEC: ListSpec = ListSpec {
-    tags: false,
-    text: false,
-    facets: &[
-        SCOPE,
-        Facet::free("endpoint"),
-        Facet::of(
-            "status",
-            &[
-                "queued",
-                "dispatched",
-                "running",
-                "succeeded",
-                "failed",
-                "timed_out",
-                "cancelled",
-                "interrupted",
-                "expired",
-            ],
-        ),
-        Facet::of(
-            "outcome",
-            &[
-                "ok",
-                "partial",
-                "error",
-                "denied",
-                "budget_exceeded",
-                "timeout",
-            ],
-        ),
-    ],
-    sorts: &["created_at"],
-    default_sort: "created_at",
-    default_order: Order::Desc,
-};
-
-pub(crate) fn parse_status(s: &str) -> Result<RunState, ApiError> {
-    crate::store::RunState::parse(s).ok_or_else(|| {
-        ApiError::BadRequest(format!(
-            "status {s:?}: expected one of queued|dispatched|running|succeeded|failed|timed_out|cancelled|\
-             interrupted|expired"
-        ))
-    })
-}
-
-pub(crate) fn parse_outcome(s: &str) -> Result<RunOutcome, ApiError> {
-    crate::store::RunOutcome::parse(s).ok_or_else(|| {
-        ApiError::BadRequest(format!(
-            "outcome {s:?}: expected one of ok|partial|error|denied|budget_exceeded|timeout"
-        ))
-    })
 }
 
 pub(crate) fn target_kind_str(k: crate::store::RunTargetKind) -> &'static str {
@@ -151,30 +96,6 @@ pub(crate) fn summary_view(s: &RunSummary) -> RunSummaryView {
     }
 }
 
-/// The store filter a run-log query asks for; `scope=personal` is the caller's own runs.
-fn run_filter(caller: &Caller, q: &ListQuery) -> Result<RunFilter, ApiError> {
-    let values = |key: &str| q.values(key).into_iter().flatten();
-    Ok(RunFilter {
-        scope: q.scope_kind().map(|k| match k {
-            crate::model::ScopeKind::Space => crate::model::Scope::Space,
-            crate::model::ScopeKind::Personal => caller.personal_scope(),
-        }),
-        endpoint_slugs: values("endpoint")
-            .map(|s| parse_slug(s))
-            .collect::<Result<_, _>>()
-            .map_err(ApiError::BadRequest)?,
-        statuses: values("status")
-            .map(|s| parse_status(s))
-            .collect::<Result<_, _>>()?,
-        outcomes: values("outcome")
-            .map(|s| parse_outcome(s))
-            .collect::<Result<_, _>>()?,
-        oldest_first: q.order == Order::Asc,
-        limit: q.limit,
-        offset: q.offset,
-    })
-}
-
 /// The real logic behind `list`, reused by `server::mcp::control::runs`'s `run.list` tool — see
 /// `services.rs`'s own comment. Filter, order, window and total run in SQL under the caller's run
 /// visibility, so the total counts only runs the caller may read.
@@ -185,26 +106,6 @@ pub(crate) async fn list_visible(
 ) -> Result<Page<RunSummaryView>, ApiError> {
     let (runs, total) = visible_runs(state, caller, q).await?;
     Ok(q.page(runs.iter().map(summary_view).collect(), total))
-}
-
-/// A page of the runs `caller` may read and the total: `/api/runs`, `run.list`, `/api/v1/runs`.
-pub(crate) async fn visible_runs(
-    state: &AppState,
-    caller: &Caller,
-    q: &ListQuery,
-) -> Result<(Vec<RunSummary>, u64), ApiError> {
-    let filter = run_filter(caller, q)?;
-    let visibility = super::access::run_visibility(caller);
-    let store = state.stores().run();
-    let runs = store
-        .list(&visibility, &filter)
-        .await
-        .map_err(ApiError::from_store)?;
-    let total = store
-        .count(&visibility, &filter)
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok((runs, total))
 }
 
 async fn list(

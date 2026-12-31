@@ -330,8 +330,9 @@ go through `versioning::content::same_content`, which ignores a pre-#53 version'
 `api::list_page`; `/api`, `/api/v1`, MCP `*.list`): `q`, `tag` + `tag_mode=any|all`, `scope`,
 `version`, the SPA's #53 field facets, `sort`/`order`, `offset`/`limit` (50, ≤ 500) →
 `{items, total, offset, limit}`, applied after visibility only — [`lists.md`](../docs/lists.md).
-`GET /api/v1/runs` (#79) is `/api/runs`'s query for a bearer (`api::runs::visible_runs`, the
-same `run_visibility`), its items the v1 run summary, `400` only for a bad query.
+`GET /api/v1/runs` (#79) is `/api/runs`'s query for a bearer (`api::runs_query::visible_runs`,
+the same `run_visibility`), its items the v1 run summary; what the caller may not see is `404`
+as everywhere in v1, and the list adds the #64 `400` for a malformed query.
 
 **Script state is browsable (#81):** `/api/state` + MCP `state.list|get|set|ttl|delete`
 (`api::script_state`; `partition=space|personal|draft:<version>`), rights in

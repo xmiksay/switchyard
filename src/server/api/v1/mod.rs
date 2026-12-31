@@ -15,8 +15,9 @@
 //! | `*` | `/api/v1/agents/{agent}/sessions/{id}[/messages\|/events\|/stop]` | a session (`agent_sessions.rs`, Fáze 8) |
 //!
 //! An unknown endpoint, a missing right, a token's grant miss and an unknown (or hidden) tool all
-//! answer the same `404 {"error": "not_found"}`; only a list's malformed query is a `400`. A
-//! finished run is a `200` whatever its outcome (R2d/T12) — `4xx` only before a run exists.
+//! answer the same `404 {"error": "not_found"}` — a refusal for something the caller may not see
+//! is always that; the run list adds the #64 contract's `400` for a malformed query. A finished
+//! run is a `200` whatever its outcome (R2d/T12) — `4xx` only before a run exists.
 
 mod agent_sessions;
 mod agents;

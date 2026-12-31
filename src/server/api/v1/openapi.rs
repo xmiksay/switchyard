@@ -74,7 +74,8 @@ pub(crate) fn build(plan: &EndpointPlan, who: &Principal, base_url: &str) -> Val
             "responses": {
                 "200": response("One page of runs.", "RunPage"),
                 "400": response("An unknown parameter or a value it does not take.", "Error"),
-                "401": response("No valid bearer token.", "Error")
+                "401": response("No valid bearer token.", "Error"),
+                "404": response("Not available to this token (a run token, say).", "Error")
             }
         }}),
     );
@@ -203,7 +204,7 @@ fn schemas() -> Value {
             "type": "object",
             "properties": {
                 "run_id": {"type": "string", "format": "uuid"},
-                "endpoint": {"type": "string"},
+                "endpoint": {"type": ["string", "null"]},
                 "tool": {"type": "string"},
                 "status": status,
                 "outcome": outcome,
@@ -267,6 +268,11 @@ mod tests {
         assert!(doc["paths"].get("/runs/{id}").is_some());
         let list = &doc["paths"]["/runs"]["get"];
         assert!(list["parameters"].as_array().is_some_and(|p| !p.is_empty()));
+        assert!(list["responses"].get("404").is_some());
+        for schema in ["Run", "RunSummary"] {
+            let endpoint = &doc["components"]["schemas"][schema]["properties"]["endpoint"];
+            assert_eq!(endpoint["type"], json!(["string", "null"]), "{schema}");
+        }
         assert_eq!(
             doc["components"]["schemas"]["RunPage"]["properties"]["items"]["items"]["$ref"],
             json!("#/components/schemas/RunSummary")

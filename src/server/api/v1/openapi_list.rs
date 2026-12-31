@@ -65,8 +65,11 @@ pub(super) fn parameters(spec: &ListSpec) -> Vec<Value> {
     ));
     out.push(query(
         "limit",
-        format!("Rows per page; a larger value answers {MAX_LIMIT}; 0 returns only `total`."),
-        json!({"type": "integer", "minimum": 0, "default": DEFAULT_LIMIT, "maximum": MAX_LIMIT}),
+        format!(
+            "Rows per page; a larger value is clamped to {MAX_LIMIT} (the answer's `limit` says \
+             so); 0 returns only `total`."
+        ),
+        json!({"type": "integer", "minimum": 0, "default": DEFAULT_LIMIT}),
     ));
     out
 }
@@ -109,7 +112,13 @@ mod tests {
                 .is_some_and(|v| v.contains(&json!("dispatched")))
         );
         assert_eq!(params[3]["schema"]["items"]["enum"][0], json!("ok"));
-        assert_eq!(params[7]["schema"]["maximum"], json!(MAX_LIMIT));
+        // A larger limit is clamped, not refused: no `maximum` a client would validate against.
+        assert!(params[7]["schema"].get("maximum").is_none());
+        let limit_doc = params[7]["description"].as_str().unwrap_or_default();
+        assert!(
+            limit_doc.contains(&format!("clamped to {MAX_LIMIT}")),
+            "{limit_doc}"
+        );
         assert!(params.iter().all(|p| p["in"] == json!("query")));
     }
 

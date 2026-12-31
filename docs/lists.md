@@ -103,7 +103,7 @@ Sort fields marked *default* (with the default order).
 | MCP grants (`/api/grants`) — no `tag` | client name, grant id | `kind` (`mcp`, the only one), `client` (`unknown client` without a name), `refreshed` (refreshed\|never) | `created_at` *desc*, `last_refreshed_at`, `client` |
 | change sets (`/api/changes`) — no `tag` | every entry's slug and kind | `kind` (object kinds; re-pinned dependents left out), `change` (created\|modified\|deleted\|repinned), `author` (a user id or `none`), `plugin` (a plugin slug or `none`); a set matches a value when any entry carries it | `updated_at` (its newest entry) *desc* |
 | script state (`/api/state`, `state.list`, #81) — no `tag`; `partition` (`space` when absent \| `personal` \| `draft:<version id>`, one value; an empty or `null` one is refused) picks the rows first | namespace, key | `namespace`, `mode` (value\|hash), `origin` (own\|inherited) | `namespace` *asc* (then key), `key`, `updated_at`, `expires_at` (a key that never expires last, *asc* and *desc* alike), `version` |
-| runs (`/api/runs`, `run.list`, `/api/v1/runs` #79) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own), `endpoint`, `status`, `outcome` | `created_at` *desc* |
+| runs (`/api/runs`, `run.list`, `/api/v1/runs` #79) — no `tag`, no `q` | — | `scope` (`personal` = the caller's own; none for a space token), `endpoint`, `status`, `outcome` | `created_at` *desc* |
 | broken state (`/api/errors/state`, #67) — `tag` per object kind | kind, name, code, message | `kind` (endpoint\|command\|agent\|instance\|hook\|schedule\|runner\|script\|service\|api_call\|skill), `scope`, `code` (plan_failed\|service_deleted\|trigger_problems\|offline\|token_expired\|pack_rule\|protocol_refused\|check_failed) | `kind` *asc* (then name), `name`, `since` |
 | failures (`/api/errors/events`, #67) — no `tag`; one `UNION ALL` paged in SQL; a run's `code`/`message` is its run-level `errors[]` entry (no `index`: its own failure, a cancel, the watchdog), else its first item's — a call the script tolerated (`api_try`) is never the cause of a run that failed for its own reason; a session started by a test (or under one) stays a test however it is continued (not listed) | a run's endpoint, target, tool, status and error kinds/messages; a firing's schedule, status, error; a delivery's hook, status, error, event type, delivery id | `kind` (run\|firing\|delivery), `scope`, `status` (failed\|timed_out\|interrupted\|expired\|refused\|missed), `target` — the badge kind an event counts on (endpoint\|script\|command\|agent\|instance\|hook\|schedule\|runner\|service\|api_call\|skill; a run by its `target_kind`, `api_call` and nested `endpoint` → endpoint; a firing → schedule; a delivery → hook; instance, runner, service, api_call and skill match none) | `at` *desc* — when it failed: a run's `finished_at` (else `created_at`), a delivery's `finished_at` (else `received_at`), a firing's `fired_at` (#88) |
 
@@ -114,13 +114,14 @@ A facet over a free value (`service`, `model`, `timezone`, `client`, …) takes 
 
 `GET /api/v1/runs` is the run log for a bearer (an OAuth token, a service token, a space token,
 a raw IdP token — never the cookie, never a run token): the same `SPEC`, the same SQL and the
-same `access::run_visibility` as `/api/runs` (`api::runs::visible_runs`; the route is the thin
+same `access::run_visibility` as `/api/runs` (`api::runs_query::visible_runs`; the route is the thin
 adapter `api::v1::runs_list`). A token restricted to some endpoints counts and pages only runs
 through them or under a run through them, a space token only the runs it started. An item is
 the summary of `/api/v1/runs/{id}` — `run_id`, `endpoint`, `tool`, `status`, `outcome`,
 `parent_run_id`, `started_at`, `finished_at`; `value`, `errors` and `children` stay on the
-detail. A bad query is the contract's `400 {"error": "…"}`, the only `/api/v1` refusal that is
-not `404 {"error": "not_found"}`. Every endpoint's OpenAPI (`/api/v1/{endpoint}/openapi.json`)
+detail. A refusal for something the caller may not see is `404 {"error": "not_found"}`, as
+everywhere in `/api/v1`; the list adds the contract's `400 {"error": "…"}` for a malformed
+query. `scope=personal` from a caller without a person (a space token) matches nothing. Every endpoint's OpenAPI (`/api/v1/{endpoint}/openapi.json`)
 documents the path: its query parameters generated from the `SPEC` (`api::v1::openapi_list`)
 and the `RunPage` envelope over `RunSummary`.
 
