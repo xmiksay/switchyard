@@ -15,7 +15,7 @@ step, the page and the exact values, and ask. Pages are named as the UI's naviga
 | Install / configure / uninstall a **plugin** | admin | **plugins** → the plugin | Its config (e.g. a token); then approve its drafts in **changes**; then set its hook's secret and handler. |
 | Mint a **token** | anyone, for themselves | **tokens** | Either **control plane** (reaches the control plane and every endpoint its owner may call) or **endpoints** (restricted to listed endpoints, or all), never both. Space tokens (no person, always expiring) are an admin's. Shown once. |
 | Connect an MCP client over OAuth | the user | the client's own login flow; **delegation** lists and revokes connections | Per endpoint (`https://<host>/mcp/{slug}`) or the control plane (`https://<host>/mcp`). |
-| Register a **runner** | admin (space) / owner (personal) | **runners** | Name, labels; the token is shown once with the daemon command. Labels a command or agent will ask for. |
+| Register a **runner** | admin (space) / owner (personal, only when the server sets `SY_PERSONAL_RUNNERS`) | **runners** | Name, labels; the token is shown once with the daemon command. Labels a command or agent will ask for. |
 | Edit or acknowledge **agent memory** | `agent.<slug>.write` / admin / owner | **agents** → the agent → memory; **memory** lists unread changes | — |
 | Edit **script state** | see rights | **state** | Also possible over MCP (`state.set` …) with the same rights. |
 | Continue a **session** agent's chat | `agent.<slug>.write` / admin (space) / owner (personal) | **agents** → the agent → sessions | `agent.test` only starts it. |

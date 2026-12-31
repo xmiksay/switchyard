@@ -69,7 +69,7 @@ runners. The full command reference — environment, setup, state, masking, resu
 ```
 
 - `checkout`: `url` (https; `{param}` placeholders only in the path, each a param with a
-  `pattern`), `ref` (a string or `{"param": "<name>"}`), `path`, optional `depth`, `auth` (an
+  `pattern`), `ref` (a string or `{"param": "<name>"}`), `path`, optional `depth`, optional `auth` (omit it for a public repository; otherwise an
   instance of the same scope with a `token` or `app` authorization whose origin is the URL's —
   for GitHub the `github` plugin's `github-git`), optional `username` (default
   `x-access-token`; GitLab: `oauth2`). The token reaches only `git`. A repository without any

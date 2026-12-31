@@ -57,7 +57,7 @@ tool fails `no_user_assertion` — call it from an OAuth connection or the UI.
 | `POST /api/v1/{endpoint}/{tool}?wait=` | Runs the tool. `200 {run_id, status, outcome, value, error}` within the wait (default 30 s), else `202 {run_id, status: "running"}` + `Location: /api/v1/runs/{id}`. A non-object body is `400 invalid_arguments`; a parameter error is a finished failed run (`200`). |
 | `GET /api/v1/{endpoint}/openapi.json` | OpenAPI 3.1 of the endpoint's tools. |
 | `GET /api/v1/runs` | Every run the bearer may read (its own, those of endpoints it reviews, all of them for `admin`; narrowed by an endpoint-restricted token) under the list contract (`status`, `outcome`, `endpoint`, `scope`, `offset`, `limit`): `{items: [{run_id, endpoint, tool, status, outcome, parent_run_id, started_at, finished_at}], total, offset, limit}`. |
-| `GET /api/v1/facets/runs/{field}` | Values of a run-list facet. |
+| `GET /api/v1/facets/runs/{field}` | Values of the run list's `endpoint` facet (the only field it serves). |
 | `GET /api/v1/runs/{id}` | One run: the summary plus `value`, `errors`, `children`. |
 | `GET /api/v1/runs/{id}/events` | Server-sent events: `call`, `child`, `output`, `done`. |
 | `POST /api/v1/runs/{id}/cancel` | Stop a run you started (`admin`: any) — `202`. |

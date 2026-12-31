@@ -58,7 +58,8 @@ if !state_cas("ns", `item-${id}`, version, item.id, #{ ttl: days(1) }).await? {
 - A string passed to a host call is **moved**: `key.clone()` to use it again.
 - A closure whose body has statements returns `()` — use a `fn` item.
 - `!(a || b)` writes into `a` — write `!a && !b`.
-- `event()` is the hook delivery or schedule firing, `()` in a test run or an MCP call.
+- `event()` is the hook delivery or schedule firing (a hook replay carries one too), `()` in
+  `script.test` or an MCP tool call.
 
 ## References
 

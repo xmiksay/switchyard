@@ -25,7 +25,8 @@ has no hook or schedule tool**: you write and test the target script, a human wi
 Testing: in `script.test` `event()` is `()`, so only the no-event path runs. Test the event path
 with a real delivery or a **replay** (UI: the hook's page, replay; `POST /api/hooks/{slug}/replay`
 with `{"delivery": <id>}` of a stored delivery or `{"payload": {headers, body}}`; not over
-MCP). A replay is a test run of the script with `delivery_id: "replay:…"`; verification is
+MCP; replaying a stored delivery needs `admin` or `hook.<slug>.review` — whoever may read the
+delivery). A replay is a test run of the script with `delivery_id: "replay:…"`; verification is
 skipped. While the script has a **pending version**, a replay always runs that draft and only its
 author may replay (anyone else gets `403` until the draft is approved, rejected or discarded);
 otherwise it runs the approved script with the replayer's test-run rights.
